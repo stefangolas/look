@@ -179,6 +179,10 @@ pub struct Table {
     /// to millimetres while the geometry stays in inches would be wrong by the
     /// same scale factor the rest of the importer deliberately ignores.
     pub uncertainty_measures: HashMap<u64, f64>,
+    /// Length unit reference carried by each uncertainty measure.
+    pub uncertainty_measure_units: HashMap<u64, u64>,
+    /// Unit references assigned to each representation context.
+    pub global_unit_assigned_contexts: HashMap<u64, Vec<u64>>,
     /// `GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT` complex entities, by context
     /// entity id.
     ///
@@ -780,11 +784,9 @@ impl Table {
                         self.shape_definition_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
-                    "SHAPE_REPRESENTATION" => {
-                        self.shape_representation
-                            .insert(*id, Deserialize::deserialize(&record.parameter)?);
-                    }
-                    "ADVANCED_BREP_SHAPE_REPRESENTATION" => {
+                    "SHAPE_REPRESENTATION"
+                    | "ADVANCED_BREP_SHAPE_REPRESENTATION"
+                    | "MANIFOLD_SURFACE_SHAPE_REPRESENTATION" => {
                         self.shape_representation
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
@@ -1222,6 +1224,9 @@ impl Table {
                         });
                         if let Some(value) = value {
                             self.uncertainty_measures.insert(*id, value);
+                            if let Some(Parameter::Ref(Name::Entity(unit))) = params.get(1) {
+                                self.uncertainty_measure_units.insert(*id, *unit);
+                            }
                         }
                     }
                 }
@@ -1238,24 +1243,28 @@ impl Table {
                 // the two are joined by reference because entity order in the
                 // file is not a guarantee of anything.
                 for record in records {
-                    if record.name != "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" {
-                        continue;
-                    }
-                    let mut measures = Vec::new();
-                    if let Parameter::List(params) = &record.parameter {
-                        for set in params {
-                            if let Parameter::List(members) = set {
-                                for member in members {
-                                    if let Parameter::Ref(Name::Entity(measure)) = member {
-                                        measures.push(*measure);
-                                    }
-                                }
-                            }
+                    let assignment = match record.name.as_str() {
+                        "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT" => {
+                            &mut self.global_uncertainty_assigned_contexts
                         }
-                    }
-                    if !measures.is_empty() {
-                        self.global_uncertainty_assigned_contexts
-                            .insert(*id, measures);
+                        "GLOBAL_UNIT_ASSIGNED_CONTEXT" => &mut self.global_unit_assigned_contexts,
+                        _ => continue,
+                    };
+                    let Parameter::List(params) = &record.parameter else {
+                        continue;
+                    };
+                    let Some(Parameter::List(members)) = params.first() else {
+                        continue;
+                    };
+                    let ids: Vec<_> = members
+                        .iter()
+                        .filter_map(|member| match member {
+                            Parameter::Ref(Name::Entity(entity)) => Some(*entity),
+                            _ => None,
+                        })
+                        .collect();
+                    if !ids.is_empty() {
+                        assignment.insert(*id, ids);
                     }
                 }
             }
@@ -1279,6 +1288,11 @@ impl Table {
     /// answer to "the source supplies no usable uncertainty" -- the caller then
     /// falls back to its own numerical tolerance rather than inventing one.
     pub fn source_geometric_uncertainty(&self, shell_id: u64) -> Option<f64> {
+        self.source_uncertainty_record(shell_id)
+            .map(|(_, _, value)| value)
+    }
+
+    fn source_uncertainty_record(&self, shell_id: u64) -> Option<(u64, u64, f64)> {
         use PlaceHolder::Ref;
         // The shell id is what the owning solid's `outer` (or a shell model's
         // boundary) names. Find a solid or shell model that references it.
@@ -1322,7 +1336,7 @@ impl Table {
         let measures = self.global_uncertainty_assigned_contexts.get(context_id)?;
         measures.iter().find_map(|measure_id| {
             let value = self.uncertainty_measures.get(measure_id)?;
-            value.is_finite().then_some(*value).filter(|v| *v > 0.0)
+            (value.is_finite() && *value > 0.0).then_some((*context_id, *measure_id, *value))
         })
     }
 
@@ -3931,11 +3945,18 @@ impl EdgeCurve {
         Ok(curve)
     }
     pub fn parse_curve3d(&self) -> Result<Curve3D, StepConvertingError> {
-        let p = Point3::from(&self.edge_start.vertex_geometry);
-        let q = Point3::from(&self.edge_end.vertex_geometry);
+        self.parse_curve3d_with_uncertainty(None)
+    }
+
+    fn parse_curve3d_with_uncertainty(
+        &self,
+        source_uncertainty: Option<f64>,
+    ) -> Result<Curve3D, StepConvertingError> {
+        let start = Point3::from(&self.edge_start.vertex_geometry);
+        let end = Point3::from(&self.edge_end.vertex_geometry);
         let (p, q) = match self.same_sense {
-            true => (p, q),
-            false => (q, p),
+            true => (start, end),
+            false => (end, start),
         };
         let ctx = ToleranceCtx::unscaled_legacy();
         // OCCT-HIGH-ROI-CLUSTER-001 C2: the converted curve must reconcile with
@@ -3948,6 +3969,15 @@ impl EdgeCurve {
         match primary {
             Ok(curve) if Self::reconciles_edge_curve(&ctx, &curve, p, q) => Ok(curve),
             Ok(curve) => {
+                if let Some(trimmed) = Self::trim_spline_to_vertices(
+                    &curve,
+                    start,
+                    end,
+                    ctx.length_margin(),
+                    source_uncertainty,
+                ) {
+                    return Ok(trimmed);
+                }
                 // The declared 3D curve parses but does not cover its vertices.
                 // The controlled rescue is the pcurve fallback (C2), gated by
                 // the same reconciliation predicate; it never fires for an
@@ -3956,6 +3986,12 @@ impl EdgeCurve {
                     return Ok(fallback);
                 }
                 let (front_residual, back_residual) = Self::best_endpoint_residuals(&curve, p, q);
+                // Source uncertainty applies to the asserted vertex incidence.
+                if source_uncertainty
+                    .is_some_and(|margin| front_residual <= margin && back_residual <= margin)
+                {
+                    return Ok(curve);
+                }
                 Err(format!(
                     "edge curve does not reconcile with its vertex positions: the declared 3D \
                      curve leaves endpoint residuals ({front_residual:.3e}, {back_residual:.3e}) \
@@ -3973,21 +4009,152 @@ impl EdgeCurve {
         }
     }
 
+    /// A topological edge can use a subinterval of its spline carrier.
+    fn trim_spline_to_vertices(
+        curve: &Curve3D,
+        start: Point3,
+        end: Point3,
+        numerical_margin: f64,
+        source_uncertainty: Option<f64>,
+    ) -> Option<Curve3D> {
+        if start.distance(end) <= numerical_margin {
+            return None;
+        }
+        let (lo, hi) = curve.evaluation_range();
+        if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+            return None;
+        }
+        let endpoints = (curve.subs(lo), curve.subs(hi));
+        let axis = match curve {
+            Curve3D::BSplineCurve(spline) => {
+                Self::monotone_spline_axis(spline.control_points().iter().copied(), endpoints)
+            }
+            Curve3D::NurbsCurve(spline)
+                if spline
+                    .control_points()
+                    .iter()
+                    .all(|p| p.w.is_finite() && p.w > 0.0) =>
+            {
+                Self::monotone_spline_axis(
+                    spline
+                        .control_points()
+                        .iter()
+                        .map(|p| Point3::new(p.x / p.w, p.y / p.w, p.z / p.w)),
+                    endpoints,
+                )
+            }
+            _ => None,
+        }?;
+        // The ordered control points resolve the parameter independently of
+        // uncertainty. Apply the source margin only to that point's residual.
+        let margin = numerical_margin.max(source_uncertainty.unwrap_or(numerical_margin));
+        let parameter = |vertex| {
+            let t = Self::monotone_spline_vertex_parameter(
+                curve,
+                (lo, hi),
+                endpoints,
+                vertex,
+                axis,
+                numerical_margin,
+            )?;
+            (curve.subs(t).distance(vertex) <= margin).then_some(t)
+        };
+        let (a, b) = (parameter(start)?, parameter(end)?);
+        if a >= b {
+            return None;
+        }
+
+        let mut trimmed = curve.clone();
+        if a > lo {
+            trimmed = trimmed.cut(a);
+        }
+        if b < hi {
+            trimmed.cut(b);
+        }
+        let (lo, hi) = trimmed.evaluation_range();
+        (lo < hi
+            && trimmed.subs(lo).distance(start) <= margin
+            && trimmed.subs(hi).distance(end) <= margin)
+            .then_some(trimmed)
+    }
+
+    /// A coordinate on which the spline is strictly monotone, when the control
+    /// points establish one. For a rational spline, supply the projected control
+    /// points only after verifying that all weights are finite and positive.
+    /// An ordered control polygon stays ordered under knot insertion with
+    /// positive weights, giving each coordinate in its range one parameter.
+    fn monotone_spline_axis(
+        points: impl IntoIterator<Item = Point3>,
+        (from, to): (Point3, Point3),
+    ) -> Option<usize> {
+        let mut points = points.into_iter();
+        let first = points.next()?;
+        let mut previous = first;
+        let mut increasing = [true; 3];
+        let mut decreasing = [true; 3];
+        for point in points {
+            for axis in 0..3 {
+                increasing[axis] &= point[axis] > previous[axis];
+                decreasing[axis] &= point[axis] < previous[axis];
+            }
+            previous = point;
+        }
+        (0..3)
+            .filter(|&axis| increasing[axis] || decreasing[axis])
+            .map(|axis| (axis, (to[axis] - from[axis]).abs()))
+            .filter(|&(_, span)| span.is_finite() && span > 0.0)
+            .max_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(axis, _)| axis)
+    }
+
+    /// Resolve one vertex on a spline with a strictly monotone coordinate.
+    fn monotone_spline_vertex_parameter(
+        curve: &Curve3D,
+        (mut lo, mut hi): (f64, f64),
+        (from, to): (Point3, Point3),
+        vertex: Point3,
+        axis: usize,
+        tolerance: f64,
+    ) -> Option<f64> {
+        if from.distance(vertex) <= tolerance {
+            return Some(lo);
+        }
+        if to.distance(vertex) <= tolerance {
+            return Some(hi);
+        }
+        let (a, b, target) = (from[axis], to[axis], vertex[axis]);
+        if !(a.min(b)..a.max(b)).contains(&target) {
+            return None;
+        }
+        for _ in 0..64 {
+            let mid = lo.midpoint(hi);
+            if mid == lo || mid == hi {
+                break;
+            }
+            if (curve.subs(mid)[axis] < target) == (a < b) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        Some(lo.midpoint(hi))
+    }
+
     /// The C2 reconciliation predicate: the curve's two range endpoints must
     /// both cover the vertex positions under one of the two endpoint
     /// assignments, each within the context tolerance (the `near_pt`
     /// semantics: Euclidean distance against `tau_rep * model_scale`).
     fn reconciles_edge_curve(ctx: &ToleranceCtx, curve: &Curve3D, p: Point3, q: Point3) -> bool {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let within = |a: Point3, b: Point3| (a - b).magnitude() <= ctx.length_margin();
         (within(front, p) && within(back, q)) || (within(front, q) && within(back, p))
     }
 
     /// Both endpoint residuals under the better of the two assignments.
     fn best_endpoint_residuals(curve: &Curve3D, p: Point3, q: Point3) -> (f64, f64) {
-        let front = curve.front();
-        let back = curve.back();
+        let (start, end) = curve.evaluation_range();
+        let (front, back) = (curve.subs(start), curve.subs(end));
         let front_p = (front - p).magnitude();
         let back_q = (back - q).magnitude();
         let front_q = (front - q).magnitude();
@@ -4108,17 +4275,13 @@ impl EdgeCurve {
                         );
                     let inv_mat = mat
                         .invert()
-                        .ok_or_else(|| "Failed to convert Circle".to_string())?;
+                        .ok_or_else(|| "Failed to convert Hyperbola".to_string())?;
                     let (p, q) = (inv_mat.transform_point(p), inv_mat.transform_point(q));
-                    let (u, v) = (
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(p, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
-                        UnitHyperbola::<Point3>::new()
-                            .search_nearest_parameter(q, None, 0)
-                            .ok_or_else(|| "the point is not on circle".to_string())?,
+                    // Reconciliation checks the resulting endpoints in source units.
+                    let unit = TrimmedCurve::new(
+                        UnitHyperbola::<Point3>::new(),
+                        (p.y.asinh(), q.y.asinh()),
                     );
-                    let unit = TrimmedCurve::new(UnitHyperbola::<Point3>::new(), (u, v));
                     let mut hyperbola = Processor::new(unit);
                     hyperbola.transform_by(mat);
                     Curve3D::Conic(Conic3D::Hyperbola(hyperbola))
@@ -4166,16 +4329,12 @@ impl EdgeCurve {
                 Curve3D::PCurve(truck::PCurve::new(Box::new(curve2d), Box::new(surface)))
             }
             CurveAny::SurfaceCurve(c) => {
-                if ctx.near_pt(p, q) {
-                    // BG-TOL-001: model
-                    return Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense);
-                }
                 // OCCT-HIGH-ROI-CLUSTER-001 C1: the declared 3D curve is
                 // mandatory for a `SURFACE_CURVE` and is honored over any
                 // `master_representation` preference. A pcurve realization is
                 // only ever reached through the gated fallback in
                 // `parse_curve3d`, never branched to here.
-                Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense)?
+                return Self::sub_parse_curve3d(&c.curve_3d, p, q, same_sense);
             }
         };
         if !same_sense {

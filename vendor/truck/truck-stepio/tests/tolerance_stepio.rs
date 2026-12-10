@@ -69,8 +69,8 @@ fn every_migrated_stepio_site_is_marked() {
         }
     }
     assert_eq!(
-        markers, 21,
-        "expected 21 migrated sites, found {markers} markers"
+        markers, 20,
+        "expected 20 migrated sites, found {markers} markers"
     );
 }
 

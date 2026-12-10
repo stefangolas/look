@@ -322,3 +322,221 @@ fn step_colours_do_not_change_the_geometry() {
         "triangle count must not change with appearance"
     );
 }
+
+#[test]
+fn step_edge_endpoints_on_spline_support_survive_conversion() {
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    for (fixture, edge_id) in [
+        (
+            include_str!("fixtures/step-edge-import/case-01.stepdata"),
+            815,
+        ),
+        (
+            include_str!("fixtures/step-edge-import/case-02.stepdata"),
+            333,
+        ),
+    ] {
+        let data = fixture.parse().unwrap();
+        let table = Table::from_owned_data_section(data);
+        let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, edge_id).unwrap();
+        edge.parse_curve3d().unwrap();
+    }
+}
+
+#[test]
+fn step_spline_edges_are_bounded_by_interior_vertices() {
+    use truck_geometry::prelude::{BoundedCurve, MetricSpace, ParametricCurve, Point3};
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    let table = Table::from_step(include_str!(
+        "fixtures/step-edge-import/case-05-faces.stepdata"
+    ))
+    .unwrap();
+    let mut edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 586).unwrap();
+    let start = Point3::from(&edge.edge_start.vertex_geometry);
+    let end = Point3::from(&edge.edge_end.vertex_geometry);
+    let curve = edge.parse_curve3d().unwrap();
+    let (lo, hi) = curve.evaluation_range();
+    assert!(curve.subs(lo).distance(start) < 1e-7);
+    assert!(curve.subs(hi).distance(end) < 1e-7);
+    assert!((hi - 0.9803400964).abs() < 1e-8, "trim end: {hi}");
+
+    let shell_id = 999999;
+    let (shell, losses) = table
+        .to_compressed_shell_with_losses(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(shell.faces.len(), 2);
+
+    std::mem::swap(&mut edge.edge_start, &mut edge.edge_end);
+    assert!(edge.parse_curve3d().is_err(), "an open spline cannot wrap");
+    edge.same_sense = false;
+    let reversed = edge.parse_curve3d().unwrap();
+    let (lo, hi) = reversed.evaluation_range();
+    assert!(reversed.subs(lo).distance(end) < 1e-7);
+    assert!(reversed.subs(hi).distance(start) < 1e-7);
+
+    edge.edge_end.vertex_geometry.coordinates[2] += 0.01;
+    assert!(
+        edge.parse_curve3d().is_err(),
+        "an off-curve vertex must fail"
+    );
+}
+
+#[test]
+fn step_surface_curve_preserves_a_reversed_rational_spline_trim() {
+    use truck_geometry::prelude::{BoundedCurve, MetricSpace, ParametricCurve, Point3};
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    let data = r#"DATA;
+#1=CARTESIAN_POINT('',(0.,0.,0.));
+#2=CARTESIAN_POINT('',(2.,2.,0.));
+#3=CARTESIAN_POINT('',(4.,0.,0.));
+#4=CARTESIAN_POINT('',(2.727272727272727,1.090909090909091,0.));
+#5=CARTESIAN_POINT('',(1.272727272727273,1.090909090909091,0.));
+#6=VERTEX_POINT('',#4);
+#7=VERTEX_POINT('',#5);
+#8=(BOUNDED_CURVE() B_SPLINE_CURVE(2,(#1,#2,#3),.UNSPECIFIED.,.F.,.F.)
+ B_SPLINE_CURVE_WITH_KNOTS((3,3),(0.,1.),.UNSPECIFIED.)
+ CURVE() GEOMETRIC_REPRESENTATION_ITEM() RATIONAL_B_SPLINE_CURVE((1.,2.,1.))
+ REPRESENTATION_ITEM(''));
+#9=DIRECTION('',(0.,0.,1.));
+#10=DIRECTION('',(1.,0.,0.));
+#11=AXIS2_PLACEMENT_3D('',#1,#9,#10);
+#12=PLANE('',#11);
+#13=SURFACE_CURVE('',#8,(#12),.CURVE_3D.);
+#14=EDGE_CURVE('',#6,#7,#13,.F.);
+ENDSEC;"#;
+    let table = Table::from_owned_data_section(data.parse().unwrap());
+    let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 14).unwrap();
+    let curve = edge.parse_curve3d().unwrap();
+    let (lo, hi) = curve.evaluation_range();
+    assert!((lo - 0.25).abs() < 1e-10, "trim start: {lo}");
+    assert!((hi - 0.75).abs() < 1e-10, "trim end: {hi}");
+    assert!(
+        curve
+            .subs(lo)
+            .distance(Point3::from(&edge.edge_start.vertex_geometry))
+            < 1e-10
+    );
+    assert!(
+        curve
+            .subs(hi)
+            .distance(Point3::from(&edge.edge_end.vertex_geometry))
+            < 1e-10
+    );
+    assert!(curve.subs(0.5).distance(Point3::new(2.0, 4.0 / 3.0, 0.0)) < 1e-10);
+}
+
+#[test]
+fn step_spline_trim_accepts_a_vertex_within_its_representation_uncertainty() {
+    use truck_geometry::prelude::{BoundedCurve, MetricSpace, ParametricCurve, Point3};
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    let input = include_str!("fixtures/step-edge-import/case-05-faces.stepdata");
+    let declaration = r#"
+#1000001=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#1000002=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-4),#1000001,'closure','');
+#1000003=(GEOMETRIC_REPRESENTATION_CONTEXT(3)
+ GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#1000002)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1000001))
+ REPRESENTATION_CONTEXT('',''));
+#1000004=MANIFOLD_SOLID_BREP('',#999999);
+#1000005=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#1000004),#1000003);
+"#;
+    let input = input.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        &format!("{declaration}ENDSEC;\nEND-ISO-10303-21;"),
+    );
+    let mut table = Table::from_step(&input).unwrap();
+    let shell_id = 999999;
+    assert_eq!(table.source_geometric_uncertainty(shell_id), Some(1e-4));
+    let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 586).unwrap();
+    let exact = edge.parse_curve3d().unwrap();
+    let edge_end = Point3::from(&edge.edge_end.vertex_geometry);
+
+    let point = &mut table.cartesian_point.get_mut(&577).unwrap().coordinates;
+    // Offset perpendicular to the monotone coordinate used by this fixture.
+    point[1] += 5e-6;
+    let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 586).unwrap();
+    assert!(edge.parse_curve3d().is_err());
+    let shell = &table.shell[&shell_id];
+    let (mesh, losses) = table
+        .to_compressed_shell_with_losses(shell_id, shell)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(mesh.faces.len(), 2);
+    let (_, end) = exact.evaluation_range();
+    assert!(mesh.edges.iter().any(|e| {
+        let (_, trimmed_end) = e.curve.evaluation_range();
+        (trimmed_end - end).abs() < 1e-3 && e.curve.subs(trimmed_end).distance(edge_end) < 1e-4
+    }));
+}
+
+#[test]
+fn step_edge_endpoints_can_use_their_shells_declared_uncertainty() {
+    use truck_stepio::r#in::Table;
+
+    let input = include_str!("fixtures/step-edge-import/case-06-closure.stepdata");
+    let mut table = Table::from_step(input).unwrap();
+    let shell_id = 999999;
+    assert_eq!(table.source_geometric_uncertainty(shell_id), Some(1e-3));
+    let (shell, losses) = table
+        .to_compressed_shell_with_losses(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(shell.faces.len(), 1);
+
+    let (_, indices, _) = look::step::parse_step(input.as_bytes(), &mut Timings::default())
+        .expect("the bottom face should tessellate");
+    assert!(!indices.is_empty());
+
+    table.uncertainty_measure_units.insert(18251, 18243);
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "a millimetre tolerance cannot be used directly on inch geometry"
+    );
+    table.uncertainty_measure_units.insert(18251, 18245);
+
+    table.uncertainty_measures.insert(18251, 1e-5);
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "the edge exceeds the smaller tolerance"
+    );
+
+    table.global_uncertainty_assigned_contexts.clear();
+    let shell = table
+        .to_compressed_shell(shell_id, &table.shell[&shell_id])
+        .unwrap();
+    assert!(
+        shell.faces.is_empty(),
+        "a shell without a declaration uses the default tolerance"
+    );
+}
+
+#[test]
+fn step_hyperbola_edges_use_the_declared_vertex_parameters() {
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    for (fixture, edge_id) in [
+        (
+            include_str!("fixtures/step-edge-import/case-a.stepdata"),
+            21027,
+        ),
+        (
+            include_str!("fixtures/step-edge-import/case-b.stepdata"),
+            21705,
+        ),
+    ] {
+        let data = fixture.parse().unwrap();
+        let table = Table::from_owned_data_section(data);
+        let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, edge_id).unwrap();
+        edge.parse_curve3d().unwrap();
+    }
+}

@@ -260,9 +260,12 @@ fn spline_seam_compatible(surface: &Surface, axis: Axis, (a, b): (f64, f64)) -> 
         if (p0 - p1).magnitude() > tolerance {
             return None;
         }
+        // The evaluator takes the right-hand derivative at an interior knot.
+        // At the high endpoint of the active interval, use the interior limit.
+        let b_inside = b.next_down();
         let (d0, d1) = match axis {
-            Axis::U => (surface.uder(a, t), surface.uder(b, t)),
-            Axis::V => (surface.vder(t, a), surface.vder(t, b)),
+            Axis::U => (surface.uder(a, t), surface.uder(b_inside, t)),
+            Axis::V => (surface.vder(t, a), surface.vder(t, b_inside)),
         };
         if (d0 - d1).magnitude() > tolerance {
             return None;

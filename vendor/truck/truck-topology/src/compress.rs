@@ -117,6 +117,9 @@ pub struct FaceProvenance {
     /// many faces, so "which surface did this face name" is a different
     /// question from "which face is this".
     pub surface_id: Option<SourceEntityId>,
+    /// The imported surface's U and V axes are swapped relative to the source.
+    #[serde(default)]
+    pub surface_axes_swapped: bool,
     /// Which of this face's bounds the source declared as its *outer* bound.
     ///
     /// `boundaries` is a bare `Vec` and gives no bound any standing, so

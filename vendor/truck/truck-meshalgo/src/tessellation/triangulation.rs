@@ -8149,13 +8149,18 @@ impl PolyBoundary {
                 path.append_path(loop1_path, PartJoin::Bridge(SegmentOrigin::Seam));
                 closed.push(path.close(PartJoin::Bridge(SegmentOrigin::Seam)));
             }
-        } else if let Some(pair) = CollapsedPeriodicBoundaryPair::try_classify(
-            surface,
-            &closed.iter().map(|l| l.points.clone()).collect::<Vec<_>>(),
-            &open.iter().map(|(pts, _)| pts.clone()).collect::<Vec<_>>(),
-            range,
-            lattice,
-        ) {
+        } else if let Some(pair) = match closed_displacements.as_slice() {
+            // A loop may span a full period and still close in the chart,
+            // as a cone band does. Only a net turn leaves a cap to close.
+            [[-1 | 1, 0] | [0, -1 | 1]] => CollapsedPeriodicBoundaryPair::try_classify(
+                surface,
+                &closed.iter().map(|l| l.points.clone()).collect::<Vec<_>>(),
+                &open.iter().map(|(pts, _)| pts.clone()).collect::<Vec<_>>(),
+                range,
+                lattice,
+            ),
+            _ => None,
+        } {
             let closed_loop0 = closed.remove(0);
             let mut loop0 = closed_loop0.points;
             let mut loop0_sources = closed_loop0.source_uses;
@@ -9111,11 +9116,9 @@ impl ConstraintRoles {
     /// Label a realized constraint chain with one semantic claim, mechanically.
     ///
     /// For every undirected edge of `chain` (in Spade's realized order) this
-    /// attaches the given claim to the edge's `UE` payload, increments the
-    /// traversal count exactly as the pre-W5 code did, and updates the role and
-    /// origin censuses. First-role semantics come from `claims.first()`; the
-    /// claim's identity is retained for the census. `origin` is `None` for
-    /// interior-sampling constraints, which have no [`SegmentOrigin`].
+    /// attaches the given claim to the edge's `UE` payload, counts boundary
+    /// traversals, and updates the role and origin censuses. The first claim
+    /// decides the role. Interior sampling constraints have no origin.
     fn label_realized_chain(
         &mut self,
         cdt: &mut Cdt,
@@ -9136,7 +9139,11 @@ impl ConstraintRoles {
                 .data_mut()
                 .claims
                 .push(claim);
-            *self.traversals.entry(handle).or_insert(0) += 1;
+            // A grid chord can reuse part of the trim constraint chain.
+            // Reusing an edge does not add a boundary traversal.
+            if role != ConstraintRole::SurfaceSampling {
+                *self.traversals.entry(handle).or_insert(0) += 1;
+            }
             *self.recorded.entry(role).or_insert(0) += 1;
             if let Some(origin) = origin {
                 *self.origin_census.entry(origin).or_insert(0) += 1;
@@ -9810,6 +9817,7 @@ where
             tol,
             &mut roles,
             &support_uvs,
+            lattice,
         );
         let outcome = triangulation_into_polymesh_outcome(
             &triangulation,
@@ -10033,6 +10041,7 @@ fn insert_surface(
     tol: f64,
     roles: &mut ConstraintRoles,
     extra_supports: &[Point2],
+    lattice: &CertifiedLattice,
 ) -> (usize, usize) {
     // Grid samples on a boundary segment, by direct test.
     let mut on_boundary = 0usize;
@@ -10137,7 +10146,19 @@ fn insert_surface(
     if has_seam {
         wire_grid_constraints_windows(triangulation, roles, &insert_res);
     } else {
-        wire_grid_constraints(triangulation, roles, polyline, &udiv, &vdiv, &insert_res);
+        // A periodic chart can turn a missing interior grid chord into a
+        // triangle spanning a large part of the carrier's circumference.
+        let anchor_periodic_trim =
+            lattice.u_generator().is_some() || lattice.v_generator().is_some();
+        wire_grid_constraints(
+            triangulation,
+            roles,
+            polyline,
+            &udiv,
+            &vdiv,
+            &insert_res,
+            anchor_periodic_trim,
+        );
     }
     // PLANAR-C backstop: a grid vertex inserted exactly on a planarized
     // boundary constraint splits it into an unclaimed child; repair those
@@ -10210,6 +10231,7 @@ fn wire_grid_constraints(
     udiv: &[f64],
     vdiv: &[f64],
     insert_res: &[Vec<Option<FixedVertexHandle>>],
+    anchor_periodic_trim: bool,
 ) {
     // v-direction links: within each u-column, between consecutive v-rows.
     for (i, u) in udiv.iter().enumerate() {
@@ -10224,6 +10246,7 @@ fn wire_grid_constraints(
                 b,
                 insert_res[i][j],
                 insert_res[i][j + 1],
+                anchor_periodic_trim,
             );
         }
     }
@@ -10240,6 +10263,7 @@ fn wire_grid_constraints(
                 b,
                 insert_res[i][j],
                 insert_res[i + 1][j],
+                anchor_periodic_trim,
             );
         }
     }
@@ -10255,6 +10279,7 @@ fn wire_grid_segment(
     b: Point2,
     a_handle: Option<FixedVertexHandle>,
     b_handle: Option<FixedVertexHandle>,
+    anchor_periodic_trim: bool,
 ) {
     let mut cuts = grid_segment_trim_intersections(polyline, a, b);
     cuts.push((0.0, a));
@@ -10277,14 +10302,26 @@ fn wire_grid_segment(
         ) {
             continue;
         }
-        let Some(x) =
-            interval_endpoint_vertex(triangulation, polyline, a, b, a_handle, b_handle, t0, uv0)
-        else {
+        let Some(x) = interval_endpoint_vertex(
+            triangulation,
+            polyline,
+            a_handle,
+            b_handle,
+            t0,
+            uv0,
+            anchor_periodic_trim,
+        ) else {
             continue;
         };
-        let Some(y) =
-            interval_endpoint_vertex(triangulation, polyline, a, b, a_handle, b_handle, t1, uv1)
-        else {
+        let Some(y) = interval_endpoint_vertex(
+            triangulation,
+            polyline,
+            a_handle,
+            b_handle,
+            t1,
+            uv1,
+            anchor_periodic_trim,
+        ) else {
             continue;
         };
         if x != y {
@@ -10299,12 +10336,11 @@ fn wire_grid_segment(
 fn interval_endpoint_vertex(
     triangulation: &mut Cdt,
     polyline: &PolyBoundary,
-    a: Point2,
-    b: Point2,
     a_handle: Option<FixedVertexHandle>,
     b_handle: Option<FixedVertexHandle>,
     t: f64,
     uv: Point2,
+    anchor_periodic_trim: bool,
 ) -> Option<FixedVertexHandle> {
     if t <= T_EPS {
         if let Some(h) = a_handle {
@@ -10317,20 +10353,12 @@ fn interval_endpoint_vertex(
     }
     // DEF-TESS-ANALYTIC-SEAM-R2: never *invent* a vertex on a real source trim.
     //
-    // The accuracy wiring resolves every interval boundary to a vertex; when
-    // the boundary is a grid/trim intersection with no grid-earned handle, that
-    // vertex is a brand-new point on the face's own trim. Along a seam shared
-    // with another face the neighbour's triangulation has no such point, so the
-    // unilateral insertion changes this face's seam sample set and the two
-    // sides can never agree (the analytic-shell seam defect). The seam vertices
-    // of a face must be exactly the boundary polyline's own samples: a grid
-    // line reaching a real source-carrying trim segment therefore stops at the
-    // trim's existing vertices instead of earning a new one. Segments that no
-    // source edge describes (synthetic closures, chart seams, and the bare
-    // untagged boundaries the unit tests drive) keep the exact-vertex wiring,
-    // because there is no neighbour whose seam set could diverge.
-    if on_source_trim(polyline, uv) {
-        let sp = SPoint2::new(spade_round(uv.x), spade_round(uv.y));
+    // Periodic grids can end at an existing sample on the source trim
+    // segment they reach. Inserting a new sample here would make the two
+    // faces on a shared edge disagree.
+    if let Some(anchor) = source_trim_anchor(polyline, uv) {
+        let anchor = if anchor_periodic_trim { anchor } else { uv };
+        let sp = SPoint2::new(spade_round(anchor.x), spade_round(anchor.y));
         return triangulation
             .vertices()
             .find(|v| sp.distance_2(*v.as_ref()) < 1e-12)
@@ -10339,22 +10367,17 @@ fn interval_endpoint_vertex(
     resolve_vertex(triangulation, uv)
 }
 
-/// Whether `uv` lies on a trim segment that a source edge use describes.
-///
-/// A source segment is a piece of the face's own boundary that is a real
-/// topological edge; a grid/trim intersection on it is a point the *shared*
-/// seam the neighbouring face also carries. Synthetic closure and chart-seam
-/// segments have no source use and are not shared geometry.
-fn on_source_trim(polyline: &PolyBoundary, uv: Point2) -> bool {
-    polyline.0.iter().any(|loop_| {
+/// The nearest existing endpoint of the source trim segment containing `uv`.
+fn source_trim_anchor(polyline: &PolyBoundary, uv: Point2) -> Option<Point2> {
+    polyline.0.iter().find_map(|loop_| {
         let n = loop_.points.len();
-        (0..n).any(|i| {
+        (0..n).find_map(|i| {
             if loop_.origins[i] != SegmentOrigin::Source {
-                return false;
+                return None;
             }
             match loop_.source_uses.get(i) {
                 Some(uses) if !uses.is_empty() => {}
-                _ => return false,
+                _ => return None,
             }
             let c = loop_.points[i].uv;
             let e = loop_.points[(i + 1) % n].uv;
@@ -10364,7 +10387,7 @@ fn on_source_trim(polyline: &PolyBoundary, uv: Point2) -> bool {
                 true => 0.0,
                 false => ((uv - c).dot(seg) / len2).clamp(0.0, 1.0),
             };
-            (c + seg * t).distance(uv) <= 1.0e-6
+            ((c + seg * t).distance(uv) <= 1.0e-6).then_some(if t <= 0.5 { c } else { e })
         })
     })
 }
@@ -10488,12 +10511,8 @@ fn constrain_grid_edge(
     {
         return;
     }
-    // A material sub-interval is bounded by real grid/trim geometry, so its
-    // interior cannot cross the trim: every trim crossing of the host grid
-    // segment was already computed as an interval boundary. `try_add_constraint`
-    // therefore suffices and deliberately avoids `add_constraint_and_split`,
-    // whose planarization can relocate an existing trim constraint and leave an
-    // odd toggling vertex behind. An empty chain is a best-effort skip.
+    // Check the actual chord, including when its endpoints moved to existing
+    // trim samples. A crossing must leave the trim constraints intact.
     let chain = triangulation.try_add_constraint(a, b);
     if chain.is_empty() {
         return;
@@ -16438,7 +16457,7 @@ mod grid_constraint_wiring_tests {
         cdt: &mut Cdt,
         roles: &mut ConstraintRoles,
     ) {
-        wire_grid_constraints(cdt, roles, boundary, udiv, vdiv, grid);
+        wire_grid_constraints(cdt, roles, boundary, udiv, vdiv, grid, true);
     }
 
     /// The constraint edge between two vertices, if both exist and share one.
@@ -16557,6 +16576,37 @@ mod grid_constraint_wiring_tests {
                 .find(|v| v.as_ref() == &point(1.0, 0.0))
                 .is_none(),
             "no vertex may be placed on the outside portion of the grid line"
+        );
+    }
+
+    #[test]
+    fn sampling_chord_does_not_count_as_a_trim_traversal() {
+        let mut cdt = Cdt::new();
+        let mut roles = ConstraintRoles::default();
+        let a = insert_vertex(&mut cdt, point(0.0, 0.0));
+        let b = insert_vertex(&mut cdt, point(1.0, 0.0));
+        let c = insert_vertex(&mut cdt, point(2.0, 0.0));
+        let chain = cdt.try_add_constraint(a, b);
+        let trim = cdt.directed_edge(chain[0]).as_undirected().fix();
+        let id = roles.mint_semantic_constraint_id();
+        roles.label_realized_chain(
+            &mut cdt,
+            &chain,
+            id,
+            ConstraintRole::PhysicalBoundary,
+            &[],
+            Some(SegmentOrigin::Source),
+        );
+
+        constrain_grid_edge(&mut cdt, &mut roles, a, c);
+
+        assert_eq!(roles.traversals[&trim], 1);
+        assert_eq!(
+            ConstraintRoles::role_of(
+                &cdt,
+                edge_between(&cdt, point(1.0, 0.0), point(2.0, 0.0)).unwrap()
+            ),
+            Some(ConstraintRole::SurfaceSampling),
         );
     }
 }
