@@ -3969,7 +3969,13 @@ impl EdgeCurve {
         match primary {
             Ok(curve) if Self::reconciles_edge_curve(&ctx, &curve, p, q) => Ok(curve),
             Ok(curve) => {
-                if let Some(trimmed) = Self::trim_spline_to_vertices(&ctx, &curve, start, end) {
+                if let Some(trimmed) = Self::trim_spline_to_vertices(
+                    &curve,
+                    start,
+                    end,
+                    ctx.length_margin(),
+                    source_uncertainty,
+                ) {
                     return Ok(trimmed);
                 }
                 // The declared 3D curve parses but does not cover its vertices.
@@ -3981,7 +3987,6 @@ impl EdgeCurve {
                 }
                 let (front_residual, back_residual) = Self::best_endpoint_residuals(&curve, p, q);
                 // Source uncertainty applies to the asserted vertex incidence.
-                // Keep it out of curve construction and spline trim recovery.
                 if source_uncertainty
                     .is_some_and(|margin| front_residual <= margin && back_residual <= margin)
                 {
@@ -4006,18 +4011,23 @@ impl EdgeCurve {
 
     /// A topological edge can use a subinterval of its spline carrier.
     fn trim_spline_to_vertices(
-        ctx: &ToleranceCtx,
         curve: &Curve3D,
         start: Point3,
         end: Point3,
+        numerical_margin: f64,
+        source_uncertainty: Option<f64>,
     ) -> Option<Curve3D> {
-        let margin = ctx.length_margin();
-        if start.distance(end) <= margin {
+        if start.distance(end) <= numerical_margin {
             return None;
         }
+        let (lo, hi) = curve.evaluation_range();
+        if !(lo.is_finite() && hi.is_finite() && lo < hi) {
+            return None;
+        }
+        let endpoints = (curve.subs(lo), curve.subs(hi));
         let axis = match curve {
             Curve3D::BSplineCurve(spline) => {
-                Self::monotone_spline_axis(spline.control_points().iter().copied())
+                Self::monotone_spline_axis(spline.control_points().iter().copied(), endpoints)
             }
             Curve3D::NurbsCurve(spline)
                 if spline
@@ -4030,17 +4040,24 @@ impl EdgeCurve {
                         .control_points()
                         .iter()
                         .map(|p| Point3::new(p.x / p.w, p.y / p.w, p.z / p.w)),
+                    endpoints,
                 )
             }
             _ => None,
         }?;
-        let (lo, hi) = curve.evaluation_range();
-        if !(lo.is_finite() && hi.is_finite() && lo < hi) {
-            return None;
-        }
-        let endpoints = (curve.subs(lo), curve.subs(hi));
+        // The ordered control points resolve the parameter independently of
+        // uncertainty. Apply the source margin only to that point's residual.
+        let margin = numerical_margin.max(source_uncertainty.unwrap_or(numerical_margin));
         let parameter = |vertex| {
-            Self::monotone_spline_vertex_parameter(curve, (lo, hi), endpoints, vertex, axis, margin)
+            let t = Self::monotone_spline_vertex_parameter(
+                curve,
+                (lo, hi),
+                endpoints,
+                vertex,
+                axis,
+                numerical_margin,
+            )?;
+            (curve.subs(t).distance(vertex) <= margin).then_some(t)
         };
         let (a, b) = (parameter(start)?, parameter(end)?);
         if a >= b {
@@ -4066,7 +4083,10 @@ impl EdgeCurve {
     /// points only after verifying that all weights are finite and positive.
     /// An ordered control polygon stays ordered under knot insertion with
     /// positive weights, giving each coordinate in its range one parameter.
-    fn monotone_spline_axis(points: impl IntoIterator<Item = Point3>) -> Option<usize> {
+    fn monotone_spline_axis(
+        points: impl IntoIterator<Item = Point3>,
+        (from, to): (Point3, Point3),
+    ) -> Option<usize> {
         let mut points = points.into_iter();
         let first = points.next()?;
         let mut previous = first;
@@ -4081,7 +4101,7 @@ impl EdgeCurve {
         }
         (0..3)
             .filter(|&axis| increasing[axis] || decreasing[axis])
-            .map(|axis| (axis, (previous[axis] - first[axis]).abs()))
+            .map(|axis| (axis, (to[axis] - from[axis]).abs()))
             .filter(|&(_, span)| span.is_finite() && span > 0.0)
             .max_by(|a, b| a.1.total_cmp(&b.1))
             .map(|(axis, _)| axis)
@@ -4117,8 +4137,7 @@ impl EdgeCurve {
                 hi = mid;
             }
         }
-        let parameter = lo.midpoint(hi);
-        (curve.subs(parameter).distance(vertex) <= tolerance).then_some(parameter)
+        Some(lo.midpoint(hi))
     }
 
     /// The C2 reconciliation predicate: the curve's two range endpoints must

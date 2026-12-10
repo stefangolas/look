@@ -430,6 +430,50 @@ ENDSEC;"#;
 }
 
 #[test]
+fn step_spline_trim_accepts_a_vertex_within_its_representation_uncertainty() {
+    use truck_geometry::prelude::{BoundedCurve, MetricSpace, ParametricCurve, Point3};
+    use truck_stepio::r#in::{EdgeCurveHolder, Table, ruststep::tables::EntityTable};
+
+    let input = include_str!("fixtures/step-edge-import/case-05-faces.stepdata");
+    let declaration = r#"
+#1000001=(LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.));
+#1000002=UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(1.E-4),#1000001,'closure','');
+#1000003=(GEOMETRIC_REPRESENTATION_CONTEXT(3)
+ GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#1000002)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#1000001))
+ REPRESENTATION_CONTEXT('',''));
+#1000004=MANIFOLD_SOLID_BREP('',#999999);
+#1000005=ADVANCED_BREP_SHAPE_REPRESENTATION('',(#1000004),#1000003);
+"#;
+    let input = input.replace(
+        "ENDSEC;\nEND-ISO-10303-21;",
+        &format!("{declaration}ENDSEC;\nEND-ISO-10303-21;"),
+    );
+    let mut table = Table::from_step(&input).unwrap();
+    let shell_id = 999999;
+    assert_eq!(table.source_geometric_uncertainty(shell_id), Some(1e-4));
+    let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 586).unwrap();
+    let exact = edge.parse_curve3d().unwrap();
+    let edge_end = Point3::from(&edge.edge_end.vertex_geometry);
+
+    let point = &mut table.cartesian_point.get_mut(&577).unwrap().coordinates;
+    // Offset perpendicular to the monotone coordinate used by this fixture.
+    point[1] += 5e-6;
+    let edge = EntityTable::<EdgeCurveHolder>::get_owned(&table, 586).unwrap();
+    assert!(edge.parse_curve3d().is_err());
+    let shell = &table.shell[&shell_id];
+    let (mesh, losses) = table
+        .to_compressed_shell_with_losses(shell_id, shell)
+        .unwrap();
+    assert!(losses.is_empty(), "{losses:?}");
+    assert_eq!(mesh.faces.len(), 2);
+    let (_, end) = exact.evaluation_range();
+    assert!(mesh.edges.iter().any(|e| {
+        let (_, trimmed_end) = e.curve.evaluation_range();
+        (trimmed_end - end).abs() < 1e-3 && e.curve.subs(trimmed_end).distance(edge_end) < 1e-4
+    }));
+}
+
+#[test]
 fn step_edge_endpoints_can_use_their_shells_declared_uncertainty() {
     use truck_stepio::r#in::Table;
 
