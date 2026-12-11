@@ -334,8 +334,38 @@ def span_polys(knots, ys):
 
 
 def poly_int(c, a, b):
-    F = lambda x: c[0] * x ** 4 / 4 + c[1] * x ** 3 / 3 + c[2] * x ** 2 / 2 + c[3] * x
-    return F(b) - F(a)
+    dx = b - a
+    p0 = ((c[0] * a + c[1]) * a + c[2]) * a + c[3]
+    p1 = (3 * c[0] * a + 2 * c[1]) * a + c[2]
+    p2 = 3 * c[0] * a + c[1]
+    return dx * (p0 + dx * (p1 / 2 + dx * (p2 / 3 + dx * c[0] / 4)))
+
+
+def _poly_eval(coeffs, x):
+    acc = mp.mpf(0)
+    for c in coeffs:
+        acc = acc * x + c
+    return acc
+
+
+def _quad_roots(a, b, c, lo, hi, scale):
+    """Real roots in [lo, hi] of a*x^2 + b*x + c = 0."""
+    eps = scale * mp.mpf(10) ** -25
+    if abs(a) <= eps:
+        if abs(b) <= eps:
+            return []
+        r = -c / b
+        return [r] if lo <= r <= hi else []
+    disc = b * b - 4 * a * c
+    if disc < -(scale * scale * mp.mpf(10) ** -40):
+        return []
+    if disc <= 0:
+        r = -b / (2 * a)
+        return [r] if lo <= r <= hi else []
+    s = mp.sqrt(disc)
+    q = -(b + s) / 2 if b >= 0 else -(b - s) / 2
+    cands = [q / a, c / q] if q != 0 else [-b / (2 * a)]
+    return sorted(r for r in cands if lo <= r <= hi)
 
 
 def real_roots(coeffs, lo, hi):
@@ -343,10 +373,42 @@ def real_roots(coeffs, lo, hi):
     scale = max(abs(c) for c in coeffs)
     if scale == 0:
         return []
-    while abs(coeffs[0]) <= scale * mp.mpf(10) ** -25:
+    while len(coeffs) > 1 and abs(coeffs[0]) <= scale * mp.mpf(10) ** -25:
         coeffs = coeffs[1:]
     if len(coeffs) < 2:
         return []
+    if len(coeffs) == 2:
+        r = -coeffs[1] / coeffs[0]
+        return [r] if lo <= r <= hi else []
+    if len(coeffs) == 3:
+        return _quad_roots(coeffs[0], coeffs[1], coeffs[2], lo, hi, scale)
+    if len(coeffs) == 4:
+        a, b, c, _ = coeffs
+        crits = [x for x in _quad_roots(3 * a, 2 * b, c, lo, hi, 3 * scale) if lo < x < hi]
+        pts = [lo] + crits + [hi]
+        out = []
+        for u, v in zip(pts, pts[1:]):
+            fu, fv = _poly_eval(coeffs, u), _poly_eval(coeffs, v)
+            if fu == 0:
+                out.append(u)
+            if fv == 0:
+                out.append(v)
+            if fu * fv < 0:
+                a0, b0, fa = u, v, fu
+                for _ in range(120):
+                    m = (a0 + b0) / 2
+                    if m == a0 or m == b0:
+                        break
+                    fm = _poly_eval(coeffs, m)
+                    if fm == 0:
+                        a0 = b0 = m
+                        break
+                    if (fa < 0) == (fm < 0):
+                        a0, fa = m, fm
+                    else:
+                        b0 = m
+                out.append((a0 + b0) / 2)
+        return sorted(set(out))
     out = []
     for root in mp.polyroots(coeffs, maxsteps=200, extraprec=200):
         if abs(mp.im(root)) <= scale * mp.mpf(10) ** -20 and lo <= mp.re(root) <= hi:
@@ -359,7 +421,7 @@ def crest_top(polys):
     for lo, hi, c in polys:
         cands = [lo, hi] + real_roots([3 * c[0], 2 * c[1], c[2]], lo, hi)
         for x in cands:
-            y = c[0] * x ** 3 + c[1] * x ** 2 + c[2] * x + c[3]
+            y = _poly_eval(c, x)
             if best is None or y > best:
                 best = y
     return best
@@ -372,7 +434,7 @@ def area_above(polys, level):
         xs = sorted([lo, hi] + [x for x in real_roots(shifted, lo, hi) if lo < x < hi])
         for a, b in zip(xs, xs[1:]):
             m = (a + b) / 2
-            if shifted[0] * m ** 3 + shifted[1] * m ** 2 + shifted[2] * m + shifted[3] > 0:
+            if _poly_eval(shifted, m) > 0:
                 total += poly_int(shifted, a, b)
     return total
 
