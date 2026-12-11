@@ -423,6 +423,27 @@ def refusal_kind(text):
     return head.replace("kernel refusal:", "").strip()[:90]
 
 
+def _char_volume(case):
+    """Characteristic model volume for scaling zero-reference checks."""
+    if case is None:
+        return 1.0
+    if case.get("char_vol") is not None:
+        val = float(case["char_vol"])
+        if math.isfinite(val) and val > 0.0:
+            return val
+    tree = case.get("tree")
+    if tree is not None:
+        try:
+            lo, hi = csg.node_bounds(tree, None)
+            ext = np.maximum(np.asarray(hi, float) - np.asarray(lo, float), 0.0)
+            vol = float(np.prod(ext))
+            if math.isfinite(vol) and vol > 0.0:
+                return vol
+        except Exception:
+            pass
+    return 1.0
+
+
 def judge(cases, results, mc_cache):
     by_group = defaultdict(dict)
     for c in cases:
@@ -431,7 +452,9 @@ def judge(cases, results, mc_cache):
     for key, group in by_group.items():
         base = group.get("id")
         base_r = results.get(base["id"]) if base else None
-        ref, ref_kind = base["ref"], "closed_form"
+        ref_case = base or next(iter(group.values()))
+        ref, ref_kind = ref_case["ref"], "closed_form"
+        char_vol = _char_volume(ref_case)
         if ref is None and base_r and base_r.get("ok"):
             if key not in mc_cache:
                 mc_cache[key] = oracle_volume(base["tree"])
@@ -453,18 +476,27 @@ def judge(cases, results, mc_cache):
                 vol = r["volume"]
                 v["volume"] = vol
                 if ref_kind == "closed_form" and ref is not None:
-                    rel = abs(vol - ref) / abs(ref)
-                    v["ref_rel"] = rel
-                    if rel > 1e-6:
-                        fails.append(("wrong_volume", f"rel {rel:.1e}"))
+                    if ref == 0.0:
+                        abs_err = abs(vol)
+                        v["ref_abs"] = abs_err
+                        if abs_err > 1e-6 * char_vol:
+                            fails.append(("wrong_volume", f"abs {abs_err:.1e}"))
+                    else:
+                        rel = abs(vol - ref) / abs(ref)
+                        v["ref_rel"] = rel
+                        if rel > 1e-6:
+                            fails.append(("wrong_volume", f"rel {rel:.1e}"))
                 elif isinstance(ref_kind, tuple):
                     sigma = ref_kind[1]
                     z = (vol - ref) / max(sigma, 1e-12)
                     v["oracle_z"] = z
-                    if abs(z) > 4 and abs(vol - ref) > 1e-6 * abs(ref):
+                    tol_ref = abs(ref) if ref != 0.0 else char_vol
+                    if abs(z) > 4 and abs(vol - ref) > 1e-6 * tol_ref:
                         fails.append(("oracle_mismatch", f"z {z:+.1f}"))
                 if tname != "id" and base_r and base_r.get("ok"):
-                    rel = abs(vol - base_r["volume"]) / abs(base_r["volume"])
+                    bvol = base_r["volume"]
+                    denom = max(abs(bvol), 1e-9 * char_vol)
+                    rel = abs(vol - bvol) / denom
                     v["invariance_rel"] = rel
                     if rel > 1e-7:
                         fails.append(("not_invariant", f"rel {rel:.1e}"))
