@@ -28,8 +28,7 @@ use truck_geometry::prelude::ParametricSurface3D;
 
 use super::carrier_spline::SeparableExtractor;
 use super::float_march::{
-    MarchOutcome, MarchPoint, MarchStepConfig, MarchStop, H_MAX, H_MIN, MAX_STEPS, SINGULAR_SIN,
-    TURN_MAX,
+    MarchOutcome, MarchPoint, MarchStepConfig, MarchStop, H_MAX, MAX_STEPS, SINGULAR_SIN, TURN_MAX,
 };
 use super::nary::RationalNet;
 use super::result_table::{cross, dot, norm, scale, sub, FaceCarrier};
