@@ -66,6 +66,7 @@ import struct
 import sys
 import time
 import types
+from collections.abc import Mapping
 from pathlib import Path
 
 DOOR_VERSION = "1"
@@ -134,7 +135,14 @@ def install_truck_alias():
         for prototype, location, instance_name in instances:
             if isinstance(
                 prototype,
-                (Compound, _Part, _BooleanResult, _BlendRewriteResult, _ShellRewriteResult),
+                (
+                    Compound,
+                    _Part,
+                    _BooleanResult,
+                    _BlendRewriteResult,
+                    _ShellRewriteResult,
+                    _DirectEditResult,
+                ),
             ):
                 placed = prototype.moved(location)
             else:
@@ -317,6 +325,38 @@ def _kernel_node(node):
     return node
 
 
+_REFUSED_CLASS_NAMES = frozenset((
+    "Refused",
+    "RefusalNotBuilt",
+    "RefusalInconclusive",
+    "RefusalDisproven",
+    "RefusalUnsupported",
+    "RefusalEmpty",
+))
+
+
+def _is_refused_exc(exc):
+    """True when ``exc`` is ``truck123d.Refused`` or any typed subclass."""
+    if _T123D is not None:
+        refused_cls = getattr(_T123D, "Refused", None)
+        if isinstance(refused_cls, type) and isinstance(exc, refused_cls):
+            return True
+    return type(exc).__name__ in _REFUSED_CLASS_NAMES
+
+
+def _is_unresolved_exc(exc):
+    """True when ``exc`` is ``truck123d.Unresolved`` or any subclass."""
+    if _T123D is not None:
+        unresolved_cls = getattr(_T123D, "Unresolved", None)
+        if isinstance(unresolved_cls, type) and isinstance(exc, unresolved_cls):
+            return True
+    return type(exc).__name__ == "Unresolved"
+
+
+def _is_kernel_refusal_exc(exc):
+    return _is_refused_exc(exc) or _is_unresolved_exc(exc)
+
+
 def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
     """Calls the realize entry (`truck123d.bd_realize`) and threads the refusal
     metadata onto a typed refusal before re-raising. Reached only under
@@ -324,8 +364,20 @@ def _kernel_realize(node, verb=None, carrier=None, phase=None, via=None):
     try:
         return _T123D.bd_realize(json.dumps(_kernel_node(node)))
     except BaseException as exc:
-        if type(exc).__name__ in ("Refused", "Unresolved"):
+        if _is_kernel_refusal_exc(exc):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+        raise
+
+
+def _kernel_realize_facts(node, verb=None, carrier=None, phase=None, via=None):
+    """Calls ``truck123d.bd_realize_facts`` with typed refusal augmentation and
+    swallowed-refusal tracking."""
+    try:
+        return json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
+    except BaseException as exc:
+        if _is_kernel_refusal_exc(exc):
+            _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
+        _record_swallowed_refusal(exc)
         raise
 
 
@@ -344,12 +396,7 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
     missing may refuse only when no kernel refusal is in flight."""
     if _REALIZE:
         if hasattr(_T123D, "bd_realize_facts"):
-            try:
-                raw = json.loads(_T123D.bd_realize_facts(json.dumps(_kernel_node(node))))
-            except BaseException as exc:
-                if type(exc).__name__ in ("Refused", "Unresolved"):
-                    _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
-                raise
+            raw = _kernel_realize_facts(node, verb=verb, carrier=carrier, phase=phase, via=via)
             vol = float(raw["volume"])
             return json.dumps({
                 "volume": vol,
@@ -365,13 +412,13 @@ def _kernel_facts(node, verb=None, carrier=None, phase=None, via=None):
         try:
             return _T123D.bd_facts(json.dumps(_kernel_node(node)))
         except BaseException as exc:
-            if type(exc).__name__ in ("Refused", "Unresolved"):
+            if _is_kernel_refusal_exc(exc):
                 _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
             raise
     try:
         return _T123D.bd_facts(json.dumps(_kernel_node(node)))
     except BaseException as exc:
-        if type(exc).__name__ in ("Refused", "Unresolved"):
+        if _is_kernel_refusal_exc(exc):
             _augment_refusal(exc, verb=verb, carrier=carrier, phase=phase, via=via)
         raise
 
@@ -545,7 +592,7 @@ def _record_op_trace(exc, verb=None, carrier=None, phase=None, code=None):
 def _record_swallowed_refusal(exc):
     """Remember the first typed refusal a door-side probe swallowed (FHC-G5)."""
     global _SWALLOWED_REFUSAL
-    if _SWALLOWED_REFUSAL is None and type(exc).__name__ in ("Refused", "Unresolved"):
+    if _SWALLOWED_REFUSAL is None and _is_kernel_refusal_exc(exc):
         _SWALLOWED_REFUSAL = exc
     return exc
 
@@ -1060,7 +1107,9 @@ class _Frame:
             return [self.__mul__(item) for item in other]
         if isinstance(other, _Part):
             return _place_part(self, other)
-        if isinstance(other, (_BlendRewriteResult, _ShellRewriteResult)):
+        if isinstance(
+            other, (_BlendRewriteResult, _ShellRewriteResult, _DirectEditResult, _FilletResult)
+        ):
             return other._placed(self)
         if isinstance(other, _BooleanResult):
             return other._placed(self)
@@ -1521,6 +1570,63 @@ class Edge:
         return cls("spline", pts, options=options)
 
     @classmethod
+    def make_bspline(
+        cls,
+        degree,
+        knots,
+        control_points,
+        weights=None,
+        periodic=False,
+        knot_multiplicities=None,
+    ):
+        """Construct an explicit rational/non-rational B-spline Edge carrying
+        its exact ``SplineNet`` dictionary in ``options['_explicit_net']``."""
+        d = int(degree)
+        if d < 1:
+            raise ValueError("B-spline degree must be >= 1")
+        cps = [_point3(p) for p in control_points]
+        ks = [float(k) for k in (knots or [])]
+        mults = (
+            [[float(k), int(m)] for k, m in knot_multiplicities]
+            if knot_multiplicities
+            else []
+        )
+        if not ks and not mults:
+            raise ValueError("B-spline requires knots or knot_multiplicities")
+        if not ks and mults:
+            for k_val, m_cnt in mults:
+                ks.extend([k_val] * m_cnt)
+        if len(ks) != len(cps) + d + 1:
+            raise ValueError("invalid B-spline knot/control_point counts")
+        if weights is None:
+            wts = [1.0] * len(cps)
+        else:
+            wts = [float(w) for w in weights]
+            if len(wts) != len(cps) or any(w <= 0.0 for w in wts):
+                raise ValueError("B-spline weights must match control_points and be > 0")
+        net = {
+            "degree": d,
+            "knots": ks,
+            "knot_multiplicities": mults,
+            "control_points": [list(p) for p in cps],
+            "weights": wts,
+        }
+        p_start = _eval_spline_net(net, 0.0)[0]
+        p_end = _eval_spline_net(net, 1.0)[0]
+        if periodic:
+            sample_pts = [p_start]
+            for s in range(1, max(8, len(cps))):
+                sample_pts.append(_eval_spline_net(net, s / max(8, len(cps)))[0])
+            sample_pts.append(p_end)
+        else:
+            sample_pts = [p_start, p_end]
+        return cls(
+            "spline",
+            sample_pts,
+            options={"_explicit_net": net, "periodic": bool(periodic)},
+        )
+
+    @classmethod
     def make_circle(cls, center, radius, normal):
         """A closed circle edge: exact centre, radius and plane normal."""
         obj = cls.__new__(cls)
@@ -1623,6 +1729,9 @@ class Edge:
                 self.p0.z + t * (self.p1.z - self.p0.z),
             )
         if self.kind == "spline":
+            explicit = (self.options or {}).get("_explicit_net")
+            if explicit is not None:
+                return Vector(*_eval_spline_net(explicit, t)[0])
             points, tangents = _spline_interpolation(self)
             return Vector(*_path_point(points, t, tangents))
         if self.kind == "arc":
@@ -1645,6 +1754,9 @@ class Edge:
                 self.p1.z - self.p0.z,
             )
         if self.kind == "spline":
+            explicit = (self.options or {}).get("_explicit_net")
+            if explicit is not None:
+                return Vector(*_eval_spline_net(explicit, t)[1])
             points, tangents = _spline_interpolation(self)
             return Vector(*_path_derivative(points, t, tangents))
         _refuse("this path carrier has no recorded derivative")
@@ -2493,7 +2605,7 @@ class Face:
     boundary points (data), so a face placed by an authoring frame sits at its
     world location and ``extrude``/``loft``/``revolve`` read it from there."""
 
-    __slots__ = ("_edges", "wire", "label", "color", "_occ", "contours", "_normal")
+    __slots__ = ("_edges", "wire", "label", "color", "_occ", "contours", "_normal", "_coons_curves")
 
     @property
     def edges(self):
@@ -2517,6 +2629,7 @@ class Face:
         self.label = ""
         self.color = None
         self._occ = None
+        self._coons_curves = None
         if isinstance(obj, Wire):
             self.wire = obj
             self.edges = list(obj.edges)
@@ -2525,6 +2638,7 @@ class Face:
             self.edges = list(obj.edges)
             self.contours = [list(ring) for ring in obj.contours]
             self._normal = getattr(obj, "_normal", None)
+            self._coons_curves = getattr(obj, "_coons_curves", None)
             return
         elif obj is None and args and isinstance(args[0], Wire):
             self.wire = args[0]
@@ -2558,6 +2672,18 @@ class Face:
         if interior_wires:
             return make_face(exterior, *interior_wires)
         return cls(exterior)
+
+    @classmethod
+    def make_surface_patch(cls, exterior_edges, tol=1.0e-6):
+        """build123d ``Face.make_surface_patch(edges)``: a 4-sided Coons
+        surface patch bounded by four compatible boundary edges."""
+        edges = list(exterior_edges.edges if isinstance(exterior_edges, Wire) else exterior_edges)
+        if len(edges) != 4:
+            _refuse("Coons surface patch requires exactly four boundary edges")
+        c0, c1, d0, d1 = _orient_coons_four_edges(edges, tol=tol)
+        face = cls(Wire(edges))
+        face._coons_curves = (c0, c1, d0, d1, float(tol))
+        return face
 
     def wires(self):
         """build123d ``Face.wires()``: the outer contour then each hole."""
@@ -3114,6 +3240,11 @@ def _reverse_edge(edge):
             options["tangents"] = tuple(
                 tuple(-c for c in _point3(v)) for v in (t[1], t[0])
             )
+        explicit = options.get("_explicit_net")
+        if explicit is not None:
+            options["_explicit_net"] = _reverse_explicit_net(explicit)
+        if options.get("weights") is not None:
+            options["weights"] = list(reversed(options["weights"]))
         return Edge("spline", list(reversed(edge.points)), options=options)
     if edge.kind == "arc":
         n = edge.normal.to_tuple()
@@ -3289,13 +3420,20 @@ def _place_edges(frame, edges):
             continue
         pts = [frame._map_point(p.to_tuple()) for p in edge.points]
         options = edge.options
-        if options and options.get("tangents") is not None:
-            # Tangents are directions: they turn with the frame (no
-            # translation), or the placed spline keeps sketch-local slopes.
+        if options and (
+            options.get("tangents") is not None or options.get("_explicit_net") is not None
+        ):
             options = dict(options)
-            options["tangents"] = tuple(
-                frame._map_dir(_point3(t)) for t in options["tangents"]
-            )
+            if options.get("tangents") is not None:
+                # Tangents are directions: they turn with the frame (no
+                # translation), or the placed spline keeps sketch-local slopes.
+                options["tangents"] = tuple(
+                    frame._map_dir(_point3(t)) for t in options["tangents"]
+                )
+            if options.get("_explicit_net") is not None:
+                options["_explicit_net"] = _map_explicit_net(
+                    options["_explicit_net"], frame._map_point
+                )
         out.append(Edge(edge.kind, pts, options=options))
     return out
 
@@ -3315,6 +3453,18 @@ def _place_face(frame, face):
     placed.contours = [_place_edges(frame, ring) for ring in face.contours]
     normal = getattr(face, "_normal", None)
     placed._normal = None if normal is None else frame._map_dir(normal)
+    coons = getattr(face, "_coons_curves", None)
+    if coons is None:
+        placed._coons_curves = None
+    else:
+        c0, c1, d0, d1, tol = coons
+        placed._coons_curves = (
+            _map_explicit_net(c0, frame._map_point),
+            _map_explicit_net(c1, frame._map_point),
+            _map_explicit_net(d0, frame._map_point),
+            _map_explicit_net(d1, frame._map_point),
+            tol,
+        )
     return placed
 
 
@@ -3388,7 +3538,24 @@ class _EmptySelection:
     def __len__(self):
         return 0
 
-    def filter_by(self, axis):
+    def __getitem__(self, index):
+        if isinstance(index, slice):
+            return self
+        raise IndexError("empty selection")
+
+    def filter_by(self, axis, reverse=False, tolerance=1e-5):
+        return self
+
+    def filter_by_position(self, axis, minimum, maximum, inclusive=(True, True)):
+        return self
+
+    def sort_by(self, axis=None, reverse=False):
+        return self
+
+    def group_by(self, axis=None, tol_digits=6):
+        return []
+
+    def edges(self):
         return self
 
     def take(self, count):
@@ -3997,12 +4164,35 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
         and _T123D is not None
         and hasattr(_T123D, "bd_realize_facts")
         and (
-            type(part) is not _Part
+            (not open_list and kind is not None)
+            or type(part) is not _Part
             or not _primitive_faces(part)
             or any(isinstance(f, _FaceRef) and isinstance(f.key, int) for f in open_list)
         )
     )
     if use_realized_shell:
+        if not open_list:
+            kind_name = str(getattr(kind, "name", kind) if kind is not None else "ARC").upper()
+            mode = {"INTERSECTION": "solid_intersection", "ARC": "solid_arc"}.get(kind_name)
+            if mode is None:
+                refuse("the " + kind_name + " join")
+            node = {
+                "shell_rewrite": {
+                    "base": part._node(),
+                    "thickness": float(d),
+                    "opening_faces": [],
+                    "mode": mode,
+                }
+            }
+            if not _dry_trace_active():
+                _kernel_realize_facts(
+                    node,
+                    verb="offset",
+                    carrier="solid_offset",
+                    phase="admission",
+                    via="offset",
+                )
+            return _ShellRewriteResult(node)
         opening_ids = []
         for f in open_list:
             if not isinstance(f, _FaceRef) or not isinstance(f.key, int):
@@ -4016,7 +4206,9 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
             "LOCAL": "local",
             "GLOBAL_MITER": "global_miter",
             "GLOBAL_ROUND": "global_round",
-        }.get(kind_name, "auto")
+        }.get(kind_name)
+        if mode is None:
+            refuse("the " + kind_name + " join")
         node = {
             "shell_rewrite": {
                 "base": part._node(),
@@ -4025,7 +4217,14 @@ def offset(objects, amount, openings=None, kind=None, **kwargs):
                 "mode": mode,
             }
         }
-        _T123D.bd_realize_facts(json.dumps(node))
+        if not _dry_trace_active():
+            _kernel_realize_facts(
+                node,
+                verb="offset",
+                carrier="shell_rewrite",
+                phase="admission",
+                via="offset",
+            )
         return _ShellRewriteResult(node)
     if type(part) is not _Part or not _primitive_faces(part):
         refuse("only a placed, unmirrored, unscaled box or cylinder")
@@ -4180,12 +4379,45 @@ def _offset_face(face, amount, kind, refuse):
     # A neck that splits gives several faces (build123d's list of faces).
     return out[0] if len(out) == 1 else out
 
-def thicken(to_thicken, amount, normal_override=None, both=False, **kwargs):
-    """build123d ``thicken(face, amount)`` of a planar face: the face swept
-    ``amount`` along its normal (``both`` thickens each side by ``amount``),
-    which is the extrude of that face. A normal override must lie along the
-    face normal; a curved face, any other carrier and other options refuse
-    typed."""
+def delete_faces(solid, faces):
+    """Delete ``faces`` from ``solid`` and heal adjacent boundary carriers into a closed solid."""
+    def refuse(reason):
+        _refuse(
+            "a delete_faces that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="delete_faces",
+            carrier="face_delete",
+            phase="authoring",
+        )
+    if not isinstance(solid, _Shape):
+        refuse("only a realized solid shape")
+    face_list = [faces] if isinstance(faces, _FaceRef) else list(faces or [])
+    face_ids = []
+    for f in face_list:
+        if not isinstance(f, _FaceRef) or f._owner is not solid or not isinstance(f.key, int):
+            refuse("a target face without a realized FaceId on this solid")
+        face_ids.append(int(f.key))
+    node = {
+        "shell_rewrite": {
+            "base": solid._node(),
+            "thickness": 0.0,
+            "opening_faces": face_ids,
+            "mode": "face_delete",
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts") and not _dry_trace_active():
+        _kernel_realize_facts(
+            node,
+            verb="delete_faces",
+            carrier="face_delete",
+            phase="admission",
+            via="delete_faces",
+        )
+    return _ShellRewriteResult(node)
+
+
+def thicken(to_thicken, amount, normal_override=None, both=False, kind=None, **kwargs):
+    """build123d ``thicken(face, amount, both=False, kind=None)`` for planar, curved, or creased faces."""
     def refuse(reason):
         _refuse(
             "a thicken that is not a kernel-engine row: " + reason,
@@ -4196,9 +4428,126 @@ def thicken(to_thicken, amount, normal_override=None, both=False, **kwargs):
         )
     if kwargs:
         refuse(sorted(kwargs)[0])
-    if not isinstance(to_thicken, Face) or getattr(to_thicken, "_normal", None) is None:
-        refuse("only a planar face")
     amount = _num(amount)
+    kind_name = str(getattr(kind, "name", kind) if kind is not None else "ARC").upper()
+    if kind_name not in ("ARC", "INTERSECTION"):
+        refuse("the " + kind_name + " join")
+    if isinstance(to_thicken, _FaceRef) or (
+        isinstance(to_thicken, (list, tuple, _FaceSelection))
+        and len(to_thicken) > 0
+        and all(isinstance(f, _FaceRef) for f in to_thicken)
+    ):
+        face_refs = [to_thicken] if isinstance(to_thicken, _FaceRef) else list(to_thicken)
+        owner = face_refs[0]._owner
+        if not isinstance(owner, _Shape) or any(f._owner is not owner for f in face_refs):
+            refuse("faces from a single realized solid")
+        face_ids = []
+        for f in face_refs:
+            if not isinstance(f.key, int):
+                refuse("a target face without a realized FaceId")
+            face_ids.append(int(f.key))
+        if normal_override is not None:
+            o = _vnormalize(_point3(normal_override))
+            for f in face_refs:
+                if f.normal is None or f.geom_type != "PLANE":
+                    refuse("a normal override on a curved face")
+                n = _vnormalize(tuple(f.normal))
+                along = _vdot(n, o)
+                if abs(abs(along) - 1.0) > 1.0e-12:
+                    refuse("a normal override off the face normal")
+                if along < 0.0:
+                    amount = -amount
+                    break
+        if kind_name == "INTERSECTION":
+            mode = "thicken_both_intersection" if both else "thicken_intersection"
+        else:
+            mode = "thicken_both" if both else "thicken"
+        node = {
+            "shell_rewrite": {
+                "base": owner._node(),
+                "thickness": float(amount),
+                "opening_faces": face_ids,
+                "mode": mode,
+            }
+        }
+        if _T123D is not None and hasattr(_T123D, "bd_realize_facts") and not _dry_trace_active():
+            _kernel_realize_facts(
+                node,
+                verb="thicken",
+                carrier="thicken_curved",
+                phase="admission",
+                via="thicken",
+            )
+        return _ShellRewriteResult(node)
+    if isinstance(to_thicken, Face) and getattr(to_thicken, "_coons_curves", None) is not None:
+        c0, c1, d0, d1, tol = to_thicken._coons_curves
+        p00, t0 = _eval_spline_net(c0, 0.5)
+        p01, t1 = _eval_spline_net(c1, 0.5)
+        q0, s0 = _eval_spline_net(d0, 0.5)
+        q1, s1 = _eval_spline_net(d1, 0.5)
+        mid = tuple(0.25 * (p00[k] + p01[k] + q0[k] + q1[k]) for k in range(3))
+        n = getattr(to_thicken, "_normal", None)
+        if n is None:
+            n = _vnormalize(_vcross(_vadd(t0, t1), _vadd(s0, s1)))
+        else:
+            n = _vnormalize(tuple(n))
+        if _vlen(n) == 0.0:
+            refuse("Coons face thicken has degenerate normal")
+        if normal_override is not None:
+            o = _vnormalize(_point3(normal_override))
+            along = _vdot(n, o)
+            if abs(abs(along) - 1.0) > 1.0e-12:
+                refuse("a normal override off the face normal")
+            if along < 0.0:
+                amount = -amount
+        ctrl_pts = [
+            tuple(float(v) for v in p)
+            for net in (c0, c1, d0, d1)
+            for p in net.get("control_points", ())
+        ]
+        if ctrl_pts:
+            patch_span = max(
+                max(p[k] for p in ctrl_pts) - min(p[k] for p in ctrl_pts)
+                for k in range(3)
+            )
+        else:
+            patch_span = 0.0
+        backing_depth = max(patch_span, 2.0 * abs(amount), 1.0e-12)
+        delta_lo = _vscaled(n, -backing_depth)
+        shift = lambda net, d: _map_explicit_net(net, lambda p: _vadd(p, d))
+        line_net = lambda a, b: {
+            "degree": 1,
+            "knots": [0.0, 0.0, 1.0, 1.0],
+            "knot_multiplicities": [[0.0, 2], [1.0, 2]],
+            "control_points": [list(a), list(b)],
+            "weights": [1.0, 1.0],
+        }
+        b_c0, b_c1, b_d0, b_d1 = (
+            shift(c0, delta_lo),
+            shift(c1, delta_lo),
+            shift(d0, delta_lo),
+            shift(d1, delta_lo),
+        )
+        p00b, p10b = _eval_spline_net(b_c0, 0.0)[0], _eval_spline_net(b_c0, 1.0)[0]
+        p01b, p11b = _eval_spline_net(b_c1, 0.0)[0], _eval_spline_net(b_c1, 1.0)[0]
+        p00t, p10t = _eval_spline_net(c0, 0.0)[0], _eval_spline_net(c0, 1.0)[0]
+        p01t, p11t = _eval_spline_net(c1, 0.0)[0], _eval_spline_net(c1, 1.0)[0]
+        coons_faces = [
+            {"c0": b_d0, "c1": b_d1, "d0": b_c0, "d1": b_c1, "tol": tol},
+            {"c0": c0, "c1": c1, "d0": d0, "d1": d1, "tol": tol},
+            {"c0": b_c0, "c1": c0, "d0": line_net(p00b, p00t), "d1": line_net(p10b, p10t), "tol": tol},
+            {"c0": b_d1, "c1": d1, "d0": line_net(p10b, p10t), "d1": line_net(p11b, p11t), "tol": tol},
+            {"c0": _reverse_explicit_net(b_c1), "c1": _reverse_explicit_net(c1), "d0": line_net(p11b, p11t), "d1": line_net(p01b, p01t), "tol": tol},
+            {"c0": _reverse_explicit_net(b_d0), "c1": _reverse_explicit_net(d0), "d0": line_net(p01b, p01t), "d1": line_net(p00b, p00t), "tol": tol},
+        ]
+        backing = _Part({"kind": "guided_loft", "guided": {"mode": "coons_shell", "faces": coons_faces}})
+        rfaces = backing.faces()
+        if not rfaces:
+            refuse("Coons face thicken failed to realize backing face")
+        target = min(rfaces, key=lambda rf: _vlen(_vsub(rf.center, mid)))
+        return thicken(target, amount, both=both, kind=kind)
+    if not isinstance(to_thicken, Face) or getattr(to_thicken, "_normal", None) is None:
+        refuse("only a planar face or realized shape face")
     if normal_override is not None:
         n = _vnormalize(tuple(to_thicken._normal))
         o = _vnormalize(_point3(normal_override))
@@ -4589,6 +4938,14 @@ class _Shape:
         _trace_op("volume", (self,))
         return float(self._facts()["volume"])
 
+    @property
+    def area(self):
+        _trace_op("area", (self,))
+        return float(self._facts()["area"])
+
+    def remove_faces(self, faces):
+        return delete_faces(self, faces)
+
     def bounding_box(self):
         _trace_op("bbox", (self,))
         mn, mx = self._facts()["bbox"]
@@ -4659,7 +5016,10 @@ class _Shape:
             return self.locate(loc)
         if isinstance(self, _Part):
             return _apply_frame_to_part(self, loc)
-        if isinstance(self, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)):
+        if isinstance(
+            self,
+            (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult, _DirectEditResult),
+        ):
             return self._placed(loc)
         _refuse(
             "Located of a non-placed carrier is not a kernel-engine row",
@@ -4703,14 +5063,7 @@ class _Shape:
         the trims recompute at every step.
         """
         if isinstance(other, (list, tuple)):
-            tools = []
-            def _collect_tools(seq):
-                for item in seq:
-                    if isinstance(item, (list, tuple)):
-                        _collect_tools(item)
-                    else:
-                        tools.append(item)
-            _collect_tools(other)
+            tools = _flatten_boolean_tools(other)
             if not tools:
                 return self
             _trace_op(verb or mode, (self,) + tuple(tools))
@@ -4736,7 +5089,8 @@ class _Shape:
                     via="boolean",
                 )
             result = _BooleanResult(node)
-            result._chain_steps = _extend_chain(self, mode)
+            result._chain_steps = _extend_chain(self, mode, grouped=len(tools) > 1)
+            result.tool_count = len(tools) + 1
             return result
         _trace_op(verb or mode, (self, other))
         if _dry_trace_active():
@@ -4799,6 +5153,7 @@ class _Shape:
         ``bd_bridge::fuse_nary``. The depth-1 two-tool case stays the landed
         binary path. The 2A.7 ledger records the composition order and the
         per-group budget."""
+        tools = _flatten_boolean_tools(tools)
         if not tools:
             return self
         _trace_op("fuse", (self,) + tuple(tools))
@@ -4833,15 +5188,48 @@ class _Shape:
         # The chain is admitted once, at its last step: that node holds every
         # tool and the kernel flattens it into one n-ary operation, so an
         # intermediate admission would only re-measure a growing prefix.
+        tools = _flatten_boolean_tools(tools)
         result = self
         for k, tool in enumerate(tools):
             result = result._boolean(tool, "subtract", verb="cut", admit=k + 1 == len(tools))
         return result
 
     def intersect(self, *tools):
-        result = self
-        for k, tool in enumerate(tools):
-            result = result._boolean(tool, "intersect", verb="intersect", admit=k + 1 == len(tools))
+        """build123d ``intersect(*tools)``: grouped all-common semantics.
+
+        With one tool, computes ``self ∩ tool``. With multiple tools, computes
+        ``self ∩ tool_0 ∩ tool_1 ∩ ...`` (left-associated intersection over all
+        flattened tools, admitted once at the root)."""
+        tools = _flatten_boolean_tools(tools)
+        if not tools:
+            return self
+        if len(tools) == 1:
+            return self._boolean(tools[0], "intersect", verb="intersect", admit=True)
+        _trace_op("intersect", (self,) + tuple(tools))
+        if _dry_trace_active():
+            base_count = getattr(self, "tool_count", 0)
+            return _SkipMarker("intersect", tool_count=base_count + len(tools))
+        for tool in tools:
+            if not isinstance(tool, _Shape):
+                _refuse(
+                    "a boolean operand outside a kernel-engine row is not a kernel-engine row",
+                    code="E_NOT_A_KERNEL_ROW",
+                    verb="intersect",
+                    carrier="boolean_operand",
+                    phase="admission",
+                )
+        node = _grouped_boolean_node(self, tools, "intersect")
+        if _T123D is not None:
+            _kernel_facts(
+                node,
+                verb="intersect",
+                carrier="grouped_intersect",
+                phase="admission",
+                via="intersect_grouped",
+            )
+        result = _BooleanResult(node)
+        result._chain_steps = _extend_chain(self, "intersect", grouped=True)
+        result.tool_count = len(tools) + 1
         return result
 
 
@@ -5121,16 +5509,18 @@ class _Part(_Shape):
         return self
 
     def rotate(self, axis, angle):
+        """build123d ``Shape.rotate(axis, angle)``: returns a rotated copy."""
         if not isinstance(axis, Axis):
             _refuse("rotate about an axis carrier is not a kernel-engine row")
         direction = _point3(axis.direction)
+        out = self._copy()
         if _num(angle) == 0.0:
-            return self
+            return out
         offset = axis._offset()
         if offset is not None:
-            _locate_in_place(self, Pos(*_vscaled(offset, -1.0)))
-            self.rotate(Axis(axis.direction), angle)
-            return _locate_in_place(self, Pos(*offset))
+            _locate_in_place(out, Pos(*_vscaled(offset, -1.0)))
+            out = out.rotate(Axis(axis.direction), angle)
+            return _locate_in_place(out, Pos(*offset))
         if _is_z_axis(direction):
             # A rotation R about the world z axis through the origin moves the
             # part's origin to R p and turns its orientation by R: with no
@@ -5139,16 +5529,16 @@ class _Part(_Shape):
             a = math.radians(_num(angle))
             c, s_ = math.cos(a), math.sin(a)
             turn = lambda v: (v[0] * c - v[1] * s_, v[0] * s_ + v[1] * c, v[2])
-            self._x, self._y, _ = turn((self._x, self._y, self._z))
-            if self._rot is None:
-                self._rz += math.degrees(a)
+            out._x, out._y, _ = turn((out._x, out._y, out._z))
+            if out._rot is None:
+                out._rz += math.degrees(a)
             else:
-                self._rot = tuple(turn(column) for column in self._rot)
-                self._rz = 0.0
-            return self
+                out._rot = tuple(turn(column) for column in out._rot)
+                out._rz = 0.0
+            return out
         # rotate about a non-z axis records a full frame (the method path).
         frame = _axis_angle_frame(direction, _num(angle))
-        return _locate_in_place(self, frame)
+        return _locate_in_place(out, frame)
 
     def solids(self):
         return [self]
@@ -5689,11 +6079,27 @@ def _boolean_node(a, b, mode):
     return {"boolean": {"mode": mode, "a": a._node(), "b": b._node()}}
 
 
+def _flatten_boolean_tools(tools):
+    """Flatten nested lists/tuples of boolean tool operands, ignoring None."""
+    flat = []
+
+    def _collect(seq):
+        for item in seq:
+            if item is None:
+                continue
+            if isinstance(item, (list, tuple)):
+                _collect(item)
+            else:
+                flat.append(item)
+
+    _collect(tools)
+    return flat
+
+
 def _grouped_boolean_node(base, tools, mode):
     """The recorded grouped n-ary row (BC-070): left-associated same-mode
-    boolean nodes over ``base`` plus ``tools``. The native executor flattens
-    the same-mode tree into ONE compound-indicator operation, so the grouped
-    fuse is recorded as one grouped execution rather than a binary chain."""
+    boolean nodes over ``base`` plus ``tools`` (all-common for ``intersect``,
+    union for ``union``, cumulative difference for ``subtract``)."""
     node = base._node()
     for tool in tools:
         node = {"boolean": {"mode": mode, "a": node, "b": tool._node()}}
@@ -5854,7 +6260,14 @@ class Compound(_Shape):
         for child in self._children:
             if isinstance(
                 child,
-                (Compound, _Part, _BooleanResult, _BlendRewriteResult, _ShellRewriteResult),
+                (
+                    Compound,
+                    _Part,
+                    _BooleanResult,
+                    _BlendRewriteResult,
+                    _ShellRewriteResult,
+                    _DirectEditResult,
+                ),
             ):
                 out._children.append(child._copy())
             else:
@@ -5874,7 +6287,7 @@ class Compound(_Shape):
             elif isinstance(child, Compound):
                 out._children.append(child.locate(loc))
             elif isinstance(
-                child, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)
+                child, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult, _DirectEditResult)
             ):
                 out._children.append(child._placed(loc))
             else:
@@ -6136,6 +6549,8 @@ def _lathe_spline_tangents(edge, to_plane):
     options = dict(edge.options or {})
     tangents = options.pop("tangents", None)
     options.pop("scale", None)
+    options.pop("_explicit_net", None)
+    options.pop("weights", None)
     if options.get("periodic") is False:
         options.pop("periodic")
     if options:
@@ -6226,6 +6641,12 @@ def _legacy_z_profile(edges):
             }
             if tangents is not None:
                 row["tangents"] = tangents
+            explicit = (edge.options or {}).get("_explicit_net")
+            if explicit is not None:
+                for p in explicit["control_points"]:
+                    if p[1] != 0.0:
+                        _refuse("a revolve profile outside the y=0 plane is not a kernel-engine row")
+                row["net"] = _map_explicit_net(explicit, lambda p: (p[0], p[2], 0.0))
             profile.append(row)
         elif edge.kind == "arc":
             if edge.center.y != 0.0:
@@ -6304,6 +6725,12 @@ def _axis_profile(edges, unit):
             }
             if tangents is not None:
                 row["tangents"] = tangents
+            explicit = (edge.options or {}).get("_explicit_net")
+            if explicit is not None:
+                row["net"] = _map_explicit_net(
+                    explicit,
+                    lambda p: (_axis_point(p, unit, reference)[0], _axis_point(p, unit, reference)[1], 0.0),
+                )
             profile.append(row)
         elif edge.kind == "arc":
             profile.append(
@@ -6364,6 +6791,225 @@ def _axis_frame(unit, reference):
 # ---------------------------------------------------------------------------
 # Authoring arms: 3-D profile recording helpers
 # ---------------------------------------------------------------------------
+
+
+def _eval_spline_net(net, u):
+    """Evaluate a rational B-spline ``SplineNet`` dict at normalized ``u in [0, 1]``,
+    returning ``(point3, deriv3_wrt_u)``."""
+    d = int(net["degree"])
+    cps = net["control_points"]
+    c = len(cps)
+    wts = net.get("weights") or [1.0] * c
+    knots = list(net.get("knots") or [])
+    if not knots and net.get("knot_multiplicities"):
+        for kv, mult in net["knot_multiplicities"]:
+            knots.extend([float(kv)] * int(mult))
+    t_lo = knots[d]
+    t_hi = knots[c]
+    u_clamped = max(0.0, min(1.0, float(u)))
+    tc = t_lo + u_clamped * (t_hi - t_lo)
+    n = [[0.0] * (d + 1) for _ in range(c + d + 1)]
+    for i in range(c):
+        if tc >= t_hi:
+            if knots[i] <= tc <= knots[i + 1] and knots[i] < knots[i + 1]:
+                n[i][0] = 1.0
+        elif knots[i] <= tc < knots[i + 1]:
+            n[i][0] = 1.0
+    for p in range(1, d + 1):
+        for i in range(c + d - p):
+            d1 = knots[i + p] - knots[i]
+            d2 = knots[i + p + 1] - knots[i + 1]
+            a = ((tc - knots[i]) / d1) * n[i][p - 1] if d1 != 0.0 else 0.0
+            b = ((knots[i + p + 1] - tc) / d2) * n[i + 1][p - 1] if d2 != 0.0 else 0.0
+            n[i][p] = a + b
+    h = [0.0, 0.0, 0.0, 0.0]
+    dh = [0.0, 0.0, 0.0, 0.0]
+    for i in range(c):
+        val = n[i][d]
+        d1 = knots[i + d] - knots[i]
+        d2 = knots[i + d + 1] - knots[i + 1]
+        a = n[i][d - 1] / d1 if d1 != 0.0 else 0.0
+        b = n[i + 1][d - 1] / d2 if d2 != 0.0 else 0.0
+        drv = d * (a - b)
+        w = float(wts[i])
+        pt = cps[i]
+        for k in range(3):
+            h[k] += val * pt[k] * w
+            dh[k] += drv * pt[k] * w
+        h[3] += val * w
+        dh[3] += drv * w
+    inv_w = 1.0 / h[3]
+    inv_w2 = inv_w * inv_w
+    scale_t = t_hi - t_lo
+    p_out = (h[0] * inv_w, h[1] * inv_w, h[2] * inv_w)
+    d_out = tuple(scale_t * (dh[k] * h[3] - h[k] * dh[3]) * inv_w2 for k in range(3))
+    return p_out, d_out
+
+
+def _reverse_explicit_net(net):
+    """Exact parameter-reversed copy of a ``SplineNet`` dict."""
+    knots = list(net.get("knots") or [])
+    mults = list(net.get("knot_multiplicities") or [])
+    if knots:
+        k0, k1 = knots[0], knots[-1]
+        rev_knots = [k0 + k1 - k for k in reversed(knots)]
+    else:
+        rev_knots = []
+    if mults:
+        m0 = mults[0][0]
+        m1 = mults[-1][0]
+        rev_mults = [[m0 + m1 - float(k), int(m)] for k, m in reversed(mults)]
+    else:
+        rev_mults = []
+    rev_cps = [list(p) for p in reversed(net["control_points"])]
+    rev_wts = list(reversed(net.get("weights") or []))
+    return {
+        "degree": int(net["degree"]),
+        "knots": rev_knots,
+        "knot_multiplicities": rev_mults,
+        "control_points": rev_cps,
+        "weights": rev_wts,
+    }
+
+
+def _map_explicit_net(net, map_pt):
+    """Map every control point of a ``SplineNet`` dict through ``map_pt``."""
+    return {
+        "degree": int(net["degree"]),
+        "knots": list(net.get("knots") or []),
+        "knot_multiplicities": [list(x) for x in (net.get("knot_multiplicities") or [])],
+        "control_points": [list(map_pt(tuple(p))) for p in net["control_points"]],
+        "weights": list(net.get("weights") or []),
+    }
+
+
+def _edge_to_spline_net(edge):
+    """Convert any ``Edge`` (line, arc, spline, Bezier, or B-spline) into an exact ``SplineNet`` dict."""
+    if edge.kind == "line":
+        return {
+            "degree": 1,
+            "knots": [0.0, 0.0, 1.0, 1.0],
+            "knot_multiplicities": [[0.0, 2], [1.0, 2]],
+            "control_points": [list(edge.p0.to_tuple()), list(edge.p1.to_tuple())],
+            "weights": [1.0, 1.0],
+        }
+    if edge.kind == "arc":
+        sweep_deg = edge.end_angle - edge.start_angle
+        pieces = max(1, int(math.ceil(abs(sweep_deg) / 90.0 - 1.0e-12)))
+        step = sweep_deg / pieces
+        w_mid = math.cos(math.radians(0.5 * abs(step)))
+        x_dir = _vnormalize(edge.x_dir.to_tuple())
+        n_dir = _vnormalize(edge.normal.to_tuple())
+        y_dir = _vcross(n_dir, x_dir)
+        c = edge.center.to_tuple()
+        r = float(edge.radius)
+        cps = []
+        wts = []
+        for i in range(pieces):
+            a0 = math.radians(edge.start_angle + step * i)
+            a1 = math.radians(edge.end_angle if i + 1 == pieces else edge.start_angle + step * (i + 1))
+            am = 0.5 * (a0 + a1)
+            reach = r / w_mid
+            if i == 0:
+                p0 = _vadd(c, _vadd(_vscaled(x_dir, r * math.cos(a0)), _vscaled(y_dir, r * math.sin(a0))))
+                cps.append(list(p0))
+                wts.append(1.0)
+            pm = _vadd(c, _vadd(_vscaled(x_dir, reach * math.cos(am)), _vscaled(y_dir, reach * math.sin(am))))
+            p1 = _vadd(c, _vadd(_vscaled(x_dir, r * math.cos(a1)), _vscaled(y_dir, r * math.sin(a1))))
+            cps.append(list(pm))
+            wts.append(w_mid)
+            cps.append(list(p1))
+            wts.append(1.0)
+        knots = [0.0, 0.0, 0.0]
+        for i in range(1, pieces):
+            u = i / pieces
+            knots.extend([u, u])
+        knots.extend([1.0, 1.0, 1.0])
+        return {
+            "degree": 2,
+            "knots": knots,
+            "knot_multiplicities": [],
+            "control_points": cps,
+            "weights": wts,
+        }
+    if edge.kind == "spline":
+        explicit = (edge.options or {}).get("_explicit_net")
+        if explicit is not None:
+            return {
+                "degree": int(explicit["degree"]),
+                "knots": list(explicit.get("knots") or []),
+                "knot_multiplicities": [list(x) for x in (explicit.get("knot_multiplicities") or [])],
+                "control_points": [list(p) for p in explicit["control_points"]],
+                "weights": list(explicit.get("weights") or []),
+            }
+        points, tangents = _spline_interpolation(edge)
+        occ_net = _spline_rational_net(points, tangents == _PERIODIC, None if tangents == _PERIODIC else tangents)
+        if occ_net is not None:
+            return occ_net
+        spans, params = _path_spans(points, tangents)
+        total = params[-1] - params[0]
+        knots = [0.0, 0.0, 0.0, 0.0]
+        cps = []
+        for idx, span in enumerate(spans):
+            b0 = [span[k][0] for k in range(3)]
+            b1 = [span[k][0] + span[k][1] / 3.0 for k in range(3)]
+            b2 = [span[k][0] + 2.0 * span[k][1] / 3.0 + span[k][2] / 3.0 for k in range(3)]
+            b3 = [span[k][0] + span[k][1] + span[k][2] + span[k][3] for k in range(3)]
+            if idx == 0:
+                cps.append(b0)
+            cps.extend([b1, b2, b3])
+            if idx + 1 < len(spans):
+                u = (params[idx + 1] - params[0]) / total if total > 0.0 else (idx + 1) / len(spans)
+                knots.extend([u, u, u])
+        knots.extend([1.0, 1.0, 1.0, 1.0])
+        return {
+            "degree": 3,
+            "knots": knots,
+            "knot_multiplicities": [],
+            "control_points": cps,
+            "weights": [1.0] * len(cps),
+        }
+    _refuse("unsupported edge kind for B-spline net conversion")
+
+
+def _orient_coons_four_edges(edges, tol=1.0e-6):
+    """Order 4 boundary edges into Coons ``(c0, c1, d0, d1)`` ``SplineNet`` dicts
+    so corners coincide: ``c0(0)==d0(0), c0(1)==d1(0), c1(0)==d0(1), c1(1)==d1(1)``."""
+    nets = [_edge_to_spline_net(e) for e in edges]
+    pts = [(_eval_spline_net(n, 0.0)[0], _eval_spline_net(n, 1.0)[0]) for n in nets]
+    scale = max([abs(c) for pair in pts for p in pair for c in p] + [1.0e-30])
+    mtol = max(float(tol), 1.0e-9 * scale)
+    used = [False] * 4
+    ring_nets = [nets[0]]
+    ring_ends = [pts[0]]
+    used[0] = True
+    for _ in range(3):
+        cur_end = ring_ends[-1][1]
+        best = None
+        for idx in range(4):
+            if used[idx]:
+                continue
+            d_fwd = math.dist(cur_end, pts[idx][0])
+            d_rev = math.dist(cur_end, pts[idx][1])
+            if best is None or min(d_fwd, d_rev) < best[0]:
+                best = (min(d_fwd, d_rev), idx, d_rev < d_fwd)
+        if best is None or best[0] > mtol * 100.0:
+            _refuse("Coons patch boundary edges do not form a closed 4-sided loop")
+        _, idx, rev = best
+        used[idx] = True
+        if rev:
+            ring_nets.append(_reverse_explicit_net(nets[idx]))
+            ring_ends.append((pts[idx][1], pts[idx][0]))
+        else:
+            ring_nets.append(nets[idx])
+            ring_ends.append(pts[idx])
+    if math.dist(ring_ends[-1][1], ring_ends[0][0]) > mtol * 100.0:
+        _refuse("Coons patch 4-edge loop does not close")
+    c0 = ring_nets[0]
+    d1 = ring_nets[1]
+    c1 = _reverse_explicit_net(ring_nets[2])
+    d0 = _reverse_explicit_net(ring_nets[3])
+    return c0, c1, d0, d1
 
 
 def _spline_rational_net(points, periodic=False, tangents=None):
@@ -6485,13 +7131,17 @@ def _edge3(edge):
             "end_angle": edge.end_angle,
         }
     record = {"kind": "spline", "points": [p.to_tuple() for p in edge.points]}
-    net = _spline_rational_net(
-        [p.to_tuple() for p in edge.points],
-        bool(edge.options.get("periodic")),
-        edge.options.get("tangents"),
-    )
-    if net is not None:
-        record["net"] = net
+    explicit = (edge.options or {}).get("_explicit_net")
+    if explicit is not None:
+        record["net"] = explicit
+    else:
+        net = _spline_rational_net(
+            [p.to_tuple() for p in edge.points],
+            bool(edge.options.get("periodic")),
+            edge.options.get("tangents"),
+        )
+        if net is not None:
+            record["net"] = net
     return record
 
 
@@ -6820,6 +7470,8 @@ def _spline_interpolation(edge):
     tangents = None
     for key in sorted(options):
         value = options[key]
+        if key in ("scale", "_explicit_net", "weights"):
+            continue
         if key == "tangents":
             if value is None:
                 continue
@@ -7074,7 +7726,9 @@ def scale(objects, by, **kwargs):
         out.label = getattr(part, "label", "")
         out.color = getattr(part, "color", None)
         return out
-    if uniform and isinstance(part, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult)):
+    if uniform and isinstance(
+        part, (_BooleanResult, _BlendRewriteResult, _ShellRewriteResult, _DirectEditResult)
+    ):
         s = factors[0]
         def _scale_pl_translation(pl):
             if not isinstance(pl, dict):
@@ -7124,6 +7778,10 @@ def scale(objects, by, **kwargs):
                 sr = dict(node["shell_rewrite"])
                 sr["placement"] = _scale_pl_full(sr.get("placement"))
                 return {"shell_rewrite": sr}
+            if "direct_edit" in node:
+                de = dict(node["direct_edit"])
+                de["placement"] = _scale_pl_full(de.get("placement"))
+                return {"direct_edit": de}
             if "group" in node:
                 g = dict(node["group"])
                 g["children"] = [_scale_node(c) for c in g.get("children", ())]
@@ -7136,6 +7794,8 @@ def scale(objects, by, **kwargs):
             out._placement = scaled_node.get("placement")
         elif type(part) is _BlendRewriteResult:
             out = _BlendRewriteResult(scaled_node)
+        elif type(part) is _DirectEditResult:
+            out = _DirectEditResult(scaled_node)
         else:
             out = _ShellRewriteResult(scaled_node)
         out.label = getattr(part, "label", "")
@@ -7662,14 +8322,9 @@ def _extrude_options(shape, amount, options):
 
 
 def _tapered_extrude(shape, amount, taper, both):
-    """build123d ``extrude(face, amount, taper=deg)``: the profile shrinks
-    (positive taper) by ``amount * tan(taper)`` at the far end. Recorded as
-    the ruled loft of the profile and its inward offset in the far plane:
-    each offset vertex is ``p + d (m1 + m2) / (1 + m1 . m2)`` with ``m`` the
-    inward edge normals, so every side is the exact planar trapezoid between
-    an edge and its parallel offset; a circle tapers to the exact cone.
-    ``both``, region booleans, holes, non-line edges, an offset that reverses
-    an edge or empties the profile refuse typed."""
+    """build123d ``extrude(face, amount, taper=deg)``: records exact ruled
+    frustum ``loft`` rows when non-collapsing, and dispatches collapsing/closed
+    tapers to ``taper_truncate`` when realizing."""
     def refuse(reason):
         _refuse(
             "a tapered extrude that is not a kernel-engine row: " + reason,
@@ -7686,44 +8341,108 @@ def _tapered_extrude(shape, amount, taper, both):
     normal = getattr(shape, "_normal", None)
     if len(contours) != 1 or normal is None:
         refuse("a face with holes or no recorded plane")
+    if amount == 0.0:
+        refuse("zero extrusion amount")
     n = _vnormalize(tuple(normal))
     ring = _oriented_ring(list(contours[0]), normal)
-    d = amount * math.tan(math.radians(taper))
-    shift = _vscaled(n, amount)
+    collapse_reason = None
+    if amount > 0.0 and len(ring) == 1 and ring[0].kind == "circle":
+        c = ring[0]
+        d = amount * math.tan(math.radians(taper))
+        top_r = c.radius - d
+        if top_r > 0.0:
+            center = c.center.to_tuple()
+            shift = _vscaled(n, amount)
+            circle = lambda ctr, r: {"kind": "circle", "center": list(ctr), "radius": r, "normal": list(n)}
+            return _loft_row([[circle(center, c.radius)], [circle(_vadd(center, shift), top_r)]], False)
+        collapse_reason = "the taper empties the circle"
+    elif amount > 0.0 and len(ring) >= 3 and all(edge.kind == "line" for edge in ring):
+        d = amount * math.tan(math.radians(taper))
+        shift = _vscaled(n, amount)
+        pts = [edge.p0.to_tuple() for edge in ring]
+        m = len(pts)
+        inward = []
+        for i in range(m):
+            e = _vnormalize(_vsub(pts[(i + 1) % m], pts[i]))
+            inward.append(_vcross(n, e))
+        top = []
+        for i in range(m):
+            m1, m2 = inward[i - 1], inward[i]
+            denom = 1.0 + _vdot(m1, m2)
+            if not denom > 1.0e-12:
+                collapse_reason = "a profile corner that folds back"
+                break
+            q = _vadd(pts[i], _vscaled(_vadd(m1, m2), d / denom))
+            top.append(_vadd(q, shift))
+        if collapse_reason is None:
+            for i in range(m):
+                before = _vsub(pts[(i + 1) % m], pts[i])
+                after = _vsub(top[(i + 1) % m], top[i])
+                if not _vdot(before, after) > 0.0:
+                    collapse_reason = "the taper reverses or collapses an edge"
+                    break
+        if collapse_reason is None:
+            section = lambda ring_pts: [
+                {"kind": "line", "a": list(ring_pts[i]), "b": list(ring_pts[(i + 1) % m])}
+                for i in range(m)
+            ]
+            return _loft_row([section(pts), section(top)], False)
+    if not _REALIZE or _T123D is None or not hasattr(_T123D, "bd_realize_facts"):
+        refuse(collapse_reason or "a profile edge other than a line or circle")
+    if amount < 0.0:
+        n = _vscaled(n, -1.0)
+        eff_amount = -float(amount)
+    else:
+        eff_amount = float(amount)
     if len(ring) == 1 and ring[0].kind == "circle":
         c = ring[0]
-        top_r = c.radius - d
-        if not top_r > 0.0:
-            refuse("the taper empties the circle")
-        center = c.center.to_tuple()
-        circle = lambda ctr, r: {"kind": "circle", "center": list(ctr), "radius": r, "normal": list(n)}
-        return _loft_row([[circle(center, c.radius)], [circle(_vadd(center, shift), top_r)]], False)
-    if any(edge.kind != "line" for edge in ring) or len(ring) < 3:
-        refuse("a profile edge other than a line")
-    pts = [edge.p0.to_tuple() for edge in ring]
-    m = len(pts)
-    inward = []
-    for i in range(m):
-        e = _vnormalize(_vsub(pts[(i + 1) % m], pts[i]))
-        inward.append(_vcross(n, e))
-    top = []
-    for i in range(m):
-        m1, m2 = inward[i - 1], inward[i]
-        denom = 1.0 + _vdot(m1, m2)
-        if not denom > 1.0e-12:
-            refuse("a profile corner that folds back")
-        q = _vadd(pts[i], _vscaled(_vadd(m1, m2), d / denom))
-        top.append(_vadd(q, shift))
-    for i in range(m):
-        before = _vsub(pts[(i + 1) % m], pts[i])
-        after = _vsub(top[(i + 1) % m], top[i])
-        if not _vdot(before, after) > 0.0:
-            refuse("the taper reverses or collapses an edge")
-    section = lambda ring_pts: [
-        {"kind": "line", "a": list(ring_pts[i]), "b": list(ring_pts[(i + 1) % m])}
-        for i in range(m)
-    ]
-    return _loft_row([section(pts), section(top)], False)
+        profile = [
+            {
+                "kind": "circle",
+                "center": list(c.center.to_tuple()),
+                "radius": float(c.radius),
+                "normal": list(n),
+            }
+        ]
+    elif len(ring) >= 3 and all(edge.kind == "line" for edge in ring):
+        pts = [edge.p0.to_tuple() for edge in ring]
+        m = len(pts)
+        profile = [
+            {"kind": "line", "a": list(pts[i]), "b": list(pts[(i + 1) % m])}
+            for i in range(m)
+        ]
+    else:
+        refuse("a profile edge other than a line or circle")
+    node = {
+        "shell_rewrite": {
+            "base": {
+                "part": {
+                    "solid": {
+                        "kind": "prism",
+                        "profile": profile,
+                        "amount": eff_amount,
+                        "both": False,
+                    },
+                    "x": 0.0,
+                    "y": 0.0,
+                    "z": 0.0,
+                    "rz": 0.0,
+                }
+            },
+            "thickness": float(taper),
+            "opening_faces": [],
+            "mode": "taper_truncate",
+        }
+    }
+    if not _dry_trace_active():
+        _kernel_realize_facts(
+            node,
+            verb="extrude",
+            carrier="tapered_prism",
+            phase="admission",
+            via="_tapered_extrude",
+        )
+    return _ShellRewriteResult(node)
 
 
 def extrude(shape, amount, both=False, mode=None, **kwargs):
@@ -7763,13 +8482,58 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
         return part
     if not isinstance(shape, Face):
         _refuse("Face extrusion is not yet a kernel-engine row")
+    coons = getattr(shape, "_coons_curves", None)
+    if coons is not None:
+        c0, c1, d0, d1, tol = coons
+        corners = [
+            _eval_spline_net(c0, 0.0)[0],
+            _eval_spline_net(c0, 1.0)[0],
+            _eval_spline_net(c1, 1.0)[0],
+            _eval_spline_net(c1, 0.0)[0],
+        ]
+        n = getattr(shape, "_normal", None)
+        if n is None:
+            nx = sum((corners[k][1] - corners[(k + 1) % 4][1]) * (corners[k][2] + corners[(k + 1) % 4][2]) for k in range(4))
+            ny = sum((corners[k][2] - corners[(k + 1) % 4][2]) * (corners[k][0] + corners[(k + 1) % 4][0]) for k in range(4))
+            nz = sum((corners[k][0] - corners[(k + 1) % 4][0]) * (corners[k][1] + corners[(k + 1) % 4][1]) for k in range(4))
+            n = _vnormalize((nx, ny, nz))
+        if _vlen(n) == 0.0:
+            _refuse("Coons face extrusion has degenerate normal")
+        amt = _num(amount)
+        lo_s = -amt if both else 0.0
+        hi_s = amt
+        delta_lo = _vscaled(n, lo_s)
+        delta_hi = _vscaled(n, hi_s)
+        shift = lambda net, d: _map_explicit_net(net, lambda p: _vadd(p, d))
+        line_net = lambda a, b: {
+            "degree": 1,
+            "knots": [0.0, 0.0, 1.0, 1.0],
+            "knot_multiplicities": [[0.0, 2], [1.0, 2]],
+            "control_points": [list(a), list(b)],
+            "weights": [1.0, 1.0],
+        }
+        b_c0, b_c1, b_d0, b_d1 = shift(c0, delta_lo), shift(c1, delta_lo), shift(d0, delta_lo), shift(d1, delta_lo)
+        t_c0, t_c1, t_d0, t_d1 = shift(c0, delta_hi), shift(c1, delta_hi), shift(d0, delta_hi), shift(d1, delta_hi)
+        p00b, p10b = _eval_spline_net(b_c0, 0.0)[0], _eval_spline_net(b_c0, 1.0)[0]
+        p01b, p11b = _eval_spline_net(b_c1, 0.0)[0], _eval_spline_net(b_c1, 1.0)[0]
+        p00t, p10t = _eval_spline_net(t_c0, 0.0)[0], _eval_spline_net(t_c0, 1.0)[0]
+        p01t, p11t = _eval_spline_net(t_c1, 0.0)[0], _eval_spline_net(t_c1, 1.0)[0]
+        coons_faces = [
+            {"c0": b_d0, "c1": b_d1, "d0": b_c0, "d1": b_c1, "tol": tol},
+            {"c0": t_c0, "c1": t_c1, "d0": t_d0, "d1": t_d1, "tol": tol},
+            {"c0": b_c0, "c1": t_c0, "d0": line_net(p00b, p00t), "d1": line_net(p10b, p10t), "tol": tol},
+            {"c0": b_d1, "c1": t_d1, "d0": line_net(p10b, p10t), "d1": line_net(p11b, p11t), "tol": tol},
+            {"c0": _reverse_explicit_net(b_c1), "c1": _reverse_explicit_net(t_c1), "d0": line_net(p11b, p11t), "d1": line_net(p01b, p01t), "tol": tol},
+            {"c0": _reverse_explicit_net(b_d0), "c1": _reverse_explicit_net(t_d0), "d0": line_net(p01b, p01t), "d1": line_net(p00b, p00t), "tol": tol},
+        ]
+        return _Part({"kind": "guided_loft", "guided": {"mode": "coons_shell", "faces": coons_faces}})
     contours = getattr(shape, "contours", [shape.edges])
     normal = None if os.environ.get("DOOR_NO_FACE_NORMAL") else getattr(shape, "_normal", None)
     if normal is not None:
         oriented = [_oriented_ring(ring, normal) for ring in contours]
         if oriented != [list(ring) for ring in contours]:
             shape = Face.__new__(Face)
-            shape.label, shape.color, shape._occ = "", None, None
+            shape.label, shape.color, shape._occ, shape._coons_curves = "", None, None, None
             shape.edges = oriented[0]
             shape.wire = Wire(shape.edges)
             shape.contours = oriented
@@ -7777,20 +8541,27 @@ def extrude(shape, amount, both=False, mode=None, **kwargs):
             contours = oriented
     if len(contours) > 1:
         return _extrude_multi_contour(contours, amount, both)
-    if sum(1 for edge in shape.edges if edge.kind == "spline") > 1:
-        # Several spline runs (lighting: a lens band = top spline, end line,
-        # bottom spline, end line). Concatenating their samples into ONE
-        # trim curve interpolated them as a single spline across the end
-        # lines, and the end lines were recorded again as the profile, so the
-        # ring retraced itself (R1 "cap ring is not a simple polygon"). The
-        # ordered edge list is the boundary; each spline keeps its own
-        # samples and net (the landed spline-profile prism).
+    has_explicit_spline = any(
+        edge.kind == "spline" and (edge.options or {}).get("_explicit_net") is not None
+        for edge in shape.edges
+    )
+    has_plain_spline = any(
+        edge.kind == "spline" and (edge.options or {}).get("_explicit_net") is None
+        for edge in shape.edges
+    )
+    if (
+        sum(1 for edge in shape.edges if edge.kind == "spline") > 1
+        or (has_explicit_spline and not has_plain_spline)
+    ):
         if not all(edge.kind in ("line", "spline") for edge in shape.edges):
             _refuse("this profile edge carrier is not a kernel-engine row")
+        rec_edges = [_edge3(edge) for edge in shape.edges]
+        if len(rec_edges) > 1:
+            rec_edges = _ring_order(rec_edges)
         return _Part(
             {
                 "kind": "prism",
-                "profile": _ring_order([_edge3(edge) for edge in shape.edges]),
+                "profile": rec_edges,
                 "amount": _num(amount),
                 "both": bool(both),
             }
@@ -7916,11 +8687,22 @@ def sweep(section=None, path=None, mode=None, closed=False, **kwargs):
     _sweep_frame_options(section, kwargs)
     if isinstance(section, (list, tuple)):
         return _multisection_circle_sweep(section, _path_edge(path), kwargs)
+    rmf_opt = bool(kwargs.pop("rmf", False) or kwargs.pop("guided", False) or kwargs.get("frame_mode") == "rmf")
+    rmf_stations = int(kwargs.pop("stations", 64))
     loop = _section_loop(section)
     transition = kwargs.get("transition")
     transition_name = str(getattr(transition, "name", transition)).upper()
     if transition_name == "RIGHT" and _sharp_line_path(path):
         return _mitered_polyline_sweep(loop, path.edges)
+    try_single_edge = _path_edge(path) if isinstance(path, (Edge, Wire)) and (isinstance(path, Edge) or len(path.edges) == 1) else None
+    if (
+        try_single_edge is not None
+        and try_single_edge.kind == "spline"
+        and not os.environ.get("LOOK_NO_ARC_PIECES")
+        and not os.environ.get("LOOK_NO_SPLINE_DENSIFY")
+        and (rmf_opt or (try_single_edge.options or {}).get("_explicit_net") is not None)
+    ):
+        return _rmf_guided_sweep(loop, try_single_edge, closed=closed, stations=rmf_stations)
     if not closed:
         pieces = _arc_piece_sweep(loop, path)
         if pieces is not None:
@@ -8010,6 +8792,133 @@ def _multisection_circle_sweep(sections, edge, options):
     return _loft_row(rows, False)
 
 
+def _rmf_guided_sweep(loop, path_edge, closed=False, stations=64):
+    """Build a ``SolidSpec::GuidedLoft`` RMF sweep (``RmfCircle`` or ``RmfProfile``)
+    along a single spline ``Edge``."""
+    spine = _edge_to_spline_net(path_edge)
+    p0, d0 = _eval_spline_net(spine, 0.0)
+    p1, _ = _eval_spline_net(spine, 1.0)
+    if _vlen(d0) == 0.0:
+        _refuse("DegenerateSweepPath: RMF spine has zero start tangent")
+    t0 = _vnormalize(d0)
+    holonomy = {"policy": "open"}
+    if bool(closed) or math.dist(p0, p1) <= 1.0e-12 * max([abs(c) for p in spine["control_points"] for c in p] + [1.0e-30]):
+        closed_spine = True
+        holonomy = {"policy": "refuse_non_zero_holonomy", "tol": 1.0e-6}
+    else:
+        closed_spine = False
+    if len(loop) == 1 and loop[0].kind == "circle":
+        return _Part(
+            {
+                "kind": "guided_loft",
+                "guided": {
+                    "mode": "rmf_circle",
+                    "spine": spine,
+                    "radius": float(loop[0].radius),
+                    "initial_u": None,
+                    "closed_spine": closed_spine,
+                    "holonomy": holonomy,
+                },
+            }
+        )
+    if not all(e.kind == "line" for e in loop):
+        _refuse("RMF guided sweep requires a circle or polygon profile")
+    ref = _section_reference(loop, t0)
+    x_ax = _vnormalize(_vsub(ref, _vscaled(t0, _vdot(ref, t0))))
+    y_ax = _vcross(t0, x_ax)
+    pts2 = []
+    for e in loop:
+        v = _vsub(e.p0.to_tuple(), p0)
+        pts2.append([_vdot(v, x_ax), _vdot(v, y_ax)])
+    return _Part(
+        {
+            "kind": "guided_loft",
+            "guided": {
+                "mode": "rmf_profile",
+                "spine": spine,
+                "profile_2d": pts2,
+                "initial_u": list(x_ax),
+                "closed_spine": closed_spine,
+                "stations": max(16, int(stations)),
+                "holonomy": holonomy,
+            },
+        }
+    )
+
+
+def _guided_gordon_loft(faces, recorded, rails, crossing_tol=None):
+    """Build a ``SolidSpec::GuidedLoft::Gordon`` solid over >= 2 sections and
+    ``m >= 3`` curve guides (``Edge`` or 1-edge ``Wire``)."""
+    guide_nets = []
+    for r in rails:
+        if isinstance(r, Wire):
+            if len(r.edges) != 1:
+                _refuse("guided Gordon loft expects single-edge guide curves")
+            guide_nets.append(_edge_to_spline_net(r.edges[0]))
+        elif isinstance(r, Edge):
+            guide_nets.append(_edge_to_spline_net(r))
+        else:
+            _refuse("guided Gordon loft rails must be Edge or Wire")
+    m = len(guide_nets)
+    if m < 3 or len(faces) < 2:
+        _refuse("guided Gordon loft requires >= 2 sections and >= 3 guide curves")
+    g_starts = [_eval_spline_net(g, 0.0)[0] for g in guide_nets]
+    g_ends = [_eval_spline_net(g, 1.0)[0] for g in guide_nets]
+    scale = max([abs(c) for p in g_starts + g_ends for c in p] + [1.0e-30])
+    tol = float(crossing_tol) if crossing_tol is not None else 1.0e-6 * scale
+    sec_nets_per_side = [[] for _ in range(m)]
+    for fi, face in enumerate(faces):
+        if isinstance(face, Vertex):
+            p = face.to_tuple()
+            deg_net = {
+                "degree": 1,
+                "knots": [0.0, 0.0, 1.0, 1.0],
+                "knot_multiplicities": [[0.0, 2], [1.0, 2]],
+                "control_points": [list(p), list(p)],
+                "weights": [1.0, 1.0],
+            }
+            for i in range(m):
+                sec_nets_per_side[i].append(deg_net)
+            continue
+        edges = list(face.edges)
+        if len(edges) != m:
+            _refuse("each section in a guided Gordon loft must have m == len(rails) edges")
+        side_nets = [_edge_to_spline_net(e) for e in edges]
+        # Match section edges to consecutive guide slots (g_i .. g_{i+1}).
+        t_v = fi / (len(faces) - 1)
+        targets = [_eval_spline_net(g, t_v)[0] for g in guide_nets]
+        used = [False] * m
+        for i in range(m):
+            a_t, b_t = targets[i], targets[(i + 1) % m]
+            best = None
+            for ej, enet in enumerate(side_nets):
+                if used[ej]:
+                    continue
+                s0, s1 = _eval_spline_net(enet, 0.0)[0], _eval_spline_net(enet, 1.0)[0]
+                err_f = math.dist(s0, a_t) + math.dist(s1, b_t)
+                err_r = math.dist(s1, a_t) + math.dist(s0, b_t)
+                if best is None or min(err_f, err_r) < best[0]:
+                    best = (min(err_f, err_r), ej, err_r < err_f)
+            if best is None:
+                _refuse("failed to align section edge with guide rails")
+            _, ej, rev = best
+            used[ej] = True
+            sec_nets_per_side[i].append(_reverse_explicit_net(side_nets[ej]) if rev else side_nets[ej])
+    panels = []
+    for i in range(m):
+        j = (i + 1) % m
+        panels.append(
+            {
+                "profiles": sec_nets_per_side[i],
+                "guides": [guide_nets[i], guide_nets[j]],
+                "stations_u": [0.0, 1.0],
+                "stations_v": [k / (len(faces) - 1) for k in range(len(faces))],
+                "crossing": {"policy": "preserve_profiles", "tol": tol},
+            }
+        )
+    return _Part({"kind": "guided_loft", "guided": {"mode": "gordon", "panels": panels}})
+
+
 def _guided_rings(profiles, rails, centerline):
     """Match polygon sections to ordered polyline guides at common stations."""
     guides = [[_point3(p) for p in rail] for rail in rails] if rails is not None else []
@@ -8093,14 +9002,14 @@ def loft(*sections, ruled=False, mode=None, closed=False, rails=None, centerline
             carrier="spline_loft",
             phase="extraction",
         )
+    has_curve_rails = rails is not None and any(isinstance(r, (Edge, Wire)) for r in rails)
     recorded = []
     for index, face in enumerate(faces):
         if isinstance(face, Vertex):
             # A point section at either end is the loft's apex (recorded as
             # one zero-length line); realize closes that end with the exact
-            # cone over the neighbouring ring. Opt-in until the cover reads
-            # collapsed sides through the trim everywhere.
-            if not os.environ.get("LOOK_LOFT_APEX") or index not in (0, len(faces) - 1) or closed:
+            # cone over the neighbouring ring.
+            if (not os.environ.get("LOOK_LOFT_APEX") and not has_curve_rails) or index not in (0, len(faces) - 1) or closed:
                 _refuse(
                     _LOFT_REFUSAL + ": a point section (apex)",
                     code="E_NOT_A_KERNEL_ROW",
@@ -8121,6 +9030,13 @@ def loft(*sections, ruled=False, mode=None, closed=False, rails=None, centerline
             )
         recorded.append(_wire_profile_edges(face))
     if rails is not None or centerline is not None:
+        if isinstance(centerline, (Edge, Wire)):
+            cl_edge = centerline.edges[0] if isinstance(centerline, Wire) else centerline
+            if len(faces) != 1 or not isinstance(faces[0], Face):
+                _refuse("centerline Edge loft requires a single planar section Face")
+            return _rmf_guided_sweep(_section_loop(faces[0]), cl_edge, closed=closed)
+        if rails is not None and any(isinstance(r, (Edge, Wire)) for r in rails):
+            return _guided_gordon_loft(faces, recorded, list(rails))
         if (
             closed
             or any(not isinstance(f, Face) or len(f.contours) > 1 for f in faces)
@@ -8189,8 +9105,10 @@ class _FilletResult(_Shape):
     the depth-1 rule (a group or another op node) refuses typed naming the
     carrier."""
 
-    def __init__(self, node):
+    def __init__(self, node, base=None, edges=()):
         self._node_data = node
+        self._base = base
+        self._edges = list(edges)
         self.label = ""
         self.color = None
         self._type_name = "FilletResult"
@@ -8201,8 +9119,71 @@ class _FilletResult(_Shape):
     def solids(self):
         return [self]
 
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _FilletResult(dict(self._node_data), base=self._base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def moved(self, loc):
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
+
+    def _placed(self, frame):
+        if not isinstance(self._base, _Part):
+            _refuse("placing a fillet over a non-part base is not a kernel-engine row")
+        placed_base = _apply_frame_to_part(self._base, frame)
+        fillet_data = dict(self._node_data["fillet"])
+        fillet_data["base"] = placed_base._node()
+        out = _FilletResult({"fillet": fillet_data}, base=placed_base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def _mirrored(self, axis):
+        if not isinstance(self._base, _Part):
+            _refuse("mirroring a fillet over a non-part base is not a kernel-engine row")
+        mirrored_base = _mirror_row(self._base, axis)
+        fillet_data = dict(self._node_data["fillet"])
+        fillet_data["base"] = mirrored_base._node()
+        out = _FilletResult({"fillet": fillet_data}, base=mirrored_base, edges=self._edges)
+        out.label = self.label
+        out.color = self.color
+        return out
+
     def __repr__(self):
         return "FilletResult(radius={})".format(self._node_data["fillet"]["radius"])
+
+
+def _rewrite_facts(shape, verb, carrier, via):
+    """Shared facts path for realized boundary rewrites (blend / shell)."""
+    if _dry_trace_active():
+        return _declared_shape_facts(shape)
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
+        raw = _kernel_realize_facts(
+            shape._node_data,
+            verb=verb,
+            carrier=carrier,
+            phase="facts",
+            via=via,
+        )
+        vol = float(raw["volume"])
+        return {
+            "volume": vol,
+            "volume_bracket": [vol, vol],
+            "area": float(raw["area"]),
+            "bbox": raw["bbox"],
+            "solid_count": int(raw.get("member_count", 1)),
+            "faces": int(raw.get("faces", 0)),
+            "edges": int(raw.get("edges", 0)),
+            "valid": bool(raw.get("valid", True)),
+        }
+    return _Shape._facts(shape)
 
 
 class _BlendRewriteResult(_Shape):
@@ -8225,20 +9206,7 @@ class _BlendRewriteResult(_Shape):
         return {"blend_rewrite": inner}
 
     def _facts(self):
-        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
-            vol = float(raw["volume"])
-            return {
-                "volume": vol,
-                "volume_bracket": [vol, vol],
-                "area": float(raw["area"]),
-                "bbox": raw["bbox"],
-                "solid_count": int(raw.get("member_count", 1)),
-                "faces": int(raw.get("faces", 0)),
-                "edges": int(raw.get("edges", 0)),
-                "valid": bool(raw.get("valid", True)),
-            }
-        return super()._facts()
+        return _rewrite_facts(self, "fillet", "blend_rewrite", "_BlendRewriteResult._facts")
 
     def solids(self):
         return [self]
@@ -8298,20 +9266,7 @@ class _ShellRewriteResult(_Shape):
         return {"shell_rewrite": inner}
 
     def _facts(self):
-        if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-            raw = json.loads(_T123D.bd_realize_facts(json.dumps(self._node_data)))
-            vol = float(raw["volume"])
-            return {
-                "volume": vol,
-                "volume_bracket": [vol, vol],
-                "area": float(raw["area"]),
-                "bbox": raw["bbox"],
-                "solid_count": int(raw.get("member_count", 1)),
-                "faces": int(raw.get("faces", 0)),
-                "edges": int(raw.get("edges", 0)),
-                "valid": bool(raw.get("valid", True)),
-            }
-        return super()._facts()
+        return _rewrite_facts(self, "offset", "shell_rewrite", "_ShellRewriteResult._facts")
 
     def solids(self):
         return [self]
@@ -8353,6 +9308,318 @@ class _ShellRewriteResult(_Shape):
         return "ShellRewriteResult(thickness={})".format(sr["thickness"])
 
 
+class _DirectEditResult(_Shape):
+    """Clean-room direct B-rep editing result (``move_faces``, ``offset_faces``,
+    ``replace_faces`` over any realized solid)."""
+
+    def __init__(self, node):
+        self._node_data = node
+        self.label = ""
+        self.color = None
+        self._type_name = "DirectEditResult"
+
+    def _node(self):
+        inner = dict(self._node_data["direct_edit"])
+        if self.label:
+            inner["label"] = self.label
+        if self.color is not None:
+            inner["color"] = _color_record(self.color)
+        return {"direct_edit": inner}
+
+    def _facts(self):
+        op = self._node_data["direct_edit"]["op"]
+        return _rewrite_facts(self, op, "direct_edit", "_DirectEditResult._facts")
+
+    def solids(self):
+        return [self]
+
+    def _leaves(self):
+        return [self]
+
+    def _copy(self):
+        out = _DirectEditResult(dict(self._node_data))
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def moved(self, loc):
+        return loc * self
+
+    def locate(self, loc):
+        return loc * self
+
+    def _placed(self, frame):
+        de = dict(self._node_data["direct_edit"])
+        prior = de.get("placement") or {}
+        de["placement"] = _compose_placement_dict(prior, frame)
+        out = _DirectEditResult({"direct_edit": de})
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def _mirrored(self, axis):
+        de = dict(self._node_data["direct_edit"])
+        de["placement"] = _mirror_placement_dict(de.get("placement"), axis)
+        out = _DirectEditResult({"direct_edit": de})
+        out.label = self.label
+        out.color = self.color
+        return out
+
+    def __repr__(self):
+        de = self._node_data["direct_edit"]
+        return "DirectEditResult(op={}, faces={})".format(de["op"], len(de.get("faces", ())))
+
+
+def _extract_direct_edit_faces(solid_or_faces, faces_arg=None, *, verb="direct_edit"):
+    def refuse(reason):
+        _refuse(
+            f"a {verb} that is not a kernel-engine row: " + reason,
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb=verb,
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    if isinstance(solid_or_faces, _Shape):
+        solid = solid_or_faces
+        raw_faces = faces_arg
+    else:
+        raw_faces = solid_or_faces
+        face_list_tmp = [raw_faces] if isinstance(raw_faces, _FaceRef) else list(raw_faces or [])
+        if not face_list_tmp or not isinstance(face_list_tmp[0], _FaceRef):
+            refuse("expected a realized solid or face selection")
+        solid = face_list_tmp[0]._owner
+    if not isinstance(solid, _Shape):
+        refuse("only a realized solid shape")
+    face_list = [raw_faces] if isinstance(raw_faces, _FaceRef) else list(raw_faces or [])
+    if not face_list:
+        refuse("empty face selection")
+    face_ids = []
+    for f in face_list:
+        if not isinstance(f, _FaceRef) or f._owner is not solid or not isinstance(f.key, int):
+            refuse("a target face without a realized FaceId on this solid")
+        face_ids.append(int(f.key))
+    return solid, face_ids
+
+
+def move_faces(solid_or_faces, faces_or_delta=None, delta=None, carry_blends=False, **kwargs):
+    """Direct B-rep ``move_faces(solid, faces, delta, carry_blends=False)``."""
+    if kwargs:
+        _refuse(
+            "a move_faces option is not a kernel-engine row: " + sorted(kwargs)[0],
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="move_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    if isinstance(solid_or_faces, _Shape):
+        solid, face_ids = _extract_direct_edit_faces(solid_or_faces, faces_or_delta, verb="move_faces")
+        d_raw = delta
+    else:
+        solid, face_ids = _extract_direct_edit_faces(solid_or_faces, verb="move_faces")
+        d_raw = delta if delta is not None else faces_or_delta
+    if d_raw is None:
+        _refuse(
+            "move_faces requires a translation delta",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="move_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    d = _point3(d_raw)
+    node = {
+        "direct_edit": {
+            "base": solid._node(),
+            "op": "move_faces",
+            "faces": face_ids,
+            "delta": [float(d[0]), float(d[1]), float(d[2])],
+            "carry_blends": bool(carry_blends),
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts") and not _dry_trace_active():
+        _kernel_realize_facts(
+            node,
+            verb="move_faces",
+            carrier="direct_edit",
+            phase="admission",
+            via="move_faces",
+        )
+    return _DirectEditResult(node)
+
+
+def offset_faces(solid_or_faces, faces_or_offset=None, offset=None, **kwargs):
+    """Direct B-rep ``offset_faces(solid, faces, offset)`` along outward face normals."""
+    if kwargs:
+        _refuse(
+            "an offset_faces option is not a kernel-engine row: " + sorted(kwargs)[0],
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="offset_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    if isinstance(solid_or_faces, _Shape):
+        solid, face_ids = _extract_direct_edit_faces(solid_or_faces, faces_or_offset, verb="offset_faces")
+        off_raw = offset
+    else:
+        solid, face_ids = _extract_direct_edit_faces(solid_or_faces, verb="offset_faces")
+        off_raw = offset if offset is not None else faces_or_offset
+    if off_raw is None:
+        _refuse(
+            "offset_faces requires an offset distance",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="offset_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    off = float(_num(off_raw))
+    node = {
+        "direct_edit": {
+            "base": solid._node(),
+            "op": "offset_faces",
+            "faces": face_ids,
+            "offset": off,
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts") and not _dry_trace_active():
+        _kernel_realize_facts(
+            node,
+            verb="offset_faces",
+            carrier="direct_edit",
+            phase="admission",
+            via="offset_faces",
+        )
+    return _DirectEditResult(node)
+
+
+def replace_faces(solid, faces, replacements=None, **kwargs):
+    """Direct B-rep ``replace_faces(solid, faces, replacements)``."""
+    if kwargs:
+        _refuse(
+            "a replace_faces option is not a kernel-engine row: " + sorted(kwargs)[0],
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="replace_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    if replacements is None:
+        pairs = list(faces or [])
+        face_items = [p[0] for p in pairs]
+        spec_items = [dict(p[1]) for p in pairs]
+    else:
+        face_items = [faces] if isinstance(faces, _FaceRef) else list(faces or [])
+        spec_items = [dict(replacements)] if isinstance(replacements, Mapping) else [dict(r) for r in list(replacements or [])]
+    solid, face_ids = _extract_direct_edit_faces(solid, face_items, verb="replace_faces")
+    if len(spec_items) != len(face_ids):
+        _refuse(
+            "replace_faces requires one replacement carrier per face",
+            code="E_UNSUPPORTED_ENVELOPE",
+            verb="replace_faces",
+            carrier="direct_edit",
+            phase="authoring",
+        )
+    node = {
+        "direct_edit": {
+            "base": solid._node(),
+            "op": "replace_faces",
+            "faces": face_ids,
+            "replacements": spec_items,
+        }
+    }
+    if _T123D is not None and hasattr(_T123D, "bd_realize_facts") and not _dry_trace_active():
+        _kernel_realize_facts(
+            node,
+            verb="replace_faces",
+            carrier="direct_edit",
+            phase="admission",
+            via="replace_faces",
+        )
+    return _DirectEditResult(node)
+
+
+def _auto_realize_edge_refs(base, edge_list):
+    """Maps any non-realized ``_EdgeRef`` entries on ``base`` to realized
+    ``_RealizedEdgeRef`` handles via ``bd_realize_edges``."""
+    if not isinstance(base, _Shape) or not edge_list:
+        return edge_list
+    if all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
+        return edge_list
+    if not _REALIZE or _T123D is None or not hasattr(_T123D, "bd_realize_edges"):
+        return edge_list
+    realized = _realized_edges(base)
+    if not realized:
+        return edge_list
+    used = set()
+    out = []
+    for e in edge_list:
+        if isinstance(e, _RealizedEdgeRef):
+            out.append(e)
+            used.add(e._id)
+            continue
+        if not isinstance(e, _EdgeRef):
+            return edge_list
+        match = None
+        if e._kind == "circle":
+            ec = e.center().to_tuple()
+            er = float(e.radius or 0.0)
+            tol = 1.0e-6 * max(er, _vlen(ec), 1.0e-12)
+            for re in realized:
+                if re._id in used or re.geom_type != "CIRCLE":
+                    continue
+                rr = float(re.radius or 0.0)
+                if abs(rr - er) <= tol and _vlen(_vsub(re.center().to_tuple(), ec)) <= tol:
+                    match = re
+                    break
+        else:
+            wa = e._world(e.a)
+            wb = e._world(e.b)
+            span = max(_vlen(_vsub(wb, wa)), _vlen(wa), _vlen(wb), 1.0e-12)
+            tol = 1.0e-6 * span
+            for re in realized:
+                if re._id in used or re.geom_type != "LINE":
+                    continue
+                ra, rb = tuple(re.a), tuple(re.b)
+                if (
+                    (_vlen(_vsub(ra, wa)) <= tol and _vlen(_vsub(rb, wb)) <= tol)
+                    or (_vlen(_vsub(ra, wb)) <= tol and _vlen(_vsub(rb, wa)) <= tol)
+                ):
+                    match = re
+                    break
+        if match is None:
+            return edge_list
+        used.add(match._id)
+        out.append(match)
+    return out
+
+
+def _auto_realize_face_ref(base, face_ref):
+    """Maps a non-realized ``_FaceRef`` on ``base`` to its realized integer ``FaceId``."""
+    if not isinstance(face_ref, _FaceRef):
+        return face_ref
+    if face_ref._owner is base and isinstance(face_ref.key, int) and not isinstance(face_ref.key, bool):
+        return face_ref
+    if not isinstance(base, _Shape) or not _REALIZE or _T123D is None or not hasattr(_T123D, "bd_realize_faces"):
+        return face_ref
+    realized = _realized_faces(base)
+    if not realized:
+        return face_ref
+    fc = tuple(float(c) for c in face_ref.center)
+    fn = _vnormalize(tuple(face_ref.normal)) if face_ref.normal is not None else None
+    tol = 1.0e-6 * max(_vlen(fc), 1.0e-12)
+    best = None
+    best_dist = float("inf")
+    for rf in realized:
+        if fn is not None and rf.normal is not None:
+            rn = _vnormalize(tuple(rf.normal))
+            if _vdot(fn, rn) < 1.0 - 1.0e-6:
+                continue
+        d = _vlen(_vsub(rf.center, fc))
+        if d < best_dist:
+            best_dist = d
+            best = rf
+    if best is not None and best_dist <= max(tol, 1.0e-4 * max(best.area ** 0.5, 1.0e-12)):
+        return best
+    return face_ref
+
+
 def _submit_blend_rewrite(base, edge_list, kind, size):
     """Constructs and validates a Step 3 ``blend_rewrite`` node over realized
     ``_RealizedEdgeRef`` handles."""
@@ -8366,21 +9633,26 @@ def _submit_blend_rewrite(base, edge_list, kind, size):
         }
     }
     if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-        _T123D.bd_realize_facts(json.dumps(node))
+        verb = "chamfer" if str(kind).startswith("chamfer") else str(kind)
+        _kernel_realize_facts(
+            node,
+            verb=verb,
+            carrier="blend_rewrite",
+            phase="admission",
+            via="_submit_blend_rewrite",
+        )
     return _BlendRewriteResult(node)
 
 
-def fillet(edges, radius, **kwargs):
-    """build123d ``fillet(edges, radius)``: the fillet recording arm.
-
-    The recorded edge references are the base part's own edge vocabulary; the
-    kernel resolves each selector against the base's recorded carrier and
-    certifies the blend through the landed blend profile machinery. For
-    realized solids (booleans, lofts, revolves, earlier rewrites), dispatches
-    to the Step 3 atomic analytic boundary rewriter."""
+def fillet(edges, radius, radius2=None, end_radius=None, law="linear", elliptic=False, continuity=None, **kwargs):
+    """build123d ``fillet(edges, radius)``: constant, variable-radius, elliptic, or G2 fillet."""
     _trace_op("fillet", (edges,))
     if _dry_trace_active():
         return _SkipMarker("fillet")
+    g2_flag = bool(kwargs.pop("g2", False))
+    section = kwargs.pop("section", None)
+    if kwargs:
+        _blend_refuse("fillet", sorted(kwargs)[0])
     if isinstance(edges, _VertexSelection) and edges._face is not None:
         return _fillet_face_vertices(edges._face, list(edges), radius)
     if isinstance(edges, (_EdgeRef, _RealizedEdgeRef)):
@@ -8392,11 +9664,42 @@ def fillet(edges, radius, **kwargs):
         base = getattr(edges, "_owner", None)
     if not isinstance(base, _Shape):
         _refuse("a fillet edge selection outside the recorded base carrier is not a kernel-engine row")
+    is_g2 = g2_flag or (continuity is not None and str(continuity).upper() == "G2")
+    is_elliptic = bool(elliptic) or (section is not None and str(section).lower() == "elliptic")
+    r_pair = None
+    if isinstance(radius, (list, tuple)) and len(radius) == 2:
+        r_pair = (_num(radius[0]), _num(radius[1]))
+    elif radius2 is not None or end_radius is not None:
+        r_pair = (_num(radius), _num(radius2 if radius2 is not None else end_radius))
+    if is_g2 or is_elliptic or r_pair is not None:
+        edge_list = _auto_realize_edge_refs(base, edge_list)
+        if not edge_list or not all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
+            _blend_refuse("fillet", "variable/elliptic/G2 fillet requires realized edges")
+        if is_g2:
+            return _submit_blend_rewrite(base, edge_list, "g2_fillet", _num(radius))
+        if is_elliptic:
+            if r_pair is None:
+                _blend_refuse("fillet", "elliptic fillet requires two semi-axes (r_a, r_b)")
+            return _submit_blend_rewrite(
+                base, edge_list, "elliptic_fillet:" + repr(float(r_pair[1])), r_pair[0]
+            )
+        law_name = str(law or "linear").lower()
+        if law_name not in ("linear", "symmetric_ease"):
+            _blend_refuse("fillet", "unsupported variable fillet radius law: " + law_name)
+        return _submit_blend_rewrite(
+            base,
+            edge_list,
+            "variable_fillet:" + repr(float(r_pair[1])) + ";law=" + law_name,
+            r_pair[0],
+        )
     if edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
         return _submit_blend_rewrite(base, edge_list, "fillet", _num(radius))
     lowered = _blend_by_cutters(base, edge_list, "fillet", _num(radius))
     if lowered is not None:
         return lowered
+    edge_list = _auto_realize_edge_refs(base, edge_list)
+    if edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
+        return _submit_blend_rewrite(base, edge_list, "fillet", _num(radius))
     recorded = [edge._selector() for edge in edge_list]
     node = {
         "fillet": {
@@ -8413,22 +9716,69 @@ def fillet(edges, radius, **kwargs):
             phase="admission",
             via="fillet",
         )
-    return _FilletResult(node)
+    return _FilletResult(node, base=base, edges=edge_list)
 
 
-def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
-    """build123d ``chamfer(edges, length)``: an equal-distance chamfer of box,
-    line-loop prism, cylinder-rim, or realized Step 3 solid edges."""
+def _resolve_chamfer_reference_faces(base, edge_list, reference):
+    """Resolves ``reference`` (Face, FaceSelection/iterable of Faces, or Edge)
+    to sorted logical FaceIds for ``BlendRewriteNode``."""
+    def _face_id(face):
+        face = _auto_realize_face_ref(base, face)
+        if not isinstance(face, _FaceRef):
+            _blend_refuse("chamfer", "unsupported chamfer reference element")
+        if face._owner is not base or not isinstance(face.key, int) or isinstance(face.key, bool):
+            _blend_refuse("chamfer", "chamfer reference face is not a realized face of base")
+        return int(face.key)
+
+    if reference is None:
+        return []
+    if isinstance(reference, _FaceRef):
+        return [_face_id(reference)]
+    if isinstance(reference, _EdgeRef):
+        realized_refs = _auto_realize_edge_refs(base, [reference])
+        if realized_refs and isinstance(realized_refs[0], _RealizedEdgeRef):
+            reference = realized_refs[0]
+        else:
+            _blend_refuse("chamfer", "reference edge on non-realized base")
+    if isinstance(reference, _RealizedEdgeRef):
+        selected_ids = {int(e._id) for e in edge_list if isinstance(e, _RealizedEdgeRef)}
+        matched = []
+        for f in base.faces():
+            f_edges = set(f._edge_ids or ())
+            if int(reference._id) in f_edges and (f_edges & selected_ids):
+                matched.append(_face_id(f))
+        if len(matched) != 1:
+            _blend_refuse("chamfer", "reference edge does not uniquely identify a support face")
+        return matched
+    try:
+        items = list(reference)
+    except TypeError:
+        _blend_refuse("chamfer", "unsupported chamfer reference")
+    ids = [_face_id(item) for item in items]
+    if not ids:
+        _blend_refuse("chamfer", "empty chamfer reference selection")
+    return sorted(set(ids))
+
+
+def chamfer(
+    edges,
+    length,
+    length2=None,
+    angle=None,
+    reference=None,
+    end_length=None,
+    variable=False,
+    **kwargs,
+):
+    """build123d ``chamfer(edges, length, length2=None, angle=None, reference=None)``:
+    equal-distance, asymmetric two-distance, distance-angle, or variable-distance chamfer."""
     _trace_op("chamfer", (edges,))
     if _dry_trace_active():
         return _SkipMarker("chamfer")
     if kwargs:
         _blend_refuse("chamfer", sorted(kwargs)[0])
-    if angle is not None or reference is not None:
-        _blend_refuse("chamfer", "an angle or reference chamfer")
-    d1 = _num(length)
-    if length2 is not None and _num(length2) != d1:
-        _blend_refuse("chamfer", "unequal chamfer lengths")
+    if length2 is not None and angle is not None:
+        _blend_refuse("chamfer", "both length2 and angle")
     if isinstance(edges, (_EdgeRef, _RealizedEdgeRef)):
         edges = [edges]
     edge_list = list(edges)
@@ -8436,9 +9786,87 @@ def chamfer(edges, length, length2=None, angle=None, reference=None, **kwargs):
         base = edge_list[0]._base
     else:
         base = getattr(edges, "_owner", None)
+    has_asym_var = (
+        (isinstance(length, (list, tuple)) and len(length) == 2 and length2 is not None)
+        or (end_length is not None and length2 is not None)
+        or (isinstance(length2, (list, tuple)) and len(length2) == 2)
+    )
+    if has_asym_var:
+        if angle is not None:
+            _blend_refuse("chamfer", "variable chamfer does not accept angle")
+        d1_pair = (
+            (_num(length[0]), _num(length[1]))
+            if isinstance(length, (list, tuple)) and len(length) == 2
+            else (
+                (_num(length), _num(end_length))
+                if end_length is not None
+                else (_num(length), _num(length))
+            )
+        )
+        d2_pair = (
+            (_num(length2[0]), _num(length2[1]))
+            if isinstance(length2, (list, tuple)) and len(length2) == 2
+            else (_num(length2), _num(length2))
+        )
+        edge_list = _auto_realize_edge_refs(base, edge_list)
+        if not isinstance(base, _Shape) or not edge_list or not all(
+            isinstance(e, _RealizedEdgeRef) for e in edge_list
+        ):
+            _blend_refuse("chamfer", "variable chamfer requires realized edges")
+        ref_faces = _resolve_chamfer_reference_faces(base, edge_list, reference)
+        ref_suffix = (";ref=" + ",".join(str(x) for x in ref_faces)) if ref_faces else ""
+        kind = (
+            "variable_chamfer_asymmetric:"
+            + repr(float(d1_pair[1]))
+            + ","
+            + repr(float(d2_pair[0]))
+            + ","
+            + repr(float(d2_pair[1]))
+            + ref_suffix
+        )
+        return _submit_blend_rewrite(base, edge_list, kind, d1_pair[0])
+    var_pair = None
+    if isinstance(length, (list, tuple)) and len(length) == 2:
+        var_pair = (_num(length[0]), _num(length[1]))
+    elif end_length is not None:
+        var_pair = (_num(length), _num(end_length))
+    elif variable and length2 is not None:
+        var_pair = (_num(length), _num(length2))
+    if var_pair is not None:
+        if angle is not None or reference is not None:
+            _blend_refuse("chamfer", "variable chamfer does not accept angle or reference")
+        edge_list = _auto_realize_edge_refs(base, edge_list)
+        if not isinstance(base, _Shape) or not edge_list or not all(
+            isinstance(e, _RealizedEdgeRef) for e in edge_list
+        ):
+            _blend_refuse("chamfer", "variable chamfer requires realized edges")
+        return _submit_blend_rewrite(
+            base, edge_list, "variable_chamfer:" + repr(float(var_pair[1])), var_pair[0]
+        )
+    d1 = _num(length)
+    if isinstance(base, _Shape) and edge_list:
+        edge_list = _auto_realize_edge_refs(base, edge_list)
     if isinstance(base, _Shape) and edge_list and all(isinstance(e, _RealizedEdgeRef) for e in edge_list):
-        return _submit_blend_rewrite(base, edge_list, "chamfer", d1)
-    out = _blend_by_cutters(base, edge_list, "chamfer", d1, force=True) if isinstance(base, _Shape) else None
+        ref_faces = _resolve_chamfer_reference_faces(base, edge_list, reference)
+        ref_suffix = (";ref=" + ",".join(str(x) for x in ref_faces)) if ref_faces else ""
+        if length2 is not None:
+            d2 = _num(length2)
+            if d2 == d1 and not ref_faces:
+                kind = "chamfer"
+            else:
+                kind = "chamfer_two_distance:" + repr(float(d2)) + ref_suffix
+        elif angle is not None:
+            ang = _num(angle)
+            kind = "chamfer_distance_angle:" + repr(float(ang)) + ref_suffix
+        else:
+            kind = "chamfer"
+        return _submit_blend_rewrite(base, edge_list, kind, d1)
+    if reference is not None:
+        _blend_refuse("chamfer", "a reference chamfer on non-realized edges")
+    d2 = _num(length2) if length2 is not None else (d1 * math.tan(math.radians(_num(angle))) if angle is not None else d1)
+    if angle is not None and not (0.0 < _num(angle) < 90.0):
+        _blend_refuse("chamfer", "chamfer angle outside (0, 90) degrees")
+    out = _blend_by_cutters(base, edge_list, "chamfer", d1, size2=d2, force=True) if isinstance(base, _Shape) else None
     if out is None:
         _refuse("chamfer is not a kernel-engine row")
     return out
@@ -8617,7 +10045,9 @@ def mirror(shape, about=None, mode=None, **kwargs):
         return _mirror_row(shape, axis)
     if isinstance(shape, _BooleanResult):
         return _mirror_boolean_row(shape, axis)
-    if isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult)):
+    if isinstance(
+        shape, (_BlendRewriteResult, _ShellRewriteResult, _DirectEditResult, _FilletResult)
+    ):
         return shape._mirrored(axis)
     if isinstance(shape, Compound):
         return Compound(children=[mirror(child, about=about) for child in shape._children])
@@ -8673,6 +10103,9 @@ _TRUCK_NAMES = [
     "revolve",
     "extrude",
     "sweep",
+    "sweep_solid",
+    "cnc_sweep",
+    "cnc_5axis",
     "loft",
     "fillet",
     "chamfer",
@@ -8701,6 +10134,7 @@ _TRUCK_NAMES = [
     "morph_open",
     "morph_close",
     "draft",
+    "delete_faces",
     "Kind",
     "Transition",
     "thicken",
@@ -8750,16 +10184,45 @@ class Part:
         return None
 
 
+class Shell:
+    """build123d ``Shell(faces)``: a closed boundary shell of planar or Coons
+    patch ``Face``s."""
+
+    def __init__(self, faces):
+        self.faces = list(faces)
+
+    def solids(self):
+        return [Solid(self)]
+
+
+def fill(obj, tol=1.0e-6):
+    """Coons surface fill / closed Coons shell constructor:
+    - 4 boundary edges or a 4-edge ``Wire`` -> Coons ``Face``
+    - a ``Shell`` or list of ``Face``s -> closed ``CoonsShell`` solid."""
+    if isinstance(obj, Shell):
+        return Solid(obj)
+    if isinstance(obj, Wire):
+        return Face.make_surface_patch(obj, tol=tol)
+    items = list(obj)
+    if items and all(isinstance(x, Edge) for x in items):
+        return Face.make_surface_patch(items, tol=tol)
+    if items and all(isinstance(x, Face) for x in items):
+        return Solid(Shell(items))
+    _refuse("fill requires 4 boundary edges or a closed shell of faces")
+
+
 class Solid:
     """build123d ``Solid``: the solid constructor/anchor namespace.
 
-    ``Solid.make_loft`` / ``make_cylinder`` / ``make_sphere`` are the landed
-    constructor arms; ``Solid(obj)`` anchors a recorded row and refuses TYPED
-    for an OCC shape."""
+    ``Solid.make_loft`` / ``make_cylinder`` / ``make_sphere`` / ``make_solid``
+    are the landed constructor arms; ``Solid(Shell)`` builds a closed
+    ``CoonsShell`` when all faces are 4-sided Coons/planar quads."""
 
     def __new__(cls, obj=None, *args, **kwargs):
         if isinstance(obj, _Shape):
             return obj
+        if isinstance(obj, Shell):
+            return cls.make_solid(obj)
         _refuse(
             "a Solid over an OCC shape is not a kernel-engine row",
             code="E_NOT_A_KERNEL_ROW",
@@ -8768,6 +10231,28 @@ class Solid:
             phase="authoring",
         )
         return None
+
+    @classmethod
+    def make_solid(cls, shell):
+        """Construct a closed ``SolidSpec::GuidedLoft::CoonsShell`` from a
+        ``Shell`` or sequence of 4-sided ``Face``s."""
+        faces = shell.faces if isinstance(shell, Shell) else list(shell)
+        if len(faces) < 4:
+            _refuse("CoonsShell requires at least 4 faces")
+        coons_faces = []
+        for f in faces:
+            if not isinstance(f, Face):
+                _refuse("Solid.make_solid expects Face elements")
+            coons = getattr(f, "_coons_curves", None)
+            if coons is not None:
+                c0, c1, d0, d1, tol = coons
+            else:
+                if len(f.edges) != 4:
+                    _refuse("CoonsShell faces must have 4 boundary edges")
+                c0, c1, d0, d1 = _orient_coons_four_edges(f.edges)
+                tol = 1.0e-6
+            coons_faces.append({"c0": c0, "c1": c1, "d0": d0, "d1": d1, "tol": tol})
+        return _Part({"kind": "guided_loft", "guided": {"mode": "coons_shell", "faces": coons_faces}})
 
     @classmethod
     def make_loft(cls, sections, ruled=False, **kwargs):
@@ -9161,7 +10646,7 @@ def _planar_edge_specs(base, solid, edge_list, verb, size):
     return specs
 
 
-def _cutter_profile(spec, verb, size):
+def _cutter_profile(spec, verb, size, size2=None):
     """The local cross-section of the material a blend removes along one edge,
     as an ordered ring of line/arc pieces in the plane through the cutter's
     start point, plus the cutter's start point and length."""
@@ -9171,21 +10656,24 @@ def _cutter_profile(spec, verb, size):
     if not (1.0e-6 < phi < math.pi - 1.0e-6):
         _blend_refuse(verb, "a flat or degenerate edge")
     if verb == "fillet":
-        width = size / math.tan(0.5 * phi)
+        w1 = size / math.tan(0.5 * phi)
+        w2 = w1
     else:
-        width = size
-    if width > spec["limit1"] + 1.0e-12 or width > spec["limit2"] + 1.0e-12:
+        w1 = size
+        w2 = size if size2 is None else size2
+    if w1 > spec["limit1"] + 1.0e-12 or w2 > spec["limit2"] + 1.0e-12:
         raise ValueError(verb + ": the size exceeds an adjacent face")
     ext0 = spec.get("ext0")
     ext1 = spec.get("ext1")
     if ext0 is None:
-        ext0 = _end_extension(width, spec["theta0"])
-        ext1 = _end_extension(width, spec["theta1"])
+        w_max = max(w1, w2)
+        ext0 = _end_extension(w_max, spec["theta0"])
+        ext1 = _end_extension(w_max, spec["theta1"])
     e = spec["dir"]
     p = _vsub(spec["start"], _vscaled(e, ext0))
     length = spec["length"] + ext0 + ext1
-    t1 = _vadd(p, _vscaled(s1, width))
-    t2 = _vadd(p, _vscaled(s2, width))
+    t1 = _vadd(p, _vscaled(s1, w1))
+    t2 = _vadd(p, _vscaled(s2, w2))
     if _vdot(_vcross(_vsub(t1, p), _vsub(t2, p)), e) < 0.0:
         t1, t2 = t2, t1
     pieces = [("line", p, t1)]
@@ -9228,16 +10716,18 @@ def _cutter_part(frame, pieces, length):
     return _Part({"kind": "prism", "profile": profile, "amount": float(length), "both": False})
 
 
-def _rim_cutter(base, frame, edge, verb, size):
+def _rim_cutter(base, frame, edge, verb, size, size2=None):
     """The lathe ring a fillet or chamfer of one cylinder rim removes."""
     solid = base._solid
     radius = float(solid["radius"])
     height = float(solid["height"])
-    if size >= radius or 2.0 * size > height + 1.0e-12:
+    d_plane = size
+    d_cyl = size if size2 is None else size2
+    if d_plane >= radius or 2.0 * d_cyl > height + 1.0e-12:
         raise ValueError(verb + ": the size exceeds the cylinder")
     sign = edge._data["sign"]
     zr = 0.5 * height * sign
-    za = zr - size * sign
+    za = zr - d_cyl * sign
     rows = [{"kind": "line", "a": [radius, zr], "b": [radius, za]}]
     if verb == "fillet":
         rows.append({
@@ -9248,8 +10738,8 @@ def _rim_cutter(base, frame, edge, verb, size):
             "end_angle": 90.0 * sign,
         })
     else:
-        rows.append({"kind": "line", "a": [radius, za], "b": [radius - size, zr]})
-    rows.append({"kind": "line", "a": [radius - size, zr], "b": [radius, zr]})
+        rows.append({"kind": "line", "a": [radius, za], "b": [radius - d_plane, zr]})
+    rows.append({"kind": "line", "a": [radius - d_plane, zr], "b": [radius, zr]})
     axis = solid.get("axis", "z")
     z_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (0.0, 0.0, 1.0))))
     x_dir = _vnormalize(_fwd(frame, _cyl_axis_local(axis, (1.0, 0.0, 0.0))))
@@ -9728,7 +11218,7 @@ def _author_cell(cx, cell, junctions):
             cx.face([e_ids[0], e_ids[k], e_ids[k + 1]], d)
 
 
-def _blend_by_cutters(base, edge_list, verb, size, force=False):
+def _blend_by_cutters(base, edge_list, verb, size, size2=None, force=False):
     """A fillet or chamfer of a box, a line-loop prism or a cylinder, lowered
     to the base minus one exact cutter per selected edge: a prism over the
     edge's cross-section (a triangle for a chamfer; for a fillet the region
@@ -9755,7 +11245,8 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
         endpoints = [tuple(p) for edge in edge_list for p in (edge.a, edge.b)]
         if len(edge_list) == 12 or len(set(endpoints)) == len(endpoints):
             return None
-    if not (size > 0.0 and math.isfinite(size)):
+    d2 = size if size2 is None else size2
+    if not (size > 0.0 and math.isfinite(size) and d2 > 0.0 and math.isfinite(d2)):
         raise ValueError(verb + ": the size must be positive")
     frame = _placed_frame(base)
     if frame is None:
@@ -9765,7 +11256,7 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
         for edge in edge_list:
             if edge._kind != "circle":
                 _blend_refuse(verb, "an edge outside the cylinder's rims")
-            cutters.append(_rim_cutter(base, frame, edge, verb, size))
+            cutters.append(_rim_cutter(base, frame, edge, verb, size, size2=d2))
     else:
         if verb == "fillet":
             # Edges that meet at a corner become one composite cutter (cells
@@ -9776,7 +11267,7 @@ def _blend_by_cutters(base, edge_list, verb, size, force=False):
             edge_list = [edge_list[i] for i in singles]
         if edge_list:
             for spec in _planar_edge_specs(base, solid, edge_list, verb, size):
-                pieces, length = _cutter_profile(spec, verb, size)
+                pieces, length = _cutter_profile(spec, verb, size, size2=d2)
                 cutters.append(_cutter_part(frame, pieces, length))
     out = base
     for cutter in cutters:
@@ -9932,11 +11423,12 @@ def SlotArc(*args, **kwargs):
 
 
 def Bezier(*cntl_pnts, weights=None, mode=None, **kwargs):
-    """build123d ``Bezier(*points)``: a non-rational Bezier curve of degree at
-    most three, recorded exactly as the two-sample Hermite spline with the
-    Bezier's end derivatives (a cubic is fixed by its ends and end
-    derivatives; a quadratic is first raised to a cubic). Rational weights
-    and higher degrees refuse typed."""
+    """build123d ``Bezier(*points, weights=None)``: an exact Bezier curve.
+
+    Non-rational curves of degree <= 3 pass ``scale=False`` to
+    ``Edge.make_spline`` so Hermite tangent lengths remain exact (and carry an
+    exact cubic ``_explicit_net``). Rational curves with non-uniform positive
+    ``weights`` carry their exact rational NURBS ``_explicit_net``."""
     if kwargs:
         _refuse("a Bezier option is not a kernel-engine row: " + sorted(kwargs)[0])
     if len(cntl_pnts) == 1 and isinstance(cntl_pnts[0], (list, tuple)) and cntl_pnts[0] \
@@ -9945,8 +11437,32 @@ def Bezier(*cntl_pnts, weights=None, mode=None, **kwargs):
     pts = [_point3(p) for p in cntl_pnts]
     if weights is not None:
         ws = [_num(w) for w in weights]
-        if len(ws) != len(pts) or any(w != ws[0] for w in ws):
-            _refuse("a rational Bezier is not a kernel-engine row")
+        if len(ws) != len(pts) or any(w <= 0.0 for w in ws):
+            _refuse("Bezier weights must match control points and be > 0")
+        if any(w != ws[0] for w in ws):
+            d = len(pts) - 1
+            if d < 1:
+                _refuse("rational Bezier needs at least 2 control points")
+            knots = [0.0] * (d + 1) + [1.0] * (d + 1)
+            net = {
+                "degree": d,
+                "knots": knots,
+                "knot_multiplicities": [[0.0, d + 1], [1.0, d + 1]],
+                "control_points": [list(p) for p in pts],
+                "weights": ws,
+            }
+            p0, t0_u = _eval_spline_net(net, 0.0)
+            p1, t1_u = _eval_spline_net(net, 1.0)
+            return Edge(
+                "spline",
+                [p0, p1],
+                options={
+                    "tangents": (t0_u, t1_u),
+                    "scale": False,
+                    "weights": ws,
+                    "_explicit_net": net,
+                },
+            )
     if len(pts) == 2:
         return Edge.make_line(pts[0], pts[1])
     if len(pts) == 3:
@@ -9965,13 +11481,35 @@ def Bezier(*cntl_pnts, weights=None, mode=None, **kwargs):
         _refuse("a closed Bezier is not a kernel-engine row")
     t0 = tuple(_vscaled(_vsub(p1, p0), 3.0 / h))
     t1 = tuple(_vscaled(_vsub(p3, p2), 3.0 / h))
-    return Edge.make_spline([p0, p3], tangents=(t0, t1))
+    return Edge.make_spline(
+        [p0, p3],
+        tangents=(t0, t1),
+        scale=False,
+        _explicit_net={
+            "degree": 3,
+            "knots": [0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0],
+            "knot_multiplicities": [[0.0, 4], [1.0, 4]],
+            "control_points": [list(p0), list(p1), list(p2), list(p3)],
+            "weights": [1.0, 1.0, 1.0, 1.0],
+        },
+    )
 
 
 Edge.make_bezier = staticmethod(lambda *points, weights=None: Bezier(*points, weights=weights))
 
 
 Plane.ZX = Plane(origin=(0.0, 0.0, 0.0), x_dir=(0.0, 0.0, 1.0), z_dir=(0.0, 1.0, 0.0))
+
+
+def _solid_make_box(length, width, height, plane=None, **kwargs):
+    """build123d ``Solid.make_box(length, width, height, plane)``: the corner
+    sits at the plane origin and the box extends along +x, +y, +z."""
+    if kwargs:
+        _refuse("a Solid.make_box option is not a kernel-engine row: " + sorted(kwargs)[0])
+    part = Box(length, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+    if plane is not None and isinstance(plane, Plane):
+        return plane * part
+    return part
 
 
 def _solid_make_cylinder(radius, height, plane=None, angle=360.0, **kwargs):
@@ -10037,6 +11575,7 @@ def _solid_revolve(section, angle, axis, **kwargs):
     return revolve(section, axis=axis, revolution_arc=angle, **kwargs)
 
 
+Solid.make_box = staticmethod(_solid_make_box)
 Solid.make_cylinder = staticmethod(_solid_make_cylinder)
 Solid.make_cone = staticmethod(_solid_make_cone)
 Solid.extrude = staticmethod(_solid_extrude)
@@ -10875,7 +12414,7 @@ def _move_shape_in_place(shape, delta):
     elif isinstance(shape, _BooleanResult):
         placed = shape._placed(delta)
         shape._placement = placed._placement
-    elif isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult)):
+    elif isinstance(shape, (_BlendRewriteResult, _ShellRewriteResult, _DirectEditResult)):
         placed = shape._placed(delta)
         shape._node_data = placed._node_data
     prev = getattr(shape, "_joint_delta", None)
@@ -11029,7 +12568,13 @@ def _submit_morph_rewrite(part, radius, mode):
         }
     }
     if _T123D is not None and hasattr(_T123D, "bd_realize_facts"):
-        _T123D.bd_realize_facts(json.dumps(node))
+        _kernel_realize_facts(
+            node,
+            verb=mode,
+            carrier="morphology",
+            phase="admission",
+            via="_submit_morph_rewrite",
+        )
     return _ShellRewriteResult(node)
 
 
@@ -11089,6 +12634,146 @@ def morph_close(part, radius):
     return _submit_morph_rewrite(part, radius, "morph_close")
 
 
+def _sweep_part_frame(part):
+    """Extract `(origin, x_dir, y_dir, z_dir)` world frame of a placed `_Part`."""
+    node = part._node()
+    origin = [float(node.get("x", 0.0)), float(node.get("y", 0.0)), float(node.get("z", 0.0))]
+    rot = node.get("rotation")
+    if rot is not None:
+        xd = [float(v) for v in rot["x_dir"]]
+        yd = [float(v) for v in rot["y_dir"]]
+    else:
+        rz = math.radians(float(node.get("rz", 0.0)))
+        c, s = math.cos(rz), math.sin(rz)
+        xd = [c, s, 0.0]
+        yd = [-s, c, 0.0]
+    zd = [
+        xd[1] * yd[2] - xd[2] * yd[1],
+        xd[2] * yd[0] - xd[0] * yd[2],
+        xd[0] * yd[1] - xd[1] * yd[0],
+    ]
+    return origin, xd, yd, zd
+
+
+def _sweep_tool_from_part(tool):
+    """Convert a `dict` or primitive `_Part` into a `SweepToolSpec` dictionary."""
+    if isinstance(tool, Mapping):
+        return dict(tool)
+    if not isinstance(tool, _Part):
+        raise TypeError(f"sweep_solid tool must be a Part or SweepToolSpec dict, got {type(tool)!r}")
+    node = tool._node()
+    solid = node.get("solid")
+    if not isinstance(solid, Mapping):
+        raise ValueError("sweep_solid tool has no solid specification")
+    origin, xd, yd, zd = _sweep_part_frame(tool)
+    kind = solid.get("kind")
+    if kind == "sphere":
+        return {"kind": "sphere", "center": origin, "radius": float(solid["radius"])}
+    if kind == "box":
+        return {
+            "kind": "box",
+            "center": origin,
+            "half_extents": [
+                0.5 * float(solid["length"]),
+                0.5 * float(solid["width"]),
+                0.5 * float(solid["height"]),
+            ],
+            "x_dir": xd,
+            "y_dir": yd,
+            "z_dir": zd,
+        }
+    if kind == "cylinder":
+        ax_name = solid.get("axis", "z")
+        ax = xd if ax_name == "x" else (yd if ax_name == "y" else zd)
+        h = float(solid["height"])
+        base = [origin[i] - 0.5 * h * ax[i] for i in range(3)]
+        return {
+            "kind": "cylinder",
+            "origin": base,
+            "axis": ax,
+            "radius": float(solid["radius"]),
+            "height": h,
+        }
+    if kind == "cone":
+        h = float(solid["height"])
+        base = [origin[i] - 0.5 * h * zd[i] for i in range(3)]
+        return {
+            "kind": "cone",
+            "origin": base,
+            "axis": zd,
+            "r0": float(solid["bottom_radius"]),
+            "r1": float(solid["top_radius"]),
+            "height": h,
+        }
+    if kind == "torus":
+        return {
+            "kind": "torus",
+            "center": origin,
+            "axis": zd,
+            "major_radius": float(solid["major"]),
+            "minor_radius": float(solid["minor"]),
+        }
+    raise ValueError(f"sweep_solid does not support converting Part kind {kind!r}; pass SweepToolSpec dict")
+
+
+def sweep_solid(tool, motion):
+    """Exact grazing-envelope solid-swept volume (`SolidSpec::SolidSweep` Motion)."""
+    tool_spec = _sweep_tool_from_part(tool)
+    if not isinstance(motion, Mapping):
+        raise TypeError("sweep_solid motion must be a SweepMotionSpec dict")
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "motion",
+                "tool": tool_spec,
+                "motion": dict(motion),
+            },
+        }
+    )
+
+
+def cnc_sweep(cutter, moves):
+    """Exact 3-axis CNC cutter swept volume (`SolidSpec::SolidSweep` Cnc3Axis)."""
+    if not isinstance(cutter, Mapping):
+        raise TypeError("cnc_sweep cutter must be a CncCutterSpec dict")
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "cnc_3_axis",
+                "cutter": dict(cutter),
+                "moves": [dict(m) for m in moves],
+            },
+        }
+    )
+
+
+def cnc_5axis(passes):
+    """Exact 5-axis CNC cutter swept volume (`SolidSpec::SolidSweep` Cnc5Axis)."""
+    norm_passes = []
+    for p in passes:
+        if not isinstance(p, Mapping):
+            raise TypeError("cnc_5axis pass must be a Cnc5AxisPassSpec dict")
+        norm_passes.append(
+            {
+                "cutter": dict(p["cutter"]),
+                "tip": [float(v) for v in p["tip"]],
+                "tool_axis": [float(v) for v in p["tool_axis"]],
+                "motion": dict(p["motion"]),
+            }
+        )
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "cnc_5_axis",
+                "passes": norm_passes,
+            },
+        }
+    )
+
+
 def draft(profile, height, angle=0.0, both=False):
     """C5 ruled draft ergonomics: extrudes ``profile`` along its normal with
     taper/draft ``angle`` (degrees)."""
@@ -11100,6 +12785,11 @@ _TRUCK_NAMES.extend([
     "faceted_solid",
     "brep_solid",
     "realize_accuracy",
+    "move_faces",
+    "offset_faces",
+    "replace_faces",
+    "Shell",
+    "fill",
     "Mode",
     "BuildPart",
     "BuildSketch",
@@ -11681,7 +13371,7 @@ def _truck_export_glb(obj, glb_path: str, deflection=None, surface_tol=None) -> 
             raw = _T123D.bd_realize_glb(tree, str(glb_path), **options)
             return json.loads(raw) if raw else None
         except BaseException as exc:
-            if type(exc).__name__ in ("Refused", "Unresolved"):
+            if _is_kernel_refusal_exc(exc):
                 _augment_refusal(exc, verb="export_glb")
             raise
     else:
@@ -11708,18 +13398,32 @@ def _error_record(exc, module=None, entry=None):
     preserved -- the client-side complement of the kernel's
     ``refusal_to_pyerr`` typing. Other exception types keep today's behavior.
     """
-    kind = type(exc).__name__
     is_client_guard = isinstance(exc, ClientGuardError)
-    typed = kind in ("Refused", "Unresolved") or is_client_guard
+    if is_client_guard:
+        kind = "ClientGuard"
+    elif _is_refused_exc(exc):
+        kind = "Refused"
+    elif _is_unresolved_exc(exc):
+        kind = "Unresolved"
+    else:
+        kind = type(exc).__name__
+    typed = kind in ("Refused", "Unresolved", "ClientGuard")
     swallowed_wrapper = None
     if not typed and kind == "RuntimeError" and _SWALLOWED_REFUSAL is not None:
         swallowed_wrapper = {"kind": kind, "message": str(exc)}
         exc = _SWALLOWED_REFUSAL
-        kind = type(exc).__name__
         is_client_guard = isinstance(exc, ClientGuardError)
-        typed = kind in ("Refused", "Unresolved") or is_client_guard
+        if is_client_guard:
+            kind = "ClientGuard"
+        elif _is_refused_exc(exc):
+            kind = "Refused"
+        elif _is_unresolved_exc(exc):
+            kind = "Unresolved"
+        else:
+            kind = type(exc).__name__
+        typed = kind in ("Refused", "Unresolved", "ClientGuard")
     payload = getattr(exc, "payload", None)
-    error = {"kind": "ClientGuard" if is_client_guard else kind}
+    error = {"kind": kind}
     if is_client_guard:
         error["typed"] = True
         guard = getattr(exc, "guard", None)
