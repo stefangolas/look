@@ -2290,7 +2290,101 @@ fn float_cover_inner(
         report,
         pairs: pair_records,
         replaced_faces,
+        shared_edges: identity_table.shared_edges,
     }
+}
+
+/// Retags `FaceBoundary` segments on an untouched restored base cell when a
+/// shared-edge stretch proves that `other_leaf` crosses along `(from, to)`,
+/// preserving geometry, ids, grade, seed, and uvs unchanged.
+fn upgrade_restored_cell_shared_edges(
+    cell: RegularLeaf,
+    shared_edges: &BTreeMap<(usize, u32), Vec<super::identity_table::SharedEdgeStretch>>,
+) -> RegularLeaf {
+    let Some(stretches) = shared_edges.get(&(cell.leaf(), cell.face())) else {
+        return cell;
+    };
+    if stretches.is_empty() {
+        return cell;
+    }
+    let pos_by_id: BTreeMap<u64, [f64; 3]> = cell
+        .ids()
+        .iter()
+        .copied()
+        .zip(cell.vertices().iter().copied())
+        .collect();
+    let mut changed = false;
+    let mut segments = Vec::with_capacity(cell.segments().len());
+    for seg in cell.segments() {
+        if seg.source() == CellSegmentSource::FaceBoundary {
+            if let (Some(&a), Some(&b)) = (pos_by_id.get(&seg.from()), pos_by_id.get(&seg.to())) {
+                let flips = shared_edge_flip(stretches, a, b);
+                super::witness::event_if("cover", "shared_edge_retagged", !flips.is_empty()); // @witness(cover.shared_edge_retagged)
+                if let Some(first_leaf) = flips.iter().next() {
+                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                    changed = true;
+                    let mut also = seg.also().clone();
+                    for other_leaf in flips.iter().skip(1) {
+                        also.insert(other_leaf);
+                    }
+                    segments.push(
+                        CellSegment::with_partner(
+                            seg.from(),
+                            seg.to(),
+                            CellSegmentSource::Trace,
+                            Some(first_leaf),
+                        )
+                        .with_also(also),
+                    );
+                    continue;
+                }
+            }
+        }
+        segments.push(seg.clone());
+    }
+    if !changed {
+        return cell;
+    }
+    let rebuilt = if matches!(cell.grade(), P2Grade::Certified) {
+        RegularLeaf::certified_with_cell(
+            cell.leaf(),
+            cell.face(),
+            cell.param(),
+            cell.vertices().to_vec(),
+            cell.loops().to_vec(),
+            cell.ids().to_vec(),
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+        )
+    } else {
+        RegularLeaf::graded_with_cell(
+            cell.leaf(),
+            cell.face(),
+            cell.param(),
+            cell.vertices().to_vec(),
+            cell.loops().to_vec(),
+            cell.ids().to_vec(),
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+            cell.grade().clone(),
+            cell.measure(),
+        )
+    };
+    match rebuilt {
+        Some(next) => next.with_seed(cell.seed()).with_uvs(cell.uvs().to_vec()),
+        None => cell,
+    }
+}
+
+/// Retags `FaceBoundary` segments on a restored whole-face cell using
+/// recorded shared-edge crossing stretches, without altering geometry or grade.
+pub fn retag_restored_cell_shared_edges(
+    cell: RegularLeaf,
+    float: &FloatCoverOutcome,
+) -> RegularLeaf {
+    upgrade_restored_cell_shared_edges(cell, &float.shared_edges)
 }
 
 /// The stable label of an arrangement refusal.
@@ -2308,6 +2402,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
         .iter()
         .filter(|cell| !float.replaced_faces.contains(&(cell.leaf(), cell.face())))
         .cloned()
+        .map(|cell| upgrade_restored_cell_shared_edges(cell, &float.shared_edges))
         .collect();
     for face in &float.faces {
         regular.extend(face.leaves.iter().cloned());
