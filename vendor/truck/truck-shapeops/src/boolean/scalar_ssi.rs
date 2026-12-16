@@ -1021,8 +1021,7 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
     }
     let p_end = surface.subs(u, v);
     let res = implicit.geometric_residual([p_end.x, p_end.y, p_end.z]);
-    let floor_res = 1.0e-9_f64; // H-3: sub-nanometer fallback cap when exact_at is finer
-    let res_tol = floor_res.max(super::incidence::exact_at(&[[p_end.x, p_end.y, p_end.z]]));
+    let res_tol = super::incidence::exact_at(&[[p_end.x, p_end.y, p_end.z]]);
     if res.is_finite() && res <= res_tol {
         Some(([u, v], p_end, res))
     } else {
