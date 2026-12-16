@@ -66,6 +66,7 @@ import struct
 import sys
 import time
 import types
+from collections.abc import Mapping
 from pathlib import Path
 
 DOOR_VERSION = "1"
@@ -5121,16 +5122,18 @@ class _Part(_Shape):
         return self
 
     def rotate(self, axis, angle):
+        """build123d ``Shape.rotate(axis, angle)``: returns a rotated copy."""
         if not isinstance(axis, Axis):
             _refuse("rotate about an axis carrier is not a kernel-engine row")
         direction = _point3(axis.direction)
+        out = self._copy()
         if _num(angle) == 0.0:
-            return self
+            return out
         offset = axis._offset()
         if offset is not None:
-            _locate_in_place(self, Pos(*_vscaled(offset, -1.0)))
-            self.rotate(Axis(axis.direction), angle)
-            return _locate_in_place(self, Pos(*offset))
+            _locate_in_place(out, Pos(*_vscaled(offset, -1.0)))
+            out = out.rotate(Axis(axis.direction), angle)
+            return _locate_in_place(out, Pos(*offset))
         if _is_z_axis(direction):
             # A rotation R about the world z axis through the origin moves the
             # part's origin to R p and turns its orientation by R: with no
@@ -5139,16 +5142,16 @@ class _Part(_Shape):
             a = math.radians(_num(angle))
             c, s_ = math.cos(a), math.sin(a)
             turn = lambda v: (v[0] * c - v[1] * s_, v[0] * s_ + v[1] * c, v[2])
-            self._x, self._y, _ = turn((self._x, self._y, self._z))
-            if self._rot is None:
-                self._rz += math.degrees(a)
+            out._x, out._y, _ = turn((out._x, out._y, out._z))
+            if out._rot is None:
+                out._rz += math.degrees(a)
             else:
-                self._rot = tuple(turn(column) for column in self._rot)
-                self._rz = 0.0
-            return self
+                out._rot = tuple(turn(column) for column in out._rot)
+                out._rz = 0.0
+            return out
         # rotate about a non-z axis records a full frame (the method path).
         frame = _axis_angle_frame(direction, _num(angle))
-        return _locate_in_place(self, frame)
+        return _locate_in_place(out, frame)
 
     def solids(self):
         return [self]
@@ -8673,6 +8676,9 @@ _TRUCK_NAMES = [
     "revolve",
     "extrude",
     "sweep",
+    "sweep_solid",
+    "cnc_sweep",
+    "cnc_5axis",
     "loft",
     "fillet",
     "chamfer",
@@ -11087,6 +11093,148 @@ def morph_open(part, radius):
 def morph_close(part, radius):
     """C5 declarative morphological closing: ``Close_r(M) = (M ⊕ B_r) ⊖ B_r``."""
     return _submit_morph_rewrite(part, radius, "morph_close")
+
+
+def _sweep_part_frame(part):
+    """Extract `(origin, x_dir, y_dir, z_dir)` world frame of a placed `_Part`."""
+    raw = part._node()
+    node = raw.get("part", raw)
+    origin = [float(node.get("x", 0.0)), float(node.get("y", 0.0)), float(node.get("z", 0.0))]
+    rot = node.get("rotation")
+    if rot is not None:
+        xd = [float(v) for v in rot["x_dir"]]
+        yd = [float(v) for v in rot["y_dir"]]
+    else:
+        rz = math.radians(float(node.get("rz", 0.0)))
+        c, s = math.cos(rz), math.sin(rz)
+        xd = [c, s, 0.0]
+        yd = [-s, c, 0.0]
+    zd = [
+        xd[1] * yd[2] - xd[2] * yd[1],
+        xd[2] * yd[0] - xd[0] * yd[2],
+        xd[0] * yd[1] - xd[1] * yd[0],
+    ]
+    return origin, xd, yd, zd
+
+
+def _sweep_tool_from_part(tool):
+    """Convert a `dict` or primitive `_Part` into a `SweepToolSpec` dictionary."""
+    if isinstance(tool, Mapping):
+        return dict(tool)
+    if not isinstance(tool, _Part):
+        raise TypeError(f"sweep_solid tool must be a Part or SweepToolSpec dict, got {type(tool)!r}")
+    raw = tool._node()
+    node = raw.get("part", raw)
+    solid = node.get("solid")
+    if not isinstance(solid, Mapping):
+        raise ValueError("sweep_solid tool has no solid specification")
+    origin, xd, yd, zd = _sweep_part_frame(tool)
+    kind = solid.get("kind")
+    if kind == "sphere":
+        return {"kind": "sphere", "center": origin, "radius": float(solid["radius"])}
+    if kind == "box":
+        return {
+            "kind": "box",
+            "center": origin,
+            "half_extents": [
+                0.5 * float(solid["length"]),
+                0.5 * float(solid["width"]),
+                0.5 * float(solid["height"]),
+            ],
+            "x_dir": xd,
+            "y_dir": yd,
+            "z_dir": zd,
+        }
+    if kind == "cylinder":
+        ax_name = solid.get("axis", "z")
+        ax = xd if ax_name == "x" else (yd if ax_name == "y" else zd)
+        h = float(solid["height"])
+        base = [origin[i] - 0.5 * h * ax[i] for i in range(3)]
+        return {
+            "kind": "cylinder",
+            "origin": base,
+            "axis": ax,
+            "radius": float(solid["radius"]),
+            "height": h,
+        }
+    if kind == "cone":
+        h = float(solid["height"])
+        base = [origin[i] - 0.5 * h * zd[i] for i in range(3)]
+        return {
+            "kind": "cone",
+            "origin": base,
+            "axis": zd,
+            "r0": float(solid["bottom_radius"]),
+            "r1": float(solid["top_radius"]),
+            "height": h,
+        }
+    if kind == "torus":
+        return {
+            "kind": "torus",
+            "center": origin,
+            "axis": zd,
+            "major_radius": float(solid["major"]),
+            "minor_radius": float(solid["minor"]),
+        }
+    raise ValueError(f"sweep_solid does not support converting Part kind {kind!r}; pass SweepToolSpec dict")
+
+
+def sweep_solid(tool, motion):
+    """Exact grazing-envelope solid-swept volume (`SolidSpec::SolidSweep` Motion)."""
+    tool_spec = _sweep_tool_from_part(tool)
+    if not isinstance(motion, Mapping):
+        raise TypeError("sweep_solid motion must be a SweepMotionSpec dict")
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "motion",
+                "tool": tool_spec,
+                "motion": dict(motion),
+            },
+        }
+    )
+
+
+def cnc_sweep(cutter, moves):
+    """Exact 3-axis CNC cutter swept volume (`SolidSpec::SolidSweep` Cnc3Axis)."""
+    if not isinstance(cutter, Mapping):
+        raise TypeError("cnc_sweep cutter must be a CncCutterSpec dict")
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "cnc_3_axis",
+                "cutter": dict(cutter),
+                "moves": [dict(m) for m in moves],
+            },
+        }
+    )
+
+
+def cnc_5axis(passes):
+    """Exact 5-axis CNC cutter swept volume (`SolidSpec::SolidSweep` Cnc5Axis)."""
+    norm_passes = []
+    for p in passes:
+        if not isinstance(p, Mapping):
+            raise TypeError("cnc_5axis pass must be a Cnc5AxisPassSpec dict")
+        norm_passes.append(
+            {
+                "cutter": dict(p["cutter"]),
+                "tip": [float(v) for v in p["tip"]],
+                "tool_axis": [float(v) for v in p["tool_axis"]],
+                "motion": dict(p["motion"]),
+            }
+        )
+    return _Part(
+        {
+            "kind": "solid_sweep",
+            "sweep": {
+                "mode": "cnc_5_axis",
+                "passes": norm_passes,
+            },
+        }
+    )
 
 
 def draft(profile, height, angle=0.0, both=False):

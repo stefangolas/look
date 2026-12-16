@@ -807,6 +807,251 @@ pub enum SolidSpec {
         #[serde(default)]
         ruled: bool,
     },
+    /// Exact grazing-envelope solid-swept volume or 3-axis/5-axis CNC cutter
+    /// sweep realized through `leaf::solid_sweep` / `leaf::cnc_sweep`.
+    SolidSweep { sweep: SolidSweepSpec },
+}
+
+/// Tool geometry for [`SolidSweepSpec::Motion`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SweepToolSpec {
+    Sphere {
+        center: [f64; 3],
+        radius: f64,
+    },
+    Ellipsoid {
+        center: [f64; 3],
+        radii: [f64; 3],
+        x_dir: [f64; 3],
+        y_dir: [f64; 3],
+        z_dir: [f64; 3],
+    },
+    Cylinder {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        radius: f64,
+        height: f64,
+    },
+    Cone {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        r0: f64,
+        r1: f64,
+        height: f64,
+    },
+    Torus {
+        center: [f64; 3],
+        axis: [f64; 3],
+        major_radius: f64,
+        minor_radius: f64,
+    },
+    Box {
+        center: [f64; 3],
+        half_extents: [f64; 3],
+        x_dir: [f64; 3],
+        y_dir: [f64; 3],
+        z_dir: [f64; 3],
+    },
+    RoundedBox {
+        center: [f64; 3],
+        half_extents: [f64; 3],
+        radius: f64,
+        x_dir: [f64; 3],
+        y_dir: [f64; 3],
+        z_dir: [f64; 3],
+    },
+    Polyhedron {
+        vertices: Vec<[f64; 3]>,
+        faces: Vec<Vec<usize>>,
+    },
+    Revolved {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        profile: Vec<LatheEdge>,
+    },
+    SplinePrism {
+        spline: SplineNet,
+        origin: [f64; 3],
+        x_dir: [f64; 3],
+        y_dir: [f64; 3],
+        z_dir: [f64; 3],
+        y_min: f64,
+        y_max: f64,
+    },
+    BallStem {
+        ball_center: [f64; 3],
+        ball_radius: f64,
+        stem_axis: [f64; 3],
+        stem_radius: f64,
+        stem_length: f64,
+    },
+    HelicalCoil {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        start_vec: [f64; 3],
+        helix_radius: f64,
+        tube_radius: f64,
+        pitch: f64,
+        turn_rad: f64,
+        spherical_caps: bool,
+    },
+    WormThread {
+        axis_origin: [f64; 3],
+        axis_dir: [f64; 3],
+        ref_dir: [f64; 3],
+        x_min: f64,
+        x_max: f64,
+        r_at_x0: f64,
+        dr_dx: f64,
+        half_radial_height: f64,
+        lead: f64,
+        half_axial_width: f64,
+        pressure_tan: f64,
+    },
+    PlanarPolygonPrism {
+        origin: [f64; 3],
+        x_dir: [f64; 3],
+        y_dir: [f64; 3],
+        z_dir: [f64; 3],
+        polygon: Vec<[f64; 2]>,
+        z_min: f64,
+        z_max: f64,
+    },
+}
+
+/// Rigid motion for [`SolidSweepSpec::Motion`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SweepMotionSpec {
+    Translation {
+        delta: [f64; 3],
+    },
+    Rotation {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        angle_rad: f64,
+    },
+    Helical {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        lead: f64,
+        turn_rad: f64,
+    },
+    AlongPlanarBezier {
+        ctrl: Vec<[f64; 3]>,
+        up: [f64; 3],
+        orient_with_tangent: bool,
+    },
+    Trochoidal {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        turn_rad: f64,
+        delta: [f64; 3],
+    },
+    GrowingLeadHelical {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        lead_a: f64,
+        lead_b: f64,
+        turn_rad: f64,
+    },
+    HelicalThenTranslation {
+        origin: [f64; 3],
+        axis: [f64; 3],
+        lead: f64,
+        turn_rad: f64,
+        withdraw_delta: [f64; 3],
+    },
+    DualRotation {
+        axis_a_origin: [f64; 3],
+        axis_a_dir: [f64; 3],
+        rate_a: f64,
+        axis_b_origin: [f64; 3],
+        axis_b_dir: [f64; 3],
+        rate_b: f64,
+        t_min: f64,
+        t_max: f64,
+    },
+    RackRoll {
+        axis_origin: [f64; 3],
+        axis_dir: [f64; 3],
+        slide_dir: [f64; 3],
+        pitch_radius: f64,
+        angle_min: f64,
+        angle_max: f64,
+    },
+}
+
+/// 3-axis upright CNC cutter geometry (tip at local `[0, 0, 0]`, axis `+Z`).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CncCutterSpec {
+    FlatEnd {
+        radius: f64,
+        height: f64,
+    },
+    BallEnd {
+        radius: f64,
+        height: f64,
+    },
+    BullNose {
+        radius: f64,
+        corner_radius: f64,
+        height: f64,
+    },
+    Drill {
+        radius: f64,
+        tip_angle_deg: f64,
+        height: f64,
+    },
+}
+
+/// One 3-axis CNC tip move in world/part coordinates.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CncMoveSpec {
+    Line {
+        from: [f64; 3],
+        to: [f64; 3],
+    },
+    Arc {
+        from: [f64; 3],
+        to: [f64; 3],
+        center: [f64; 3],
+        normal: [f64; 3],
+        ccw: bool,
+    },
+}
+
+/// Single pass of a 5-axis CNC program in [`SolidSweepSpec::Cnc5Axis`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Cnc5AxisPassSpec {
+    pub cutter: CncCutterSpec,
+    pub tip: [f64; 3],
+    pub tool_axis: [f64; 3],
+    pub motion: SweepMotionSpec,
+}
+
+/// Variant payload for [`SolidSpec::SolidSweep`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "mode", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SolidSweepSpec {
+    /// General solid-swept volume under translation, rotation, or constant-lead helix.
+    Motion {
+        tool: SweepToolSpec,
+        motion: SweepMotionSpec,
+    },
+    /// 3-axis CNC cutter sweep along a sequence of linear and circular arc moves.
+    #[serde(rename = "cnc_3_axis")]
+    Cnc3Axis {
+        cutter: CncCutterSpec,
+        moves: Vec<CncMoveSpec>,
+    },
+    /// 5-axis CNC cutter sweep over a sequence of oriented tool passes.
+    #[serde(rename = "cnc_5_axis")]
+    Cnc5Axis { passes: Vec<Cnc5AxisPassSpec> },
 }
 
 /// One recorded rational B-spline surface patch carried on a B-rep solid.
@@ -1552,7 +1797,7 @@ fn solid_carrier_class(solid: &SolidSpec) -> CarrierClass {
             CarrierClass::Swept
         }
         SolidSpec::Polyhedron { .. } => CarrierClass::Canonical,
-        SolidSpec::Tube { .. } => CarrierClass::Swept,
+        SolidSpec::Tube { .. } | SolidSpec::SolidSweep { .. } => CarrierClass::Swept,
     }
 }
 
@@ -2141,6 +2386,453 @@ impl CanonicalHash for SolidSpec {
                         }
                     }
                 }
+            }
+            SolidSpec::SolidSweep { sweep } => {
+                hash_tag(state, 16);
+                sweep.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for SplineNet {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        hash_f64(state, self.degree as f64);
+        hash_f64(state, self.knots.len() as f64);
+        for &k in &self.knots {
+            hash_f64(state, k);
+        }
+        hash_f64(state, self.knot_multiplicities.len() as f64);
+        for &(k, m) in &self.knot_multiplicities {
+            hash_f64(state, k);
+            hash_f64(state, m as f64);
+        }
+        self.control_points.canonical_hash(state);
+        hash_f64(state, self.weights.len() as f64);
+        for &w in &self.weights {
+            hash_f64(state, w);
+        }
+    }
+}
+
+impl CanonicalHash for SweepToolSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            SweepToolSpec::Sphere { center, radius } => {
+                hash_tag(state, 0);
+                center.canonical_hash(state);
+                hash_f64(state, *radius);
+            }
+            SweepToolSpec::Ellipsoid {
+                center,
+                radii,
+                x_dir,
+                y_dir,
+                z_dir,
+            } => {
+                hash_tag(state, 1);
+                center.canonical_hash(state);
+                radii.canonical_hash(state);
+                x_dir.canonical_hash(state);
+                y_dir.canonical_hash(state);
+                z_dir.canonical_hash(state);
+            }
+            SweepToolSpec::Cylinder {
+                origin,
+                axis,
+                radius,
+                height,
+            } => {
+                hash_tag(state, 2);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *radius);
+                hash_f64(state, *height);
+            }
+            SweepToolSpec::Cone {
+                origin,
+                axis,
+                r0,
+                r1,
+                height,
+            } => {
+                hash_tag(state, 3);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *r0);
+                hash_f64(state, *r1);
+                hash_f64(state, *height);
+            }
+            SweepToolSpec::Torus {
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+            } => {
+                hash_tag(state, 4);
+                center.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *major_radius);
+                hash_f64(state, *minor_radius);
+            }
+            SweepToolSpec::Box {
+                center,
+                half_extents,
+                x_dir,
+                y_dir,
+                z_dir,
+            } => {
+                hash_tag(state, 5);
+                center.canonical_hash(state);
+                half_extents.canonical_hash(state);
+                x_dir.canonical_hash(state);
+                y_dir.canonical_hash(state);
+                z_dir.canonical_hash(state);
+            }
+            SweepToolSpec::RoundedBox {
+                center,
+                half_extents,
+                radius,
+                x_dir,
+                y_dir,
+                z_dir,
+            } => {
+                hash_tag(state, 6);
+                center.canonical_hash(state);
+                half_extents.canonical_hash(state);
+                hash_f64(state, *radius);
+                x_dir.canonical_hash(state);
+                y_dir.canonical_hash(state);
+                z_dir.canonical_hash(state);
+            }
+            SweepToolSpec::Polyhedron { vertices, faces } => {
+                hash_tag(state, 7);
+                vertices.canonical_hash(state);
+                state.write_usize(faces.len());
+                for f in faces {
+                    state.write_usize(f.len());
+                    for &idx in f {
+                        state.write_usize(idx);
+                    }
+                }
+            }
+            SweepToolSpec::Revolved {
+                origin,
+                axis,
+                profile,
+            } => {
+                hash_tag(state, 8);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                profile.canonical_hash(state);
+            }
+            SweepToolSpec::SplinePrism {
+                spline,
+                origin,
+                x_dir,
+                y_dir,
+                z_dir,
+                y_min,
+                y_max,
+            } => {
+                hash_tag(state, 9);
+                spline.canonical_hash(state);
+                origin.canonical_hash(state);
+                x_dir.canonical_hash(state);
+                y_dir.canonical_hash(state);
+                z_dir.canonical_hash(state);
+                hash_f64(state, *y_min);
+                hash_f64(state, *y_max);
+            }
+            SweepToolSpec::BallStem {
+                ball_center,
+                ball_radius,
+                stem_axis,
+                stem_radius,
+                stem_length,
+            } => {
+                hash_tag(state, 10);
+                ball_center.canonical_hash(state);
+                hash_f64(state, *ball_radius);
+                stem_axis.canonical_hash(state);
+                hash_f64(state, *stem_radius);
+                hash_f64(state, *stem_length);
+            }
+            SweepToolSpec::HelicalCoil {
+                origin,
+                axis,
+                start_vec,
+                helix_radius,
+                tube_radius,
+                pitch,
+                turn_rad,
+                spherical_caps,
+            } => {
+                hash_tag(state, 11);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                start_vec.canonical_hash(state);
+                hash_f64(state, *helix_radius);
+                hash_f64(state, *tube_radius);
+                hash_f64(state, *pitch);
+                hash_f64(state, *turn_rad);
+                spherical_caps.canonical_hash(state);
+            }
+            SweepToolSpec::WormThread {
+                axis_origin,
+                axis_dir,
+                ref_dir,
+                x_min,
+                x_max,
+                r_at_x0,
+                dr_dx,
+                half_radial_height,
+                lead,
+                half_axial_width,
+                pressure_tan,
+            } => {
+                hash_tag(state, 12);
+                axis_origin.canonical_hash(state);
+                axis_dir.canonical_hash(state);
+                ref_dir.canonical_hash(state);
+                hash_f64(state, *x_min);
+                hash_f64(state, *x_max);
+                hash_f64(state, *r_at_x0);
+                hash_f64(state, *dr_dx);
+                hash_f64(state, *half_radial_height);
+                hash_f64(state, *lead);
+                hash_f64(state, *half_axial_width);
+                hash_f64(state, *pressure_tan);
+            }
+            SweepToolSpec::PlanarPolygonPrism {
+                origin,
+                x_dir,
+                y_dir,
+                z_dir,
+                polygon,
+                z_min,
+                z_max,
+            } => {
+                hash_tag(state, 13);
+                origin.canonical_hash(state);
+                x_dir.canonical_hash(state);
+                y_dir.canonical_hash(state);
+                z_dir.canonical_hash(state);
+                polygon.canonical_hash(state);
+                hash_f64(state, *z_min);
+                hash_f64(state, *z_max);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for SweepMotionSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            SweepMotionSpec::Translation { delta } => {
+                hash_tag(state, 0);
+                delta.canonical_hash(state);
+            }
+            SweepMotionSpec::Rotation {
+                origin,
+                axis,
+                angle_rad,
+            } => {
+                hash_tag(state, 1);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *angle_rad);
+            }
+            SweepMotionSpec::Helical {
+                origin,
+                axis,
+                lead,
+                turn_rad,
+            } => {
+                hash_tag(state, 2);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *lead);
+                hash_f64(state, *turn_rad);
+            }
+            SweepMotionSpec::AlongPlanarBezier {
+                ctrl,
+                up,
+                orient_with_tangent,
+            } => {
+                hash_tag(state, 3);
+                ctrl.canonical_hash(state);
+                up.canonical_hash(state);
+                orient_with_tangent.canonical_hash(state);
+            }
+            SweepMotionSpec::Trochoidal {
+                origin,
+                axis,
+                turn_rad,
+                delta,
+            } => {
+                hash_tag(state, 4);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *turn_rad);
+                delta.canonical_hash(state);
+            }
+            SweepMotionSpec::GrowingLeadHelical {
+                origin,
+                axis,
+                lead_a,
+                lead_b,
+                turn_rad,
+            } => {
+                hash_tag(state, 5);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *lead_a);
+                hash_f64(state, *lead_b);
+                hash_f64(state, *turn_rad);
+            }
+            SweepMotionSpec::HelicalThenTranslation {
+                origin,
+                axis,
+                lead,
+                turn_rad,
+                withdraw_delta,
+            } => {
+                hash_tag(state, 6);
+                origin.canonical_hash(state);
+                axis.canonical_hash(state);
+                hash_f64(state, *lead);
+                hash_f64(state, *turn_rad);
+                withdraw_delta.canonical_hash(state);
+            }
+            SweepMotionSpec::DualRotation {
+                axis_a_origin,
+                axis_a_dir,
+                rate_a,
+                axis_b_origin,
+                axis_b_dir,
+                rate_b,
+                t_min,
+                t_max,
+            } => {
+                hash_tag(state, 7);
+                axis_a_origin.canonical_hash(state);
+                axis_a_dir.canonical_hash(state);
+                hash_f64(state, *rate_a);
+                axis_b_origin.canonical_hash(state);
+                axis_b_dir.canonical_hash(state);
+                hash_f64(state, *rate_b);
+                hash_f64(state, *t_min);
+                hash_f64(state, *t_max);
+            }
+            SweepMotionSpec::RackRoll {
+                axis_origin,
+                axis_dir,
+                slide_dir,
+                pitch_radius,
+                angle_min,
+                angle_max,
+            } => {
+                hash_tag(state, 8);
+                axis_origin.canonical_hash(state);
+                axis_dir.canonical_hash(state);
+                slide_dir.canonical_hash(state);
+                hash_f64(state, *pitch_radius);
+                hash_f64(state, *angle_min);
+                hash_f64(state, *angle_max);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for CncCutterSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            CncCutterSpec::FlatEnd { radius, height } => {
+                hash_tag(state, 0);
+                hash_f64(state, *radius);
+                hash_f64(state, *height);
+            }
+            CncCutterSpec::BallEnd { radius, height } => {
+                hash_tag(state, 1);
+                hash_f64(state, *radius);
+                hash_f64(state, *height);
+            }
+            CncCutterSpec::BullNose {
+                radius,
+                corner_radius,
+                height,
+            } => {
+                hash_tag(state, 2);
+                hash_f64(state, *radius);
+                hash_f64(state, *corner_radius);
+                hash_f64(state, *height);
+            }
+            CncCutterSpec::Drill {
+                radius,
+                tip_angle_deg,
+                height,
+            } => {
+                hash_tag(state, 3);
+                hash_f64(state, *radius);
+                hash_f64(state, *tip_angle_deg);
+                hash_f64(state, *height);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for CncMoveSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            CncMoveSpec::Line { from, to } => {
+                hash_tag(state, 0);
+                from.canonical_hash(state);
+                to.canonical_hash(state);
+            }
+            CncMoveSpec::Arc {
+                from,
+                to,
+                center,
+                normal,
+                ccw,
+            } => {
+                hash_tag(state, 1);
+                from.canonical_hash(state);
+                to.canonical_hash(state);
+                center.canonical_hash(state);
+                normal.canonical_hash(state);
+                ccw.canonical_hash(state);
+            }
+        }
+    }
+}
+
+impl CanonicalHash for Cnc5AxisPassSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        self.cutter.canonical_hash(state);
+        self.tip.canonical_hash(state);
+        self.tool_axis.canonical_hash(state);
+        self.motion.canonical_hash(state);
+    }
+}
+
+impl CanonicalHash for SolidSweepSpec {
+    fn canonical_hash<H: Hasher>(&self, state: &mut H) {
+        match self {
+            SolidSweepSpec::Motion { tool, motion } => {
+                hash_tag(state, 0);
+                tool.canonical_hash(state);
+                motion.canonical_hash(state);
+            }
+            SolidSweepSpec::Cnc3Axis { cutter, moves } => {
+                hash_tag(state, 1);
+                cutter.canonical_hash(state);
+                moves.canonical_hash(state);
+            }
+            SolidSweepSpec::Cnc5Axis { passes } => {
+                hash_tag(state, 2);
+                passes.canonical_hash(state);
             }
         }
     }

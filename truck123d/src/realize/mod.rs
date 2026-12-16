@@ -29,7 +29,7 @@ pub use query::{
 };
 pub use solid_set::{SolidMember, SolidSet};
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
@@ -37,9 +37,10 @@ use truck_epistemics::realize::{
     Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
+use truck_shapeops::boolean::nary::ConstructionGrade;
 
-use crate::bd_bridge::TreeNode;
-use crate::csg::{self, Csg, NodeId as CsgNodeId};
+use crate::bd_bridge::{LatheEdge, SolidSpec, SolidSweepSpec, TreeNode};
+use crate::csg::{self, Csg, NodeId as CsgNodeId, Placement, Recipe};
 use crate::observe;
 
 pub use truck_shapeops::boolean::nary::Realized;
@@ -951,6 +952,27 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             return Ok(realized);
         }
     }
+    let sweep_inner = match csg {
+        Csg::Leaf {
+            recipe: Recipe::Solid(SolidSpec::SolidSweep { sweep }),
+            place,
+            ..
+        } => Some((sweep, place)),
+        Csg::Compound { members, .. } => match members.as_slice() {
+            [
+                Csg::Leaf {
+                    recipe: Recipe::Solid(SolidSpec::SolidSweep { sweep }),
+                    place,
+                    ..
+                },
+            ] => Some((sweep, place)),
+            _ => None,
+        },
+        _ => None,
+    };
+    if let Some((sweep, place)) = sweep_inner {
+        return realize_solid_sweep_direct(sweep, place, node);
+    }
     if let Some((mat_leaves, mat_f, count)) = materialize::collect_for_member(node) {
         match realize_with_roi(&mat_leaves, &mat_f, node) {
             Ok(realized) => return Ok(realized),
@@ -962,11 +984,332 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
             }
         }
     }
-    let (leaves, f) = collect(csg, node)?;
+    let (leaves, f, sweep_grade) = collect_with_grade(csg, node)?;
     if std::env::var_os("LOOK_ROI_CENSUS").is_some() {
         truck_shapeops::boolean::nary::roi_census(&f, &leaves);
     }
-    realize_with_roi(&leaves, &f, node)
+    let realized = if let Some(batched) = realize_batched_subtraction(&leaves, &f, node)? {
+        batched
+    } else {
+        realize_with_roi(&leaves, &f, node)?
+    };
+    let needs_grade = !matches!(sweep_grade.worst(), truck_epistemics::P2Grade::Certified);
+    let is_cert_min = matches!(
+        truck_epistemics::Policy::default_construction().required_p2_grade,
+        truck_epistemics::P2GradeRequirement::CertifiedMinimum
+    );
+    if needs_grade || is_cert_min {
+        return stage(Stage::R6, node, || {
+            let r = realized.with_construction_grade(&sweep_grade);
+            enforce_p2_grade_policy(&r)?;
+            Ok(r)
+        });
+    }
+    Ok(realized)
+}
+
+fn enforce_p2_grade_policy(realized: &Realized) -> Result<(), Cause> {
+    let policy = truck_epistemics::Policy::default_construction();
+    let satisfied = match policy.required_p2_grade {
+        truck_epistemics::P2GradeRequirement::CertifiedMinimum => {
+            matches!(
+                realized.construction_grade().worst(),
+                truck_epistemics::P2Grade::Certified
+            )
+        }
+        truck_epistemics::P2GradeRequirement::SnappedAllowed => true,
+    };
+    if !satisfied {
+        return Err(Cause::Local {
+            backing: Backing::Inconclusive,
+            kind: RefusalKind::Conditioning,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some(format!(
+                    "P2 grade {:?} below {:?}",
+                    realized.construction_grade().worst(),
+                    policy.required_p2_grade
+                )),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
+    }
+    Ok(())
+}
+
+fn place_leaf_solid(local: leaf::LeafSolid, place: &Placement) -> Result<leaf::LeafSolid, Cause> {
+    if leaf::is_identity_placement(place) {
+        return Ok(local);
+    }
+    let table = truck_shapeops::boolean::result_table::ResultTable::from_assembly(
+        None,
+        local.boundary(),
+        &[],
+    );
+    leaf::place_result_table_as_leaf(&table, place)
+}
+
+fn build_solid_sweep_leaves_with_grade(
+    sweep: &SolidSweepSpec,
+    place: &Placement,
+) -> Result<leaf::solid_sweep::SolidSweepOutput, Cause> {
+    let out = leaf::solid_sweep::build_solid_sweep_with_grade(sweep)?;
+    let mut placed_leaves = Vec::with_capacity(out.leaves.len());
+    for local_leaf in out.leaves {
+        placed_leaves.push(place_leaf_solid(local_leaf, place)?);
+    }
+    Ok(leaf::solid_sweep::SolidSweepOutput {
+        leaves: placed_leaves,
+        grade: out.grade,
+        residuals: out.residuals,
+    })
+}
+
+fn realize_solid_sweep_direct(
+    sweep: &SolidSweepSpec,
+    place: &Placement,
+    node: &NodeId,
+) -> Result<Realized, Refusal> {
+    let out = stage(Stage::R1, node, || {
+        build_solid_sweep_leaves_with_grade(sweep, place)
+    })?;
+    if out.leaves.len() == 1 {
+        let realized = stage(Stage::R6, node, || {
+            let r = truck_shapeops::boolean::nassemble::realize_single_leaf(&out.leaves[0])
+                .ok_or_else(|| Cause::Local {
+                    backing: Backing::Inconclusive,
+                    kind: RefusalKind::AssemblyNonManifold,
+                    leaves: Vec::new(),
+                    evidence: Evidence {
+                        residual: Some("solid_sweep leaf failed single-leaf realization".into()),
+                        ..Evidence::default()
+                    },
+                    partial: None,
+                })?
+                .with_construction_grade(&out.grade);
+            enforce_p2_grade_policy(&r)?;
+            Ok(r)
+        })?;
+        let _facts = stage(Stage::R7, node, || {
+            observe::facts::facts_of_realized(&realized)
+        })?;
+        let _mesh = stage(Stage::R8, node, || {
+            observe::mesh::tessellate_realized(&realized)
+        })?;
+        return Ok(realized);
+    }
+    let vars: Vec<Expr> = (0..out.leaves.len()).map(|i| Expr::Var(i as u32)).collect();
+    let f = BoolFn::new(Expr::Or(vars));
+    let realized = realize_with_roi(&out.leaves, &f, node)?;
+    let needs_grade = !matches!(out.grade.worst(), truck_epistemics::P2Grade::Certified);
+    let is_cert_min = matches!(
+        truck_epistemics::Policy::default_construction().required_p2_grade,
+        truck_epistemics::P2GradeRequirement::CertifiedMinimum
+    );
+    if needs_grade || is_cert_min {
+        return stage(Stage::R6, node, || {
+            let r = realized.with_construction_grade(&out.grade);
+            enforce_p2_grade_policy(&r)?;
+            Ok(r)
+        });
+    }
+    Ok(realized)
+}
+
+/// Evaluates the exact volume of a [`SolidSweepSpec`] via its realized
+/// boundary [`ResultTable`], used by `bd_bridge::solid_volume`.
+pub(crate) fn solid_sweep_volume(
+    sweep: &SolidSweepSpec,
+) -> Result<f64, truck_base::evidence::Refusal> {
+    let dummy = NodeId::new([0u8; 32]);
+    let place = match csg::normalize_tree(&TreeNode::Part {
+        part: crate::bd_bridge::PartSpec {
+            scale: None,
+            solid: SolidSpec::Box {
+                length: 1.0,
+                width: 1.0,
+                height: 1.0,
+            },
+            x: 0.0,
+            y: 0.0,
+            z: 0.0,
+            rz: 0.0,
+            rotation: None,
+            mirror: None,
+            label: None,
+            color: None,
+        },
+    }) {
+        Ok(Csg::Leaf { place, .. }) => place,
+        _ => return Err(truck_base::evidence::Refusal::Empty),
+    };
+    let realized = realize_solid_sweep_direct(sweep, &place, &dummy)
+        .map_err(|_| truck_base::evidence::Refusal::Empty)?;
+    let facts = query::realized_member_facts(&realized);
+    if facts.volume.is_finite() && facts.volume > 0.0 {
+        Ok(facts.volume)
+    } else {
+        Err(truck_base::evidence::Refusal::Empty)
+    }
+}
+
+fn collect_or_vars(expr: &Expr, out: &mut Vec<usize>) -> bool {
+    match expr {
+        Expr::Var(idx) => {
+            out.push(*idx as usize);
+            true
+        }
+        Expr::Or(items) => items.iter().all(|it| collect_or_vars(it, out)),
+        Expr::Not(_) | Expr::And(_) => false,
+    }
+}
+
+fn extract_batched_subtraction(expr: &Expr) -> Option<(usize, Vec<usize>)> {
+    let Expr::And(terms) = expr else {
+        return None;
+    };
+    let mut base: Option<usize> = None;
+    let mut tools = Vec::new();
+    for term in terms {
+        match term {
+            Expr::Var(idx) => {
+                if base.is_some() {
+                    return None;
+                }
+                base = Some(*idx as usize);
+            }
+            Expr::Not(inner) => {
+                if !collect_or_vars(inner, &mut tools) {
+                    return None;
+                }
+            }
+            Expr::And(_) | Expr::Or(_) => return None,
+        }
+    }
+    let base_idx = base?;
+    if tools.len() <= 8 || tools.contains(&base_idx) {
+        return None;
+    }
+    let mut seen = BTreeSet::new();
+    tools.retain(|idx| seen.insert(*idx));
+    if tools.len() <= 8 {
+        return None;
+    }
+    Some((base_idx, tools))
+}
+
+fn leaf_solid_bbox(leaf: &leaf::LeafSolid) -> [[f64; 3]; 2] {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    let bnd = leaf.boundary();
+    for &p in bnd.vertices() {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    for f in bnd.faces() {
+        if let Some(net) = f.net() {
+            for &p in net.points() {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+        }
+    }
+    if !lo[0].is_finite() {
+        return [[0.0; 3]; 2];
+    }
+    [lo, hi]
+}
+
+fn bboxes_overlap(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> bool {
+    let span = (0..3)
+        .map(|k| {
+            (a[1][k] - a[0][k])
+                .abs()
+                .max((b[1][k] - b[0][k]).abs())
+                .max(1.0)
+        })
+        .fold(0.0_f64, f64::max);
+    let pad = 1.0e-5 * span; // H-3
+    (0..3).all(|k| a[0][k] <= b[1][k] + pad && a[1][k] >= b[0][k] - pad)
+}
+
+fn realize_batched_subtraction(
+    leaves: &[leaf::LeafSolid],
+    f: &BoolFn,
+    node: &NodeId,
+) -> Result<Option<Realized>, Refusal> {
+    let Some((base_idx, tool_indices)) = extract_batched_subtraction(f.expr()) else {
+        return Ok(None);
+    };
+    let base_bbox = leaf_solid_bbox(&leaves[base_idx]);
+    let surviving: Vec<usize> = tool_indices
+        .into_iter()
+        .filter(|&idx| bboxes_overlap(base_bbox, leaf_solid_bbox(&leaves[idx])))
+        .collect();
+    if surviving.is_empty() {
+        return Ok(Some(realize_with_roi(
+            &[leaves[base_idx].clone()],
+            &BoolFn::new(Expr::Var(0)),
+            node,
+        )?));
+    }
+    if surviving.len() <= 6 {
+        return Ok(None);
+    }
+    let envelopes: Vec<crate::bd_bridge::ToolEnvelope> = surviving
+        .iter()
+        .enumerate()
+        .map(|(i, &leaf_idx)| {
+            let bb = leaf_solid_bbox(&leaves[leaf_idx]);
+            crate::bd_bridge::ToolEnvelope {
+                id: i as u32,
+                min: bb[0],
+                max: bb[1],
+            }
+        })
+        .collect();
+    let plan = crate::bd_bridge::batch_tool_indices(&envelopes);
+    let mut curr_leaf = leaves[base_idx].clone();
+    const MAX_BATCH_TOOLS: usize = 16;
+    for group in plan.groups {
+        for chunk in group.chunks(MAX_BATCH_TOOLS) {
+            let curr_bb = leaf_solid_bbox(&curr_leaf);
+            let active: Vec<usize> = chunk
+                .iter()
+                .map(|&id| surviving[id as usize])
+                .filter(|&leaf_idx| bboxes_overlap(curr_bb, leaf_solid_bbox(&leaves[leaf_idx])))
+                .collect();
+            if active.is_empty() {
+                continue;
+            }
+            let mut batch_leaves = Vec::with_capacity(1 + active.len());
+            batch_leaves.push(curr_leaf.clone());
+            for leaf_idx in active {
+                batch_leaves.push(leaves[leaf_idx].clone());
+            }
+            let vars: Vec<Expr> = (1..batch_leaves.len())
+                .map(|i| Expr::Var(i as u32))
+                .collect();
+            let batch_f = BoolFn::new(Expr::And(vec![
+                Expr::Var(0),
+                Expr::Not(Box::new(Expr::Or(vars))),
+            ]));
+            match realize_as_leaf_solid(&batch_leaves, &batch_f, node)? {
+                Some(next_leaf) => curr_leaf = next_leaf,
+                None => return Ok(None),
+            }
+        }
+    }
+    Ok(Some(realize_with_roi(
+        &[curr_leaf],
+        &BoolFn::new(Expr::Var(0)),
+        node,
+    )?))
 }
 
 fn realize_with_roi(
@@ -1389,11 +1732,20 @@ fn realize_stages(
 /// R5/R6 refuses answers `None` in its slot (realized standalone by the
 /// caller).
 fn realize_members_shared(members: &[&Csg]) -> Option<Vec<Option<Realized>>> {
+    if matches!(
+        truck_epistemics::Policy::default_construction().required_p2_grade,
+        truck_epistemics::P2GradeRequirement::CertifiedMinimum
+    ) {
+        return None;
+    }
     let node = node_of_csg(members.first()?);
     let mut leaves: Vec<leaf::LeafSolid> = Vec::new();
     let mut exprs: Vec<Expr> = Vec::new();
     for member in members {
-        let (sub, f) = collect_uninterned(member, &node).ok()?;
+        let (sub, f, grade) = collect_uninterned_with_grade(member, &node).ok()?;
+        if !matches!(grade.worst(), truck_epistemics::P2Grade::Certified) {
+            return None;
+        }
         exprs.push(shift_member_expr(f.expr(), leaves.len()));
         leaves.extend(sub);
     }
@@ -1540,18 +1892,164 @@ pub(crate) fn collect_effective(member: &Csg) -> Option<(Vec<leaf::LeafSolid>, B
 /// by construction. Interning ignores polarity: a leaf read both positive and
 /// negated is one variable, so `A - (A & B)` evaluates as `A & !B`.
 fn collect(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
-    let (leaves, f) = collect_uninterned(csg, node)?;
+    let (leaves, f, _) = collect_uninterned_with_grade(csg, node)?;
     Ok(intern_leaves(leaves, f))
+}
+
+fn collect_with_grade(
+    csg: &Csg,
+    node: &NodeId,
+) -> Result<(Vec<leaf::LeafSolid>, BoolFn, ConstructionGrade), Refusal> {
+    let (leaves, f, grade) = collect_uninterned_with_grade(csg, node)?;
+    let (unique, remapped_f) = intern_leaves(leaves, f);
+    Ok((unique, remapped_f, grade))
 }
 
 /// Collects the leaves in recorded order without interning. Recursive calls use
 /// this builder so a parent's `BoolFn` keeps indexing the full recorded leaf
 /// list until [`intern_leaves`] remaps it once at the top.
 fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>, BoolFn), Refusal> {
+    let (leaves, f, _) = collect_uninterned_with_grade(csg, node)?;
+    Ok((leaves, f))
+}
+
+fn shift_expr(expr: &Expr, offset: usize) -> Expr {
+    match expr {
+        Expr::Var(i) => Expr::Var((*i as usize + offset) as u32),
+        Expr::Not(inner) => Expr::Not(Box::new(shift_expr(inner, offset))),
+        Expr::And(args) => Expr::And(args.iter().map(|a| shift_expr(a, offset)).collect()),
+        Expr::Or(args) => Expr::Or(args.iter().map(|a| shift_expr(a, offset)).collect()),
+    }
+}
+
+fn substitute_expr(expr: &Expr, subs: &[Expr]) -> Expr {
+    match expr {
+        Expr::Var(i) => subs
+            .get(*i as usize)
+            .cloned()
+            .unwrap_or_else(|| Expr::Var(*i)),
+        Expr::Not(inner) => Expr::Not(Box::new(substitute_expr(inner, subs))),
+        Expr::And(args) => Expr::And(args.iter().map(|a| substitute_expr(a, subs)).collect()),
+        Expr::Or(args) => Expr::Or(args.iter().map(|a| substitute_expr(a, subs)).collect()),
+    }
+}
+
+fn unwrap_single_csg_leaf<'a>(mut csg: &'a Csg) -> Option<(&'a Recipe, &'a Placement)> {
+    loop {
+        match csg {
+            Csg::Leaf { recipe, place, .. } => return Some((recipe, place)),
+            Csg::Compound { members, .. } if members.len() == 1 => csg = &members[0],
+            Csg::Compound { .. } | Csg::Op { .. } => return None,
+        }
+    }
+}
+
+fn extract_cyl_bounds_from_csg(mut csg: &Csg, leaves: &[leaf::LeafSolid]) -> (f64, f64, f64, f64) {
+    let mut z_lo = f64::INFINITY;
+    let mut z_hi = f64::NEG_INFINITY;
+    let mut r_hi_bb = 0.0_f64;
+    for lf in leaves {
+        let bb = leaf_solid_bbox(lf);
+        z_lo = z_lo.min(bb[0][2]);
+        z_hi = z_hi.max(bb[1][2]);
+        for &x in &[bb[0][0], bb[1][0]] {
+            for &y in &[bb[0][1], bb[1][1]] {
+                r_hi_bb = r_hi_bb.max(x.hypot(y));
+            }
+        }
+    }
+    while let Csg::Compound { members, .. } = csg {
+        if members.len() == 1 {
+            csg = &members[0];
+        } else {
+            break;
+        }
+    }
+    if let Csg::Leaf {
+        recipe: Recipe::Solid(solid),
+        ..
+    } = csg
+    {
+        if let SolidSpec::Lathe { profile, .. } | SolidSpec::SectionLathe { profile, .. } = solid {
+            let mut r_lo = f64::INFINITY;
+            let mut r_hi = 0.0_f64;
+            for edge in profile {
+                match edge {
+                    LatheEdge::Line { a, b } => {
+                        r_lo = r_lo.min(a[0].abs()).min(b[0].abs());
+                        r_hi = r_hi.max(a[0].abs()).max(b[0].abs());
+                    }
+                    LatheEdge::Spline { points, .. } => {
+                        for p in points {
+                            r_lo = r_lo.min(p[0].abs());
+                            r_hi = r_hi.max(p[0].abs());
+                        }
+                    }
+                    LatheEdge::Arc { center, radius, .. } => {
+                        r_lo = r_lo.min((center[0] - radius).abs());
+                        r_hi = r_hi.max(center[0].abs() + radius.abs());
+                    }
+                }
+            }
+            if !r_lo.is_finite() {
+                r_lo = 0.0;
+            }
+            if r_hi <= r_lo {
+                r_hi = r_hi_bb;
+            }
+            return (r_lo, r_hi, z_lo, z_hi);
+        }
+        if let SolidSpec::Cylinder { radius, .. } = solid {
+            return (0.0, *radius, z_lo, z_hi);
+        }
+        return (0.0, r_hi_bb, z_lo, z_hi);
+    }
+    if let Csg::Op { f, args, .. } = csg {
+        if args.len() >= 2 {
+            if let Expr::And(terms) = f.expr() {
+                if let Some(Expr::Var(0)) = terms.first() {
+                    if let Some((Recipe::Solid(SolidSpec::Cylinder { radius: r_out, .. }), _)) =
+                        unwrap_single_csg_leaf(&args[0])
+                    {
+                        let mut r_in = 0.0_f64;
+                        if let Some((Recipe::Solid(SolidSpec::Cylinder { radius: r_i, .. }), _)) =
+                            unwrap_single_csg_leaf(&args[1])
+                        {
+                            if matches!(&terms[1], Expr::Not(b) if matches!(b.as_ref(), Expr::Var(1)))
+                            {
+                                r_in = *r_i;
+                            }
+                        }
+                        return (r_in, *r_out, z_lo, z_hi);
+                    }
+                }
+            }
+        }
+    }
+    (0.0, r_hi_bb, z_lo, z_hi)
+}
+
+fn collect_uninterned_with_grade(
+    csg: &Csg,
+    node: &NodeId,
+) -> Result<(Vec<leaf::LeafSolid>, BoolFn, ConstructionGrade), Refusal> {
     match csg {
         Csg::Leaf {
             id, recipe, place, ..
         } => {
+            if let Recipe::Solid(SolidSpec::SolidSweep { sweep }) = recipe {
+                let out = stage(Stage::R1, node, || {
+                    build_solid_sweep_leaves_with_grade(sweep, place)
+                })?;
+                let n = out.leaves.len();
+                let vars: Vec<Expr> = (0..n).map(|i| Expr::Var(i as u32)).collect();
+                let f = if n == 1 {
+                    BoolFn::new(Expr::Var(0))
+                } else {
+                    BoolFn::new(Expr::Or(vars))
+                };
+                return Ok((out.leaves, f, out.grade));
+            }
             let leaf = stage_run(
                 Stage::R1,
                 node,
@@ -1561,15 +2059,130 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
                 },
                 |_, _| ClaimVerdict::Proven(()),
             )?;
-            Ok((vec![leaf], BoolFn::new(Expr::Var(0))))
+            Ok((
+                vec![leaf],
+                BoolFn::new(Expr::Var(0)),
+                ConstructionGrade::CERTIFIED,
+            ))
         }
         Csg::Op { f, args, .. } => {
-            let mut leaves = Vec::new();
-            for arg in args {
-                let (sub, _) = collect_uninterned(arg, node)?;
-                leaves.extend(sub);
+            let mut has_worm_hob = false;
+            if let Expr::And(terms) = f.expr() {
+                if terms.len() == args.len()
+                    && matches!(terms.first(), Some(Expr::Var(0)))
+                    && args.len() >= 2
+                {
+                    for (idx, term) in terms.iter().enumerate().skip(1) {
+                        if matches!(term, Expr::Not(b) if matches!(b.as_ref(), Expr::Var(v) if *v as usize == idx))
+                        {
+                            if let Some((Recipe::Solid(SolidSpec::SolidSweep { sweep }), _)) =
+                                unwrap_single_csg_leaf(&args[idx])
+                            {
+                                if leaf::solid_sweep::is_full_turn_worm_hob(sweep) {
+                                    has_worm_hob = true;
+                                }
+                            }
+                        }
+                    }
+                }
             }
-            Ok((leaves, f.clone()))
+            if has_worm_hob {
+                let mut leaves = Vec::new();
+                let mut subs = vec![Expr::Var(0); args.len()];
+                let mut grade = ConstructionGrade::CERTIFIED;
+                let mut base_leaves: Option<Vec<leaf::LeafSolid>> = None;
+                let mut cyl_in_r = 0.0_f64;
+
+                let hob_mask: Vec<bool> = args
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, arg)| {
+                        idx >= 1
+                            && matches!(
+                                unwrap_single_csg_leaf(arg),
+                                Some((Recipe::Solid(SolidSpec::SolidSweep { sweep }), _))
+                                    if leaf::solid_sweep::is_full_turn_worm_hob(sweep)
+                            )
+                    })
+                    .collect();
+
+                for (idx, arg) in args.iter().enumerate() {
+                    if hob_mask[idx] {
+                        continue;
+                    }
+                    let offset = leaves.len();
+                    let (sub, sub_f, sub_g) = collect_uninterned_with_grade(arg, node)?;
+                    if idx == 0 {
+                        base_leaves = Some(sub.clone());
+                    } else if let Some((Recipe::Solid(SolidSpec::Cylinder { radius, .. }), _)) =
+                        unwrap_single_csg_leaf(arg)
+                    {
+                        cyl_in_r = cyl_in_r.max(*radius);
+                    }
+                    subs[idx] = shift_expr(sub_f.expr(), offset);
+                    leaves.extend(sub);
+                    grade.join_grade(&sub_g);
+                }
+
+                let (mut r_lo, r_hi, z_lo, z_hi) = if let Some(ref b_leaves) = base_leaves {
+                    extract_cyl_bounds_from_csg(&args[0], b_leaves)
+                } else {
+                    (0.0, 0.0, 0.0, 0.0)
+                };
+                if cyl_in_r > r_lo && cyl_in_r < r_hi {
+                    r_lo = cyl_in_r;
+                }
+
+                for (idx, arg) in args.iter().enumerate() {
+                    if !hob_mask[idx] {
+                        continue;
+                    }
+                    let Some((Recipe::Solid(SolidSpec::SolidSweep { sweep }), place)) =
+                        unwrap_single_csg_leaf(arg)
+                    else {
+                        continue;
+                    };
+                    let out = stage(Stage::R1, node, || {
+                        let raw_out = leaf::solid_sweep::build_worm_hob_cutters_for_bounds(
+                            sweep, r_lo, r_hi, z_lo, z_hi,
+                        )?;
+                        let mut placed_leaves = Vec::with_capacity(raw_out.leaves.len());
+                        for lf in raw_out.leaves {
+                            placed_leaves.push(place_leaf_solid(lf, place)?);
+                        }
+                        Ok(leaf::solid_sweep::SolidSweepOutput {
+                            leaves: placed_leaves,
+                            grade: raw_out.grade,
+                            residuals: raw_out.residuals,
+                        })
+                    })?;
+                    let offset = leaves.len();
+                    let n = out.leaves.len();
+                    let mut vars = Vec::with_capacity(n);
+                    for (i, lf) in out.leaves.into_iter().enumerate() {
+                        leaves.push(lf);
+                        vars.push(Expr::Var((offset + i) as u32));
+                    }
+                    subs[idx] = if n == 1 {
+                        vars[0].clone()
+                    } else {
+                        Expr::Or(vars)
+                    };
+                    grade.join_grade(&out.grade);
+                }
+                return Ok((leaves, BoolFn::new(substitute_expr(f.expr(), &subs)), grade));
+            }
+            let mut leaves = Vec::new();
+            let mut subs = Vec::with_capacity(args.len());
+            let mut grade = ConstructionGrade::CERTIFIED;
+            for arg in args {
+                let offset = leaves.len();
+                let (sub, sub_f, sub_g) = collect_uninterned_with_grade(arg, node)?;
+                subs.push(shift_expr(sub_f.expr(), offset));
+                leaves.extend(sub);
+                grade.join_grade(&sub_g);
+            }
+            Ok((leaves, BoolFn::new(substitute_expr(f.expr(), &subs)), grade))
         }
         // RZ-76: a one-member Compound is the single-solid row and collects as
         // its member (unchanged behavior for single-solid rows). A multi-member
@@ -1577,10 +2190,13 @@ fn collect_uninterned(csg: &Csg, node: &NodeId) -> Result<(Vec<leaf::LeafSolid>,
         // refuses; `realize_solid_set` owns the N-member path and peels the
         // members before this walk. No Boolean is ever formed across members.
         Csg::Compound { members, .. } => match members.as_slice() {
-            [member] => collect_uninterned(member, node),
-            [] | [_, _, ..] => stage(Stage::R0, node, || {
-                Err::<(Vec<leaf::LeafSolid>, BoolFn), Cause>(not_built("R0-normalize"))
-            }),
+            [member] => collect_uninterned_with_grade(member, node),
+            [] | [_, _, ..] => {
+                stage(Stage::R0, node, || {
+                    Err::<(), Cause>(not_built("R0-normalize"))
+                })?;
+                unreachable!("stage() returned Ok on unconditional Err")
+            }
         },
     }
 }

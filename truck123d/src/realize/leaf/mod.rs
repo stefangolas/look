@@ -32,6 +32,7 @@ use truck_epistemics::realize::{
 use crate::csg::{Placement, Recipe};
 
 mod analytic;
+pub mod cnc_sweep;
 mod fillet;
 pub mod guided_loft;
 mod lathe;
@@ -43,6 +44,7 @@ pub mod offset2d;
 mod polyhedron;
 mod prism;
 mod reconcile;
+pub mod solid_sweep;
 mod tube;
 
 pub use truck_shapeops::boolean::nary::LeafSolid;
@@ -933,7 +935,7 @@ pub(crate) const RING_SEGMENTS: usize = 32;
 // ---------------------------------------------------------------------------
 
 /// Signed area of a closed 2-D loop (shoelace); positive for counter-clockwise.
-fn signed_area_2d(poly: &[(f64, f64)]) -> f64 {
+pub(crate) fn signed_area_2d(poly: &[(f64, f64)]) -> f64 {
     let mut a = 0.0;
     let n = poly.len();
     for i in 0..n {
@@ -1309,6 +1311,58 @@ pub(crate) fn conic_ruled_arc_net(
         vec![p0_0, p0_1, p0_2, p1_0, p1_1, p1_2],
         vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
         loop_uv,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn conic_ruled_arc_pole_net(
+    z_pole: f64,
+    z_rim: f64,
+    r_rim: f64,
+    pole_at_v0: bool,
+    ax: P3,
+    ay: P3,
+    theta_a: f64,
+    theta_b: f64,
+    u_params: &[f64],
+) -> Option<RationalNet> {
+    let delta = theta_b - theta_a;
+    let alpha = 0.5 * delta;
+    let w_mid = alpha.cos();
+    if !(w_mid > 0.1 && w_mid.is_finite()) || u_params.len() < 2 {
+        return None;
+    }
+    let theta_m = 0.5 * (theta_a + theta_b);
+    let pole = [0.0, 0.0, z_pole];
+    let c_rim = [0.0, 0.0, z_rim];
+    let r0 = ellipse_pt(c_rim, ax, ay, r_rim, r_rim, theta_a);
+    let r1 = ellipse_pt(c_rim, ax, ay, r_rim / w_mid, r_rim / w_mid, theta_m);
+    let r2 = ellipse_pt(c_rim, ax, ay, r_rim, r_rim, theta_b);
+    let (points, loop_uv, depart) = if pole_at_v0 {
+        let mut luv = Vec::with_capacity(u_params.len() + 1);
+        luv.push([0.0, 0.0]);
+        for &u in u_params.iter().rev() {
+            luv.push([u, 1.0]);
+        }
+        (vec![pole, pole, pole, r0, r1, r2], luv, [1.0, 0.0])
+    } else {
+        let mut luv = Vec::with_capacity(u_params.len() + 1);
+        luv.push([1.0, 1.0]);
+        for &u in u_params {
+            luv.push([u, 0.0]);
+        }
+        (vec![r0, r1, r2, pole, pole, pole], luv, [0.0, 1.0])
+    };
+    RationalNet::from_parts_with_pole(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+        loop_uv,
+        0,
+        depart,
     )
 }
 
@@ -1977,6 +2031,10 @@ pub(crate) fn build_local(recipe: &Recipe) -> Result<LeafBuilt, Cause> {
                 SolidSpec::ScrewSweep { .. } => loft::build_screw(spec),
                 SolidSpec::Polyhedron { .. } => polyhedron::build(spec),
                 SolidSpec::Tube { .. } => tube::build(spec),
+                SolidSpec::SolidSweep { .. } => Err(refuse(
+                    RefusalKind::ProfileCollapse,
+                    "SolidSweep builds in realize",
+                )),
             }
         }
         Recipe::Filleted { base, edges, r } => fillet::build(base, edges, *r),
@@ -2080,7 +2138,9 @@ fn solid_contains(spec: &crate::bd_bridge::SolidSpec, p: P3) -> Option<bool> {
         SolidSpec::Loft { .. } => loft::contains(spec, p)?,
         SolidSpec::ScrewSweep { .. } => loft::contains_screw(spec, p)?,
         // The recorded boundary is the solid: no independent predicate.
-        SolidSpec::Polyhedron { .. } | SolidSpec::Tube { .. } => return None,
+        SolidSpec::Polyhedron { .. } | SolidSpec::Tube { .. } | SolidSpec::SolidSweep { .. } => {
+            return None;
+        }
     };
     Some(contained)
 }
@@ -2194,7 +2254,7 @@ pub(crate) fn build_leaf(recipe: &Recipe, place: &Placement) -> Result<LeafSolid
 /// Converts a rewritten [`truck_shapeops::boolean::result_table::ResultTable`]
 /// into a placed [`LeafSolid`] carrying all exact rational nets and planar frames
 /// so the rewritten result can re-enter a subsequent Boolean operation (P0e / M5-M7).
-fn place_result_table_as_leaf(
+pub(crate) fn place_result_table_as_leaf(
     table: &truck_shapeops::boolean::result_table::ResultTable,
     place: &Placement,
 ) -> Result<LeafSolid, Cause> {

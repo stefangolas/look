@@ -152,6 +152,7 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
         | SolidSpec::ScrewSweep { .. }
         | SolidSpec::Polyhedron { .. }
         | SolidSpec::Tube { .. }
+        | SolidSpec::SolidSweep { .. }
         | SolidSpec::Loft { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "lathe builder dispatched a non-lathe recipe",
@@ -262,6 +263,7 @@ pub(crate) fn chord_fit_error(spec: &SolidSpec) -> f64 {
         | SolidSpec::ScrewSweep { .. }
         | SolidSpec::Polyhedron { .. }
         | SolidSpec::Tube { .. }
+        | SolidSpec::SolidSweep { .. }
         | SolidSpec::Loft { .. } => return 0.0,
     };
     let half_arc_chord = (crate::bd_bridge::LATHE_ARC_CHORD_DEG / 2.0).to_radians();
@@ -319,6 +321,7 @@ pub(crate) fn contains(spec: &SolidSpec, p: P3) -> Option<bool> {
         | SolidSpec::ScrewSweep { .. }
         | SolidSpec::Polyhedron { .. }
         | SolidSpec::Tube { .. }
+        | SolidSpec::SolidSweep { .. }
         | SolidSpec::Loft { .. } => return None,
     };
     let (op, _) = match contour(profile) {
