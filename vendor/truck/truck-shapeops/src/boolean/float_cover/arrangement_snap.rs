@@ -1114,7 +1114,7 @@ fn float_cover_inner(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> FloatCoverOutcome {
-    let tau_in = Policy::default_construction().tau_in;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
     let mut report = FloatCoverReport {
         tau_in,
         ..FloatCoverReport::default()
@@ -1685,6 +1685,11 @@ fn float_cover_inner(
                 .face_net(face as usize)
                 .map(|net| super::UvDomain::from_slices(net.knots_u(), net.knots_v()))
                 .unwrap_or(super::UvDomain::UNIT);
+            let exact_uv = super::incidence::exact_uv_for_span(
+                (face_dom.u[1] - face_dom.u[0])
+                    .abs()
+                    .max((face_dom.v[1] - face_dom.v[0]).abs()),
+            );
             let domain_box = [
                 [face_dom.u[0], face_dom.v[0]],
                 [face_dom.u[1], face_dom.v[1]],
@@ -1711,7 +1716,7 @@ fn float_cover_inner(
                     let (dist_to_ring, foot) = ring_index.nearest(uv);
                     let placed = if dist_to_ring <= POINT_TOL {
                         Some(uv)
-                    } else if dist_to_ring <= 1.0e-9 {
+                    } else if dist_to_ring <= exact_uv {
                         Some(foot)
                     } else {
                         None

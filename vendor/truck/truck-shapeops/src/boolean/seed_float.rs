@@ -679,7 +679,7 @@ pub(crate) fn boundary_extent(boundary: &LeafBoundary) -> f64 {
             squared += span * span;
         }
     }
-    squared.sqrt().max(1.0)
+    squared.sqrt().max(1.0e-12) // H-3: non-zero extent floor matching leaves_extent
 }
 
 #[cfg(test)]

@@ -66,7 +66,7 @@ pub fn slit_chains(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Vec<SlitChainObservation> {
-    let tau_in = Policy::default_construction().tau_in;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {
         for (face, state) in row.iter().enumerate() {
@@ -465,7 +465,7 @@ pub fn slit_dcel_vertices(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Vec<SlitDcelVertex> {
-    let tau_in = Policy::default_construction().tau_in;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {
         for (face, state) in row.iter().enumerate() {
@@ -914,7 +914,7 @@ pub fn gm4_identity_audit(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Gm4IdentityAudit {
-    let tau_in = Policy::default_construction().tau_in;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
     let mut audit = Gm4IdentityAudit::default();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {

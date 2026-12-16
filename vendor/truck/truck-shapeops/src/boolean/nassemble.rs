@@ -376,7 +376,7 @@ fn nary_assemble_inner(
                                 "kept fragment {index} maps to an absent global vertex"
                             )));
                         };
-                        if !same_point(*existing, coordinate) {
+                        if existing.map(f64::to_bits) != coordinate.map(f64::to_bits) {
                             return Err(assembly_error(format!(
                                 "identity {:?} carries two different coordinates",
                                 key
@@ -707,7 +707,7 @@ fn nary_assemble_inner(
             // that vertex (a leaf corner a hair off the other leaf's
             // crossing, below the construction tolerance). It is merged, the
             // collapsed edges and faces drop out, and assembly is retried.
-            let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+            let tau_in = super::incidence::default_scaled_tau_in();
             let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
             for (outer, holes) in &faces {
                 for loop_ in std::iter::once(outer).chain(holes.iter()) {
@@ -790,14 +790,14 @@ fn nary_assemble_inner(
                 }
                 let length = length2.sqrt();
                 // v is not a or b: those are one point, for the merge above.
-                let margin = 1.0e-6 / length;
-                // On a curved edge the two copies are chords of one arc with
-                // different stations: a copy's vertices lie on the arc, off
-                // the other copy's chord a-b by its sag (a ring's rim beside
-                // the finer stations of a sector standing on it). The detour
-                // a-v1-..-vk-b, each edge used once, beside a-b used once,
-                // is that chord's other copy when every v lies within the
-                // sag band and the path advances along a-b.
+                let margin = (super::incidence::exact_at(&[pa, pb]) / length).min(1.0e-3); // H-3: dimensionless parameter margin cap
+                                                                                           // On a curved edge the two copies are chords of one arc with
+                                                                                           // different stations: a copy's vertices lie on the arc, off
+                                                                                           // the other copy's chord a-b by its sag (a ring's rim beside
+                                                                                           // the finer stations of a sector standing on it). The detour
+                                                                                           // a-v1-..-vk-b, each edge used once, beside a-b used once,
+                                                                                           // is that chord's other copy when every v lies within the
+                                                                                           // sag band and the path advances along a-b.
                 let place = |v: usize| -> Option<(f64, f64)> {
                     let pv = vertices.get(v)?;
                     let r = [pv[0] - pa[0], pv[1] - pa[1], pv[2] - pa[2]];
@@ -1243,9 +1243,10 @@ fn planar_polygon_net(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<super::n
         .iter()
         .map(|&p| dot(sub(p, origin), sub(p, origin)).sqrt())
         .fold(0.0_f64, f64::max);
+    let planarity_tol = 1.0e-6 * size.max(1.0e-12); // H-3: relative planarity tolerance
     if points
         .iter()
-        .any(|&p| dot(sub(p, origin), normal).abs() > 1.0e-6 * size.max(1.0))
+        .any(|&p| dot(sub(p, origin), normal).abs() > planarity_tol)
     {
         return None;
     }
@@ -1568,12 +1569,6 @@ fn vertex_key(leaf: usize, identity: u64) -> (Option<usize>, u64) {
     } else {
         (Some(leaf), identity)
     }
-}
-
-fn same_point(left: [f64; 3], right: [f64; 3]) -> bool {
-    left.iter()
-        .zip(right.iter())
-        .all(|(a, b)| a.to_bits() == b.to_bits())
 }
 
 /// The typed assembly refusal (R6, §6.3 kind 6).

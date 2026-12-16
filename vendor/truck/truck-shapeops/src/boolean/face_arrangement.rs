@@ -1617,10 +1617,12 @@ fn clip_chart(
     for axis in 0..3 {
         center[axis] /= count;
     }
+    let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]);
+    let floor = (1.0e-6 * span.min(1.0)).max(1.0e-12); // H-3: feature-scaled chart radius floor
     let radius = [
-        ((hi[0] - lo[0]) * 0.5).max(1.0e-6),
-        ((hi[1] - lo[1]) * 0.5).max(1.0e-6),
-        ((hi[2] - lo[2]) * 0.5).max(1.0e-6),
+        ((hi[0] - lo[0]) * 0.5).max(floor),
+        ((hi[1] - lo[1]) * 0.5).max(floor),
+        ((hi[2] - lo[2]) * 0.5).max(floor),
     ];
     let witness = UniquenessWitness::certified(center, radius, 0.0)?;
     RegularChart::from_parts(projection, (determinant, determinant), witness, Vec::new())

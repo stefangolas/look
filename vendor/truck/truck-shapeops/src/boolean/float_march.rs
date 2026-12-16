@@ -538,7 +538,12 @@ where
     let free_idx = free_axis.index();
     let [i0, i1, i2] = free_axis.constrained_indices();
     let mut q = q_pred;
-    let accept_floor = NEWTON_NOISE_RESIDUAL.min(tau_in);
+    let pt_start = left.subs(q_pred[0], q_pred[1]);
+    let pt_start_arr = [pt_start.x, pt_start.y, pt_start.z];
+    let accept_floor = NEWTON_NOISE_RESIDUAL
+        .min(super::incidence::exact_at(&[pt_start_arr]))
+        .max(super::incidence::ArithmeticBound::of_coords(&[pt_start_arr]).as_f64())
+        .min(tau_in);
     let mut best: Option<(f64, [f64; 4], Factor3x3, [Vector3; 4])> = None;
 
     for iter in 0..MONOTONE_NEWTON_TRIALS {
@@ -983,6 +988,7 @@ pub const NEWTON_NOISE_RESIDUAL: f64 = 1.0e-9;
 fn noise_floor_iterate(
     function: impl Fn(Vector4) -> CalcOutput<Vector4, Matrix4>,
     mut hint: Vector4,
+    noise_tol: f64,
 ) -> Option<Vector4> {
     let mut best: Option<(f64, Vector4)> = None;
     for _ in 0..=NEWTON_TRIALS {
@@ -1002,7 +1008,7 @@ fn noise_floor_iterate(
         hint = next;
     }
     let (least, iterate) = best?;
-    let accepted = least <= NEWTON_NOISE_RESIDUAL;
+    let accepted = least <= noise_tol;
     crate::boolean::witness::event_if("march", "newton_noise_floor", accepted); // @witness(march.newton_noise_floor)
     accepted.then_some(iterate)
 }
@@ -1067,9 +1073,13 @@ where
         hint.z = u;
         hint.w = v;
     }
+    let pt_arr = [plane_point.x, plane_point.y, plane_point.z];
+    let noise_tol = NEWTON_NOISE_RESIDUAL
+        .min(super::incidence::exact_at(&[pt_arr]))
+        .max(super::incidence::ArithmeticBound::of_coords(&[pt_arr]).as_f64());
     let solved = match newton::solve(function, hint, NEWTON_TRIALS) {
         Ok(solved) => solved,
-        Err(_) => noise_floor_iterate(function, hint)?,
+        Err(_) => noise_floor_iterate(function, hint, noise_tol)?,
     };
     let Vector4 { x, y, z, w } = solved;
     let pt0 = left.subs(x, y);
@@ -1180,10 +1190,98 @@ where
     })
 }
 
-/// The largest unit-square overshoot `ride_edge` snaps back.
-const EDGE_RIDE_EPS: f64 = 1.0e-9;
+/// Clips a domain-exiting march step to the boundary edge crossed first and
+/// updates the final point and residual before returning the exit `MarchStop`.
+#[allow(clippy::too_many_arguments)]
+fn clip_domain_exit<S0, S1>(
+    left: &S0,
+    right: &S1,
+    prev_uv: ([f64; 2], [f64; 2]),
+    next_uv: ([f64; 2], [f64; 2]),
+    point: Point3,
+    next_point: Point3,
+    tangent: Vector3,
+    left_out: bool,
+    right_out: bool,
+    inside_left: &dyn Fn([f64; 2]) -> bool,
+    inside_right: &dyn Fn([f64; 2]) -> bool,
+    step: f64,
+    residual: f64,
+    tau_in: f64,
+    points: &mut [MarchPoint],
+    eta: &mut f64,
+) -> MarchStop
+where
+    S0: ParametricSurface3D,
+    S1: ParametricSurface3D,
+{
+    let partner_first =
+        left_out && right_out && !crate::boolean::diag::on("LOOK_MARCH_LEFT_EXIT_FIRST") && {
+            let left_clip = clip_step(
+                left,
+                right,
+                prev_uv,
+                next_uv,
+                point,
+                next_point,
+                tangent,
+                inside_left,
+                true,
+                tau_in,
+            );
+            let right_clip = clip_step(
+                left,
+                right,
+                prev_uv,
+                next_uv,
+                point,
+                next_point,
+                tangent,
+                inside_right,
+                false,
+                tau_in,
+            );
+            match (left_clip, right_clip) {
+                (Some(l), Some(r)) => {
+                    distance(point, right.subs(r.1[0], r.1[1]))
+                        < distance(point, left.subs(l.0[0], l.0[1]))
+                }
+                (None, Some(_)) => true,
+                _ => false,
+            }
+        };
+    if partner_first {
+        crate::boolean::witness::event("march", "partner_exit_first"); // @witness(march.partner_exit_first)
+    }
+    let exit_left = left_out && !partner_first;
+    if !exit_left && crate::boolean::diag::on("LOOK_MARCH_EXIT") {
+        let gap = distance(
+            left.subs(next_uv.0[0], next_uv.0[1]),
+            right.subs(next_uv.1[0], next_uv.1[1]),
+        );
+        let prev_uv1 = prev_uv.1;
+        let next_uv1 = next_uv.1;
+        eprintln!("MARCH exit partner prev_uv1={prev_uv1:?} next_uv1={next_uv1:?} step={step:e} residual={residual:e} gap={gap:e}");
+    }
+    let inside: &dyn Fn([f64; 2]) -> bool = if exit_left { inside_left } else { inside_right };
+    if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
+        left, right, prev_uv, next_uv, point, next_point, tangent, inside, exit_left, tau_in,
+    ) {
+        if let Some(last) = points.last_mut() {
+            last.uv0 = clipped0;
+            last.uv1 = clipped1;
+            last.residual = clipped_residual;
+            *eta = (*eta).max(clipped_residual);
+        }
+    }
+    if exit_left {
+        MarchStop::LeftDomain
+    } else {
+        MarchStop::PartnerDomain
+    }
+}
 
-/// The unit-square snap of an out-of-domain uv on one side (`on_left`), or
+/// The domain-scaled snap of an out-of-domain uv on one side (`on_left`), or
 /// `None` when it is not a rounding-noise straddle of a boundary edge.
 fn ride_edge<S0, S1>(
     left: &S0,
@@ -1211,27 +1309,30 @@ where
         let (ur, vr) = right.try_range_tuple();
         (bounds_of(ur), bounds_of(vr))
     };
+    let u_eps = super::incidence::exact_uv_for_range(u_bounds[0], u_bounds[1]);
+    let v_eps = super::incidence::exact_uv_for_range(v_bounds[0], v_bounds[1]);
     let clamped = [
         uv[0].clamp(u_bounds[0], u_bounds[1]),
         uv[1].clamp(v_bounds[0], v_bounds[1]),
     ];
-    let overshoot = (clamped[0] - uv[0]).abs().max((clamped[1] - uv[1]).abs());
+    let over_u = (clamped[0] - uv[0]).abs();
+    let over_v = (clamped[1] - uv[1]).abs();
     // A point exactly on a domain side (zero overshoot), which a trim
     // polygon's strict inside test rejects, is snapped only while riding:
     // the previous point lay on the same side. A curve that merely ends on
     // a face's border is an ordinary exit.
     let on_side = |point: [f64; 2], side: usize| match side {
-        0 => (point[0] - u_bounds[0]).abs() <= EDGE_RIDE_EPS,
-        1 => (point[0] - u_bounds[1]).abs() <= EDGE_RIDE_EPS,
-        2 => (point[1] - v_bounds[0]).abs() <= EDGE_RIDE_EPS,
-        _ => (point[1] - v_bounds[1]).abs() <= EDGE_RIDE_EPS,
+        0 => (point[0] - u_bounds[0]).abs() <= u_eps,
+        1 => (point[0] - u_bounds[1]).abs() <= u_eps,
+        2 => (point[1] - v_bounds[0]).abs() <= v_eps,
+        _ => (point[1] - v_bounds[1]).abs() <= v_eps,
     };
     let riding = previous
         .is_some_and(|previous| (0..4).any(|side| on_side(uv, side) && on_side(previous, side)));
-    let admissible = if overshoot == 0.0 {
+    let admissible = if over_u == 0.0 && over_v == 0.0 {
         riding
     } else {
-        overshoot <= EDGE_RIDE_EPS
+        over_u <= u_eps && over_v <= v_eps
     };
     if !admissible {
         return None;
@@ -1660,6 +1761,8 @@ where
                 step = (step * 0.5).max(H_MAX);
                 continue;
             }
+            let left_out = !inside_left(next_uv0);
+            let right_out = !inside_right(next_uv1);
             steps += 1;
             length += distance(point, next_point);
             eta = eta.max(residual);
@@ -1668,7 +1771,28 @@ where
                 uv1: next_uv1,
                 residual,
             });
-            stop = MarchStop::Singular;
+            stop = if left_out || right_out {
+                clip_domain_exit(
+                    left,
+                    right,
+                    (uv0, uv1),
+                    (next_uv0, next_uv1),
+                    point,
+                    next_point,
+                    tangent,
+                    left_out,
+                    right_out,
+                    &inside_left,
+                    &inside_right,
+                    step,
+                    residual,
+                    tau_in,
+                    &mut points,
+                    &mut eta,
+                )
+            } else {
+                MarchStop::Singular
+            };
             break;
         }
         // Preserve the canonical branch orientation sign of `n0 x n1`: along any
@@ -1812,46 +1936,8 @@ where
         // edge with face 30 at u = -0.0117, past the 29|30 border it had
         // crossed first, and its end was later renamed to a seed 0.07 mm
         // away on face 29).
-        let partner_first =
-            left_out && right_out && !crate::boolean::diag::on("LOOK_MARCH_LEFT_EXIT_FIRST") && {
-                let left_clip = clip_step(
-                    left,
-                    right,
-                    (uv0, uv1),
-                    (next_uv0, next_uv1),
-                    point,
-                    next_point,
-                    tangent,
-                    &inside_left,
-                    true,
-                    tau_in,
-                );
-                let right_clip = clip_step(
-                    left,
-                    right,
-                    (uv0, uv1),
-                    (next_uv0, next_uv1),
-                    point,
-                    next_point,
-                    tangent,
-                    &inside_right,
-                    false,
-                    tau_in,
-                );
-                match (left_clip, right_clip) {
-                    (Some(l), Some(r)) => {
-                        distance(point, right.subs(r.1[0], r.1[1]))
-                            < distance(point, left.subs(l.0[0], l.0[1]))
-                    }
-                    (None, Some(_)) => true,
-                    _ => false,
-                }
-            };
-        if partner_first {
-            crate::boolean::witness::event("march", "partner_exit_first"); // @witness(march.partner_exit_first)
-        }
-        if left_out && !partner_first {
-            if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
+        if left_out || right_out {
+            stop = clip_domain_exit(
                 left,
                 right,
                 (uv0, uv1),
@@ -1859,48 +1945,16 @@ where
                 point,
                 next_point,
                 tangent,
+                left_out,
+                right_out,
                 &inside_left,
-                true,
-                tau_in,
-            ) {
-                if let Some(last) = points.last_mut() {
-                    last.uv0 = clipped0;
-                    last.uv1 = clipped1;
-                    last.residual = clipped_residual;
-                    eta = eta.max(clipped_residual);
-                }
-            }
-            stop = MarchStop::LeftDomain;
-            break;
-        }
-        if right_out {
-            if crate::boolean::diag::on("LOOK_MARCH_EXIT") {
-                let gap = distance(
-                    left.subs(next_uv0[0], next_uv0[1]),
-                    right.subs(next_uv1[0], next_uv1[1]),
-                );
-                eprintln!("MARCH exit partner prev_uv1={uv1:?} next_uv1={next_uv1:?} step={step:e} residual={residual:e} gap={gap:e}");
-            }
-            if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
-                left,
-                right,
-                (uv0, uv1),
-                (next_uv0, next_uv1),
-                point,
-                next_point,
-                tangent,
                 &inside_right,
-                false,
+                step,
+                residual,
                 tau_in,
-            ) {
-                if let Some(last) = points.last_mut() {
-                    last.uv0 = clipped0;
-                    last.uv1 = clipped1;
-                    last.residual = clipped_residual;
-                    eta = eta.max(clipped_residual);
-                }
-            }
-            stop = MarchStop::PartnerDomain;
+                &mut points,
+                &mut eta,
+            );
             break;
         }
         if met_arc(next_point) {
@@ -2027,7 +2081,12 @@ mod tests {
         };
         let hint = Vector4::new(0.5, 0.5, 0.5, 0.5);
         assert!(newton::solve(jitter, hint, NEWTON_TRIALS).is_err());
-        let accepted = noise_floor_iterate(jitter, hint).expect("on the curve");
+        let accepted = noise_floor_iterate(
+            jitter,
+            hint,
+            crate::boolean::incidence::exact_at(&[[0.5, 0.5, 0.5]]),
+        )
+        .expect("on the curve");
         assert!((accepted - hint).magnitude() < 1.0e-9);
     }
 
@@ -2043,7 +2102,11 @@ mod tests {
             }
         };
         assert_eq!(
-            noise_floor_iterate(stuck, Vector4::new(0.5, 0.5, 0.5, 0.5)),
+            noise_floor_iterate(
+                stuck,
+                Vector4::new(0.5, 0.5, 0.5, 0.5),
+                crate::boolean::incidence::exact_at(&[[0.5, 0.5, 0.5]])
+            ),
             None
         );
     }

@@ -237,7 +237,8 @@ impl ImplicitSurface {
     pub fn geometric_residual(&self, p: [f64; 3]) -> f64 {
         let (f, g) = self.eval_and_grad(p);
         let gn = norm(g);
-        if gn > 1.0e-15 {
+        const GRAD_FLOOR: f64 = 1.0e-30; // H-3: subnormal gradient norm floor for micro-torus
+        if gn > GRAD_FLOOR {
             f.abs() / gn
         } else {
             f.abs()
@@ -985,7 +986,10 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
         } else {
             f.abs()
         };
-        if geom_res <= 1.0e-12 && plane.abs() <= 1.0e-12 {
+        const GEOM_CONV: f64 = 1.0e-12; // H-3: Newton residual convergence floor
+        if geom_res <= GEOM_CONV.max(128.0 * f64::EPSILON * norm(anchor_3d))
+            && plane.abs() <= GEOM_CONV.max(128.0 * f64::EPSILON * norm(anchor_3d))
+        {
             return Some(([u, v], Point3::new(p[0], p[1], p[2]), geom_res));
         }
         let j00 = dot(grad_f, su);
@@ -1011,7 +1015,8 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
     }
     let p_end = surface.subs(u, v);
     let res = implicit.geometric_residual([p_end.x, p_end.y, p_end.z]);
-    if res.is_finite() && res <= 1.0e-9 {
+    let res_tol = super::incidence::exact_at(&[[p_end.x, p_end.y, p_end.z]]);
+    if res.is_finite() && res <= res_tol {
         Some(([u, v], p_end, res))
     } else {
         None

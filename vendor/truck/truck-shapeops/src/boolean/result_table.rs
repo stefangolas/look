@@ -14,11 +14,15 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::contact_witness::ContactWitness;
+use super::incidence::{centroid_diameter, ArithmeticBound};
 use super::nary::{
     assembled_carriers, CarrierClass, CarrierProjection, FaceProvenance, LeafBoundary,
     LeafFaceInput, LeafSolid, RationalNet,
 };
 use super::nassemble::homology_passes;
+
+const PLANAR_FIT_RATIO: f64 = 1.0e-7; // H-3: dimensionless face planarity deviation ratio
+const MIN_EXTENT: f64 = 1.0e-12; // H-3: minimum non-zero extent floor
 
 /// Stable identity of a vertex in a [`ResultTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -4256,13 +4260,27 @@ fn merge_coplanar_planar_faces(
         if fi == fj {
             continue;
         }
-        if matches!(faces[fi].carrier, FaceCarrier::Plane { .. })
-            && faces[fi]
-                .carrier
-                .same_smooth_surface(&faces[fj].carrier, scale_ref)
+        if let (
+            FaceCarrier::Plane {
+                origin: o1,
+                normal: n1,
+                ..
+            },
+            FaceCarrier::Plane {
+                origin: o2,
+                normal: n2,
+                ..
+            },
+        ) = (&faces[fi].carrier, &faces[fj].carrier)
         {
-            adj.entry(fi).or_default().push(fj);
-            adj.entry(fj).or_default().push(fi);
+            let pair_arith = ArithmeticBound::of_coords(&[*o1, *o2]).as_f64();
+            let coplanar_tol = (PLANAR_FIT_RATIO * scale_ref.max(MIN_EXTENT)).max(pair_arith);
+            if dot(*n1, *n2) > 1.0 - 1.0e-11 // H-3: exact coplanar normal dot bound
+                && dot(sub(*o2, *o1), *n1).abs() <= coplanar_tol
+            {
+                adj.entry(fi).or_default().push(fj);
+                adj.entry(fj).or_default().push(fi);
+            }
         }
     }
     if adj.is_empty() {
@@ -4297,7 +4315,7 @@ fn merge_coplanar_planar_faces(
             continue;
         }
         comp.sort_unstable();
-        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp) {
+        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp, scale_ref) {
             for &fi in &comp {
                 replaced[fi] = true;
             }
@@ -4378,6 +4396,7 @@ fn merge_planar_component(
     pts: &[[f64; 3]],
     faces: &[ResultFace],
     comp: &[usize],
+    scale_ref: f64,
 ) -> Option<Vec<ResultFace>> {
     let rep = &faces[comp[0]];
     let FaceCarrier::Plane {
@@ -4389,6 +4408,28 @@ fn merge_planar_component(
     else {
         return None;
     };
+    let comp_pts: Vec<[f64; 3]> = comp
+        .iter()
+        .flat_map(|&fi| {
+            faces[fi]
+                .outer
+                .iter()
+                .chain(faces[fi].holes.iter().flatten())
+        })
+        .filter_map(|&vi| pts.get(vi).copied())
+        .collect();
+    let comp_span = centroid_diameter(comp_pts.iter())
+        .filter(|s| *s > 0.0)
+        .unwrap_or(scale_ref)
+        .max(MIN_EXTENT);
+    let comp_tol =
+        (PLANAR_FIT_RATIO * comp_span).max(ArithmeticBound::of_coords(&comp_pts).as_f64());
+    if comp_pts
+        .iter()
+        .any(|&p| dot(sub(p, origin), normal).abs() > comp_tol)
+    {
+        return None;
+    }
 
     // Collect directed half-edges and cancel opposite pairs within `comp`.
     let mut directed: BTreeSet<(usize, usize)> = BTreeSet::new();

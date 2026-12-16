@@ -34,7 +34,9 @@ use crate::face_arrangement::{
     POINT_TOL,
 };
 use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
-use truck_epistemics::{P2Grade, Policy};
+use truck_epistemics::P2Grade;
+#[cfg(test)]
+use truck_epistemics::Policy;
 use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface, ParametricSurface};
 
 /// Why one crossed face could not be covered by the float path.

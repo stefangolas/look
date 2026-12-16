@@ -504,17 +504,26 @@ fn seed_vertex_renames(
             })
         })
     };
-    const CELL: f64 = 1.0e-3;
-    let cell_of = |p: [f64; 3]| p.map(|x| (x / CELL).floor() as i64);
-    let mut grid: BTreeMap<[i64; 3], Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    let mut shared_points: Vec<(u64, [f64; 3])> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (key, &id) in vertex_ids {
         if !super::nassemble::is_shared_identity(id) || !seen.insert(id) {
             continue;
         }
         if let Some(&point) = vertex_points.get(key) {
-            grid.entry(cell_of(point)).or_default().push((id, point));
+            shared_points.push((id, point));
         }
+    }
+    if shared_points.is_empty() {
+        return Vec::new();
+    }
+    let cell = super::incidence::same_point_cell(
+        shared_points.iter().map(|(_, p)| p).chain(models.values()),
+    );
+    let cell_of = |p: [f64; 3]| p.map(|x| (x / cell).floor() as i64);
+    let mut grid: BTreeMap<[i64; 3], Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    for (id, point) in shared_points {
+        grid.entry(cell_of(point)).or_default().push((id, point));
     }
     let mut renames = Vec::new();
     let mut done = std::collections::BTreeSet::new();
@@ -526,16 +535,8 @@ fn seed_vertex_renames(
             continue;
         };
         let band = super::incidence::band_at(point);
-        // A seed IS a shared vertex when its root lies at it (a root at its
-        // edge's end, or a foreign vertex on its edge); evaluation shows that as
-        // coincidence to rounding: exact, 1e-9 of scale. Within the band but not
-        // exact it is a second point.
-        let exact = band * 1.0e-3;
         let home = cell_of(point);
-        // the search must reach the whole band: at |x| ~ 3600 the band is
-        // 3.6e-3, three cells (corner m002: seed 0x8d 3.45e-3 from vertex
-        // 0xa6 was never renamed with a one-cell reach)
-        let reach = (band / CELL).ceil() as i64;
+        let reach = (band / cell).ceil().max(1.0) as i64;
         let mut near: Vec<(u64, [f64; 3])> = Vec::new();
         for dx in -reach..=reach {
             for dy in -reach..=reach {
@@ -546,14 +547,21 @@ fn seed_vertex_renames(
                         .flatten()
                     {
                         let gap = point_gap(point, q);
-                        let by_reason = gap <= band && gap > exact && reason(id, vertex, q, exact);
+                        // A seed IS a shared vertex when its root lies at it (a root at its
+                        // edge's end, or a foreign vertex on its edge); evaluation shows that as
+                        // coincidence to rounding: ExactBand (1e-9 of scale, ArithmeticBound floor). // H-3: comment note
+                        // Within the identity band but outside ExactBand it is a second point.
+                        let exact = super::incidence::exact_at(&[point, q]);
+                        let pair_band = super::incidence::band_between(point, q);
+                        let by_reason =
+                            gap <= pair_band && gap > exact && reason(id, vertex, q, exact);
                         let is_vertex = gap <= exact || by_reason;
-                        if gap <= 4.0 * band && gap > exact {
+                        if gap <= 4.0 * pair_band && gap > exact {
                             super::dlog::record("identity", "seed_vertex")
                                 .outcome(if is_vertex { "is_vertex" } else { "kept_apart" })
                                 .id(id)
                                 .id(vertex)
-                                .gap(gap, "band", band)
+                                .gap(gap, "band", pair_band)
                                 .point(q)
                                 .text(|| format!("construction reason certified: {by_reason}"))
                                 .emit();

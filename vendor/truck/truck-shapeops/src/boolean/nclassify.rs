@@ -69,10 +69,6 @@ const RAY_DETERMINANT_FLOOR: f64 = 1.0e-12;
 /// Relative Tier-2 exact-surface clearance band (C2 clearance escalation).
 const TIER2_CLEARANCE_REL: f64 = 1.0e-5;
 
-/// The relative boundary-proximity band (H-3: dimensionless times the leaf's
-/// own extent, never an absolute length interned in a tolerance table).
-const BOUNDARY_BAND: f64 = 1.0e-9;
-
 /// One side signature per arrangement 2-cell (T3).
 ///
 /// Seeds every fragment from single-leaf membership over its recorded sub-loop,
@@ -226,6 +222,10 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
 
     lap("leaf_count_check");
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
+    let planar_leaves: Vec<bool> = leaves
+        .iter()
+        .map(super::membership::leaf_is_all_planar)
+        .collect();
     let facets: Vec<FacetIndex> = leaves.iter().map(FacetIndex::of).collect();
     let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
     for owner in &owners {
@@ -630,36 +630,43 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
             let sample = geometry.map_or(raw_sample, |g| {
                 seed_float::surface_projected_sample(&leaves[*owner], g, raw_sample)
             });
-            // A fragment thinner than the construction tolerance is narrower
-            // than the polygon meshes' chord sag the rays test against: its
-            // ray answer is not trusted, its neighbours' vote decides below.
-            let thin = geometry
-                .and_then(|geometry| seed_float::fragment_inradius(geometry, sample))
-                .is_some_and(|inradius| {
-                    inradius < truck_epistemics::Policy::default_construction().tau_in
-                });
-            if thin {
-                crate::boolean::witness::event("r4", "direct_fallback_thin_voted"); // @witness(r4.direct_fallback_thin_voted)
-                for (other, _) in leaves.iter().enumerate() {
-                    if other != *owner
-                        && conflict_bits.contains(&(*owner, other))
-                        && labels[fragment][other].is_none()
-                    {
-                        undecided += 1;
-                    }
-                }
-                continue;
-            }
+            let input_unc = super::incidence::InputUncertainty::default_construction();
+            let inradius =
+                geometry.and_then(|geometry| seed_float::fragment_inradius(geometry, sample));
             for (other, leaf) in leaves.iter().enumerate() {
                 if other == *owner || !conflict_bits.contains(&(*owner, other)) {
                     continue;
                 }
-                // A sample within the clearance band of the other leaf's true
-                // surface is decided by the neighbour vote, not by its rays.
-                // Measure on the exact surface (`membership::on_surface`), not
-                // the corner-to-corner polygon fan, whose chord on a 90-degree
-                // conic face cuts deep into the solid's interior.
-                let clearance = 10.0 * truck_epistemics::Policy::default_construction().tau_in;
+                // A fragment thinner than the construction tolerance is narrower
+                // than the polygon meshes' chord sag the rays test against, and
+                // a sample within the clearance band of a curved partner's true
+                // surface is decided by the neighbour vote rather than rays.
+                // When both owner and partner are all-planar, there is zero
+                // chord sag, so the exact surface band suffices.
+                let other_extent = enclosures[other]
+                    .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
+                    .unwrap_or(1.0);
+                let exact_band = super::incidence::ExactBand::from_span(other_extent)
+                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[sample]));
+                let both_planar = planar_leaves[*owner] && planar_leaves[other];
+                let (thin_tol, clearance) = if both_planar {
+                    (exact_band, exact_band)
+                } else {
+                    let clearance_max = 10.0 * input_unc.as_f64();
+                    (
+                        input_unc.capped_by_feature(input_unc.as_f64(), 0.1),
+                        super::incidence::InputUncertainty::from_tau_in(clearance_max)
+                            .capped_by_feature(clearance_max, 0.1),
+                    )
+                };
+                let thin = inradius.is_some_and(|r| r < thin_tol);
+                if thin {
+                    crate::boolean::witness::event("r4", "direct_fallback_thin_voted"); // @witness(r4.direct_fallback_thin_voted)
+                    if labels[fragment][other].is_none() {
+                        undecided += 1;
+                    }
+                    continue;
+                }
                 let near_leaf_box = enclosures[other].is_none_or(|[lo, hi]| {
                     sample[0] >= lo[0] - clearance
                         && sample[0] <= hi[0] + clearance
@@ -867,8 +874,17 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     let extent = enclosures[other]
                         .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
                         .unwrap_or(1.0);
-                    let tier2_clearance =
-                        (TIER2_CLEARANCE_REL * extent).max(1.0e-12 * extent.max(1.0));
+                    let tier2_clearance = if planar_leaves[*owner] && planar_leaves[other] {
+                        super::incidence::ExactBand::from_span(extent)
+                            .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[
+                                sample,
+                            ]))
+                            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
+                    } else {
+                        (TIER2_CLEARANCE_REL * extent)
+                            .max(super::incidence::ArithmeticBound::of_coords(&[sample]).as_f64())
+                            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
+                    };
                     let too_thin = geometry
                         .and_then(|g| seed_float::fragment_inradius(g, sample))
                         .is_some_and(|inradius| inradius < tier2_clearance);
@@ -1109,7 +1125,13 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                 .enumerate()
                                 .filter(|(other, _)| other != owner)
                                 .filter_map(|(other, leaf)| {
-                                    super::geomap::fan_distance_within(sample, leaf, 1.0e-2)
+                                    const NEAR_DIAG_CUTOFF: f64 = 1.0e-2; // H-3: diagnostic cutoff capped by feature
+                                    let near_cutoff =
+                                        super::incidence::InputUncertainty::from_tau_in(
+                                            NEAR_DIAG_CUTOFF,
+                                        )
+                                        .capped_by_feature(NEAR_DIAG_CUTOFF, NEAR_DIAG_CUTOFF);
+                                    super::geomap::fan_distance_within(sample, leaf, near_cutoff)
                                         .map(|gap| (other, gap))
                                 })
                                 .collect()
@@ -1193,14 +1215,14 @@ fn authored_cells_on_other_leaves(
     }
     let mut found: rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>> =
         rustc_hash::FxHashMap::default();
-    let mut tested: rustc_hash::FxHashSet<(usize, u64, u64)> =
-        rustc_hash::FxHashSet::with_capacity_and_hasher(wanted.len(), Default::default());
     if wanted.is_empty() {
         return found;
     }
     // Discovery once for all leaves (reusing the cached face spatial index).
     let surfaces = super::membership::surface_index(leaves);
     let max_band = facets.iter().map(|f| f.band).fold(0.0f64, f64::max);
+    let mut task_map: BTreeMap<(usize, u64, u64), ([f64; 3], [f64; 3], [f64; 3], bool)> =
+        BTreeMap::new();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments.fragments()[fragment].geometry() else {
             continue;
@@ -1233,7 +1255,11 @@ fn authored_cells_on_other_leaves(
                     continue;
                 };
                 let key = (*owner, ida.min(idb), ida.max(idb));
-                if !wanted.contains(&key) || !tested.insert(key) {
+                if !wanted.contains(&key)
+                    || task_map
+                        .get(&key)
+                        .is_some_and(|&(_, _, _, has_net)| has_net)
+                {
                     continue;
                 }
                 let chord_mid = [
@@ -1245,31 +1271,41 @@ fn authored_cells_on_other_leaves(
                 // a tangent sphere), the straight chord midpoint sags off the
                 // true curve by R*(1 - cos(dtheta/2)) > band. Evaluate the true
                 // curve midpoint at the UV midpoint when the loop endpoints
-                // agree with the net.
-                let mid = net
-                    .and_then(|n| {
-                        let (&uva, &uvb) = (uvs.get(ia)?, uvs.get(ib)?);
-                        let pa = n.eval_uv(uva)?;
-                        let pb = n.eval_uv(uvb)?;
-                        let tol_sq = (max_band.max(1.0e-3)).powi(2);
-                        let d2 = |p: [f64; 3], q: [f64; 3]| {
-                            (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
-                        };
-                        if d2(pa, a) <= tol_sq && d2(pb, b) <= tol_sq {
-                            n.eval_uv([0.5 * (uva[0] + uvb[0]), 0.5 * (uva[1] + uvb[1])])
-                        } else {
-                            None
-                        }
-                    })
-                    .unwrap_or(chord_mid);
-                // P3: the cell is on `other` when its ends and midpoint are
-                // on other's TRUE surface, inside a trim.
-                let hit = surfaces
-                    .leaves_on_segment(a, b, mid, *owner, max_band, |leaf| facets[leaf].band);
-                if !hit.is_empty() {
-                    found.insert(key, hit);
+                // agree with the net; prefer curved net over chord-only cap faces.
+                let curve_mid = net.and_then(|n| {
+                    let (&uva, &uvb) = (uvs.get(ia)?, uvs.get(ib)?);
+                    let pa = n.eval_uv(uva)?;
+                    let pb = n.eval_uv(uvb)?;
+                    let chord_tol = super::incidence::InputUncertainty::from_tau_in(1.0e-3) // H-3: capped by feature extent
+                        .capped_by_feature(1.0e-3, 1.0e-3) // H-3: capped by feature extent
+                        .max(max_band);
+                    let tol_sq = chord_tol * chord_tol;
+                    let d2 = |p: [f64; 3], q: [f64; 3]| {
+                        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+                    };
+                    if d2(pa, a) <= tol_sq && d2(pb, b) <= tol_sq {
+                        n.eval_uv([0.5 * (uva[0] + uvb[0]), 0.5 * (uva[1] + uvb[1])])
+                    } else {
+                        None
+                    }
+                });
+                match curve_mid {
+                    Some(mid) => {
+                        task_map.insert(key, (a, b, mid, true));
+                    }
+                    None => {
+                        task_map.entry(key).or_insert((a, b, chord_mid, false));
+                    }
                 }
             }
+        }
+    }
+    for (key, (a, b, mid, _)) in task_map {
+        // P3: the cell is on `other` when its ends and midpoint are
+        // on other's TRUE surface, inside a trim.
+        let hit = surfaces.leaves_on_segment(a, b, mid, key.0, max_band, |leaf| facets[leaf].band);
+        if !hit.is_empty() {
+            found.insert(key, hit);
         }
     }
     found
@@ -1313,31 +1349,24 @@ impl FacetIndex {
     fn of(leaf: &LeafSolid) -> Self {
         let boundary = leaf.boundary();
         let vertices = boundary.vertices();
-        let scale = 1.0
-            + vertices
-                .iter()
-                .flat_map(|p| p.iter())
-                .fold(0.0f64, |m, x| m.max(x.abs()));
-        let floor = super::membership::coincident_floor(scale);
-        let band = (COINCIDENT_BAND * boundary_extent(boundary)).max(floor);
+        let band = super::incidence::ExactBand::from_span(boundary_extent(boundary))
+            .with_arithmetic(super::incidence::ArithmeticBound::of_coords(vertices));
         Self { band }
     }
 }
 
-/// The relative band within which two parallel facets are one surface.
-const COINCIDENT_BAND: f64 = 1.0e-9;
-
 /// The other leaves a fragment lies flat on, with whether their outward
 /// normals point the same way (`true`) or opposite (`false`): the P3
-/// authority (`membership::coincident`), one predicate on the exact
-/// surfaces and true trims for every copy, so the copies pair.
+/// authority (`membership::coincident`), filtered on planar faces against
+/// translation-invariant [`FacetIndex`] bands so world-origin coordinate
+/// magnitude never collapses distinct near-parallel faces.
 /// FloatDecided: the fragment's sample stands for the fragment.
 fn coincident_leaves(
     fragments: &Fragments,
     fragment: usize,
     owner: usize,
     leaves: &[LeafSolid],
-    _facets: &[FacetIndex],
+    facets: &[FacetIndex],
 ) -> Vec<(usize, bool)> {
     let Some(geometry) = fragments
         .fragments()
@@ -1354,8 +1383,21 @@ fn coincident_leaves(
     let Some(sample) = seed_float::exact_interior_sample(&leaves[owner], geometry) else {
         return Vec::new();
     };
-    super::membership::coincident(sample, owner, geometry.provenance().face(), leaves)
-        .unwrap_or_default()
+    let raw = super::membership::coincident(sample, owner, geometry.provenance().face(), leaves)
+        .unwrap_or_default();
+    if raw.is_empty() {
+        return raw;
+    }
+    let own_band = facets.get(owner).map_or(0.0, |f| f.band);
+    if !super::membership::on_surface(sample, &leaves[owner], own_band) {
+        return raw;
+    }
+    raw.into_iter()
+        .filter(|&(other, _)| {
+            let band = own_band.max(facets.get(other).map_or(0.0, |f| f.band));
+            super::membership::on_surface(sample, &leaves[other], band)
+        })
+        .collect()
 }
 
 /// The incident-leaf indicator `I(F)` of a fragment on `owner`.
@@ -1722,7 +1764,9 @@ fn candidate_seeds(geometry: &FragmentGeometry) -> Vec<Point> {
 /// uncertifiable).
 fn leaf_membership(point: Point, leaf: &LeafSolid) -> Option<bool> {
     let boundary = leaf.boundary();
-    let band = BOUNDARY_BAND * boundary_extent(boundary);
+    let band = super::incidence::ExactBand::from_span(boundary_extent(boundary)).with_arithmetic(
+        super::incidence::ArithmeticBound::of_coords(boundary.vertices()),
+    );
     if point_on_boundary(point, boundary, band) {
         return None;
     }
@@ -3230,5 +3274,73 @@ mod tests {
             .get(&(0, 1, 2))
             .expect("the shared trace cell has a partner set");
         assert_eq!(set.iter().collect::<Vec<_>>(), vec![1, 150, 200]);
+    }
+
+    #[test]
+    fn t15_coincident_leaves_does_not_collapse_1e6_gap_at_far() {
+        let far = [1234.5678, -2345.6789, 3456.7891];
+        let a = LeafSolid::from_boundary(
+            0,
+            box_boundary(far, [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0]),
+        );
+        let b = LeafSolid::from_boundary(
+            1,
+            box_boundary(
+                [far[0] + 2.0, far[1] + 2.0, far[2] + 10.0 + 1.0e-6], // H-3: test gap
+                [far[0] + 8.0, far[1] + 8.0, far[2] + 14.0],
+            ),
+        );
+        let leaves = [a, b];
+        let facets: Vec<super::FacetIndex> = leaves.iter().map(super::FacetIndex::of).collect();
+        let exact_diag = super::super::incidence::ExactBand::from_span((300.0_f64).sqrt())
+            .with_arithmetic(super::super::incidence::ArithmeticBound::of_coords(&[
+                far,
+                [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0],
+            ]));
+        assert!(
+            facets[0].band < 1.0e-6 && facets[1].band < 1.0e-6 && exact_diag < 1.0e-6, // H-3: test assertion
+            "translation-invariant FacetIndex / ExactBand at FAR must be < 1e-6: {:?} ({exact_diag:e})", // H-3: test assert
+            facets.iter().map(|f| f.band).collect::<Vec<_>>()
+        );
+        assert!(
+            (facets[0].band - exact_diag).abs() <= 1.0e-12, // H-3: test equality tolerance
+            "FacetIndex::of should agree with ExactBand at FAR: {} vs {exact_diag}",
+            facets[0].band
+        );
+        let probe = [far[0] + 5.0, far[1] + 5.0, far[2] + 10.0];
+        assert_eq!(
+            leaf_membership(probe, &leaves[1]),
+            Some(false),
+            "1e-6 gap at FAR must remain strictly outside B in leaf_membership" // H-3: test assert
+        );
+        assert_eq!(
+            leaf_membership(probe, &leaves[0]),
+            None,
+            "probe on A's top face at FAR must register on A's boundary"
+        );
+        // Face 1 on box_boundary is the top face z = z_hi.
+        let top_coords = vec![
+            [far[0], far[1], far[2] + 10.0],
+            [far[0] + 10.0, far[1], far[2] + 10.0],
+            [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0],
+            [far[0], far[1] + 10.0, far[2] + 10.0],
+        ];
+        let geom = FragmentGeometry::from_parts(
+            FaceRef::new(0, 1),
+            0,
+            top_coords,
+            vec![vec![0, 1, 2, 3]],
+            vec![1, 2, 3, 4],
+        )
+        .expect("top face fragment");
+        let frags = Fragments::new(vec![Fragment::certified(
+            Signature::from_bits(&[true, false]),
+            geom,
+        )]);
+        let coinc = super::coincident_leaves(&frags, 0, 0, &leaves, &facets);
+        assert!(
+            coinc.is_empty(),
+            "1e-6 gap at FAR must NOT be reported as coincident: {coinc:?}" // H-3: test assert
+        );
     }
 }
