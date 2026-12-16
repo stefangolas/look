@@ -26,6 +26,7 @@ use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 use crate::bd_bridge::{FilletNode, PartSpec, SolidSpec, TreeNode};
 use crate::facade::ModeValue;
 
+use super::ir::MAX_BLEND_REF_FACES;
 use super::{
     Affine3, AuthoredEdgeRef, BlendRewriteKind, Csg, NodeId, NotBuilt, Placement, Recipe,
     ShellRewriteMode,
@@ -38,6 +39,99 @@ pub(crate) const NORMALIZE_LINK: &str = "R0-normalize";
 pub(crate) fn not_built() -> NotBuilt {
     NotBuilt {
         link: NORMALIZE_LINK,
+    }
+}
+
+fn parse_blend_ref_tail(tail: Option<&str>) -> Result<([u64; MAX_BLEND_REF_FACES], u8), NotBuilt> {
+    let mut arr = [0u64; MAX_BLEND_REF_FACES];
+    let Some(s) = tail else {
+        return Ok((arr, 0));
+    };
+    let Some(list) = s.strip_prefix("ref=") else {
+        return Err(not_built());
+    };
+    if list.is_empty() {
+        return Ok((arr, 0));
+    }
+    let mut ids: Vec<u64> = Vec::new();
+    for part in list.split(',') {
+        let id = part.trim().parse::<u64>().map_err(|_| not_built())?;
+        ids.push(id);
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    if ids.len() > MAX_BLEND_REF_FACES {
+        return Err(not_built());
+    }
+    for (i, &id) in ids.iter().enumerate() {
+        arr[i] = id;
+    }
+    Ok((arr, ids.len() as u8))
+}
+
+fn parse_blend_rewrite_kind(kind: &str, size: f64) -> Result<BlendRewriteKind, NotBuilt> {
+    match kind {
+        "fillet" => Ok(BlendRewriteKind::Fillet { radius: size }),
+        "chamfer" => Ok(BlendRewriteKind::Chamfer { distance: size }),
+        _ => {
+            if let Some(rest) = kind.strip_prefix("chamfer_two_distance:") {
+                let (val_str, tail) = match rest.split_once(';') {
+                    Some((v, t)) => (v, Some(t)),
+                    None => (rest, None),
+                };
+                let distance2 = val_str.trim().parse::<f64>().map_err(|_| not_built())?;
+                let (reference_faces, ref_len) = parse_blend_ref_tail(tail)?;
+                return Ok(BlendRewriteKind::ChamferTwoDistance {
+                    distance1: size,
+                    distance2,
+                    reference_faces,
+                    ref_len,
+                });
+            }
+            if let Some(rest) = kind.strip_prefix("chamfer_distance_angle:") {
+                let (val_str, tail) = match rest.split_once(';') {
+                    Some((v, t)) => (v, Some(t)),
+                    None => (rest, None),
+                };
+                let angle_deg = val_str.trim().parse::<f64>().map_err(|_| not_built())?;
+                let (reference_faces, ref_len) = parse_blend_ref_tail(tail)?;
+                return Ok(BlendRewriteKind::ChamferDistanceAngle {
+                    distance: size,
+                    angle_deg,
+                    reference_faces,
+                    ref_len,
+                });
+            }
+            if let Some(rest) = kind.strip_prefix("variable_fillet:") {
+                let (val_str, tail) = match rest.split_once(';') {
+                    Some((v, t)) => (v, Some(t)),
+                    None => (rest, None),
+                };
+                let r1 = val_str.trim().parse::<f64>().map_err(|_| not_built())?;
+                let symmetric_ease = match tail {
+                    None | Some("law=linear") => false,
+                    Some("law=symmetric_ease") => true,
+                    Some(_) => return Err(not_built()),
+                };
+                return Ok(BlendRewriteKind::VariableFillet {
+                    r0: size,
+                    r1,
+                    symmetric_ease,
+                });
+            }
+            if let Some(rest) = kind.strip_prefix("elliptic_fillet:") {
+                let r_b = rest.trim().parse::<f64>().map_err(|_| not_built())?;
+                return Ok(BlendRewriteKind::EllipticFillet { r_a: size, r_b });
+            }
+            if kind == "g2_fillet" {
+                return Ok(BlendRewriteKind::G2Fillet { radius: size });
+            }
+            if let Some(rest) = kind.strip_prefix("variable_chamfer:") {
+                let d1 = rest.trim().parse::<f64>().map_err(|_| not_built())?;
+                return Ok(BlendRewriteKind::VariableChamfer { d0: size, d1 });
+            }
+            Err(not_built())
+        }
     }
 }
 
@@ -85,6 +179,29 @@ pub fn normalize_tree(tree: &TreeNode) -> Result<Csg, NotBuilt> {
     Ok(csg)
 }
 
+fn rewrite_leaf_flat(
+    recipe: Recipe,
+    placement: Option<&crate::bd_bridge::Placement>,
+) -> Result<Norm, NotBuilt> {
+    let place = match placement {
+        Some(pl) => placement_of_bool(pl)?,
+        None => Placement::new(Affine3::from_rows([
+            [1.0, 0.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0, 0.0],
+            [0.0, 0.0, 1.0, 0.0],
+            [0.0, 0.0, 0.0, 1.0],
+        ])),
+    };
+    Ok(Norm::Flat(Flat {
+        leaves: vec![Csg::Leaf {
+            id: NodeId::from_digest([0u8; 32]),
+            recipe,
+            place,
+        }],
+        f: BoolFn::new(Expr::Var(0)),
+    }))
+}
+
 /// Normalizes one recorded node, preserving group structure (N4).
 fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
     match tree {
@@ -107,11 +224,15 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
         TreeNode::ShellRewrite { shell_rewrite } => {
             let mode = match shell_rewrite.mode.as_deref() {
                 None | Some("auto") => ShellRewriteMode::Auto,
+                Some("auto_arc") => ShellRewriteMode::AutoArc,
                 Some("local") => ShellRewriteMode::Local,
+                Some("local_arc") => ShellRewriteMode::LocalArc,
                 Some("global_miter") => ShellRewriteMode::GlobalMiter,
                 Some("global_round") => ShellRewriteMode::GlobalRound,
                 Some("morph_open") => ShellRewriteMode::MorphOpen,
                 Some("morph_close") => ShellRewriteMode::MorphClose,
+                Some("solid_intersection") => ShellRewriteMode::SolidIntersection,
+                Some("solid_arc") => ShellRewriteMode::SolidArc,
                 Some(_) => return Err(not_built()),
             };
             let recipe = Recipe::ShellRewrite {
@@ -120,56 +241,16 @@ fn norm_node(tree: &TreeNode) -> Result<Norm, NotBuilt> {
                 opening_faces: shell_rewrite.opening_faces.clone(),
                 mode,
             };
-            let place = match &shell_rewrite.placement {
-                Some(pl) => placement_of_bool(pl)?,
-                None => Placement::new(Affine3::from_rows([
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])),
-            };
-            Ok(Norm::Flat(Flat {
-                leaves: vec![Csg::Leaf {
-                    id: NodeId::from_digest([0u8; 32]),
-                    recipe,
-                    place,
-                }],
-                f: BoolFn::new(Expr::Var(0)),
-            }))
+            rewrite_leaf_flat(recipe, shell_rewrite.placement.as_ref())
         }
         TreeNode::BlendRewrite { blend_rewrite } => {
-            let kind = match blend_rewrite.kind.as_str() {
-                "fillet" => BlendRewriteKind::Fillet {
-                    radius: blend_rewrite.size,
-                },
-                "chamfer" => BlendRewriteKind::Chamfer {
-                    distance: blend_rewrite.size,
-                },
-                _ => return Err(not_built()),
-            };
+            let kind = parse_blend_rewrite_kind(&blend_rewrite.kind, blend_rewrite.size)?;
             let recipe = Recipe::BlendRewrite {
                 base: blend_rewrite.base.clone(),
                 kind,
                 handles: blend_rewrite.handles.clone(),
             };
-            let place = match &blend_rewrite.placement {
-                Some(pl) => placement_of_bool(pl)?,
-                None => Placement::new(Affine3::from_rows([
-                    [1.0, 0.0, 0.0, 0.0],
-                    [0.0, 1.0, 0.0, 0.0],
-                    [0.0, 0.0, 1.0, 0.0],
-                    [0.0, 0.0, 0.0, 1.0],
-                ])),
-            };
-            Ok(Norm::Flat(Flat {
-                leaves: vec![Csg::Leaf {
-                    id: NodeId::from_digest([0u8; 32]),
-                    recipe,
-                    place,
-                }],
-                f: BoolFn::new(Expr::Var(0)),
-            }))
+            rewrite_leaf_flat(recipe, blend_rewrite.placement.as_ref())
         }
         TreeNode::Boolean { boolean, placement } => {
             let a = flat_of(&boolean.a)?;
@@ -744,6 +825,60 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                     out.push(1u8);
                     out.extend_from_slice(&distance.to_bits().to_le_bytes());
                 }
+                BlendRewriteKind::ChamferTwoDistance {
+                    distance1,
+                    distance2,
+                    reference_faces,
+                    ref_len,
+                } => {
+                    out.push(2u8);
+                    out.extend_from_slice(&distance1.to_bits().to_le_bytes());
+                    out.extend_from_slice(&distance2.to_bits().to_le_bytes());
+                    let n = (*ref_len as usize).min(reference_faces.len());
+                    encode_len(n, out);
+                    for &fid in &reference_faces[..n] {
+                        out.extend_from_slice(&fid.to_le_bytes());
+                    }
+                }
+                BlendRewriteKind::ChamferDistanceAngle {
+                    distance,
+                    angle_deg,
+                    reference_faces,
+                    ref_len,
+                } => {
+                    out.push(3u8);
+                    out.extend_from_slice(&distance.to_bits().to_le_bytes());
+                    out.extend_from_slice(&angle_deg.to_bits().to_le_bytes());
+                    let n = (*ref_len as usize).min(reference_faces.len());
+                    encode_len(n, out);
+                    for &fid in &reference_faces[..n] {
+                        out.extend_from_slice(&fid.to_le_bytes());
+                    }
+                }
+                BlendRewriteKind::VariableFillet {
+                    r0,
+                    r1,
+                    symmetric_ease,
+                } => {
+                    out.push(4u8);
+                    out.extend_from_slice(&r0.to_bits().to_le_bytes());
+                    out.extend_from_slice(&r1.to_bits().to_le_bytes());
+                    out.push(u8::from(*symmetric_ease));
+                }
+                BlendRewriteKind::EllipticFillet { r_a, r_b } => {
+                    out.push(5u8);
+                    out.extend_from_slice(&r_a.to_bits().to_le_bytes());
+                    out.extend_from_slice(&r_b.to_bits().to_le_bytes());
+                }
+                BlendRewriteKind::G2Fillet { radius } => {
+                    out.push(6u8);
+                    out.extend_from_slice(&radius.to_bits().to_le_bytes());
+                }
+                BlendRewriteKind::VariableChamfer { d0, d1 } => {
+                    out.push(7u8);
+                    out.extend_from_slice(&d0.to_bits().to_le_bytes());
+                    out.extend_from_slice(&d1.to_bits().to_le_bytes());
+                }
             }
             encode_len(handles.len(), out);
             for h in handles {
@@ -775,6 +910,10 @@ fn encode_recipe(recipe: &Recipe, out: &mut Vec<u8>) {
                 ShellRewriteMode::GlobalRound => 3,
                 ShellRewriteMode::MorphOpen => 4,
                 ShellRewriteMode::MorphClose => 5,
+                ShellRewriteMode::SolidIntersection => 7,
+                ShellRewriteMode::SolidArc => 8,
+                ShellRewriteMode::LocalArc => 13,
+                ShellRewriteMode::AutoArc => 14,
             };
             out.push(mode_tag);
             encode_len(opening_faces.len(), out);

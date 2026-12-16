@@ -14,11 +14,49 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::contact_witness::ContactWitness;
+use super::incidence::{centroid_diameter, local_span, ArithmeticBound};
 use super::nary::{
     assembled_carriers, CarrierClass, CarrierProjection, FaceProvenance, LeafBoundary,
     LeafFaceInput, LeafSolid, RationalNet,
 };
 use super::nassemble::homology_passes;
+
+const CARRIER_FIT_RATIO: f64 = 1.0e-5; // H-3: dimensionless surface/edge carrier fit ratio
+const PLANAR_FIT_RATIO: f64 = 1.0e-7; // H-3: dimensionless face planarity deviation ratio
+const UV_INVERT_RATIO: f64 = 1.0e-4; // H-3: dimensionless net UV inversion residual ratio
+const NET_RESIDUAL_RATIO: f64 = 1.0e-12; // H-3: dimensionless Gauss-Newton convergence ratio
+const MIN_EXTENT: f64 = 1.0e-12; // H-3: minimum non-zero extent floor
+
+fn vertices_centroid(pts: &[[f64; 3]]) -> [f64; 3] {
+    if pts.is_empty() {
+        return [0.0; 3];
+    }
+    let n = pts.len() as f64;
+    let mut sum = [0.0; 3];
+    for p in pts {
+        sum[0] += p[0];
+        sum[1] += p[1];
+        sum[2] += p[2];
+    }
+    [sum[0] / n, sum[1] / n, sum[2] / n]
+}
+
+fn table_scale_ref(verts: &[[f64; 3]]) -> f64 {
+    let extent = centroid_diameter(verts.iter())
+        .filter(|e| *e > 0.0)
+        .unwrap_or(1.0);
+    let arith = ArithmeticBound::of_coords(verts).as_f64();
+    extent.max(arith)
+}
+
+fn net_span_and_arith(net: &RationalNet) -> (f64, f64) {
+    let pts = net.points();
+    let span = centroid_diameter(pts.iter())
+        .filter(|s| *s > 0.0)
+        .unwrap_or_else(|| local_span(pts));
+    let arith = ArithmeticBound::of_coords(pts).as_f64();
+    (span, arith)
+}
 
 /// Stable identity of a vertex in a [`ResultTable`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -248,10 +286,23 @@ impl FaceCarrier {
         }
     }
 
+    fn anchor_point(&self) -> Option<[f64; 3]> {
+        match self {
+            Self::Plane { origin, .. } | Self::Cylinder { origin, .. } => Some(*origin),
+            Self::Sphere { center, .. } | Self::Torus { center, .. } => Some(*center),
+            Self::Cone { apex, .. } => Some(*apex),
+            Self::Rational { .. } | Self::Faceted => None,
+        }
+    }
+
     /// Whether two carriers describe the exact same smooth analytic surface
     /// (with matching orientation) so an internal seam between them is artificial.
     pub fn same_smooth_surface(&self, other: &Self, scale_ref: f64) -> bool {
-        let tol = 1.0e-5 * scale_ref.max(1.0);
+        let arith = match (self.anchor_point(), other.anchor_point()) {
+            (Some(a), Some(b)) => ArithmeticBound::of_coords(&[a, b]).as_f64(),
+            _ => 0.0,
+        };
+        let tol = (CARRIER_FIT_RATIO * scale_ref.max(MIN_EXTENT)).max(arith);
         match (self, other) {
             (
                 Self::Plane {
@@ -620,10 +671,7 @@ impl ResultTable {
         hints: &[SourceFaceHint],
     ) -> Self {
         let raw_verts = boundary.vertices();
-        let scale_ref = raw_verts
-            .iter()
-            .flat_map(|p| p.iter())
-            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+        let scale_ref = table_scale_ref(raw_verts);
 
         let vertices: Vec<ResultVertex> = raw_verts
             .iter()
@@ -892,21 +940,17 @@ impl ResultTable {
             ));
         }
 
-        let (new_faces, weld_parent) = collapse_vanishing_faces(&new_vertices, new_faces);
-
-        let scale_ref = new_vertices
-            .iter()
-            .flat_map(|p| p.iter())
-            .fold(1.0_f64, |acc, c| acc.max(c.abs()));
+        let (new_faces, weld_parent, edge_splits) =
+            collapse_vanishing_faces(&new_vertices, new_faces);
 
         let mut assembled_specs: Vec<FacePatchSpec> = Vec::with_capacity(
             self.faces.len().saturating_sub(removed_faces.len()) + new_faces.len(),
         );
 
         // Keep all unaffected faces in original order with their exact FaceIds.
-        // If vanishing-face collapse welded any vertices, apply the exact same
-        // weld + spike cleanup to surviving faces so shared edge vertex indices
-        // stay consistent across the entire boundary.
+        // If vanishing-face collapse welded any vertices or split edges, apply
+        // the exact same weld + split + spike cleanup to surviving faces so
+        // shared edge vertex indices stay consistent across the entire boundary.
         for (fi, face) in self.faces.iter().enumerate() {
             if removed_faces.contains(&fi) {
                 continue;
@@ -919,9 +963,9 @@ impl ResultTable {
                 holes: face.holes.clone(),
                 provenance: face.provenance,
             };
-            if weld_parent.is_empty() {
+            if weld_parent.is_empty() && edge_splits.is_empty() {
                 assembled_specs.push(spec);
-            } else if let Some(welded) = apply_vertex_weld(spec, &weld_parent) {
+            } else if let Some(welded) = apply_vertex_weld(spec, &weld_parent, &edge_splits) {
                 assembled_specs.push(welded);
             }
         }
@@ -993,6 +1037,8 @@ impl ResultTable {
                 "replacement boundary failed mod-2 homology / Euler gate",
             ));
         }
+
+        let scale_ref = table_scale_ref(boundary.vertices());
 
         let vertices: Vec<ResultVertex> = compact_pts
             .iter()
@@ -1357,77 +1403,75 @@ impl ResultTable {
     }
 
     /// Exact carrier-aware volume and surface area computed from the table's
-    /// exact face carriers (exact planar divergence + degree-5 adaptive surface
-    /// quadrature on rational nets + boundary strip closure).
+    /// exact face carriers (exact planar divergence + adaptive (G7, K15) surface
+    /// and curved-SSI boundary quadrature + boundary strip closure).
     pub fn exact_volume_and_area(&self) -> (f64, f64) {
         let pts: Vec<[f64; 3]> = self.vertices.iter().map(|v| v.point).collect();
         // Shift flux integration to the solid's vertex centroid so thin slabs
         // far from the world origin do not suffer O(R^3) cancellation. By
         // Gauss's theorem on a closed boundary, div(x - c) = 3 identically.
-        let ref_pt = if pts.is_empty() {
-            [0.0; 3]
-        } else {
-            let n = pts.len() as f64;
-            let mut sum = [0.0; 3];
-            for p in &pts {
-                sum[0] += p[0];
-                sum[1] += p[1];
-                sum[2] += p[2];
-            }
-            [sum[0] / n, sum[1] / n, sum[2] / n]
-        };
-        let mut total_flux = 0.0;
-        let mut total_area = 0.0;
-        // Track edge images so a planar face meeting a curved face closes the
-        // chord-vs-arc sliver strip with exact divergence flux (same principle
-        // as `surface_measure.rs`).
-        let mut edge_images: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeStrip<'_>)>> =
+        let ref_pt = vertices_centroid(&pts);
+        let scale_ref = table_scale_ref(&pts);
+
+        enum FaceMeasurePlan<'a> {
+            Chart {
+                chart: AnalyticChart,
+                loops: Vec<ChartLoop>,
+            },
+            Net {
+                net: &'a RationalNet,
+                hole_uvs: Vec<Vec<[f64; 2]>>,
+            },
+            Plane {
+                origin: [f64; 3],
+                normal: [f64; 3],
+            },
+            Faceted,
+        }
+
+        let mut face_plans: Vec<FaceMeasurePlan<'_>> = Vec::with_capacity(self.faces.len());
+        let mut half_edge_face: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut dup_half_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        let mut face_edge_q: BTreeMap<(usize, usize, usize), ([f64; 2], [f64; 2])> =
             BTreeMap::new();
 
-        for face in &self.faces {
-            if let Some(chart) = AnalyticChart::of(&face.carrier) {
-                if let Some(measured) = chart.measure(&pts, face, ref_pt) {
-                    total_flux += measured.flux;
-                    total_area += measured.area;
-                    for (a, b, strip) in measured.strips {
-                        edge_images
-                            .entry((a.min(b), a.max(b)))
-                            .or_default()
-                            .push((a, b, strip));
+        for (fi, face) in self.faces.iter().enumerate() {
+            for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                let m = lp.len();
+                for k in 0..m {
+                    let a = lp[k];
+                    let b = lp[(k + 1) % m];
+                    if a != b && half_edge_face.insert((a, b), fi).is_some() {
+                        dup_half_edges.insert((a, b));
                     }
-                    continue;
                 }
             }
-            if let Some(net) = face.carrier.rational_net() {
-                let hole_uvs = if net.loop_uv().len() == face.outer.len() {
-                    hole_loops_on_net(&pts, &face.holes, net)
-                } else {
-                    None
-                };
-                if let Some(hole_uvs) = hole_uvs {
-                    let (flux, area) = integrate_rational_net_face(net, ref_pt);
-                    total_flux += flux;
-                    total_area += area;
-                    // A hole runs against the outer loop in the chart too, so
-                    // its Green integral is the material it removes, negated.
-                    for (hole, uvs) in face.holes.iter().zip(&hole_uvs) {
-                        let (flux, area) = integrate_net_boundary(net, uvs, ref_pt);
-                        total_flux += flux;
-                        total_area += area;
-                        let m = hole.len();
-                        for k in 0..m {
-                            let (a, b) = (hole[k], hole[(k + 1) % m]);
-                            edge_images.entry((a.min(b), a.max(b))).or_default().push((
-                                a,
-                                b,
-                                EdgeStrip::NetEdge {
-                                    net,
-                                    ua: uvs[k],
-                                    ub: uvs[(k + 1) % m],
-                                },
-                            ));
+
+            let plan = if let Some((chart, loops)) = AnalyticChart::of(&face.carrier)
+                .and_then(|base| base.of_face(&pts, face))
+                .and_then(|chart| chart.loops_unwrapped(&pts, face).map(|l| (chart, l)))
+            {
+                for (lp, cl) in std::iter::once(&face.outer)
+                    .chain(face.holes.iter())
+                    .zip(&loops)
+                {
+                    let sc = cl.coords.len();
+                    for s in 0..sc {
+                        if let Some(edge_pos) = cl.seg_to_edge[s] {
+                            let a = lp[edge_pos];
+                            let b = lp[(edge_pos + 1) % lp.len()];
+                            let qa = cl.coords[s];
+                            let qb = cl.seg_end(s);
+                            face_edge_q.insert((fi, a, b), (qa, qb));
                         }
                     }
+                }
+                FaceMeasurePlan::Chart { chart, loops }
+            } else if let Some(net) = face.carrier.rational_net() {
+                if let Some(hole_uvs) = (net.loop_uv().len() == face.outer.len())
+                    .then(|| hole_loops_on_net(&pts, &face.holes, net))
+                    .flatten()
+                {
                     let n = face.outer.len();
                     let uvs = net.loop_uv();
                     let pole = net.pole();
@@ -1439,76 +1483,612 @@ impl ResultTable {
                             _ => uvs[k],
                         };
                         let ub = uvs[(k + 1) % n];
-                        edge_images.entry((a.min(b), a.max(b))).or_default().push((
-                            a,
-                            b,
-                            EdgeStrip::NetEdge { net, ua, ub },
-                        ));
+                        face_edge_q.insert((fi, a, b), (ua, ub));
                     }
+                    for (hole, h_uvs) in face.holes.iter().zip(&hole_uvs) {
+                        let m = hole.len();
+                        for k in 0..m {
+                            face_edge_q.insert(
+                                (fi, hole[k], hole[(k + 1) % m]),
+                                (h_uvs[k], h_uvs[(k + 1) % m]),
+                            );
+                        }
+                    }
+                    FaceMeasurePlan::Net { net, hole_uvs }
+                } else if let FaceCarrier::Plane { origin, normal, .. } = &face.carrier {
+                    if let Some(n_c) = normalize(*normal) {
+                        FaceMeasurePlan::Plane {
+                            origin: *origin,
+                            normal: n_c,
+                        }
+                    } else {
+                        FaceMeasurePlan::Faceted
+                    }
+                } else {
+                    FaceMeasurePlan::Faceted
+                }
+            } else if let FaceCarrier::Plane { origin, normal, .. } = &face.carrier {
+                if let Some(n_c) = normalize(*normal) {
+                    FaceMeasurePlan::Plane {
+                        origin: *origin,
+                        normal: n_c,
+                    }
+                } else {
+                    FaceMeasurePlan::Faceted
+                }
+            } else {
+                FaceMeasurePlan::Faceted
+            };
+            face_plans.push(plan);
+        }
+
+        let surf_eval_of = |fi: usize| -> Option<SurfaceEval<'_>> {
+            match &face_plans[fi] {
+                FaceMeasurePlan::Chart { chart, .. } => Some(SurfaceEval::Chart(*chart)),
+                FaceMeasurePlan::Net { net, .. } => Some(SurfaceEval::Net(net)),
+                FaceMeasurePlan::Plane { .. } | FaceMeasurePlan::Faceted => None,
+            }
+        };
+
+        let find_net_seam = |fi: usize,
+                             fj: usize,
+                             a: usize,
+                             b: usize,
+                             pa: [f64; 3],
+                             pb: [f64; 3]|
+         -> Option<(&RationalNet, [f64; 2], [f64; 2])> {
+            for (face_idx, va, vb, p_start, p_end) in [(fi, a, b, pa, pb), (fj, b, a, pb, pa)] {
+                let net = self.faces[face_idx].carrier.rational_net()?;
+                if net.loop_uv().len() != self.faces[face_idx].outer.len() {
                     continue;
                 }
-            }
-            // Planar or faceted face: exact signed vertex-fan flux + exact polygon area.
-            total_area += face.area;
-            for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
-                let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
-                    continue;
-                };
+                let lp = &self.faces[face_idx].outer;
+                let uvs = net.loop_uv();
                 let n = lp.len();
                 for k in 0..n {
-                    let from = lp[k];
-                    let to = lp[(k + 1) % n];
-                    let (Some(&a), Some(&b)) = (pts.get(from), pts.get(to)) else {
-                        continue;
-                    };
-                    edge_images
-                        .entry((from.min(to), from.max(to)))
-                        .or_default()
-                        .push((from, to, EdgeStrip::Segment(a, b)));
-                    // Cross the two shortest edges of triangle (p0, a, b) to avoid
-                    // O(L^2 / w) cancellation on high-aspect thin strips (e.g. 10 x 1e-6).
-                    let tri_area2 = {
-                        let e0 = sub(a, p0);
-                        let e1 = sub(b, a);
-                        let e2 = sub(p0, b);
-                        let l0 = dot(e0, e0);
-                        let l1 = dot(e1, e1);
-                        let l2 = dot(e2, e2);
-                        if l0 >= l1 && l0 >= l2 {
-                            cross(e1, e2)
-                        } else if l1 >= l0 && l1 >= l2 {
-                            cross(e2, e0)
-                        } else {
-                            cross(e0, e1)
+                    if lp[k] == va && lp[(k + 1) % n] == vb {
+                        let ua = match net.pole() {
+                            Some((at, depart)) if at == k => depart,
+                            _ => uvs[k],
+                        };
+                        let ub = uvs[(k + 1) % n];
+                        let is_param_line = (ua[0] - ub[0]).abs() <= 1.0e-9 // H-3: dimensionless UV seam check
+                            || (ua[1] - ub[1]).abs() <= 1.0e-9; // H-3: dimensionless UV seam check
+                        if !is_param_line {
+                            continue;
                         }
+                        if let (Some(ea), Some(eb)) = (net.eval_uv(ua), net.eval_uv(ub)) {
+                            let edge_tol = CARRIER_FIT_RATIO * scale_ref.max(MIN_EXTENT)
+                                + ArithmeticBound::of_coords(&[p_start, p_end]).as_f64();
+                            if norm(sub(ea, p_start)) <= edge_tol
+                                && norm(sub(eb, p_end)) <= edge_tol
+                            {
+                                return Some(if face_idx == fi {
+                                    (net, ua, ub)
+                                } else {
+                                    (net, ub, ua)
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+            None
+        };
+
+        let build_curved_strip = |fi: usize,
+                                  a: usize,
+                                  b: usize,
+                                  qa: [f64; 2],
+                                  qb: [f64; 2]|
+         -> EdgeStrip<'_> {
+            let fallback = || match &face_plans[fi] {
+                FaceMeasurePlan::Chart { chart, .. } => EdgeStrip::Chart {
+                    chart: *chart,
+                    a: qa,
+                    b: qb,
+                },
+                FaceMeasurePlan::Net { net, .. } => EdgeStrip::NetEdge {
+                    net,
+                    ua: qa,
+                    ub: qb,
+                },
+                FaceMeasurePlan::Plane { .. } | FaceMeasurePlan::Faceted => EdgeStrip::Segment {
+                    a: pts.get(a).copied().unwrap_or([0.0; 3]),
+                    b: pts.get(b).copied().unwrap_or([0.0; 3]),
+                    planar_normal: None,
+                },
+            };
+            if a == b || dup_half_edges.contains(&(a, b)) || dup_half_edges.contains(&(b, a)) {
+                return fallback();
+            }
+            let Some(&fj) = half_edge_face.get(&(b, a)) else {
+                return fallback();
+            };
+            let (Some(&pa), Some(&pb)) = (pts.get(a), pts.get(b)) else {
+                return fallback();
+            };
+            let Some(surf_i) = surf_eval_of(fi) else {
+                return fallback();
+            };
+            if fi == fj
+                || self.faces[fi]
+                    .carrier
+                    .same_smooth_surface(&self.faces[fj].carrier, scale_ref)
+            {
+                if let FaceMeasurePlan::Chart { chart, .. } = &face_plans[fi] {
+                    let seam_net = find_net_seam(fi, fj, a, b, pa, pb);
+                    if seam_net.is_some() || matches!(chart.kind, ChartKind::Sphere { .. }) {
+                        return EdgeStrip::SameSurfaceChartCurve {
+                            chart: *chart,
+                            qa,
+                            qb,
+                            pa,
+                            pb,
+                            seam_net,
+                        };
+                    }
+                }
+                return fallback();
+            }
+            match &face_plans[fj] {
+                FaceMeasurePlan::Plane { origin, normal, .. } => {
+                    if let FaceMeasurePlan::Chart { chart, .. } = &face_plans[fi] {
+                        let ruling_tol = 1.0e-7; // H-3: dimensionless ruling / cap tolerance
+                        let is_ruling = (qa[0] - qb[0]).abs() <= ruling_tol;
+                        let is_axis_cap = (qa[1] - qb[1]).abs() <= ruling_tol * scale_ref
+                            && dot(chart.axis, *normal).abs() >= 1.0 - ruling_tol;
+                        if matches!(
+                            chart.kind,
+                            ChartKind::Cylinder { .. } | ChartKind::Cone { .. }
+                        ) && (is_ruling || is_axis_cap)
+                        {
+                            return EdgeStrip::Chart {
+                                chart: *chart,
+                                a: qa,
+                                b: qb,
+                            };
+                        }
+                    }
+                    EdgeStrip::SurfacePlaneCurve {
+                        surf: surf_i,
+                        qa,
+                        qb,
+                        pa,
+                        pb,
+                        plane_origin: *origin,
+                        plane_normal: *normal,
+                        scale_ref,
+                    }
+                }
+                FaceMeasurePlan::Chart { .. } | FaceMeasurePlan::Net { .. } => {
+                    if let Some((seam_net, ua, ub)) = find_net_seam(fi, fj, a, b, pa, pb) {
+                        match &face_plans[fi] {
+                            FaceMeasurePlan::Chart { chart, .. } => {
+                                return EdgeStrip::SameSurfaceChartCurve {
+                                    chart: *chart,
+                                    qa,
+                                    qb,
+                                    pa,
+                                    pb,
+                                    seam_net: Some((seam_net, ua, ub)),
+                                };
+                            }
+                            FaceMeasurePlan::Net { net, .. } if std::ptr::eq(seam_net, *net) => {
+                                return EdgeStrip::NetEdge {
+                                    net: seam_net,
+                                    ua,
+                                    ub,
+                                };
+                            }
+                            _ => {}
+                        }
+                    }
+                    let Some(surf_j) = surf_eval_of(fj) else {
+                        return fallback();
                     };
-                    total_flux += dot(sub(p0, ref_pt), tri_area2) / 2.0;
+                    let Some(&(qj_b, qj_a)) = face_edge_q.get(&(fj, b, a)) else {
+                        return fallback();
+                    };
+                    if fi < fj {
+                        build_checked_pair_strip(
+                            surf_i, qa, qb, surf_j, qj_a, qj_b, pa, pb, scale_ref, true,
+                        )
+                    } else {
+                        build_checked_pair_strip(
+                            surf_j, qj_b, qj_a, surf_i, qb, qa, pb, pa, scale_ref, false,
+                        )
+                    }
+                    .unwrap_or_else(fallback)
+                }
+                FaceMeasurePlan::Faceted => fallback(),
+            }
+        };
+
+        let max_c_all = max_abs_coord(&pts);
+        let mut total_flux = 0.0;
+        let mut total_area = 0.0;
+        let mut planar_face_signed_area: BTreeMap<usize, f64> = BTreeMap::new();
+        let mut edge_images: BTreeMap<(usize, usize), Vec<(usize, usize, usize, EdgeStrip<'_>)>> =
+            BTreeMap::new();
+
+        for (fi, face) in self.faces.iter().enumerate() {
+            match &face_plans[fi] {
+                FaceMeasurePlan::Chart { chart, loops } => {
+                    let mut loop_strips: Vec<Vec<Option<EdgeStrip<'_>>>> =
+                        Vec::with_capacity(loops.len());
+                    for (lp, cl) in std::iter::once(&face.outer)
+                        .chain(face.holes.iter())
+                        .zip(loops)
+                    {
+                        let sc = cl.coords.len();
+                        let mut seg_strips = Vec::with_capacity(sc);
+                        for s in 0..sc {
+                            if let Some(edge_pos) = cl.seg_to_edge[s] {
+                                let a = lp[edge_pos];
+                                let b = lp[(edge_pos + 1) % lp.len()];
+                                let qa = cl.coords[s];
+                                let qb = cl.seg_end(s);
+                                seg_strips.push(Some(build_curved_strip(fi, a, b, qa, qb)));
+                            } else {
+                                seg_strips.push(None);
+                            }
+                        }
+                        loop_strips.push(seg_strips);
+                    }
+                    let measured = chart.measure_with_strips(
+                        &pts,
+                        face,
+                        loops,
+                        &loop_strips,
+                        ref_pt,
+                        scale_ref,
+                    );
+                    total_flux += measured.flux;
+                    total_area += measured.area;
+                    for (lp, (cl, seg_strips)) in std::iter::once(&face.outer)
+                        .chain(face.holes.iter())
+                        .zip(loops.iter().zip(loop_strips))
+                    {
+                        for (s, strip_opt) in seg_strips.into_iter().enumerate() {
+                            if let (Some(edge_pos), Some(strip)) = (cl.seg_to_edge[s], strip_opt) {
+                                let a = lp[edge_pos];
+                                let b = lp[(edge_pos + 1) % lp.len()];
+                                edge_images
+                                    .entry((a.min(b), a.max(b)))
+                                    .or_default()
+                                    .push((fi, a, b, strip));
+                            }
+                        }
+                    }
+                }
+                FaceMeasurePlan::Net { net, hole_uvs } => {
+                    let n = face.outer.len();
+                    let uvs = net.loop_uv();
+                    let pole = net.pole();
+                    let mut outer_strips: Vec<(bool, Option<(usize, usize)>, EdgeStrip<'_>)> =
+                        Vec::with_capacity(n + 1);
+                    for k in 0..n {
+                        let a = face.outer[k];
+                        let b = face.outer[(k + 1) % n];
+                        let ua = match pole {
+                            Some((at, depart)) if at == k => depart,
+                            _ => uvs[k],
+                        };
+                        let ub = uvs[(k + 1) % n];
+                        if let Some((at, depart)) = pole {
+                            if at == k {
+                                outer_strips.push((
+                                    false,
+                                    None,
+                                    EdgeStrip::NetEdge {
+                                        net,
+                                        ua: uvs[at],
+                                        ub: depart,
+                                    },
+                                ));
+                            }
+                        }
+                        let strip = build_curved_strip(fi, a, b, ua, ub);
+                        outer_strips.push((true, Some((a, b)), strip));
+                    }
+
+                    let use_tri_debug =
+                        super::diag::on("LOOK_NET_FLUX_TRIANGLES") && hole_uvs.is_empty();
+                    if use_tri_debug {
+                        let (f_tri, a_tri) = integrate_rational_net_face(net, ref_pt);
+                        total_flux += f_tri;
+                        total_area += a_tri;
+                    } else {
+                        let outer_edge_refs: Vec<&EdgeStrip<'_>> =
+                            outer_strips.iter().map(|(_, _, s)| s).collect();
+                        let (outer_flux, outer_signed_area) =
+                            integrate_net_boundary_strips(net, &outer_edge_refs, ref_pt);
+                        let outer_sign = if outer_signed_area < 0.0 { -1.0 } else { 1.0 };
+                        let mut net_flux = outer_flux;
+                        let mut net_signed_area = outer_signed_area;
+
+                        for (hole, h_uvs) in face.holes.iter().zip(hole_uvs) {
+                            let m = hole.len();
+                            let mut h_strips: Vec<EdgeStrip<'_>> = Vec::with_capacity(m);
+                            for k in 0..m {
+                                let a = hole[k];
+                                let b = hole[(k + 1) % m];
+                                h_strips.push(build_curved_strip(
+                                    fi,
+                                    a,
+                                    b,
+                                    h_uvs[k],
+                                    h_uvs[(k + 1) % m],
+                                ));
+                            }
+                            let h_refs: Vec<&EdgeStrip<'_>> = h_strips.iter().collect();
+                            let (hf, ha) = integrate_net_boundary_strips(net, &h_refs, ref_pt);
+                            net_flux += hf;
+                            net_signed_area += ha;
+                            for (k, strip) in h_strips.into_iter().enumerate() {
+                                let a = hole[k];
+                                let b = hole[(k + 1) % m];
+                                edge_images
+                                    .entry((a.min(b), a.max(b)))
+                                    .or_default()
+                                    .push((fi, a, b, strip));
+                            }
+                        }
+                        let a_tot = (outer_sign * net_signed_area).abs();
+                        total_flux += net_flux;
+                        total_area += a_tot;
+                    }
+
+                    for (emit, endpoints, strip) in outer_strips {
+                        if emit {
+                            if let Some((a, b)) = endpoints {
+                                edge_images
+                                    .entry((a.min(b), a.max(b)))
+                                    .or_default()
+                                    .push((fi, a, b, strip));
+                            }
+                        }
+                    }
+                }
+                FaceMeasurePlan::Plane { normal, .. } => {
+                    let n_carrier = *normal;
+                    let mut signed_poly_area = 0.5 * dot(loop_newell(&pts, &face.outer), n_carrier);
+                    for h in &face.holes {
+                        signed_poly_area += 0.5 * dot(loop_newell(&pts, h), n_carrier);
+                    }
+                    planar_face_signed_area.insert(fi, signed_poly_area);
+                    for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                        let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
+                            continue;
+                        };
+                        let n = lp.len();
+                        for k in 0..n {
+                            let from = lp[k];
+                            let to = lp[(k + 1) % n];
+                            let (Some(&a), Some(&b)) = (pts.get(from), pts.get(to)) else {
+                                continue;
+                            };
+                            edge_images
+                                .entry((from.min(to), from.max(to)))
+                                .or_default()
+                                .push((
+                                    fi,
+                                    from,
+                                    to,
+                                    EdgeStrip::Segment {
+                                        a,
+                                        b,
+                                        planar_normal: Some(n_carrier),
+                                    },
+                                ));
+                            let tri_area2 = shortest_edge_cross(p0, a, b);
+                            total_flux += dot(sub(p0, ref_pt), tri_area2) / 2.0;
+                        }
+                    }
+                }
+                FaceMeasurePlan::Faceted => {
+                    total_area += face.area;
+                    for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                        let Some(&p0) = lp.first().and_then(|&i| pts.get(i)) else {
+                            continue;
+                        };
+                        let n = lp.len();
+                        for k in 0..n {
+                            let from = lp[k];
+                            let to = lp[(k + 1) % n];
+                            let (Some(&a), Some(&b)) = (pts.get(from), pts.get(to)) else {
+                                continue;
+                            };
+                            edge_images
+                                .entry((from.min(to), from.max(to)))
+                                .or_default()
+                                .push((
+                                    fi,
+                                    from,
+                                    to,
+                                    EdgeStrip::Segment {
+                                        a,
+                                        b,
+                                        planar_normal: None,
+                                    },
+                                ));
+                            let tri_area2 = shortest_edge_cross(p0, a, b);
+                            total_flux += dot(sub(p0, ref_pt), tri_area2) / 2.0;
+                        }
+                    }
                 }
             }
         }
 
         // Close chord-vs-curve strips between opposing faces sharing an edge.
+        // `edge_images` is a `BTreeMap` keyed by canonical `(min_v, max_v)` so
+        // iteration and accumulation order stay deterministic (N2/N3).
         for uses in edge_images.values() {
             if uses.len() != 2 {
                 continue;
             }
-            let (a0, b0, ref img0) = uses[0];
-            let (a1, b1, ref img1) = uses[1];
+            let (fi0, a0, b0, ref img0) = uses[0];
+            let (fi1, a1, b1, ref img1) = uses[1];
             if a0 != b1 || b0 != a1 {
                 continue;
             }
-            if matches!(img0, EdgeStrip::Segment(..)) && matches!(img1, EdgeStrip::Segment(..)) {
+            if matches!(img0, EdgeStrip::Segment { .. })
+                && matches!(img1, EdgeStrip::Segment { .. })
+            {
                 continue;
             }
-            total_flux += strip_flux(img0, img1, ref_pt);
+            let same_smooth = fi0 == fi1
+                || self.faces[fi0]
+                    .carrier
+                    .same_smooth_surface(&self.faces[fi1].carrier, scale_ref);
+            total_flux += strip_flux(img0, img1, same_smooth, ref_pt, scale_ref, max_c_all);
+            match (img0, img1) {
+                (
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                    curved,
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    let lune = planar_lune_area(*a, curved, *n_plane, scale_ref, max_c_all);
+                    if let Some(pa) = planar_face_signed_area.get_mut(&fi0) {
+                        *pa += lune;
+                    } else {
+                        total_area += lune;
+                    }
+                }
+                (
+                    curved,
+                    EdgeStrip::Segment {
+                        a,
+                        planar_normal: Some(n_plane),
+                        ..
+                    },
+                ) if !matches!(curved, EdgeStrip::Segment { .. }) => {
+                    let lune = planar_lune_area(*a, curved, *n_plane, scale_ref, max_c_all);
+                    if let Some(pa) = planar_face_signed_area.get_mut(&fi1) {
+                        *pa += lune;
+                    } else {
+                        total_area += lune;
+                    }
+                }
+                _ => {}
+            }
+        }
+        for signed_area in planar_face_signed_area.values() {
+            total_area += signed_area.abs();
         }
 
         (total_flux / 3.0, total_area)
     }
 }
 
+/// Cross the two shortest edges of triangle `(p0, a, b)` to avoid `O(L^2 / w)`
+/// cancellation on high-aspect thin strips.
+fn shortest_edge_cross(p0: [f64; 3], a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    let e0 = sub(a, p0);
+    let e1 = sub(b, a);
+    let e2 = sub(p0, b);
+    let l0 = dot(e0, e0);
+    let l1 = dot(e1, e1);
+    let l2 = dot(e2, e2);
+    if l0 >= l1 && l0 >= l2 {
+        cross(e1, e2)
+    } else if l1 >= l0 && l1 >= l2 {
+        cross(e2, e0)
+    } else {
+        cross(e0, e1)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SurfaceEval<'a> {
+    Chart(AnalyticChart),
+    Net(&'a RationalNet),
+}
+
+impl<'a> SurfaceEval<'a> {
+    fn jet(&self, q: [f64; 2]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+        match self {
+            Self::Chart(c) => Some(c.jet(q)),
+            Self::Net(n) => eval_net_jet_uv_fast(n, [q[0].clamp(0.0, 1.0), q[1].clamp(0.0, 1.0)]),
+        }
+    }
+
+    fn clamp_param(&self, q: [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Net(_) => [q[0].clamp(0.0, 1.0), q[1].clamp(0.0, 1.0)],
+            Self::Chart(c) => match c.kind {
+                ChartKind::Cone { .. } => [q[0], q[1].max(0.0)],
+                ChartKind::Sphere { .. } => [
+                    q[0],
+                    q[1].clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2),
+                ],
+                ChartKind::Cylinder { .. } | ChartKind::Torus { .. } => q,
+            },
+        }
+    }
+
+    fn project_point_d(
+        &self,
+        p: [f64; 3],
+        dp: [f64; 3],
+        q_seed: [f64; 2],
+    ) -> Option<([f64; 2], [f64; 2], [f64; 3])> {
+        match self {
+            Self::Chart(c) => {
+                let (q, dq) = c.project_point_d(p, dp, q_seed)?;
+                let (p_proj, _, _) = c.jet(q);
+                Some((q, dq, p_proj))
+            }
+            Self::Net(net) => {
+                let mut q = [q_seed[0].clamp(0.0, 1.0), q_seed[1].clamp(0.0, 1.0)];
+                const NET_RANK_RATIO: f64 = 1.0e-22; // H-3: dimensionless Jacobian rank check
+                for _ in 0..6 {
+                    let (pn, su, sv) = eval_net_jet_uv_fast(net, q)?;
+                    let r = sub(p, pn);
+                    let g00 = dot(su, su);
+                    let g01 = dot(su, sv);
+                    let g11 = dot(sv, sv);
+                    let det = g00 * g11 - g01 * g01;
+                    if !(det > NET_RANK_RATIO * g00 * g11) {
+                        break;
+                    }
+                    let rhs0 = dot(su, r);
+                    let rhs1 = dot(sv, r);
+                    let du = (g11 * rhs0 - g01 * rhs1) / det;
+                    let dv = (g00 * rhs1 - g01 * rhs0) / det;
+                    q = [(q[0] + du).clamp(0.0, 1.0), (q[1] + dv).clamp(0.0, 1.0)];
+                    const NET_STEP2_TOL: f64 = 1.0e-28; // H-3: dimensionless parameter convergence step
+                    if du * du + dv * dv <= NET_STEP2_TOL {
+                        break;
+                    }
+                }
+                let (pn, su, sv) = eval_net_jet_uv_fast(net, q)?;
+                let g00 = dot(su, su);
+                let g01 = dot(su, sv);
+                let g11 = dot(sv, sv);
+                let det = g00 * g11 - g01 * g01;
+                if !(det > NET_RANK_RATIO * g00 * g11) {
+                    return None;
+                }
+                let r0 = dot(su, dp);
+                let r1 = dot(sv, dp);
+                let dq = [(g11 * r0 - g01 * r1) / det, (g00 * r1 - g01 * r0) / det];
+                Some((q, dq, pn))
+            }
+        }
+    }
+}
+
 enum EdgeStrip<'a> {
-    Segment([f64; 3], [f64; 3]),
+    Segment {
+        a: [f64; 3],
+        b: [f64; 3],
+        planar_normal: Option<[f64; 3]>,
+    },
     NetEdge {
         net: &'a RationalNet,
         ua: [f64; 2],
@@ -1520,16 +2100,633 @@ enum EdgeStrip<'a> {
         a: [f64; 2],
         b: [f64; 2],
     },
+    /// Exact surface-plane intersection curve `surf(q(t))` projected via 2x2 Newton.
+    SurfacePlaneCurve {
+        surf: SurfaceEval<'a>,
+        qa: [f64; 2],
+        qb: [f64; 2],
+        pa: [f64; 3],
+        pb: [f64; 3],
+        plane_origin: [f64; 3],
+        plane_normal: [f64; 3],
+        scale_ref: f64,
+    },
+    /// Exact surface-surface intersection curve `surf0(q0(t)) = surf1(q1(t))` projected via 4x4 Newton.
+    SurfacePairCurve {
+        surf0: SurfaceEval<'a>,
+        q0_a: [f64; 2],
+        q0_b: [f64; 2],
+        surf1: SurfaceEval<'a>,
+        q1_a: [f64; 2],
+        q1_b: [f64; 2],
+        pa: [f64; 3],
+        pb: [f64; 3],
+        scale_ref: f64,
+        use_first: bool,
+    },
+    /// Same-smooth-surface seam projected onto `chart` from an authored `RationalNet` edge or great circle.
+    SameSurfaceChartCurve {
+        chart: AnalyticChart,
+        qa: [f64; 2],
+        qb: [f64; 2],
+        pa: [f64; 3],
+        pb: [f64; 3],
+        seam_net: Option<(&'a RationalNet, [f64; 2], [f64; 2])>,
+    },
+}
+
+fn solve_4x4(mut a: [[f64; 4]; 4], mut b: [f64; 4]) -> Option<[f64; 4]> {
+    for col in 0..4 {
+        let mut pivot_row = col;
+        let mut max_val = 0.0_f64;
+        for (r, row) in a.iter().enumerate().skip(col) {
+            let v = row[col].abs();
+            if v > max_val {
+                max_val = v;
+                pivot_row = r;
+            }
+        }
+        let row_scale = a[pivot_row]
+            .iter()
+            .fold(0.0_f64, |m, v| m.max(v.abs()))
+            .max(MIN_EXTENT);
+        const PIVOT_RANK_RATIO: f64 = 1.0e-13; // H-3: dimensionless 4x4 pivot rank check
+        if !(max_val > PIVOT_RANK_RATIO * row_scale) || !max_val.is_finite() {
+            return None;
+        }
+        if pivot_row != col {
+            a.swap(col, pivot_row);
+            b.swap(col, pivot_row);
+        }
+        let piv = a[col][col];
+        for r in (col + 1)..4 {
+            let factor = a[r][col] / piv;
+            if factor == 0.0 {
+                continue;
+            }
+            for c in col..4 {
+                a[r][c] -= factor * a[col][c];
+            }
+            b[r] -= factor * b[col];
+        }
+    }
+    let mut x = [0.0_f64; 4];
+    for i in (0..4).rev() {
+        let mut s = b[i];
+        for j in (i + 1)..4 {
+            s -= a[i][j] * x[j];
+        }
+        x[i] = s / a[i][i];
+        if !x[i].is_finite() {
+            return None;
+        }
+    }
+    Some(x)
+}
+
+fn max_abs_coord(pts: &[[f64; 3]]) -> f64 {
+    pts.iter()
+        .flat_map(|p| p.iter())
+        .filter(|c| c.is_finite())
+        .fold(0.0_f64, |m, c| m.max(c.abs()))
+}
+
+fn solve_surface_plane_newton(
+    surf: SurfaceEval<'_>,
+    qa: [f64; 2],
+    qb: [f64; 2],
+    pa: [f64; 3],
+    pb: [f64; 3],
+    plane_origin: [f64; 3],
+    plane_normal: [f64; 3],
+    _scale_ref: f64,
+    t: f64,
+) -> ([f64; 2], [f64; 2], [f64; 3], [f64; 3]) {
+    let q_lin = [qa[0] + t * (qb[0] - qa[0]), qa[1] + t * (qb[1] - qa[1])];
+    let dq_lin = [qb[0] - qa[0], qb[1] - qa[1]];
+    let chord = sub(pb, pa);
+    let chord_len = norm(chord);
+    let linear_fallback = || match surf.jet(q_lin) {
+        Some((p, su, sv)) => (
+            q_lin,
+            dq_lin,
+            p,
+            add(scale(su, dq_lin[0]), scale(sv, dq_lin[1])),
+        ),
+        None => (q_lin, dq_lin, add(pa, scale(chord, t)), chord),
+    };
+    if t <= 0.0 || t >= 1.0 || !(chord_len > MIN_EXTENT) {
+        return linear_fallback();
+    }
+    let max_c = max_abs_coord(&[pa, pb]);
+    let coord_ulp = 16.0 * f64::EPSILON * max_c;
+    let mid_tol = (1.0e-12 * chord_len).max(16.0 * coord_ulp); // H-3: dimensionless fast-path plane check
+    let q_mid = [0.5 * (qa[0] + qb[0]), 0.5 * (qa[1] + qb[1])];
+    if let Some((p_mid, _, _)) = surf.jet(q_mid) {
+        if dot(sub(p_mid, plane_origin), plane_normal).abs() <= mid_tol {
+            return linear_fallback();
+        }
+    }
+    let d_hat = scale(chord, 1.0 / chord_len);
+    let p_lin = add(pa, scale(chord, t));
+    let tol = (1.0e-13 * chord_len).max(coord_ulp); // H-3: dimensionless Newton residual ratio
+    const PLANE_ROW_SIN2: f64 = 1.0e-12; // H-3: dimensionless surface-plane tangency check
+    let mut q = q_lin;
+    for _ in 0..8 {
+        let Some((p, su, sv)) = surf.jet(q) else {
+            return linear_fallback();
+        };
+        let f0 = dot(sub(p, plane_origin), plane_normal);
+        let f1 = dot(sub(p, p_lin), d_hat);
+        if f0.abs().max(f1.abs()) <= tol {
+            break;
+        }
+        let j00 = dot(plane_normal, su);
+        let j01 = dot(plane_normal, sv);
+        let j10 = dot(d_hat, su);
+        let j11 = dot(d_hat, sv);
+        let su_sv_norm = dot(su, su) + dot(sv, sv);
+        if !((j00 * j00 + j01 * j01) > PLANE_ROW_SIN2 * su_sv_norm) {
+            return linear_fallback();
+        }
+        let det = j00 * j11 - j01 * j10;
+        let j_norm = (j00 * j00 + j01 * j01) * (j10 * j10 + j11 * j11);
+        const JAC_RANK_RATIO: f64 = 1.0e-22; // H-3: dimensionless Jacobian rank check
+        if !(det * det > JAC_RANK_RATIO * j_norm) {
+            return linear_fallback();
+        }
+        let du = (-f0 * j11 + f1 * j01) / det;
+        let dv = (-j00 * f1 + j10 * f0) / det;
+        q = surf.clamp_param([q[0] + du, q[1] + dv]);
+    }
+    let Some((p, su, sv)) = surf.jet(q) else {
+        return linear_fallback();
+    };
+    let f0 = dot(sub(p, plane_origin), plane_normal);
+    let f1 = dot(sub(p, p_lin), d_hat);
+    let accept_tol = (1.0e-11 * chord_len).max(16.0 * coord_ulp); // H-3: dimensionless Newton acceptance ratio
+    if f0.abs().max(f1.abs()) > accept_tol || norm(sub(p, p_lin)) > 2.0 * chord_len + accept_tol {
+        return linear_fallback();
+    }
+    let j00 = dot(plane_normal, su);
+    let j01 = dot(plane_normal, sv);
+    let j10 = dot(d_hat, su);
+    let j11 = dot(d_hat, sv);
+    let su_sv_norm = dot(su, su) + dot(sv, sv);
+    if !((j00 * j00 + j01 * j01) > PLANE_ROW_SIN2 * su_sv_norm) {
+        return linear_fallback();
+    }
+    let det = j00 * j11 - j01 * j10;
+    let j_norm = (j00 * j00 + j01 * j01) * (j10 * j10 + j11 * j11);
+    const JAC_RANK_RATIO: f64 = 1.0e-22; // H-3: dimensionless Jacobian rank check
+    if !(det * det > JAC_RANK_RATIO * j_norm) {
+        return linear_fallback();
+    }
+    let dq_dt = [(-j01 * chord_len) / det, (j00 * chord_len) / det];
+    let dq_lin_2 = dq_lin[0] * dq_lin[0] + dq_lin[1] * dq_lin[1];
+    let dq_dt_2 = dq_dt[0] * dq_dt[0] + dq_dt[1] * dq_dt[1];
+    const DERIV_BLOWUP_SQ: f64 = 1.0e6; // H-3: dimensionless derivative blow-up guard
+    if !dq_dt_2.is_finite() || dq_dt_2 > DERIV_BLOWUP_SQ * (1.0 + dq_lin_2) {
+        return linear_fallback();
+    }
+    let dp_dt = add(scale(su, dq_dt[0]), scale(sv, dq_dt[1]));
+    (q, dq_dt, p, dp_dt)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NewtonOutcome {
+    Converged,
+    TangentHit,
+    Fallback,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_checked_pair_strip<'a>(
+    surf0: SurfaceEval<'a>,
+    q0_a: [f64; 2],
+    q0_b: [f64; 2],
+    surf1: SurfaceEval<'a>,
+    q1_a: [f64; 2],
+    q1_b: [f64; 2],
+    pa: [f64; 3],
+    pb: [f64; 3],
+    scale_ref: f64,
+    use_first: bool,
+) -> Option<EdgeStrip<'a>> {
+    let chord_len = norm(sub(pb, pa));
+    let (q0m, _, q1m, _, pm, _, outcome_mid, sin2_mid) = solve_surface_surface_newton_checked(
+        surf0, q0_a, q0_b, surf1, q1_a, q1_b, pa, pb, scale_ref, 0.5, use_first,
+    );
+    let _ = (q0m, q1m);
+    if outcome_mid == NewtonOutcome::Fallback {
+        return None;
+    }
+    if outcome_mid == NewtonOutcome::Converged {
+        let p_lin = [
+            0.5 * (pa[0] + pb[0]),
+            0.5 * (pa[1] + pb[1]),
+            0.5 * (pa[2] + pb[2]),
+        ];
+        let q0_lin = [0.5 * (q0_a[0] + q0_b[0]), 0.5 * (q0_a[1] + q0_b[1])];
+        let q1_lin = [0.5 * (q1_a[0] + q1_b[0]), 0.5 * (q1_a[1] + q1_b[1])];
+        let p0_lin = surf0.jet(q0_lin).map(|(p, _, _)| p);
+        let p1_lin = surf1.jet(q1_lin).map(|(p, _, _)| p);
+        const STRAIGHT_UV_RATIO: f64 = 1.0e-12; // H-3: dimensionless straight-UV chord match
+        if let (Some(p0l), Some(p1l)) = (p0_lin, p1_lin) {
+            if norm(sub(p0l, p_lin)) <= STRAIGHT_UV_RATIO * chord_len
+                && norm(sub(p0l, p1l)) <= STRAIGHT_UV_RATIO * chord_len
+                && norm(sub(p0l, pm)) <= STRAIGHT_UV_RATIO * chord_len
+            {
+                return None;
+            }
+        }
+    }
+    const NEAR_TANGENT_SIN2: f64 = 0.02; // H-3: dimensionless near-tangent dihedral threshold (~8 deg)
+    const ENDPOINT_GAP_RATIO: f64 = 1.0e-10; // H-3: dimensionless endpoint intersection exactness ratio
+    const DRIFT_CHORD_FRAC: f64 = 0.25; // H-3: dimensionless near-tangent drift ratio
+    let gap_tol = ENDPOINT_GAP_RATIO * scale_ref;
+    let mut endpoints_ok: Option<bool> = None;
+    let mut check_probe = |t_val: f64, p: [f64; 3], outcome: NewtonOutcome, sin2: f64| -> bool {
+        if outcome == NewtonOutcome::Fallback || outcome != outcome_mid {
+            return false;
+        }
+        if outcome == NewtonOutcome::TangentHit || sin2 <= NEAR_TANGENT_SIN2 {
+            let ep_ok = *endpoints_ok.get_or_insert_with(|| {
+                let gap_a = match (surf0.jet(q0_a), surf1.jet(q1_a)) {
+                    (Some((p0a, _, _)), Some((p1a, _, _))) => norm(sub(p0a, p1a)),
+                    _ => f64::INFINITY,
+                };
+                let gap_b = match (surf0.jet(q0_b), surf1.jet(q1_b)) {
+                    (Some((p0b, _, _)), Some((p1b, _, _))) => norm(sub(p0b, p1b)),
+                    _ => f64::INFINITY,
+                };
+                gap_a <= gap_tol && gap_b <= gap_tol
+            });
+            let p_lin_t = [
+                pa[0] + t_val * (pb[0] - pa[0]),
+                pa[1] + t_val * (pb[1] - pa[1]),
+                pa[2] + t_val * (pb[2] - pa[2]),
+            ];
+            let drift = norm(sub(p, p_lin_t));
+            if !ep_ok || drift > DRIFT_CHORD_FRAC * chord_len {
+                return false;
+            }
+        }
+        true
+    };
+    if !check_probe(0.5, pm, outcome_mid, sin2_mid) {
+        return None;
+    }
+    for t_probe in [0.005, 0.05, 0.25, 0.75, 0.95, 0.995] {
+        let (_, _, _, _, pp, _, outcome_p, sin2_p) = solve_surface_surface_newton_checked(
+            surf0, q0_a, q0_b, surf1, q1_a, q1_b, pa, pb, scale_ref, t_probe, use_first,
+        );
+        if !check_probe(t_probe, pp, outcome_p, sin2_p) {
+            return None;
+        }
+    }
+    Some(EdgeStrip::SurfacePairCurve {
+        surf0,
+        q0_a,
+        q0_b,
+        surf1,
+        q1_a,
+        q1_b,
+        pa,
+        pb,
+        scale_ref,
+        use_first,
+    })
+}
+
+fn solve_surface_surface_newton(
+    surf0: SurfaceEval<'_>,
+    q0_a: [f64; 2],
+    q0_b: [f64; 2],
+    surf1: SurfaceEval<'_>,
+    q1_a: [f64; 2],
+    q1_b: [f64; 2],
+    pa: [f64; 3],
+    pb: [f64; 3],
+    scale_ref: f64,
+    t: f64,
+    use_first: bool,
+) -> ([f64; 2], [f64; 2], [f64; 2], [f64; 2], [f64; 3], [f64; 3]) {
+    let (q0, dq0, q1, dq1, p, dp, _, _) = solve_surface_surface_newton_checked(
+        surf0, q0_a, q0_b, surf1, q1_a, q1_b, pa, pb, scale_ref, t, use_first,
+    );
+    (q0, dq0, q1, dq1, p, dp)
+}
+
+fn solve_surface_surface_newton_checked(
+    surf0: SurfaceEval<'_>,
+    q0_a: [f64; 2],
+    q0_b: [f64; 2],
+    surf1: SurfaceEval<'_>,
+    q1_a: [f64; 2],
+    q1_b: [f64; 2],
+    pa: [f64; 3],
+    pb: [f64; 3],
+    _scale_ref: f64,
+    t: f64,
+    use_first: bool,
+) -> (
+    [f64; 2],
+    [f64; 2],
+    [f64; 2],
+    [f64; 2],
+    [f64; 3],
+    [f64; 3],
+    NewtonOutcome,
+    f64,
+) {
+    let q0_lin = [
+        q0_a[0] + t * (q0_b[0] - q0_a[0]),
+        q0_a[1] + t * (q0_b[1] - q0_a[1]),
+    ];
+    let dq0_lin = [q0_b[0] - q0_a[0], q0_b[1] - q0_a[1]];
+    let q1_lin = [
+        q1_a[0] + t * (q1_b[0] - q1_a[0]),
+        q1_a[1] + t * (q1_b[1] - q1_a[1]),
+    ];
+    let dq1_lin = [q1_b[0] - q1_a[0], q1_b[1] - q1_a[1]];
+    let chord = sub(pb, pa);
+    let chord_len = norm(chord);
+    let p_lin = add(pa, scale(chord, t));
+    let max_c = max_abs_coord(&[pa, pb]);
+    let coord_ulp = 16.0 * f64::EPSILON * max_c;
+    let accept_tol = (1.0e-11 * chord_len).max(16.0 * coord_ulp); // H-3: dimensionless Newton acceptance ratio
+    let tol_exact = (1.0e-12 * chord_len).max(64.0 * coord_ulp); // H-3: dimensionless exact tangent curve ratio
+    let linear_side =
+        |surf: SurfaceEval<'_>, q_lin: [f64; 2], dq_lin: [f64; 2]| match surf.jet(q_lin) {
+            Some((p, su, sv)) => (p, add(scale(su, dq_lin[0]), scale(sv, dq_lin[1]))),
+            None => (p_lin, chord),
+        };
+    let try_tangent_param_curve =
+        |tol_gap: f64| -> Option<([f64; 2], [f64; 2], [f64; 2], [f64; 2], [f64; 3], [f64; 3])> {
+            if !(t > 0.0 && t < 1.0 && chord_len > MIN_EXTENT) {
+                return None;
+            }
+            let try_proj_0 = || {
+                let (p1, dp1) = linear_side(surf1, q1_lin, dq1_lin);
+                let (q0_p, dq0_p, p0_on_0) = surf0.project_point_d(p1, dp1, q0_lin)?;
+                let gap = norm(sub(p1, p0_on_0));
+                (gap <= tol_gap && norm(sub(p1, p_lin)) <= 2.0 * chord_len + tol_gap)
+                    .then_some((q0_p, dq0_p, q1_lin, dq1_lin, p1, dp1))
+            };
+            let try_proj_1 = || {
+                let (p0, dp0) = linear_side(surf0, q0_lin, dq0_lin);
+                let (q1_p, dq1_p, p1_on_1) = surf1.project_point_d(p0, dp0, q1_lin)?;
+                let gap = norm(sub(p0, p1_on_1));
+                (gap <= tol_gap && norm(sub(p0, p_lin)) <= 2.0 * chord_len + tol_gap)
+                    .then_some((q0_lin, dq0_lin, q1_p, dq1_p, p0, dp0))
+            };
+            if use_first {
+                try_proj_0().or_else(try_proj_1)
+            } else {
+                try_proj_1().or_else(try_proj_0)
+            }
+        };
+    let linear_fallback = || {
+        let (p0, dp0) = linear_side(surf0, q0_lin, dq0_lin);
+        let (p1, dp1) = linear_side(surf1, q1_lin, dq1_lin);
+        let (p_fb, dp_fb) = if use_first { (p0, dp0) } else { (p1, dp1) };
+        (
+            q0_lin,
+            dq0_lin,
+            q1_lin,
+            dq1_lin,
+            p_fb,
+            dp_fb,
+            NewtonOutcome::Fallback,
+            0.0,
+        )
+    };
+    if t <= 0.0 || t >= 1.0 || !(chord_len > MIN_EXTENT) {
+        return linear_fallback();
+    }
+    const TANGENT_NORMALS_SIN2: f64 = 1.0e-12; // H-3: dimensionless surface tangent check
+    let d_hat = scale(chord, 1.0 / chord_len);
+    let tol = (1.0e-14 * chord_len).max(4.0 * f64::EPSILON * max_c); // H-3: dimensionless Newton convergence ratio
+    let mut q0 = q0_lin;
+    let mut q1 = q1_lin;
+    let (Some(mut j0), Some(mut j1)) = (surf0.jet(q0), surf1.jet(q1)) else {
+        return linear_fallback();
+    };
+    {
+        let n0 = cross(j0.1, j0.2);
+        let n1 = cross(j1.1, j1.2);
+        let cr_n = cross(n0, n1);
+        if dot(cr_n, cr_n) <= TANGENT_NORMALS_SIN2 * dot(n0, n0) * dot(n1, n1) {
+            if let Some((a, b, c, d, e, f)) = try_tangent_param_curve(tol_exact) {
+                return (a, b, c, d, e, f, NewtonOutcome::TangentHit, 0.0);
+            }
+        }
+    }
+    for iter in 0..24 {
+        if iter > 0 {
+            let (Some(nj0), Some(nj1)) = (surf0.jet(q0), surf1.jet(q1)) else {
+                return linear_fallback();
+            };
+            j0 = nj0;
+            j1 = nj1;
+        }
+        let (p0, su0, sv0) = j0;
+        let (p1, su1, sv1) = j1;
+        let r = [
+            p0[0] - p1[0],
+            p0[1] - p1[1],
+            p0[2] - p1[2],
+            dot(sub(p0, p_lin), d_hat),
+        ];
+        if r.iter().fold(0.0_f64, |m, v| m.max(v.abs())) <= tol {
+            break;
+        }
+        let jac = [
+            [su0[0], sv0[0], -su1[0], -sv1[0]],
+            [su0[1], sv0[1], -su1[1], -sv1[1]],
+            [su0[2], sv0[2], -su1[2], -sv1[2]],
+            [dot(d_hat, su0), dot(d_hat, sv0), 0.0, 0.0],
+        ];
+        let Some(delta) = solve_4x4(jac, [-r[0], -r[1], -r[2], -r[3]]) else {
+            if let Some((a, b, c, d, e, f)) = try_tangent_param_curve(accept_tol) {
+                return (a, b, c, d, e, f, NewtonOutcome::TangentHit, 0.0);
+            }
+            return linear_fallback();
+        };
+        q0 = surf0.clamp_param([q0[0] + delta[0], q0[1] + delta[1]]);
+        q1 = surf1.clamp_param([q1[0] + delta[2], q1[1] + delta[3]]);
+    }
+    let (Some((p0, su0, sv0)), Some((p1, su1, sv1))) = (surf0.jet(q0), surf1.jet(q1)) else {
+        return linear_fallback();
+    };
+    let res_gap = norm(sub(p0, p1));
+    let res_plane = dot(sub(p0, p_lin), d_hat).abs();
+    let n0 = cross(su0, sv0);
+    let n1 = cross(su1, sv1);
+    let cr_n = cross(n0, n1);
+    let n_prod = dot(n0, n0) * dot(n1, n1);
+    let sin2 = if n_prod > 0.0 {
+        dot(cr_n, cr_n) / n_prod
+    } else {
+        0.0
+    };
+    if res_gap > accept_tol
+        || res_plane > accept_tol
+        || norm(sub(p0, p_lin)) > 2.0 * chord_len + accept_tol
+        || dot(cr_n, cr_n) <= TANGENT_NORMALS_SIN2 * n_prod
+    {
+        if let Some((a, b, c, d, e, f)) = try_tangent_param_curve(accept_tol) {
+            return (a, b, c, d, e, f, NewtonOutcome::TangentHit, sin2);
+        }
+        return linear_fallback();
+    }
+    let jac = [
+        [su0[0], sv0[0], -su1[0], -sv1[0]],
+        [su0[1], sv0[1], -su1[1], -sv1[1]],
+        [su0[2], sv0[2], -su1[2], -sv1[2]],
+        [dot(d_hat, su0), dot(d_hat, sv0), 0.0, 0.0],
+    ];
+    let Some(deriv) = solve_4x4(jac, [0.0, 0.0, 0.0, chord_len]) else {
+        if let Some((a, b, c, d, e, f)) = try_tangent_param_curve(accept_tol) {
+            return (a, b, c, d, e, f, NewtonOutcome::TangentHit, sin2);
+        }
+        return linear_fallback();
+    };
+    let dq0_dt = [deriv[0], deriv[1]];
+    let dq1_dt = [deriv[2], deriv[3]];
+    const DERIV_BLOWUP_SQ: f64 = 1.0e6; // H-3: dimensionless derivative blow-up guard
+    let dq0_lin_2 = dq0_lin[0] * dq0_lin[0] + dq0_lin[1] * dq0_lin[1];
+    let dq0_2 = dq0_dt[0] * dq0_dt[0] + dq0_dt[1] * dq0_dt[1];
+    let dq1_lin_2 = dq1_lin[0] * dq1_lin[0] + dq1_lin[1] * dq1_lin[1];
+    let dq1_2 = dq1_dt[0] * dq1_dt[0] + dq1_dt[1] * dq1_dt[1];
+    if !dq0_2.is_finite()
+        || !dq1_2.is_finite()
+        || dq0_2 > DERIV_BLOWUP_SQ * (1.0 + dq0_lin_2)
+        || dq1_2 > DERIV_BLOWUP_SQ * (1.0 + dq1_lin_2)
+    {
+        if let Some((a, b, c, d, e, f)) = try_tangent_param_curve(accept_tol) {
+            return (a, b, c, d, e, f, NewtonOutcome::TangentHit, sin2);
+        }
+        return linear_fallback();
+    }
+    let dp_dt = add(scale(su0, dq0_dt[0]), scale(sv0, dq0_dt[1]));
+    (
+        q0,
+        dq0_dt,
+        q1,
+        dq1_dt,
+        p0,
+        dp_dt,
+        NewtonOutcome::Converged,
+        sin2,
+    )
+}
+
+fn wrap_pi(d: f64) -> f64 {
+    let tau = std::f64::consts::TAU;
+    let r = d.rem_euclid(tau);
+    if r > std::f64::consts::PI {
+        r - tau
+    } else {
+        r
+    }
 }
 
 impl<'a> EdgeStrip<'a> {
+    fn eval_chart_d(&self, t: f64) -> ([f64; 2], [f64; 2]) {
+        match self {
+            Self::NetEdge { ua, ub, .. } => (
+                [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])],
+                [ub[0] - ua[0], ub[1] - ua[1]],
+            ),
+            Self::Chart { a, b, .. } => (
+                [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+                [b[0] - a[0], b[1] - a[1]],
+            ),
+            Self::SurfacePlaneCurve {
+                surf,
+                qa,
+                qb,
+                pa,
+                pb,
+                plane_origin,
+                plane_normal,
+                scale_ref,
+            } => {
+                let (q, dq, _, _) = solve_surface_plane_newton(
+                    *surf,
+                    *qa,
+                    *qb,
+                    *pa,
+                    *pb,
+                    *plane_origin,
+                    *plane_normal,
+                    *scale_ref,
+                    t,
+                );
+                (q, dq)
+            }
+            Self::SurfacePairCurve {
+                surf0,
+                q0_a,
+                q0_b,
+                surf1,
+                q1_a,
+                q1_b,
+                pa,
+                pb,
+                scale_ref,
+                use_first,
+            } => {
+                let tc = if *use_first { t } else { 1.0 - t };
+                let (q0, dq0, q1, dq1, _, _) = solve_surface_surface_newton(
+                    *surf0, *q0_a, *q0_b, *surf1, *q1_a, *q1_b, *pa, *pb, *scale_ref, tc,
+                    *use_first,
+                );
+                if *use_first {
+                    (q0, dq0)
+                } else {
+                    (q1, [-dq1[0], -dq1[1]])
+                }
+            }
+            Self::SameSurfaceChartCurve {
+                chart,
+                qa,
+                qb,
+                pa,
+                pb,
+                seam_net,
+            } => {
+                let q_lin = [qa[0] + t * (qb[0] - qa[0]), qa[1] + t * (qb[1] - qa[1])];
+                if let Some((net, ua, ub)) = seam_net {
+                    let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
+                    if let Some((p, su, sv)) = eval_net_jet_uv_fast(net, uv) {
+                        let dp = add(scale(su, ub[0] - ua[0]), scale(sv, ub[1] - ua[1]));
+                        if let Some((q, dq)) = chart.project_point_d(p, dp, q_lin) {
+                            return (q, dq);
+                        }
+                    }
+                }
+                if matches!(chart.kind, ChartKind::Sphere { .. }) {
+                    let (p, dp) = sphere_slerp_d(chart.origin, *pa, *pb, t);
+                    if let Some((q, dq)) = chart.project_point_d(p, dp, q_lin) {
+                        return (q, dq);
+                    }
+                }
+                (q_lin, [qb[0] - qa[0], qb[1] - qa[1]])
+            }
+            Self::Segment { .. } => ([t, 0.0], [1.0, 0.0]),
+        }
+    }
+
     /// Point and derivative with respect to `t`.
     fn eval_d(&self, t: f64) -> ([f64; 3], [f64; 3]) {
         match self {
-            Self::Segment(a, b) => (self.eval(t), sub(*b, *a)),
+            Self::Segment { a, b, .. } => (self.eval(t), sub(*b, *a)),
             Self::NetEdge { net, ua, ub } => {
                 let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
-                match net.eval_jet_uv(uv) {
+                match eval_net_jet_uv_fast(net, uv) {
                     Some((p, su, sv)) => {
                         (p, add(scale(su, ub[0] - ua[0]), scale(sv, ub[1] - ua[1])))
                     }
@@ -1541,12 +2738,82 @@ impl<'a> EdgeStrip<'a> {
                 let (p, d_theta, d_x) = chart.jet(q);
                 (p, add(scale(d_theta, b[0] - a[0]), scale(d_x, b[1] - a[1])))
             }
+            Self::SurfacePlaneCurve {
+                surf,
+                qa,
+                qb,
+                pa,
+                pb,
+                plane_origin,
+                plane_normal,
+                scale_ref,
+            } => {
+                let (_, _, p, dp) = solve_surface_plane_newton(
+                    *surf,
+                    *qa,
+                    *qb,
+                    *pa,
+                    *pb,
+                    *plane_origin,
+                    *plane_normal,
+                    *scale_ref,
+                    t,
+                );
+                (p, dp)
+            }
+            Self::SurfacePairCurve {
+                surf0,
+                q0_a,
+                q0_b,
+                surf1,
+                q1_a,
+                q1_b,
+                pa,
+                pb,
+                scale_ref,
+                use_first,
+            } => {
+                let tc = if *use_first { t } else { 1.0 - t };
+                let (_, _, _, _, p, dp) = solve_surface_surface_newton(
+                    *surf0, *q0_a, *q0_b, *surf1, *q1_a, *q1_b, *pa, *pb, *scale_ref, tc,
+                    *use_first,
+                );
+                if *use_first {
+                    (p, dp)
+                } else {
+                    (p, scale(dp, -1.0))
+                }
+            }
+            Self::SameSurfaceChartCurve {
+                chart,
+                qa,
+                qb,
+                pa,
+                pb,
+                seam_net,
+            } => {
+                if let Some((net, ua, ub)) = seam_net {
+                    let uv = [ua[0] + t * (ub[0] - ua[0]), ua[1] + t * (ub[1] - ua[1])];
+                    if let Some((p, su, sv)) = eval_net_jet_uv_fast(net, uv) {
+                        return (p, add(scale(su, ub[0] - ua[0]), scale(sv, ub[1] - ua[1])));
+                    }
+                }
+                if matches!(chart.kind, ChartKind::Sphere { .. }) {
+                    return sphere_slerp_d(chart.origin, *pa, *pb, t);
+                }
+                let q = [qa[0] + t * (qb[0] - qa[0]), qa[1] + t * (qb[1] - qa[1])];
+                let (p, d_theta, d_x) = chart.jet(q);
+                (
+                    p,
+                    add(scale(d_theta, qb[0] - qa[0]), scale(d_x, qb[1] - qa[1])),
+                )
+            }
         }
     }
 
     fn eval(&self, t: f64) -> [f64; 3] {
         match self {
-            Self::Segment(a, b) => [
+            Self::Segment { a, b, .. } => [
                 a[0] + t * (b[0] - a[0]),
                 a[1] + t * (b[1] - a[1]),
                 a[2] + t * (b[2] - a[2]),
@@ -1560,17 +2827,51 @@ impl<'a> EdgeStrip<'a> {
                     .jet([a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])])
                     .0
             }
+            _ => self.eval_d(t).0,
         }
     }
 }
 
+fn sphere_slerp_d(center: [f64; 3], pa: [f64; 3], pb: [f64; 3], t: f64) -> ([f64; 3], [f64; 3]) {
+    let va = sub(pa, center);
+    let vb = sub(pb, center);
+    let ra = norm(va);
+    let rb = norm(vb);
+    let r = 0.5 * (ra + rb);
+    let (Some(ua), Some(ub)) = (normalize(va), normalize(vb)) else {
+        let d = sub(pb, pa);
+        return (add(pa, scale(d, t)), d);
+    };
+    let cos_w = dot(ua, ub).clamp(-1.0, 1.0);
+    let omega = cos_w.acos();
+    const SLERP_SMALL_ANGLE: f64 = 1.0e-7; // H-3: dimensionless small-angle slerp threshold
+    if omega <= SLERP_SMALL_ANGLE {
+        let d = sub(pb, pa);
+        let p_lin = add(va, scale(d, t));
+        let l = norm(p_lin);
+        if l > MIN_EXTENT {
+            let u = scale(p_lin, 1.0 / l);
+            let dp = scale(sub(d, scale(u, dot(d, u))), r / l);
+            return (add(center, scale(u, r)), dp);
+        }
+        return (add(pa, scale(d, t)), d);
+    }
+    let sin_w = omega.sin();
+    let s0 = ((1.0 - t) * omega).sin() / sin_w;
+    let s1 = (t * omega).sin() / sin_w;
+    let ds0 = -omega * ((1.0 - t) * omega).cos() / sin_w;
+    let ds1 = omega * (t * omega).cos() / sin_w;
+    let u = add(scale(ua, s0), scale(ub, s1));
+    let du = add(scale(ua, ds0), scale(ub, ds1));
+    (add(center, scale(u, r)), scale(du, r))
+}
+
 /// An analytic surface of revolution with a right-handed frame `(e1, e2,
-/// axis)` and chart `(theta, x)`: a cylinder `origin + r rho(theta) + x
-/// axis`, or a cone `origin + x (cos b axis + sin b rho(theta))` with its
-/// apex at `origin` and `x` the slant distance. The flux of the position
-/// field through a face, `integral p . n dA`, reduces in this chart to
-/// closed forms (cylinder) or one-dimensional rules (cone) over the trim
-/// loops, by Green's theorem.
+/// axis)` and chart `(theta, x)`:
+/// - `Cylinder`: `origin + r rho(theta) + x axis`
+/// - `Cone`: `origin + x (cos b axis + sin b rho(theta))` (`x >= 0` slant)
+/// - `Sphere`: `origin + R (cos x rho(theta) + sin x axis)` (`x = phi in [-pi/2, pi/2]`)
+/// - `Torus`: `origin + (R + r cos x) rho(theta) + r sin x axis` (`x = v`)
 #[derive(Clone, Copy)]
 struct AnalyticChart {
     origin: [f64; 3],
@@ -1582,20 +2883,59 @@ struct AnalyticChart {
 
 #[derive(Clone, Copy)]
 enum ChartKind {
-    Cylinder { radius: f64 },
-    Cone { half_angle: f64 },
+    Cylinder {
+        radius: f64,
+    },
+    Cone {
+        half_angle: f64,
+    },
+    Sphere {
+        radius: f64,
+        outward_radial: bool,
+    },
+    Torus {
+        major_radius: f64,
+        minor_radius: f64,
+        outward_radial: bool,
+    },
 }
 
-struct ChartMeasure<'a> {
+struct ChartLoop {
+    coords: Vec<[f64; 2]>,
+    delta_theta: f64,
+    seg_to_edge: Vec<Option<usize>>,
+}
+
+impl ChartLoop {
+    fn seg_end(&self, s: usize) -> [f64; 2] {
+        if s + 1 < self.coords.len() {
+            self.coords[s + 1]
+        } else {
+            [self.coords[0][0] + self.delta_theta, self.coords[0][1]]
+        }
+    }
+}
+
+struct ChartMeasure {
     flux: f64,
     area: f64,
-    strips: Vec<(usize, usize, EdgeStrip<'a>)>,
 }
 
 /// How far, relative to a face's size, its net may sit off the surface its
 /// closed-form flux integrates (H-3: rounding of an exact conic net is
 /// ~1e-13 of its size; a recognized-but-different surface is 1e-5 off).
-const CHART_FIT: f64 = 1.0e-9;
+const CHART_FIT: f64 = 1.0e-9; // H-3: dimensionless chart fit ratio
+
+fn build_frame(axis: [f64; 3]) -> Option<([f64; 3], [f64; 3])> {
+    let seed = if axis[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let e1 = normalize(sub(seed, scale(axis, dot(seed, axis))))?;
+    let e2 = cross(axis, e1);
+    Some((e1, e2))
+}
 
 impl AnalyticChart {
     fn of(carrier: &FaceCarrier) -> Option<Self> {
@@ -1618,57 +2958,86 @@ impl AnalyticChart {
                     half_angle: *half_angle,
                 },
             ),
+            FaceCarrier::Sphere {
+                center,
+                radius,
+                outward_radial,
+                ..
+            } => (
+                *center,
+                [0.0, 0.0, 1.0],
+                ChartKind::Sphere {
+                    radius: *radius,
+                    outward_radial: *outward_radial,
+                },
+            ),
+            FaceCarrier::Torus {
+                center,
+                axis,
+                major_radius,
+                minor_radius,
+                outward_radial,
+                ..
+            } => {
+                if !(*minor_radius > 0.0 && *major_radius > *minor_radius) {
+                    return None;
+                }
+                (
+                    *center,
+                    *axis,
+                    ChartKind::Torus {
+                        major_radius: *major_radius,
+                        minor_radius: *minor_radius,
+                        outward_radial: *outward_radial,
+                    },
+                )
+            }
             _ => return None,
         };
         let axis = normalize(axis)?;
-        // The closed form integrates the recognized surface, which recognition
-        // accepts within a loose band (a cone of half-angle 5e-5 passes as a
-        // cylinder 3 m from the origin). It stands for the face only where
-        // the face's exact net lies on it to rounding; otherwise the net is
-        // integrated as it is.
-        {
-            if let Some(net) = carrier.rational_net() {
-                let mut samples = Vec::with_capacity(49);
-                for iu in 0..=6 {
-                    for iv in 0..=6 {
-                        samples.push(net.eval_uv([iu as f64 / 6.0, iv as f64 / 6.0])?);
-                    }
-                }
-                let mut lo = [f64::INFINITY; 3];
-                let mut hi = [f64::NEG_INFINITY; 3];
-                for p in &samples {
-                    for k in 0..3 {
-                        lo[k] = lo[k].min(p[k]);
-                        hi[k] = hi[k].max(p[k]);
-                    }
-                }
-                let size = norm(sub(hi, lo));
-                let residual = |p: [f64; 3]| {
-                    let rel = sub(p, origin);
-                    let along = dot(rel, axis);
-                    let radial = norm(sub(rel, scale(axis, along)));
-                    match kind {
-                        ChartKind::Cylinder { radius } => (radius - radial).abs(),
-                        ChartKind::Cone { half_angle } => {
-                            let (s, c) = half_angle.sin_cos();
-                            (radial * c - along.abs() * s).abs()
-                        }
-                    }
-                };
-                let band = CHART_FIT * size.max(1.0e-9);
-                if samples.iter().any(|p| residual(*p) > band) {
-                    super::witness::event("result_table", "chart_fit_rejected"); // @witness(result_table.chart_fit_rejected)
-                    return None;
+        if let Some(net) = carrier.rational_net() {
+            let mut samples = Vec::with_capacity(49);
+            for iu in 0..=6 {
+                for iv in 0..=6 {
+                    samples.push(net.eval_uv([iu as f64 / 6.0, iv as f64 / 6.0])?);
                 }
             }
+            let mut lo = [f64::INFINITY; 3];
+            let mut hi = [f64::NEG_INFINITY; 3];
+            for p in &samples {
+                for k in 0..3 {
+                    lo[k] = lo[k].min(p[k]);
+                    hi[k] = hi[k].max(p[k]);
+                }
+            }
+            let size = norm(sub(hi, lo));
+            let residual = |p: [f64; 3]| {
+                let rel = sub(p, origin);
+                let along = dot(rel, axis);
+                let radial = norm(sub(rel, scale(axis, along)));
+                match kind {
+                    ChartKind::Cylinder { radius } => (radius - radial).abs(),
+                    ChartKind::Cone { half_angle } => {
+                        let (s, c) = half_angle.sin_cos();
+                        (radial * c - along.abs() * s).abs()
+                    }
+                    ChartKind::Sphere { radius, .. } => (norm(rel) - radius).abs(),
+                    ChartKind::Torus {
+                        major_radius,
+                        minor_radius,
+                        ..
+                    } => ((radial - major_radius).hypot(along) - minor_radius).abs(),
+                }
+            };
+            let max_c = max_abs_coord(&samples).max(max_abs_coord(&[origin]));
+            let arith = 32.0 * f64::EPSILON * max_c;
+            let band = (CHART_FIT * size.max(MIN_EXTENT)).max(arith);
+            if samples.iter().any(|p| residual(*p) > band) {
+                super::witness::event("result_table", "chart_fit_rejected"); // @witness(result_table.chart_fit_rejected)
+                return None;
+            }
         }
-        let seed = if axis[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        let e1 = normalize(sub(seed, scale(axis, dot(seed, axis))))?;
-        let e2 = cross(axis, e1);
+        let (e1, e2) = build_frame(axis)?;
         Some(Self {
             origin,
             axis,
@@ -1678,15 +3047,126 @@ impl AnalyticChart {
         })
     }
 
-    fn rho(&self, theta: f64) -> [f64; 3] {
-        add(scale(self.e1, theta.cos()), scale(self.e2, theta.sin()))
+    /// Adjusts `axis` for this specific face: turns a cone axis to the active
+    /// nappe (using the vertex furthest from the apex) and chooses a sphere
+    /// pole axis avoiding all boundary vertices and edge midpoints.
+    fn of_face(self, pts: &[[f64; 3]], face: &ResultFace) -> Option<Self> {
+        let mut chart = self;
+        match self.kind {
+            ChartKind::Cone { .. } => {
+                let mut best_along = 0.0_f64;
+                let mut best_signed = 0.0_f64;
+                for &vi in &face.outer {
+                    let p = *pts.get(vi)?;
+                    let a = dot(sub(p, self.origin), self.axis);
+                    if a.abs() > best_along {
+                        best_along = a.abs();
+                        best_signed = a;
+                    }
+                }
+                if best_signed < 0.0 {
+                    chart.axis = scale(self.axis, -1.0);
+                    chart.e2 = cross(chart.axis, chart.e1);
+                }
+            }
+            ChartKind::Sphere { .. } => {
+                let mut dirs: Vec<[f64; 3]> = Vec::new();
+                for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
+                    let m = lp.len();
+                    for k in 0..m {
+                        let a = *pts.get(lp[k])?;
+                        let b = *pts.get(lp[(k + 1) % m])?;
+                        if let Some(da) = normalize(sub(a, self.origin)) {
+                            dirs.push(da);
+                            if let Some(db) = normalize(sub(b, self.origin)) {
+                                if let Some(dm) = normalize(add(da, db)) {
+                                    dirs.push(dm);
+                                }
+                            }
+                        }
+                    }
+                }
+                if !dirs.is_empty() {
+                    let s3 = 1.0 / 3.0_f64.sqrt();
+                    let mut cands: Vec<[f64; 3]> = vec![
+                        [0.0, 0.0, 1.0],
+                        [1.0, 0.0, 0.0],
+                        [0.0, 1.0, 0.0],
+                        [s3, s3, s3],
+                        [s3, s3, -s3],
+                        [s3, -s3, s3],
+                        [-s3, s3, s3],
+                    ];
+                    let sum_outer = face.outer.iter().fold([0.0; 3], |acc, &vi| {
+                        pts.get(vi)
+                            .and_then(|p| normalize(sub(*p, self.origin)))
+                            .map_or(acc, |d| add(acc, d))
+                    });
+                    if let Some(oc) = normalize(sum_outer) {
+                        cands.push(oc);
+                        cands.push(neg(oc));
+                        if let Some((o1, o2)) = build_frame(oc) {
+                            cands.push(o1);
+                            cands.push(o2);
+                        }
+                    }
+                    for h in &face.holes {
+                        let sum_h = h.iter().fold([0.0; 3], |acc, &vi| {
+                            pts.get(vi)
+                                .and_then(|p| normalize(sub(*p, self.origin)))
+                                .map_or(acc, |d| add(acc, d))
+                        });
+                        if let Some(hc) = normalize(sum_h) {
+                            cands.push(hc);
+                        }
+                    }
+                    let mut best_axis = chart.axis;
+                    let mut best_clear = -1.0_f64;
+                    for cand in cands {
+                        let min_sin = dirs
+                            .iter()
+                            .map(|&d| norm(cross(d, cand)))
+                            .fold(f64::INFINITY, f64::min);
+                        if min_sin > best_clear {
+                            best_clear = min_sin;
+                            best_axis = cand;
+                        }
+                    }
+                    if let Some((e1, e2)) = build_frame(best_axis) {
+                        chart.axis = best_axis;
+                        chart.e1 = e1;
+                        chart.e2 = e2;
+                    }
+                }
+            }
+            ChartKind::Cylinder { .. } => {
+                let mut sum = [0.0_f64; 3];
+                let mut count = 0usize;
+                for &vi in &face.outer {
+                    if let Some(&p) = pts.get(vi) {
+                        sum = add(sum, p);
+                        count += 1;
+                    }
+                }
+                if count > 0 {
+                    let fc = scale(sum, 1.0 / count as f64);
+                    chart.origin = add(
+                        self.origin,
+                        scale(self.axis, dot(sub(fc, self.origin), self.axis)),
+                    );
+                }
+            }
+            ChartKind::Torus { .. } => {}
+        }
+        Some(chart)
     }
 
     /// The point at `(theta, x)` and its two partial derivatives.
     fn jet(&self, q: [f64; 2]) -> ([f64; 3], [f64; 3], [f64; 3]) {
         let (theta, x) = (q[0], q[1]);
-        let rho = self.rho(theta);
-        let rho_d = add(scale(self.e1, -theta.sin()), scale(self.e2, theta.cos()));
+        let (sin_t, cos_t) = theta.sin_cos();
+        let rho = add(scale(self.e1, cos_t), scale(self.e2, sin_t));
+        let rho_d = add(scale(self.e1, -sin_t), scale(self.e2, cos_t));
         match self.kind {
             ChartKind::Cylinder { radius } => (
                 add(add(self.origin, scale(rho, radius)), scale(self.axis, x)),
@@ -1702,201 +3182,817 @@ impl AnalyticChart {
                     generator,
                 )
             }
+            ChartKind::Sphere { radius, .. } => {
+                let (sin_p, cos_p) = x.sin_cos();
+                let n_hat = add(scale(rho, cos_p), scale(self.axis, sin_p));
+                let dp_dphi = add(scale(rho, -sin_p), scale(self.axis, cos_p));
+                (
+                    add(self.origin, scale(n_hat, radius)),
+                    scale(rho_d, radius * cos_p),
+                    scale(dp_dphi, radius),
+                )
+            }
+            ChartKind::Torus {
+                major_radius,
+                minor_radius,
+                ..
+            } => {
+                let (sin_v, cos_v) = x.sin_cos();
+                let r_ring = major_radius + minor_radius * cos_v;
+                let p = add(
+                    self.origin,
+                    add(scale(rho, r_ring), scale(self.axis, minor_radius * sin_v)),
+                );
+                let dp_dtheta = scale(rho_d, r_ring);
+                let dp_dv = add(
+                    scale(rho, -minor_radius * sin_v),
+                    scale(self.axis, minor_radius * cos_v),
+                );
+                (p, dp_dtheta, dp_dv)
+            }
         }
     }
 
-    /// The chart coordinates of the face's loops, unwrapped so each loop is
-    /// continuous and all loops share one branch; `None` when a loop winds
-    /// around the axis, a cone vertex is at the apex or on the far nappe.
-    fn loops(&self, pts: &[[f64; 3]], face: &ResultFace) -> Option<Vec<Vec<[f64; 2]>>> {
-        let tau = std::f64::consts::TAU;
-        let wrap = |d: f64| {
-            let d = d.rem_euclid(tau);
-            if d > std::f64::consts::PI {
-                d - tau
-            } else {
-                d
+    /// Projects a 3D point `p` and tangent `dp` onto `(theta, x)` unwrapped near `q_seed`.
+    fn project_point_d(
+        &self,
+        p: [f64; 3],
+        dp: [f64; 3],
+        q_seed: [f64; 2],
+    ) -> Option<([f64; 2], [f64; 2])> {
+        let d = sub(p, self.origin);
+        let x1 = dot(d, self.e1);
+        let x2 = dot(d, self.e2);
+        let xa = dot(d, self.axis);
+        let dx1 = dot(dp, self.e1);
+        let dx2 = dot(dp, self.e2);
+        let dxa = dot(dp, self.axis);
+        let r_xy2 = x1 * x1 + x2 * x2;
+        if !(r_xy2 > MIN_EXTENT * MIN_EXTENT) {
+            return None;
+        }
+        let raw_t = x2.atan2(x1);
+        let theta = q_seed[0] + wrap_pi(raw_t - q_seed[0]);
+        let dtheta = (x1 * dx2 - x2 * dx1) / r_xy2;
+        let r_xy = r_xy2.sqrt();
+        let (x, dx) = match self.kind {
+            ChartKind::Cylinder { .. } => (xa, dxa),
+            ChartKind::Cone { .. } => {
+                let r = norm(d);
+                if !(r > MIN_EXTENT) {
+                    return None;
+                }
+                (r, dot(d, dp) / r)
+            }
+            ChartKind::Sphere { .. } => {
+                let r = norm(d);
+                if !(r > MIN_EXTENT) {
+                    return None;
+                }
+                let phi = (xa / r).clamp(-1.0, 1.0).asin();
+                let dr = dot(d, dp) / r;
+                let dphi = (dxa * r - xa * dr) / (r * r_xy);
+                (phi, dphi)
+            }
+            ChartKind::Torus { major_radius, .. } => {
+                let u = r_xy - major_radius;
+                let den = u * u + xa * xa;
+                if !(den > MIN_EXTENT * MIN_EXTENT) {
+                    return None;
+                }
+                let raw_v = xa.atan2(u);
+                let v = q_seed[1] + wrap_pi(raw_v - q_seed[1]);
+                let dr_xy = (x1 * dx1 + x2 * dx2) / r_xy;
+                let dv = (u * dxa - xa * dr_xy) / den;
+                (v, dv)
             }
         };
+        Some(([theta, x], [dtheta, dx]))
+    }
+
+    /// Exact `(G_flux, G_area)` primitives w.r.t. the `x` parameter so
+    /// `signed_area = -oint G_area dtheta` and `flux = -oint G_flux dtheta`.
+    fn green_primitives(&self, q: [f64; 2], o: [f64; 3]) -> (f64, f64) {
+        let (theta, x) = (q[0], q[1]);
+        let (sin_t, cos_t) = theta.sin_cos();
+        let c1 = dot(o, self.e1);
+        let c2 = dot(o, self.e2);
+        let ca = dot(o, self.axis);
+        let o_rho = c1 * cos_t + c2 * sin_t;
+        match self.kind {
+            ChartKind::Cylinder { radius } => (radius * x * (radius + o_rho), radius * x),
+            ChartKind::Cone { half_angle } => {
+                let (sin_b, cos_b) = half_angle.sin_cos();
+                let factor = 0.5 * x * x * sin_b;
+                (factor * (cos_b * o_rho - sin_b * ca), factor)
+            }
+            ChartKind::Sphere { radius, .. } => {
+                let (sin_p, cos_p) = x.sin_cos();
+                let r2 = radius * radius;
+                let g_area = r2 * sin_p;
+                let g_flux = r2
+                    * (radius * sin_p + 0.5 * (o_rho * (x + sin_p * cos_p) + ca * sin_p * sin_p));
+                (g_flux, g_area)
+            }
+            ChartKind::Torus {
+                major_radius,
+                minor_radius,
+                ..
+            } => {
+                let (sin_v, cos_v) = x.sin_cos();
+                let r = minor_radius;
+                let big_r = major_radius;
+                let a_u = big_r + o_rho;
+                let g_area = r * (big_r * x + r * sin_v);
+                let g_flux = r
+                    * (r * big_r * x
+                        + (r * r + big_r * a_u) * sin_v
+                        + 0.5 * r * a_u * (x + sin_v * cos_v)
+                        + big_r * ca * (1.0 - cos_v)
+                        + 0.5 * r * ca * sin_v * sin_v);
+                (g_flux, g_area)
+            }
+        }
+    }
+
+    /// Unwrapped chart loops with continuous `theta`, axis-encircling winding
+    /// tracking (`delta_theta`), and cone apex blow-up `(theta_in, 0) -> (theta_out, 0)`.
+    fn loops_unwrapped(&self, pts: &[[f64; 3]], face: &ResultFace) -> Option<Vec<ChartLoop>> {
+        let tau = std::f64::consts::TAU;
+        let face_pts: Vec<[f64; 3]> = face
+            .outer
+            .iter()
+            .chain(face.holes.iter().flatten())
+            .filter_map(|&vi| pts.get(vi).copied())
+            .collect();
+        let face_span = centroid_diameter(face_pts.iter())
+            .filter(|s| *s > 0.0)
+            .unwrap_or_else(|| local_span(&face_pts));
+        let arith = ArithmeticBound::of_coords(&face_pts).as_f64();
+        let apex_tol = (1.0e-8 * face_span.max(MIN_EXTENT)).max(arith); // H-3: dimensionless cone apex ratio
+
         let mut reference: Option<f64> = None;
         let mut out = Vec::with_capacity(1 + face.holes.len());
         for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
-            if lp.len() < 3 {
+            let n = lp.len();
+            if n < 3 {
                 return None;
             }
-            let mut coords: Vec<[f64; 2]> = Vec::with_capacity(lp.len());
-            let mut previous: Option<f64> = None;
-            for &vi in lp {
+            let mut raw_theta = Vec::with_capacity(n);
+            let mut x_vals = Vec::with_capacity(n);
+            let mut is_apex = vec![false; n];
+            for (k, &vi) in lp.iter().enumerate() {
                 let d = sub(*pts.get(vi)?, self.origin);
                 let along = dot(d, self.axis);
-                let raw = dot(d, self.e2).atan2(dot(d, self.e1));
-                let x = match self.kind {
-                    ChartKind::Cylinder { .. } => along,
+                let x1 = dot(d, self.e1);
+                let x2 = dot(d, self.e2);
+                let raw = x2.atan2(x1);
+                match self.kind {
+                    ChartKind::Cylinder { .. } => {
+                        raw_theta.push(raw);
+                        x_vals.push(along);
+                    }
                     ChartKind::Cone { .. } => {
                         let slant = norm(d);
-                        if !(slant > 1.0e-9 * (1.0 + norm(self.origin))) || along <= 0.0 {
+                        if along < -apex_tol {
                             return None;
                         }
-                        slant
+                        if slant <= apex_tol {
+                            is_apex[k] = true;
+                            raw_theta.push(0.0);
+                            x_vals.push(0.0);
+                        } else {
+                            raw_theta.push(raw);
+                            x_vals.push(slant);
+                        }
+                    }
+                    ChartKind::Sphere { .. } => {
+                        let slant = norm(d);
+                        if slant <= apex_tol || x1.hypot(x2) <= apex_tol {
+                            return None;
+                        }
+                        let phi = (along / slant).clamp(-1.0, 1.0).asin();
+                        raw_theta.push(raw);
+                        x_vals.push(phi);
+                    }
+                    ChartKind::Torus { major_radius, .. } => {
+                        let rho = x1.hypot(x2);
+                        if rho <= apex_tol {
+                            return None;
+                        }
+                        let v = along.atan2(rho - major_radius);
+                        raw_theta.push(raw);
+                        x_vals.push(v);
+                    }
+                }
+            }
+
+            if let Some(first_apex) = is_apex.iter().position(|&a| a) {
+                let mut start_pos = None;
+                for step in 1..n {
+                    let cand = (first_apex + step) % n;
+                    if !is_apex[cand] {
+                        start_pos = Some(cand);
+                        break;
+                    }
+                }
+                let start_pos = start_pos?;
+                let mut coords = Vec::with_capacity(n + 2);
+                let mut seg_to_edge = Vec::with_capacity(n + 2);
+                let mut prev_theta: Option<f64> = None;
+                let mut step = 0usize;
+                while step < n {
+                    let pos = (start_pos + step) % n;
+                    if !is_apex[pos] {
+                        let theta = match prev_theta {
+                            Some(p) => p + wrap_pi(raw_theta[pos] - p),
+                            None => match reference {
+                                Some(r) => r + wrap_pi(raw_theta[pos] - r),
+                                None => raw_theta[pos],
+                            },
+                        };
+                        reference.get_or_insert(theta);
+                        prev_theta = Some(theta);
+                        coords.push([theta, x_vals[pos]]);
+                        seg_to_edge.push(Some(pos));
+                        step += 1;
+                    } else {
+                        let theta_in = prev_theta?;
+                        let mut last_apex = pos;
+                        while step + 1 < n {
+                            let next_pos = (start_pos + step + 1) % n;
+                            if is_apex[next_pos] {
+                                last_apex = next_pos;
+                                step += 1;
+                            } else {
+                                break;
+                            }
+                        }
+                        let next_non_apex = (last_apex + 1) % n;
+                        let theta_out = if next_non_apex == start_pos {
+                            coords[0][0]
+                        } else if let Some(r) = reference {
+                            r + wrap_pi(raw_theta[next_non_apex] - r)
+                        } else {
+                            raw_theta[next_non_apex]
+                        };
+                        coords.push([theta_in, 0.0]);
+                        seg_to_edge.push(None);
+                        coords.push([theta_out, 0.0]);
+                        seg_to_edge.push(Some(last_apex));
+                        prev_theta = Some(theta_out);
+                        step += 1;
+                    }
+                }
+                if coords.len() < 3 {
+                    return None;
+                }
+                out.push(ChartLoop {
+                    coords,
+                    delta_theta: 0.0,
+                    seg_to_edge,
+                });
+            } else {
+                let mut coords = Vec::with_capacity(n);
+                let mut prev_theta: Option<f64> = None;
+                let mut prev_v: Option<f64> = None;
+                for k in 0..n {
+                    let theta = match prev_theta {
+                        Some(p) => p + wrap_pi(raw_theta[k] - p),
+                        None => match reference {
+                            Some(r) => r + wrap_pi(raw_theta[k] - r),
+                            None => raw_theta[k],
+                        },
+                    };
+                    reference.get_or_insert(theta);
+                    prev_theta = Some(theta);
+                    let x = if matches!(self.kind, ChartKind::Torus { .. }) {
+                        let v = match prev_v {
+                            Some(pv) => pv + wrap_pi(x_vals[k] - pv),
+                            None => x_vals[k],
+                        };
+                        prev_v = Some(v);
+                        v
+                    } else {
+                        x_vals[k]
+                    };
+                    coords.push([theta, x]);
+                }
+                if matches!(self.kind, ChartKind::Torus { .. }) {
+                    let v_close = coords[n - 1][1] + wrap_pi(x_vals[0] - coords[n - 1][1]);
+                    const POLOIDAL_CLOSURE_TOL: f64 = 1.0e-6; // H-3: dimensionless poloidal closure check
+                    if (v_close - coords[0][1]).abs() > POLOIDAL_CLOSURE_TOL {
+                        return None;
+                    }
+                }
+                let theta_close = coords[n - 1][0] + wrap_pi(raw_theta[0] - coords[n - 1][0]);
+                let raw_delta = theta_close - coords[0][0];
+                let turns = (raw_delta / tau).round();
+                const WINDING_CLOSURE_TOL: f64 = 1.0e-6; // H-3: dimensionless winding closure check
+                if (raw_delta / tau - turns).abs() > WINDING_CLOSURE_TOL {
+                    return None;
+                }
+                let delta_theta = turns * tau;
+                out.push(ChartLoop {
+                    coords,
+                    delta_theta,
+                    seg_to_edge: (0..n).map(Some).collect(),
+                });
+            }
+        }
+        if let ChartKind::Torus {
+            major_radius,
+            minor_radius,
+            outward_radial,
+        } = self.kind
+        {
+            if out.len() >= 2 {
+                let v_bounds = |lp: &ChartLoop| -> (f64, f64) {
+                    let mut lo = f64::INFINITY;
+                    let mut hi = f64::NEG_INFINITY;
+                    for c in &lp.coords {
+                        lo = lo.min(c[1]);
+                        hi = hi.max(c[1]);
+                    }
+                    (lo, hi)
+                };
+                let (v0_lo, v0_hi) = v_bounds(&out[0]);
+                let v0_mid = 0.5 * (v0_lo + v0_hi);
+                let torus_loop_signed_area = |lp: &ChartLoop| -> f64 {
+                    let m = lp.coords.len();
+                    let mut sa = 0.0;
+                    for s in 0..m {
+                        let a = lp.coords[s];
+                        let b = lp.seg_end(s);
+                        let dt = b[0] - a[0];
+                        let vm = 0.5 * (a[1] + b[1]);
+                        sa += -dt * minor_radius * (major_radius * vm + minor_radius * vm.sin());
+                    }
+                    sa
+                };
+                let shift_loop_v = |lp: &mut ChartLoop, dv: f64| {
+                    for c in &mut lp.coords {
+                        c[1] += dv;
                     }
                 };
-                let theta = match previous {
-                    Some(p) => p + wrap(raw - p),
-                    None => match reference {
-                        Some(r) => r + wrap(raw - r),
-                        None => raw,
-                    },
-                };
-                reference.get_or_insert(theta);
-                previous = Some(theta);
-                coords.push([theta, x]);
+                let target_sign = if outward_radial { 1.0 } else { -1.0 };
+                let full_area = tau * minor_radius * tau * major_radius;
+                const POLOIDAL_LOOP_ZERO_THETA: f64 = 1.0e-6; // H-3: dimensionless zero-turn threshold
+                const POLOIDAL_SPAN_SLACK: f64 = 1.0e-3; // H-3: dimensionless 2pi poloidal span slack
+                for k in 1..out.len() {
+                    let (vk_lo, vk_hi) = v_bounds(&out[k]);
+                    let vk_mid = 0.5 * (vk_lo + vk_hi);
+                    let m_near = ((v0_mid - vk_mid) / tau).round();
+                    if out[k].delta_theta.abs() < POLOIDAL_LOOP_ZERO_THETA {
+                        shift_loop_v(&mut out[k], m_near * tau);
+                    } else {
+                        let base_sa: f64 = out
+                            .iter()
+                            .enumerate()
+                            .filter(|&(idx, _)| idx != k)
+                            .map(|(_, lp)| torus_loop_signed_area(lp))
+                            .sum();
+                        let mut best: Option<(f64, f64)> = None; // (span, shift)
+                        for dm in [-1.0, 0.0, 1.0] {
+                            let m = m_near + dm;
+                            let dv = m * tau;
+                            let mut cand_lp = ChartLoop {
+                                coords: out[k].coords.iter().map(|c| [c[0], c[1] + dv]).collect(),
+                                delta_theta: out[k].delta_theta,
+                                seg_to_edge: Vec::new(),
+                            };
+                            let (lo_k, hi_k) = v_bounds(&cand_lp);
+                            let span = v0_hi.max(hi_k) - v0_lo.min(lo_k);
+                            let sa = base_sa + torus_loop_signed_area(&cand_lp);
+                            if span <= tau + POLOIDAL_SPAN_SLACK
+                                && sa * target_sign > 0.0
+                                && sa.abs() <= full_area * (1.0 + POLOIDAL_SPAN_SLACK)
+                                && best.is_none_or(|(bs, _)| span < bs)
+                            {
+                                best = Some((span, dv));
+                            }
+                            let _ = &mut cand_lp;
+                        }
+                        let chosen_dv = best.map_or(m_near * tau, |(_, dv)| dv);
+                        shift_loop_v(&mut out[k], chosen_dv);
+                    }
+                }
             }
-            let closing = coords[0][0] - coords[coords.len() - 1][0];
-            if (closing - wrap(closing)).abs() > 1.0e-9 {
-                return None;
-            }
-            out.push(coords);
         }
         Some(out)
     }
 
-    /// The face's flux and area, with its edges as chart-straight images;
-    /// `None` when the chart cannot hold the face (see [`Self::loops`]).
-    fn measure<'a>(
+    fn measure_with_strips<'a>(
         &self,
         pts: &[[f64; 3]],
         face: &ResultFace,
+        loops: &[ChartLoop],
+        loop_strips: &[Vec<Option<EdgeStrip<'a>>>],
         ref_pt: [f64; 3],
-    ) -> Option<ChartMeasure<'a>> {
-        // A cone's recognised axis may point at the other nappe: turn the
-        // frame to the side the face is on.
-        let mut chart = *self;
-        if let ChartKind::Cone { .. } = self.kind {
-            let first = *pts.get(*face.outer.first()?)?;
-            if dot(sub(first, self.origin), self.axis) < 0.0 {
-                chart.axis = scale(self.axis, -1.0);
-                chart.e2 = cross(chart.axis, chart.e1);
-            }
-        }
-        chart.measure_oriented(pts, face, ref_pt)
-    }
+        scale_ref: f64,
+    ) -> ChartMeasure {
+        let face_pts: Vec<[f64; 3]> = face
+            .outer
+            .iter()
+            .chain(face.holes.iter().flatten())
+            .filter_map(|&vi| pts.get(vi).copied())
+            .collect();
+        let face_span = centroid_diameter(face_pts.iter())
+            .filter(|s| *s > 0.0)
+            .unwrap_or_else(|| local_span(&face_pts))
+            .max(scale_ref * 1.0e-3) // H-3: dimensionless fallback span scale
+            .max(MIN_EXTENT);
 
-    fn measure_oriented<'a>(
-        &self,
-        pts: &[[f64; 3]],
-        face: &ResultFace,
-        ref_pt: [f64; 3],
-    ) -> Option<ChartMeasure<'a>> {
-        let loops = self.loops(pts, face)?;
-        let (mut flux, mut signed_area) = (0.0, 0.0);
-        let mut strips = Vec::new();
         let o = sub(self.origin, ref_pt);
-        let (c1, c2, ca) = (dot(o, self.e1), dot(o, self.e2), dot(o, self.axis));
-        for (lp, coords) in std::iter::once(&face.outer)
-            .chain(face.holes.iter())
-            .zip(&loops)
-        {
-            let n = coords.len();
-            for k in 0..n {
-                let (a, b) = (coords[k], coords[(k + 1) % n]);
-                let (dt, dx) = (b[0] - a[0], b[1] - a[1]);
-                match self.kind {
-                    ChartKind::Cylinder { radius } => {
-                        // r^2 * area: the loop integral of theta dx.
-                        signed_area += 0.5 * (a[0] + b[0]) * dx;
-                        // r * the loop integral of f = (c1 sin - c2 cos)(theta) dx.
-                        // Along the segment it is dx (g(b) - g(a)) / dt with g'
-                        // = f; by the sum-to-product identities that quotient
-                        // is sinc(dt / 2) f(mid), which stays exact as dt -> 0
-                        // (a ruling) where the plain difference cancels.
+        if let ChartKind::Cylinder { radius } = self.kind {
+            let all_straight = loop_strips.iter().all(|seg_strips| {
+                seg_strips.iter().all(|opt| {
+                    opt.as_ref()
+                        .is_none_or(|st| matches!(st, EdgeStrip::Chart { .. }))
+                })
+            });
+            if all_straight {
+                let c1 = dot(o, self.e1);
+                let c2 = dot(o, self.e2);
+                let mut flux_o = 0.0;
+                let mut signed_area = 0.0;
+                const SINC_TAYLOR_LIM: f64 = 1.0e-4; // H-3: dimensionless sinc Taylor cutoff
+                for cl in loops {
+                    let sc = cl.coords.len();
+                    for s in 0..sc {
+                        let a = cl.coords[s];
+                        let b = cl.seg_end(s);
+                        let dt = b[0] - a[0];
+                        let dx = b[1] - a[1];
                         let mid = 0.5 * (a[0] + b[0]);
                         let half = 0.5 * dt;
-                        let sinc = if half.abs() < 1.0e-4 {
-                            1.0 - half * half / 6.0
+                        let sinc = if half.abs() < SINC_TAYLOR_LIM {
+                            let h2 = half * half;
+                            1.0 - h2 / 6.0 + h2 * h2 / 120.0
                         } else {
                             half.sin() / half
                         };
-                        flux += radius * dx * sinc * (c1 * mid.sin() - c2 * mid.cos());
-                    }
-                    ChartKind::Cone { half_angle } => {
-                        let (sin_b, cos_b) = half_angle.sin_cos();
-                        // The flux density is x sin b [cos b (o . rho) -
-                        // sin b (o . axis)], whose theta-primitive F gives
-                        // the loop integral of F dx; the area density
-                        // x sin b gives theta x sin b.
-                        let mut line = 0.0;
-                        let mut area_line = 0.0;
-                        for (node, weight) in GL8 {
-                            let t = 0.5 * (node + 1.0);
-                            let theta = a[0] + t * dt;
-                            let x = a[1] + t * dx;
-                            let primitive = sin_b
-                                * (cos_b * (c1 * theta.sin() - c2 * theta.cos())
-                                    - sin_b * ca * theta);
-                            line += 0.5 * weight * x * primitive * dx;
-                            area_line += 0.5 * weight * theta * x * sin_b * dx;
-                        }
-                        flux += line;
-                        signed_area += area_line;
+                        flux_o += radius * dx * sinc * (c1 * mid.sin() - c2 * mid.cos());
+                        signed_area += -0.5 * dt * (a[1] + b[1]);
                     }
                 }
-                let (i, j) = (lp[k], lp[(k + 1) % n]);
-                strips.push((i, j, EdgeStrip::Chart { chart: *self, a, b }));
+                return ChartMeasure {
+                    flux: radius * radius * signed_area + flux_o,
+                    area: radius * signed_area.abs(),
+                };
             }
         }
-        let (flux, area) = match self.kind {
-            ChartKind::Cylinder { radius } => (
-                radius * radius * signed_area + flux,
-                radius * signed_area.abs(),
-            ),
-            ChartKind::Cone { .. } => (flux, signed_area.abs()),
+        let (mut flux, mut signed_area) = (0.0, 0.0);
+        let cyl_x_mid = if matches!(self.kind, ChartKind::Cylinder { .. }) {
+            let mut sum_x = 0.0;
+            let mut count_x = 0usize;
+            for cl in loops {
+                for c in &cl.coords {
+                    sum_x += c[1];
+                    count_x += 1;
+                }
+            }
+            if count_x > 0 {
+                sum_x / count_x as f64
+            } else {
+                0.0
+            }
+        } else {
+            0.0
         };
-        Some(ChartMeasure { flux, area, strips })
+        let o_norm = norm(o);
+
+        for (cl, seg_strips) in loops.iter().zip(loop_strips) {
+            let sc = cl.coords.len();
+            for s in 0..sc {
+                let a = cl.coords[s];
+                let b = cl.seg_end(s);
+                if cl.seg_to_edge[s].is_none() {
+                    // Blown-up x = 0 cone apex segment has zero area/flux contribution.
+                    continue;
+                }
+                let strip_opt = seg_strips.get(s).and_then(|o_s| o_s.as_ref());
+                let is_straight_chart =
+                    strip_opt.is_none_or(|st| matches!(st, EdgeStrip::Chart { .. }));
+                if is_straight_chart && a[0] == b[0] {
+                    continue;
+                }
+                let max_c = max_abs_coord(&face_pts).max(o_norm);
+                let (flux_ulp_scale, area_ulp_scale) = match self.kind {
+                    ChartKind::Cylinder { radius } => (
+                        max_c * face_span.max(radius) + radius * (radius + o_norm),
+                        max_c.max(radius),
+                    ),
+                    _ => (max_c * face_span, max_c),
+                };
+                let abs_tol_f =
+                    (1.0e-13 * face_span * face_span * face_span) // H-3: dimensionless quadrature floor
+                        .max(32.0 * f64::EPSILON * flux_ulp_scale * face_span);
+                let abs_tol_a =
+                    (1.0e-13 * face_span * face_span) // H-3: dimensionless quadrature floor
+                        .max(32.0 * f64::EPSILON * area_ulp_scale * face_span);
+                let ts = match strip_opt {
+                    Some(EdgeStrip::SurfacePairCurve {
+                        surf0,
+                        q0_a,
+                        q0_b,
+                        surf1,
+                        q1_a,
+                        q1_b,
+                        pa,
+                        pb,
+                        scale_ref,
+                        use_first,
+                    }) => {
+                        let other_net = match if *use_first { surf1 } else { surf0 } {
+                            SurfaceEval::Net(net) => Some(*net),
+                            SurfaceEval::Chart(_) => None,
+                        };
+                        if let Some(net) = other_net {
+                            let all_knots = net_interior_knot_axes(net);
+                            let (ep0, ep1) = if *use_first {
+                                (*q1_a, *q1_b)
+                            } else {
+                                (*q0_a, *q0_b)
+                            };
+                            split_t_at_net_knots(&all_knots, ep0, ep1, &mut |t| {
+                                let (q0, _, q1, _, _, _) = solve_surface_surface_newton(
+                                    *surf0, *q0_a, *q0_b, *surf1, *q1_a, *q1_b, *pa, *pb,
+                                    *scale_ref, t, *use_first,
+                                );
+                                if *use_first {
+                                    q1
+                                } else {
+                                    q0
+                                }
+                            })
+                        } else {
+                            vec![0.0, 1.0]
+                        }
+                    }
+                    Some(EdgeStrip::SameSurfaceChartCurve {
+                        seam_net: Some((seam_net, ua, ub)),
+                        ..
+                    }) => {
+                        let all_knots = net_interior_knot_axes(seam_net);
+                        linear_net_knot_ts(&all_knots, *ua, *ub)
+                    }
+                    _ => vec![0.0, 1.0],
+                };
+                let chart_depth = if matches!(strip_opt, Some(EdgeStrip::SurfacePairCurve { .. })) {
+                    MAX_ADAPT_DEPTH_CHART_PAIR
+                } else {
+                    MAX_ADAPT_DEPTH
+                };
+                for w in ts.windows(2) {
+                    let (lo, hi) = (w[0], w[1]);
+                    if !(hi > lo) {
+                        continue;
+                    }
+                    let (seg_f, seg_a) =
+                        gk15_adapt_pair(lo, hi, abs_tol_f, abs_tol_a, 0, chart_depth, &mut |t| {
+                            let (q, dq_dt) = match strip_opt {
+                                Some(st) if !matches!(st, EdgeStrip::Chart { .. }) => {
+                                    st.eval_chart_d(t)
+                                }
+                                _ => (
+                                    [a[0] + t * (b[0] - a[0]), a[1] + t * (b[1] - a[1])],
+                                    [b[0] - a[0], b[1] - a[1]],
+                                ),
+                            };
+                            if dq_dt[0] == 0.0 {
+                                return (0.0, 0.0);
+                            }
+                            let q_eval = [q[0], q[1] - cyl_x_mid];
+                            let (gf, ga) = self.green_primitives(q_eval, o);
+                            (-gf * dq_dt[0], -ga * dq_dt[0])
+                        });
+                    flux += seg_f;
+                    signed_area += seg_a;
+                }
+            }
+            if let ChartKind::Cylinder { radius } = self.kind {
+                if cyl_x_mid != 0.0 && cl.delta_theta != 0.0 && !cl.coords.is_empty() {
+                    let c1 = dot(o, self.e1);
+                    let c2 = dot(o, self.e2);
+                    let t0 = cl.coords[0][0];
+                    let t1 = t0 + cl.delta_theta;
+                    let o_rho_int = c1 * (t1.sin() - t0.sin()) - c2 * (t1.cos() - t0.cos());
+                    signed_area += -radius * cyl_x_mid * cl.delta_theta;
+                    flux += -radius * cyl_x_mid * (radius * cl.delta_theta + o_rho_int);
+                }
+            }
+        }
+
+        if let ChartKind::Sphere {
+            radius,
+            outward_radial,
+        } = self.kind
+        {
+            let tau = std::f64::consts::TAU;
+            let total_w_turns: i32 = loops
+                .iter()
+                .map(|cl| (cl.delta_theta / tau).round() as i32)
+                .sum();
+            let s_int: i32 = if outward_radial { 1 } else { -1 };
+            let s_flt = f64::from(s_int);
+            let (has_north, has_south) = match s_int * total_w_turns {
+                1 => (true, false),
+                -1 => (false, true),
+                0 => {
+                    if s_flt * signed_area < 0.0 {
+                        (true, true)
+                    } else {
+                        (false, false)
+                    }
+                }
+                _ => (false, false),
+            };
+            let ca = dot(o, self.axis);
+            let r2 = radius * radius;
+            let r3 = r2 * radius;
+            if has_north {
+                flux += s_flt * tau * (r3 + 0.5 * r2 * ca);
+                signed_area += s_flt * tau * r2;
+            }
+            if has_south {
+                flux += s_flt * tau * (r3 - 0.5 * r2 * ca);
+                signed_area += s_flt * tau * r2;
+            }
+        }
+
+        ChartMeasure {
+            flux,
+            area: signed_area.abs(),
+        }
+    }
+}
+
+/// 15-point Gauss-Kronrod `(G7, K15)` abscissas on `[0, 1]` (symmetric around `0`).
+const GK15_X: [f64; 8] = [
+    0.991_455_371_120_812_6,
+    0.949_107_912_342_758_5,
+    0.864_864_423_359_769_1,
+    0.741_531_185_599_394_4,
+    0.586_087_235_467_691_1,
+    0.405_845_151_377_397_2,
+    0.207_784_955_007_898_5,
+    0.0,
+];
+
+const GK15_W: [f64; 8] = [
+    0.022_935_322_010_529_22,
+    0.063_092_092_629_978_55,
+    0.104_790_010_322_250_2,
+    0.140_653_259_715_525_9,
+    0.169_004_726_639_267_9,
+    0.190_350_578_064_785_4,
+    0.204_432_940_075_298_9,
+    0.209_482_141_084_727_8,
+];
+
+const G7_W: [f64; 4] = [
+    0.129_484_966_168_869_7,
+    0.279_705_391_489_276_7,
+    0.381_830_050_505_118_9,
+    0.417_959_183_673_469_4,
+];
+
+const MAX_ADAPT_DEPTH: usize = 12;
+const MAX_ADAPT_DEPTH_CHART_PAIR: usize = 8;
+const MAX_ADAPT_DEPTH_OUTER: usize = 6;
+const MAX_ADAPT_DEPTH_INNER: usize = 6;
+const MAX_ADAPT_DEPTH_STRIP: usize = 12;
+const ADAPT_REL_TOL: f64 = 1.0e-12; // H-3: dimensionless adaptive quadrature relative tolerance
+
+fn gk15_adapt_pair(
+    lo: f64,
+    hi: f64,
+    abs_tol_0: f64,
+    abs_tol_1: f64,
+    depth: usize,
+    max_depth: usize,
+    integrand: &mut impl FnMut(f64) -> (f64, f64),
+) -> (f64, f64) {
+    let half = 0.5 * (hi - lo);
+    if !(half > 0.0) || !half.is_finite() {
+        return (0.0, 0.0);
+    }
+    let mid = 0.5 * (lo + hi);
+    let (fc0, fc1) = integrand(mid);
+    let mut k0 = GK15_W[7] * fc0;
+    let mut k1 = GK15_W[7] * fc1;
+    let mut g0 = G7_W[3] * fc0;
+    let mut g1 = G7_W[3] * fc1;
+    for j in 0..7 {
+        let dx = half * GK15_X[j];
+        let (fm0, fm1) = integrand(mid - dx);
+        let (fp0, fp1) = integrand(mid + dx);
+        let s0 = fm0 + fp0;
+        let s1 = fm1 + fp1;
+        k0 += GK15_W[j] * s0;
+        k1 += GK15_W[j] * s1;
+        if j % 2 == 1 {
+            let gw = G7_W[j / 2];
+            g0 += gw * s0;
+            g1 += gw * s1;
+        }
+    }
+    k0 *= half;
+    k1 *= half;
+    g0 *= half;
+    g1 *= half;
+    let err0 = (k0 - g0).abs();
+    let err1 = (k1 - g1).abs();
+    let tol0 = (ADAPT_REL_TOL * k0.abs()).max(abs_tol_0);
+    let tol1 = (ADAPT_REL_TOL * k1.abs()).max(abs_tol_1);
+    if depth >= max_depth || mid == lo || mid == hi || (err0 <= tol0 && err1 <= tol1) {
+        (k0, k1)
+    } else {
+        let l = gk15_adapt_pair(
+            lo,
+            mid,
+            0.5 * abs_tol_0,
+            0.5 * abs_tol_1,
+            depth + 1,
+            max_depth,
+            integrand,
+        );
+        let r = gk15_adapt_pair(
+            mid,
+            hi,
+            0.5 * abs_tol_0,
+            0.5 * abs_tol_1,
+            depth + 1,
+            max_depth,
+            integrand,
+        );
+        (l.0 + r.0, l.1 + r.1)
     }
 }
 
 /// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
 /// scaled by 3 (matches `total_flux` before `/ 3.0`).
-///
-/// The strip `S(t, s) = p + s d`, `d = q - p`, `q(t) = img1(1 - t)`, oriented
-/// `p -> q` then along `t`. Its flux `S . (S_s x S_t)` is linear in `s`, so the
-/// ruling direction integrates exactly:
-/// `-(p . (p' x d) + p . (d' x d) / 2)`; the edge direction is integrated by
-/// composite Gauss-Legendre.
-fn strip_flux(img0: &EdgeStrip<'_>, img1: &EdgeStrip<'_>, ref_pt: [f64; 3]) -> f64 {
-    const PIECES: usize = 8;
-    // 8-point Gauss-Legendre on [-1, 1].
-    const GL: [(f64, f64); 8] = [
-        (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-        (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-        (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-        (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-        (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-    ];
-    let mut flux = 0.0;
-    for piece in 0..PIECES {
-        let a = piece as f64 / PIECES as f64;
-        let h = 1.0 / PIECES as f64;
-        for (x, w) in GL {
-            let t = a + 0.5 * h * (x + 1.0);
-            let (p, dp) = img0.eval_d(t);
-            let (q, dq_rev) = img1.eval_d(1.0 - t);
-            let dq = scale(dq_rev, -1.0);
-            let d = sub(q, p);
-            let dd = sub(dq, dp);
-            let ps = sub(p, ref_pt);
-            let integrand = -(det3(ps, dp, d) + 0.5 * det3(ps, dd, d));
-            flux += 0.5 * h * w * integrand;
+fn strip_flux(
+    img0: &EdgeStrip<'_>,
+    img1: &EdgeStrip<'_>,
+    same_smooth: bool,
+    ref_pt: [f64; 3],
+    scale_ref: f64,
+    max_c: f64,
+) -> f64 {
+    if let (
+        EdgeStrip::SameSurfaceChartCurve { pa, pb, .. },
+        EdgeStrip::SameSurfaceChartCurve { .. },
+    ) = (img0, img1)
+    {
+        let skip = if same_smooth {
+            true
+        } else {
+            let chord_len = norm(sub(*pb, *pa));
+            let coord_ulp = 16.0 * f64::EPSILON * max_abs_coord(&[*pa, *pb]);
+            let mid_tol = (1.0e-12 * chord_len).max(32.0 * coord_ulp); // H-3: dimensionless midpoint agreement ratio
+            let p0 = img0.eval_d(0.5).0;
+            let p1 = img1.eval_d(0.5).0;
+            norm(sub(p0, p1)) <= mid_tol
+        };
+        if skip {
+            return 0.0;
         }
     }
-    flux
+    let s = scale_ref.max(MIN_EXTENT);
+    let abs_tol = (1.0e-12 * s * s * s).max(32.0 * f64::EPSILON * max_c * s * s); // H-3: dimensionless quadrature floor scaled by scale_ref^3
+    gk15_adapt_pair(0.0, 1.0, abs_tol, 0.0, 0, MAX_ADAPT_DEPTH_STRIP, &mut |t| {
+        let (p, dp) = img0.eval_d(t);
+        let (q, dq_rev) = img1.eval_d(1.0 - t);
+        let dq = scale(dq_rev, -1.0);
+        let d = sub(q, p);
+        let dd = sub(dq, dp);
+        let ps = sub(p, ref_pt);
+        (-(det3(ps, dp, d) + 0.5 * det3(ps, dd, d)), 0.0)
+    })
+    .0
 }
 
-/// Adaptive degree-5 Dunavant quadrature of `(flux_x3, area)` over a [`RationalNet`]'s
-/// `loop_uv` polygon.
+/// Signed Green's-theorem lune area between a planar face's straight chord
+/// `a -> b` and its opposing curved half-edge `curved` (parameterized `b -> a`).
+fn planar_lune_area(
+    a: [f64; 3],
+    curved: &EdgeStrip<'_>,
+    n_plane: [f64; 3],
+    scale_ref: f64,
+    max_c: f64,
+) -> f64 {
+    let s = scale_ref.max(MIN_EXTENT);
+    let abs_tol = (1.0e-13 * s * s).max(32.0 * f64::EPSILON * max_c * s); // H-3: dimensionless quadrature floor scaled by scale_ref^2
+    0.5 * gk15_adapt_pair(0.0, 1.0, abs_tol, 0.0, 0, MAX_ADAPT_DEPTH, &mut |t| {
+        let (c, dc_rev) = curved.eval_d(1.0 - t);
+        let dc = scale(dc_rev, -1.0);
+        (dot(cross(sub(c, a), dc), n_plane), 0.0)
+    })
+    .0
+}
+
 /// The chart loops of `holes` on `net`, whose loop is the face's outer
 /// loop: `Some(vec![])` for a face without holes, `None` when a hole vertex
 /// is off the net or a hole does not run against the outer loop in the
@@ -1906,10 +4002,13 @@ fn hole_loops_on_net(
     holes: &[Vec<usize>],
     net: &RationalNet,
 ) -> Option<Vec<Vec<[f64; 2]>>> {
-    if net.pole().is_some() && !holes.is_empty() {
+    if holes.is_empty() {
+        return Some(Vec::new());
+    }
+    let outer_sense = shoelace(&net.trim_uv()).signum();
+    if outer_sense == 0.0 {
         return None;
     }
-    let outer_sense = shoelace(net.loop_uv()).signum();
     holes
         .iter()
         .map(|hole| {
@@ -1942,7 +4041,8 @@ fn integrate_rational_net_face(net: &RationalNet, ref_pt: [f64; 3]) -> (f64, f64
         return (0.0, 0.0);
     }
     if !super::diag::on("LOOK_NET_FLUX_TRIANGLES") {
-        return integrate_net_boundary(net, &poly, ref_pt);
+        let (f, a) = integrate_net_boundary(net, &poly, ref_pt);
+        return (f, a.abs());
     }
     let tris = triangulate_2d_polygon(&poly);
     let mut flux = 0.0;
@@ -1954,22 +4054,6 @@ fn integrate_rational_net_face(net: &RationalNet, ref_pt: [f64; 3]) -> (f64, f64
     }
     (flux, area)
 }
-
-/// 8-point Gauss-Legendre on [-1, 1].
-const GL8: [(f64, f64); 8] = [
-    (-0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-    (-0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-    (-0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-    (-0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-    (0.183_434_642_495_649_8, 0.362_683_783_378_362_0),
-    (0.525_532_409_916_329_0, 0.313_706_645_877_887_3),
-    (0.796_666_477_413_626_7, 0.222_381_034_453_374_5),
-    (0.960_289_856_497_536_2, 0.101_228_536_290_376_3),
-];
-
-/// Pieces each knot span of a rational net is split into by the boundary
-/// integral's Gauss rules.
-const RATIONAL_PIECES: usize = 4;
 
 /// The distinct knots of a knot vector strictly inside its domain.
 fn interior_knots(knots: &[f64]) -> Vec<f64> {
@@ -1985,15 +4069,106 @@ fn interior_knots(knots: &[f64]) -> Vec<f64> {
     out
 }
 
-/// `(flux_x3, area)` of a net over its chart polygon `poly` by Green's
-/// theorem: with `F(u, v) = integral_0^u f(s, v) ds`, the double integral of
-/// `f` over the polygon is the boundary integral of `F dv`. The inner
-/// integral is split at the knots it crosses and each boundary side at the
-/// knot lines it crosses, so every Gauss rule sees one polynomial (or
-/// rational) piece and the result does not depend on how dense or thin the
-/// trim is. The inner direction is the one with fewer knot spans. The area
-/// takes the polygon's orientation out (it is unsigned).
 fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]], ref_pt: [f64; 3]) -> (f64, f64) {
+    let n = poly.len();
+    let strips: Vec<EdgeStrip<'_>> = (0..n)
+        .map(|i| EdgeStrip::NetEdge {
+            net,
+            ua: poly[i],
+            ub: poly[(i + 1) % n],
+        })
+        .collect();
+    let refs: Vec<&EdgeStrip<'_>> = strips.iter().collect();
+    let (f, a) = integrate_net_boundary_strips(net, &refs, ref_pt);
+    (f, a.abs())
+}
+
+fn net_interior_knot_axes(net: &RationalNet) -> Vec<(usize, f64)> {
+    let mut out: Vec<(usize, f64)> = interior_knots(net.knots_u())
+        .into_iter()
+        .map(|k| (0, k))
+        .collect();
+    out.extend(interior_knots(net.knots_v()).into_iter().map(|k| (1, k)));
+    out
+}
+
+fn linear_net_knot_ts(all_knots: &[(usize, f64)], ua: [f64; 2], ub: [f64; 2]) -> Vec<f64> {
+    let mut ts = vec![0.0, 1.0];
+    if all_knots.is_empty() {
+        return ts;
+    }
+    for &(axis, k) in all_knots {
+        let (a, b) = (ua[axis], ub[axis]);
+        if (a - k) * (b - k) < 0.0 {
+            ts.push((k - a) / (b - a));
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup();
+    ts
+}
+
+fn split_t_at_net_knots(
+    all_knots: &[(usize, f64)],
+    q0_ep: [f64; 2],
+    q1_ep: [f64; 2],
+    eval_uv: &mut impl FnMut(f64) -> [f64; 2],
+) -> Vec<f64> {
+    let mut ts = vec![0.0, 1.0];
+    if all_knots.is_empty() {
+        return ts;
+    }
+    const KNOT_BRACKET_PAD: f64 = 1.0e-3; // H-3: dimensionless knot-crossing bracket pad
+    let may_cross = all_knots.iter().any(|&(axis, k)| {
+        let lo = q0_ep[axis].min(q1_ep[axis]);
+        let hi = q0_ep[axis].max(q1_ep[axis]);
+        let pad = 0.5 * (hi - lo) + KNOT_BRACKET_PAD;
+        k >= lo - pad && k <= hi + pad
+    });
+    if may_cross {
+        const SAMPLES: usize = 32;
+        let mut qs = Vec::with_capacity(SAMPLES + 1);
+        qs.push(q0_ep);
+        for s in 1..SAMPLES {
+            let t = s as f64 / SAMPLES as f64;
+            qs.push(eval_uv(t));
+        }
+        qs.push(q1_ep);
+        for &(axis, k) in all_knots {
+            for s in 0..SAMPLES {
+                let fa = qs[s][axis] - k;
+                let fb = qs[s + 1][axis] - k;
+                if fa * fb < 0.0 {
+                    let mut lo_t = s as f64 / SAMPLES as f64;
+                    let mut hi_t = (s + 1) as f64 / SAMPLES as f64;
+                    let mut f_lo = fa;
+                    for _ in 0..12 {
+                        let mid_t = 0.5 * (lo_t + hi_t);
+                        let f_mid = eval_uv(mid_t)[axis] - k;
+                        if f_lo * f_mid <= 0.0 {
+                            hi_t = mid_t;
+                        } else {
+                            lo_t = mid_t;
+                            f_lo = f_mid;
+                        }
+                    }
+                    ts.push(0.5 * (lo_t + hi_t));
+                }
+            }
+        }
+    }
+    ts.sort_by(f64::total_cmp);
+    ts.dedup();
+    ts
+}
+
+/// Signed `(flux_x3, signed_area)` of a net over boundary strips `strips` by
+/// Green's theorem using adaptive `(G7, K15)` quadrature split at knot lines.
+fn integrate_net_boundary_strips(
+    net: &RationalNet,
+    strips: &[&EdgeStrip<'_>],
+    ref_pt: [f64; 3],
+) -> (f64, f64) {
     let (ku, kv) = (interior_knots(net.knots_u()), interior_knots(net.knots_v()));
     // `inner` is the chart axis integrated first.
     let inner = usize::from(kv.len() < ku.len());
@@ -2010,78 +4185,316 @@ fn integrate_net_boundary(net: &RationalNet, poly: &[[f64; 2]], ref_pt: [f64; 3]
     // Green: with inner = u, the integral is the loop integral of F dv; with
     // inner = v it is minus the loop integral of G du.
     let sense = if inner == 0 { 1.0 } else { -1.0 };
-    // A polynomial piece is integrated exactly by the 8-point rule; a
-    // rational one (unequal weights) is not, and each piece is split further.
-    let rational = net.weights().windows(2).any(|w| w[0] != w[1]);
-    let pieces = if rational { RATIONAL_PIECES } else { 1 };
-    let refine = |cuts: &[f64]| -> Vec<f64> {
-        let mut out = Vec::with_capacity(cuts.len() * pieces);
-        for w in cuts.windows(2) {
-            for j in 0..pieces {
-                out.push(w[0] + (w[1] - w[0]) * j as f64 / pieces as f64);
+    let (patch_span_raw, patch_arith) = net_span_and_arith(net);
+    let patch_span = patch_span_raw.max(MIN_EXTENT);
+    let abs_tol_f = (1.0e-13 * patch_span * patch_span * patch_span) // H-3: dimensionless quadrature floor scaled by span^3
+        .max(64.0 * patch_arith * patch_span * patch_span);
+    let abs_tol_a = (1.0e-13 * patch_span * patch_span) // H-3: dimensionless quadrature floor scaled by span^2
+        .max(64.0 * patch_arith * patch_span);
+
+    let (pu, pv) = net.degrees();
+    let ku_all = net.knots_u();
+    let kv_all = net.knots_v();
+    let fast_dims = if pu <= MAX_LOCAL_BSPLINE_DEG && pv <= MAX_LOCAL_BSPLINE_DEG {
+        match (
+            ku_all.len().checked_sub(pu + 1),
+            kv_all.len().checked_sub(pv + 1),
+        ) {
+            (Some(cu), Some(cv)) if cu > pu && cv > pv => Some((cu, cv)),
+            _ => None,
+        }
+    } else {
+        None
+    };
+
+    let (p_in, p_out, knots_in, knots_out, c_in, c_out, cu_stride) = match fast_dims {
+        Some((cu, cv)) if inner == 0 => (pu, pv, ku_all, kv_all, cu, cv, cu),
+        Some((cu, cv)) => (pv, pu, kv_all, ku_all, cv, cu, cu),
+        None => (0, 0, &[][..], &[][..], 0, 0, 0),
+    };
+    let fast_ok = fast_dims.is_some();
+    let (inner_lo, inner_hi) = if fast_ok {
+        (knots_in[p_in], knots_in[c_in])
+    } else {
+        (inner_start, inner_start)
+    };
+    let (outer_lo, outer_hi) = if fast_ok {
+        (knots_out[p_out], knots_out[c_out])
+    } else {
+        (0.0, 0.0)
+    };
+    let mut inner_span_table: Vec<(f64, f64, usize)> = Vec::new();
+    if fast_ok {
+        let mut prev = inner_start;
+        for &k in inner_knots {
+            if k > prev {
+                let mid = (0.5 * (prev + k)).clamp(inner_lo, inner_hi);
+                let span_i = find_bspline_span(knots_in, p_in, c_in, mid);
+                inner_span_table.push((prev, k, span_i));
+                prev = k;
             }
         }
-        out.extend(cuts.last().copied());
-        out
+    }
+    let mut row_buf: Vec<[f64; 8]> = if fast_ok {
+        vec![[0.0; 8]; c_in]
+    } else {
+        Vec::new()
     };
-    let primitive = |x: f64, y: f64| -> (f64, f64) {
-        let mut cuts = vec![inner_start];
-        cuts.extend(inner_knots.iter().copied().filter(|&k| k < x));
-        cuts.push(x);
-        let cuts = refine(&cuts);
-        let (mut f, mut a) = (0.0, 0.0);
-        for w in cuts.windows(2) {
-            let (lo, hi) = (w[0], w[1]);
-            let h = hi - lo;
-            if h == 0.0 {
-                continue;
+    let pts = net.points();
+    let wts = net.weights();
+
+    let mut primitive = |x: f64, y: f64| -> (f64, f64) {
+        if !(x > inner_start) {
+            return (0.0, 0.0);
+        }
+        if !fast_ok {
+            let (mut f, mut a) = (0.0, 0.0);
+            let mut prev = inner_start;
+            for &k in inner_knots {
+                if !(k < x) {
+                    break;
+                }
+                if k > prev {
+                    let (sf, sa) = gk15_adapt_pair(
+                        prev,
+                        k,
+                        abs_tol_f,
+                        abs_tol_a,
+                        0,
+                        MAX_ADAPT_DEPTH_INNER,
+                        &mut |s| {
+                            let uv = at(s, y);
+                            eval_net_flux_area(net, uv[0], uv[1], ref_pt)
+                        },
+                    );
+                    f += sf;
+                    a += sa;
+                    prev = k;
+                }
             }
-            for (g, wt) in GL8 {
-                let s = lo + 0.5 * h * (g + 1.0);
-                let uv = at(s, y);
-                let (ff, aa) = eval_net_flux_area(net, uv[0], uv[1], ref_pt);
-                f += 0.5 * h * wt * ff;
-                a += 0.5 * h * wt * aa;
+            if x > prev {
+                let (sf, sa) = gk15_adapt_pair(
+                    prev,
+                    x,
+                    abs_tol_f,
+                    abs_tol_a,
+                    0,
+                    MAX_ADAPT_DEPTH_INNER,
+                    &mut |s| {
+                        let uv = at(s, y);
+                        eval_net_flux_area(net, uv[0], uv[1], ref_pt)
+                    },
+                );
+                f += sf;
+                a += sa;
+            }
+            return (f, a);
+        }
+
+        // Exact outer-basis slice: hold `y` constant across all inner quadrature
+        // points so Cox-de Boor in the outer direction runs once per `y`, and
+        // inner evaluation reduces to a single 1D local span contraction.
+        let yc = y.clamp(outer_lo, outer_hi);
+        let span_out = find_bspline_span(knots_out, p_out, c_out, yc);
+        let mut b_out = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+        let mut db_out = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+        bspline_basis_and_deriv_at_span(knots_out, p_out, span_out, yc, &mut b_out, &mut db_out);
+
+        let full_count = inner_span_table.partition_point(|&(_, k, _)| k < x);
+        let prev_after_full = if full_count > 0 {
+            inner_span_table[full_count - 1].1
+        } else {
+            inner_start
+        };
+        let tail_split = prev_after_full < inner_hi && x > inner_hi;
+        let tail_span = if x > prev_after_full {
+            if tail_split {
+                c_in - 1
+            } else {
+                let mid = (0.5 * (prev_after_full + x)).clamp(inner_lo, inner_hi);
+                find_bspline_span(knots_in, p_in, c_in, mid)
+            }
+        } else if full_count > 0 {
+            inner_span_table[full_count - 1].2
+        } else {
+            p_in
+        };
+        let max_span_i = tail_span.min(c_in - 1);
+        let base_j = span_out - p_out;
+        for i in 0..=max_span_i {
+            let mut r = [0.0_f64; 8];
+            for rj in 0..=p_out {
+                let j = base_j + rj;
+                let idx = if inner == 0 {
+                    i + cu_stride * j
+                } else {
+                    j + cu_stride * i
+                };
+                let wt = wts[idx];
+                let p = pts[idx];
+                let b = b_out[rj] * wt;
+                let db = db_out[rj] * wt;
+                r[0] += b * p[0];
+                r[1] += b * p[1];
+                r[2] += b * p[2];
+                r[3] += b;
+                r[4] += db * p[0];
+                r[5] += db * p[1];
+                r[6] += db * p[2];
+                r[7] += db;
+            }
+            row_buf[i] = r;
+        }
+
+        let eval_span = |s: f64, span_i: usize| -> (f64, f64) {
+            let sc = s.clamp(inner_lo, inner_hi);
+            let mut bi = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+            let mut dbi = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+            bspline_basis_and_deriv_at_span(knots_in, p_in, span_i, sc, &mut bi, &mut dbi);
+            let base_i = span_i - p_in;
+            let (mut ax, mut ay, mut az, mut aw) = (0.0, 0.0, 0.0, 0.0);
+            let (mut asx, mut asy, mut asz, mut asw) = (0.0, 0.0, 0.0, 0.0);
+            let (mut ayx, mut ayy, mut ayz, mut ayw) = (0.0, 0.0, 0.0, 0.0);
+            for ri in 0..=p_in {
+                let row = row_buf[base_i + ri];
+                let b = bi[ri];
+                let db = dbi[ri];
+                ax += b * row[0];
+                ay += b * row[1];
+                az += b * row[2];
+                aw += b * row[3];
+                asx += db * row[0];
+                asy += db * row[1];
+                asz += db * row[2];
+                asw += db * row[3];
+                ayx += b * row[4];
+                ayy += b * row[5];
+                ayz += b * row[6];
+                ayw += b * row[7];
+            }
+            if !(aw.abs() > 0.0 && aw.is_finite()) {
+                return (0.0, 0.0);
+            }
+            let inv = 1.0 / aw;
+            let pt = [ax * inv, ay * inv, az * inv];
+            let ds = [
+                (asx - asw * pt[0]) * inv,
+                (asy - asw * pt[1]) * inv,
+                (asz - asw * pt[2]) * inv,
+            ];
+            let dy = [
+                (ayx - ayw * pt[0]) * inv,
+                (ayy - ayw * pt[1]) * inv,
+                (ayz - ayw * pt[2]) * inv,
+            ];
+            let n = if inner == 0 {
+                cross(ds, dy)
+            } else {
+                cross(dy, ds)
+            };
+            (dot(sub(pt, ref_pt), n), norm(n))
+        };
+
+        let (mut f, mut a) = (0.0, 0.0);
+        for &(lo, hi, span_i) in &inner_span_table[..full_count] {
+            let (sf, sa) = gk15_adapt_pair(
+                lo,
+                hi,
+                abs_tol_f,
+                abs_tol_a,
+                0,
+                MAX_ADAPT_DEPTH_INNER,
+                &mut |s| eval_span(s, span_i),
+            );
+            f += sf;
+            a += sa;
+        }
+        if x > prev_after_full {
+            if tail_split {
+                let mid = (0.5 * (prev_after_full + inner_hi)).clamp(inner_lo, inner_hi);
+                let span_pre = find_bspline_span(knots_in, p_in, c_in, mid);
+                let (sf1, sa1) = gk15_adapt_pair(
+                    prev_after_full,
+                    inner_hi,
+                    abs_tol_f,
+                    abs_tol_a,
+                    0,
+                    MAX_ADAPT_DEPTH_INNER,
+                    &mut |s| eval_span(s, span_pre),
+                );
+                let (sf2, sa2) = gk15_adapt_pair(
+                    inner_hi,
+                    x,
+                    abs_tol_f,
+                    abs_tol_a,
+                    0,
+                    MAX_ADAPT_DEPTH_INNER,
+                    &mut |s| eval_span(s, c_in - 1),
+                );
+                f += sf1 + sf2;
+                a += sa1 + sa2;
+            } else {
+                let (sf, sa) = gk15_adapt_pair(
+                    prev_after_full,
+                    x,
+                    abs_tol_f,
+                    abs_tol_a,
+                    0,
+                    MAX_ADAPT_DEPTH_INNER,
+                    &mut |s| eval_span(s, tail_span),
+                );
+                f += sf;
+                a += sa;
             }
         }
         (f, a)
     };
+
     let mut all_knots: Vec<(usize, f64)> = ku.iter().map(|&k| (0, k)).collect();
     all_knots.extend(kv.iter().map(|&k| (1, k)));
     let (mut flux, mut area) = (0.0, 0.0);
-    let n = poly.len();
-    for i in 0..n {
-        let (p0, p1) = (poly[i], poly[(i + 1) % n]);
-        let d_outer = p1[outer] - p0[outer];
-        if d_outer == 0.0 {
-            continue;
-        }
-        // Pieces of the side between the knot lines it crosses.
-        let mut ts = vec![0.0, 1.0];
-        for &(axis, k) in &all_knots {
-            let (a, b) = (p0[axis], p1[axis]);
-            if (a - k) * (b - k) < 0.0 {
-                ts.push((k - a) / (b - a));
-            }
-        }
-        ts.sort_by(f64::total_cmp);
-        let ts = refine(&ts);
-        for w in ts.windows(2) {
-            let (lo, hi) = (w[0], w[1]);
-            let h = hi - lo;
-            if h <= 0.0 {
+    for strip in strips {
+        if let EdgeStrip::NetEdge { ua, ub, .. } = strip {
+            if ub[outer] == ua[outer] {
                 continue;
             }
-            for (g, wt) in GL8 {
-                let t = lo + 0.5 * h * (g + 1.0);
-                let q = [p0[0] + t * (p1[0] - p0[0]), p0[1] + t * (p1[1] - p0[1])];
-                let (f, a) = primitive(q[inner], q[outer]);
-                flux += 0.5 * h * wt * f * d_outer;
-                area += 0.5 * h * wt * a * d_outer;
+        }
+        let ts = if all_knots.is_empty() {
+            vec![0.0, 1.0]
+        } else if let EdgeStrip::NetEdge { ua, ub, .. } = strip {
+            linear_net_knot_ts(&all_knots, *ua, *ub)
+        } else {
+            let q0_ep = strip.eval_chart_d(0.0).0;
+            let q1_ep = strip.eval_chart_d(1.0).0;
+            split_t_at_net_knots(&all_knots, q0_ep, q1_ep, &mut |t| strip.eval_chart_d(t).0)
+        };
+        for w in ts.windows(2) {
+            let (lo, hi) = (w[0], w[1]);
+            if !(hi > lo) {
+                continue;
             }
+            let (sf, sa) = gk15_adapt_pair(
+                lo,
+                hi,
+                abs_tol_f,
+                abs_tol_a,
+                0,
+                MAX_ADAPT_DEPTH_OUTER,
+                &mut |t| {
+                    let (q, dq_dt) = strip.eval_chart_d(t);
+                    let d_out = dq_dt[outer];
+                    if d_out == 0.0 {
+                        return (0.0, 0.0);
+                    }
+                    let (f, a) = primitive(q[inner], q[outer]);
+                    (f * d_out, a * d_out)
+                },
+            );
+            flux += sf;
+            area += sa;
         }
     }
-    (sense * flux, (sense * area).abs())
+    (sense * flux, sense * area)
 }
 
 const DUNAVANT7: [(f64, f64, f64); 7] = [
@@ -2118,8 +4531,140 @@ const DUNAVANT7: [(f64, f64, f64); 7] = [
     ),
 ];
 
+const MAX_LOCAL_BSPLINE_DEG: usize = 15;
+
+#[inline]
+fn find_bspline_span(knots: &[f64], p: usize, count: usize, tc: f64) -> usize {
+    p + knots[p + 1..count].partition_point(|&k| k <= tc)
+}
+
+fn bspline_basis_and_deriv_at_span(
+    knots: &[f64],
+    p: usize,
+    span: usize,
+    tc: f64,
+    val: &mut [f64; MAX_LOCAL_BSPLINE_DEG + 1],
+    deriv: &mut [f64; MAX_LOCAL_BSPLINE_DEG + 1],
+) {
+    if p == 0 {
+        val[0] = 1.0;
+        deriv[0] = 0.0;
+        return;
+    }
+    let mut n_prev = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    let mut left = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    let mut right = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    val[0] = 1.0;
+    if p == 1 {
+        n_prev[0] = 1.0;
+    }
+    for j in 1..=p {
+        left[j] = tc - knots[span + 1 - j];
+        right[j] = knots[span + j] - tc;
+        let mut saved = 0.0;
+        for r in 0..j {
+            let denom = right[r + 1] + left[j - r];
+            let temp = if denom != 0.0 { val[r] / denom } else { 0.0 };
+            val[r] = saved + right[r + 1] * temp;
+            saved = left[j - r] * temp;
+        }
+        val[j] = saved;
+        if j + 1 == p {
+            n_prev[..p].copy_from_slice(&val[..p]);
+        }
+    }
+    let pf = p as f64;
+    for r in 0..=p {
+        let i = span - p + r;
+        let prev_i = if r > 0 { n_prev[r - 1] } else { 0.0 };
+        let prev_next = if r < p { n_prev[r] } else { 0.0 };
+        let d1 = knots[i + p] - knots[i];
+        let term1 = if d1.abs() > 0.0 { prev_i / d1 } else { 0.0 };
+        let d2 = knots[i + p + 1] - knots[i + 1];
+        let term2 = if d2.abs() > 0.0 { prev_next / d2 } else { 0.0 };
+        deriv[r] = pf * (term1 - term2);
+    }
+}
+
+/// Zero-allocation exact sparse Cox-de Boor rational jet evaluation matching
+/// `RationalNet::eval_jet_uv`, visiting only the `(pu + 1) * (pv + 1)` active
+/// control points in the current knot span.
+fn eval_net_jet_uv_fast(net: &RationalNet, uv: [f64; 2]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    let (pu, pv) = net.degrees();
+    if pu > MAX_LOCAL_BSPLINE_DEG || pv > MAX_LOCAL_BSPLINE_DEG {
+        return net.eval_jet_uv(uv);
+    }
+    let ku = net.knots_u();
+    let kv = net.knots_v();
+    let cu = ku.len().checked_sub(pu + 1)?;
+    let cv = kv.len().checked_sub(pv + 1)?;
+    if cu <= pu || cv <= pv {
+        return net.eval_jet_uv(uv);
+    }
+    let uc = uv[0].clamp(ku[pu], ku[cu]);
+    let vc = uv[1].clamp(kv[pv], kv[cv]);
+    let span_u = find_bspline_span(ku, pu, cu, uc);
+    let span_v = find_bspline_span(kv, pv, cv, vc);
+    let mut bu = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    let mut dbu = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    let mut bv = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    let mut dbv = [0.0_f64; MAX_LOCAL_BSPLINE_DEG + 1];
+    bspline_basis_and_deriv_at_span(ku, pu, span_u, uc, &mut bu, &mut dbu);
+    bspline_basis_and_deriv_at_span(kv, pv, span_v, vc, &mut bv, &mut dbv);
+
+    let pts = net.points();
+    let wts = net.weights();
+    let base_u = span_u - pu;
+    let base_v = span_v - pv;
+    let (mut x, mut xu, mut xv) = ([0.0_f64; 3], [0.0_f64; 3], [0.0_f64; 3]);
+    let (mut w, mut wu, mut wv) = (0.0_f64, 0.0_f64, 0.0_f64);
+    for rj in 0..=pv {
+        let j = base_v + rj;
+        let bvj = bv[rj];
+        let dbvj = dbv[rj];
+        let row = cu * j + base_u;
+        for ri in 0..=pu {
+            let wt = wts[row + ri];
+            let p = pts[row + ri];
+            let bui = bu[ri];
+            let dbui = dbu[ri];
+            let b = bui * bvj * wt;
+            let b_u = dbui * bvj * wt;
+            let b_v = bui * dbvj * wt;
+            x[0] += b * p[0];
+            x[1] += b * p[1];
+            x[2] += b * p[2];
+            xu[0] += b_u * p[0];
+            xu[1] += b_u * p[1];
+            xu[2] += b_u * p[2];
+            xv[0] += b_v * p[0];
+            xv[1] += b_v * p[1];
+            xv[2] += b_v * p[2];
+            w += b;
+            wu += b_u;
+            wv += b_v;
+        }
+    }
+    if !(w.abs() > 0.0 && w.is_finite()) {
+        return None;
+    }
+    let inv = 1.0 / w;
+    let pt = [x[0] * inv, x[1] * inv, x[2] * inv];
+    let du = [
+        (xu[0] - wu * pt[0]) * inv,
+        (xu[1] - wu * pt[1]) * inv,
+        (xu[2] - wu * pt[2]) * inv,
+    ];
+    let dv = [
+        (xv[0] - wv * pt[0]) * inv,
+        (xv[1] - wv * pt[1]) * inv,
+        (xv[2] - wv * pt[2]) * inv,
+    ];
+    Some((pt, du, dv))
+}
+
 fn eval_net_flux_area(net: &RationalNet, u: f64, v: f64, ref_pt: [f64; 3]) -> (f64, f64) {
-    let Some((p, du, dv)) = net.eval_jet_uv([u, v]) else {
+    let Some((p, du, dv)) = eval_net_jet_uv_fast(net, [u, v]) else {
         return (0.0, 0.0);
     };
     let n = cross(du, dv);
@@ -2170,8 +4715,8 @@ fn integrate_net_tri(
     let s2 = net_tri_rule(net, ca, bc, c, ref_pt);
     let s3 = net_tri_rule(net, ab, bc, ca, ref_pt);
     let fine = (s0.0 + s1.0 + s2.0 + s3.0, s0.1 + s1.1 + s2.1 + s3.1);
-    let tol_f = 1.0e-11 * (1.0 + fine.0.abs());
-    let tol_a = 1.0e-11 * (1.0 + fine.1.abs());
+    let tol_f = 1.0e-11 * fine.0.abs().max(fine.1.abs() * fine.1.abs().sqrt()); // H-3: dimensionless quadrature ratio
+    let tol_a = 1.0e-11 * fine.1.abs(); // H-3: dimensionless quadrature ratio
     if (fine.0 - coarse.0).abs() <= tol_f && (fine.1 - coarse.1).abs() <= tol_a {
         return fine;
     }
@@ -2472,7 +5017,7 @@ fn emit_planar_disk_ogrid(
     else {
         return false;
     };
-    if !(radius > 1.0e-6) {
+    if !(radius > MIN_EXTENT) {
         return false;
     }
     for k in 0..n {
@@ -2481,7 +5026,7 @@ fn emit_planar_disk_ogrid(
         }
     }
     let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-    let r_tol = 1.0e-4 * radius.max(1.0);
+    let r_tol = 1.0e-4 * radius + ArithmeticBound::of_coords(&[center]).as_f64(); // H-3: dimensionless radius ratio
     let mut ring: Vec<usize> = outer.to_vec();
     let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(n);
     let mut opps: Vec<Option<usize>> = Vec::with_capacity(n);
@@ -2731,9 +5276,9 @@ fn emit_planar_open_arc_wings(
         }
         if end - k >= 2 {
             if let EdgeCarrier::Circle { center, radius, .. } = edges[ei].carrier {
-                if radius > 1.0e-6 {
+                if radius > MIN_EXTENT {
                     let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-                    let r_tol = 1.0e-4 * radius.max(1.0);
+                    let r_tol = 1.0e-4 * radius + ArithmeticBound::of_coords(&[center]).as_f64(); // H-3: dimensionless radius ratio
                     let mut hats = Vec::with_capacity(end - k + 1);
                     let mut ok = true;
                     for idx in k..=end {
@@ -3238,7 +5783,7 @@ fn emit_holed_planar_circular_collars(
             else {
                 return None;
             };
-            if !(radius > 1.0e-6) {
+            if !(radius > MIN_EXTENT) {
                 return None;
             }
             for k in 0..n {
@@ -3247,7 +5792,7 @@ fn emit_holed_planar_circular_collars(
                 }
             }
             let c_plane = sub(center, scale(normal, dot(sub(center, origin), normal)));
-            let r_tol = 1.0e-4 * radius.max(1.0);
+            let r_tol = 1.0e-4 * radius + ArithmeticBound::of_coords(&[center]).as_f64(); // H-3: dimensionless radius ratio
             let mut ring = ring_in.to_vec();
             let mut rad_hats = Vec::with_capacity(n);
             let mut opps = Vec::with_capacity(n);
@@ -3363,7 +5908,7 @@ fn emit_holed_planar_circular_collars(
                 } else {
                     radius * (1.0 - frac)
                 };
-                if r_in <= 1.0e-5 {
+                if r_in <= MIN_EXTENT {
                     continue;
                 }
                 let inner_pts: Vec<[f64; 3]> = (0..m)
@@ -3607,7 +6152,7 @@ fn classify_face_carrier(
     face: &super::nary::LeafFace,
     src_net: Option<&RationalNet>,
     src_proj: Option<CarrierProjection>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> FaceCarrier {
     let outer = face.outer_loop();
     let newell = loop_newell(vertices, outer);
@@ -3619,25 +6164,65 @@ fn classify_face_carrier(
     // 1. Check planarity: authored PlanarFrame OR all vertices + net control points coplanar.
     let authored_planar = face.span_uv_domain().or(src_proj);
     if let Some(CarrierProjection::PlanarFrame { origin, e1, e2 }) = authored_planar {
-        let mut n =
-            normalize(cross(e1, e2)).unwrap_or_else(|| loop_normal.unwrap_or([0.0, 0.0, 1.0]));
-        if let Some(ln) = loop_normal {
-            if dot(n, ln) < 0.0 {
-                n = neg(n);
+        if let Some(mut n) = normalize(cross(e1, e2)).or(loop_normal) {
+            if let Some(ln) = loop_normal {
+                if dot(n, ln) < 0.0 {
+                    n = neg(n);
+                }
             }
+            let (u_axis, v_axis) = plane_basis(n);
+            return FaceCarrier::Plane {
+                origin,
+                normal: n,
+                u_axis,
+                v_axis,
+            };
         }
-        let (u_axis, v_axis) = plane_basis(n);
-        return FaceCarrier::Plane {
-            origin,
-            normal: n,
-            u_axis,
-            v_axis,
-        };
     }
 
-    if let Some(n) = loop_normal {
+    // Prefer the full-patch net normal when available so high-aspect slivers
+    // at far transforms do not tilt `loop_normal` out of `PLANAR_FIT_RATIO`.
+    let net_normal = net_opt
+        .and_then(|net| net.eval_jet_uv([0.5, 0.5]))
+        .and_then(|(_, du, dv)| normalize(cross(du, dv)))
+        .map(|mut n| {
+            if let Some(ln) = loop_normal {
+                if dot(n, ln) < 0.0 {
+                    n = neg(n);
+                }
+            }
+            n
+        });
+    if let Some(n) = net_normal.or(loop_normal) {
         let p0 = vertices[outer[0]];
-        let tol = 1.0e-7 * scale_ref.max(1.0);
+        let mut patch_span = 0.0_f64;
+        let mut coord_mag = 0.0_f64;
+        for &vi in face.all_loops().flatten() {
+            let p = vertices[vi];
+            for c in p {
+                if c.is_finite() {
+                    coord_mag = coord_mag.max(c.abs());
+                }
+            }
+            let d = norm(sub(p, p0));
+            if d.is_finite() {
+                patch_span = patch_span.max(d);
+            }
+        }
+        if let Some(net) = net_opt {
+            for &cp in net.points() {
+                for c in cp {
+                    if c.is_finite() {
+                        coord_mag = coord_mag.max(c.abs());
+                    }
+                }
+                let d = norm(sub(cp, p0));
+                if d.is_finite() {
+                    patch_span = patch_span.max(d);
+                }
+            }
+        }
+        let tol = PLANAR_FIT_RATIO * patch_span + 64.0 * f64::EPSILON * coord_mag;
         let verts_planar = face
             .all_loops()
             .flatten()
@@ -3663,29 +6248,37 @@ fn classify_face_carrier(
         let (du, dv) = net.degrees();
         let is_quadric_candidate =
             du <= 2 && dv <= 2 && net.knots_u().len() <= 6 && net.knots_v().len() <= 6;
+        let is_cobb_sphere_candidate =
+            du == 4 && dv == 4 && net.knots_u().len() <= 10 && net.knots_v().len() <= 10;
         // A trimmed face keeps its source net only with a chart loop that
         // matches its own boundary; the net's volume and re-entry use it.
         let clipped_net = recover_face_net(vertices, face, net);
         if is_quadric_candidate {
             if let Some(cyl) =
-                recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_cylinder_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return cyl;
             }
             if let Some(sph) =
-                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return sph;
             }
             if let Some(tor) =
-                recognize_torus_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_torus_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return tor;
             }
             if let Some(cone) =
-                recognize_cone_from_net(vertices, outer, net, clipped_net.clone(), scale_ref)
+                recognize_cone_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
             {
                 return cone;
+            }
+        } else if is_cobb_sphere_candidate {
+            if let Some(sph) =
+                recognize_sphere_from_net(vertices, outer, net, clipped_net.clone(), _scale_ref)
+            {
+                return sph;
             }
         }
         if let Some(cn) = clipped_net {
@@ -3694,6 +6287,8 @@ fn classify_face_carrier(
         // Only fall back to the unclipped source net if its loop actually
         // matches this face's vertices (otherwise exact_volume_and_area would
         // integrate the entire untrimmed source patch).
+        let (patch_span, arith) = net_span_and_arith(net);
+        let net_tol = CARRIER_FIT_RATIO * patch_span + arith;
         let net_matches_outer = net.loop_uv().len() == outer.len()
             && net.loop_uv().iter().zip(outer.iter()).all(|(&uv, &vi)| {
                 let Some(v) = vertices.get(vi) else {
@@ -3704,7 +6299,7 @@ fn classify_face_carrier(
                 };
                 let d =
                     ((q[0] - v[0]).powi(2) + (q[1] - v[1]).powi(2) + (q[2] - v[2]).powi(2)).sqrt();
-                d <= 1.0e-5 * scale_ref.max(1.0)
+                d <= net_tol
             });
         if net_matches_outer {
             return FaceCarrier::Rational { net: net.clone() };
@@ -3766,6 +6361,8 @@ fn recover_face_net(
 ) -> Option<RationalNet> {
     let outer = face.outer_loop();
     // Fast check: if the source net's own loop_uv already evaluates to `outer`, keep it.
+    let (net_span, arith) = net_span_and_arith(src_net);
+    let fast_tol = CARRIER_FIT_RATIO * net_span + arith;
     if src_net.loop_uv().len() == outer.len() {
         let mut exact = true;
         for (&vi, &uv) in outer.iter().zip(src_net.loop_uv().iter()) {
@@ -3774,8 +6371,7 @@ fn recover_face_net(
                 break;
             };
             let p = vertices[vi];
-            let tol = 1.0e-5 * (1.0 + norm(p));
-            if norm(sub(ep, p)) > tol {
+            if norm(sub(ep, p)) > fast_tol {
                 exact = false;
                 break;
             }
@@ -3809,9 +6405,10 @@ pub(crate) fn loop_uv_on_net(
     let mut loop_uv = Vec::with_capacity(loop_.len());
     let mut cached_grid: Option<Vec<([f64; 2], [f64; 3])>> = None;
     let mut prev_uv: Option<[f64; 2]> = None;
+    let (net_span, arith) = net_span_and_arith(net);
+    let tol = UV_INVERT_RATIO * net_span + arith;
     for &vi in loop_ {
         let p = vertices[vi];
-        let tol = 1.0e-4 * (1.0 + norm(p));
         let mut found: Option<[f64; 2]> = None;
         if let Some(seed) = prev_uv {
             if let Some(uv) = gauss_newton_uv_on_net(net, p, seed) {
@@ -3875,7 +6472,8 @@ fn gauss_newton_uv_on_net(
     seed_uv: [f64; 2],
 ) -> Option<[f64; 2]> {
     let mut uv = seed_uv;
-    let eps = 1.0e-12 * (1.0 + norm(target));
+    let (net_span, arith) = net_span_and_arith(net);
+    let eps = (NET_RESIDUAL_RATIO * net_span).max(arith * 0.01);
     for _ in 0..12 {
         let (p, du, dv) = net.eval_jet_uv(uv)?;
         let r = sub(p, target);
@@ -3886,7 +6484,8 @@ fn gauss_newton_uv_on_net(
         let j01 = dot(du, dv);
         let j11 = dot(dv, dv);
         let det = j00 * j11 - j01 * j01;
-        if det.abs() < 1.0e-24 {
+        let det_tol = NET_RESIDUAL_RATIO * (j00 * j11).max(1.0e-30); // H-3: dimensionless Jacobian rank check
+        if det.abs() <= det_tol {
             break;
         }
         let b0 = -dot(du, r);
@@ -3902,7 +6501,8 @@ fn gauss_newton_uv_on_net(
 fn invert_point_on_net(net: &RationalNet, target: [f64; 3]) -> Option<[f64; 2]> {
     let uv = closest_uv_on_net(net, target)?;
     let p = net.eval_uv(uv)?;
-    let tol = 1.0e-4 * (1.0 + norm(target));
+    let (net_span, arith) = net_span_and_arith(net);
+    let tol = UV_INVERT_RATIO * net_span + arith;
     (norm(sub(p, target)) <= tol).then_some(uv)
 }
 
@@ -3921,10 +6521,12 @@ fn recognize_cylinder_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Try both orientations: circular along u (ruling along v) and circular along v (ruling along u).
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Try both orientations: circular along u (ruling along v) and circular along v (ruling along u).
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -3940,7 +6542,7 @@ fn recognize_cylinder_from_net(
         let q1 = eval(0.5, 1.0)?;
         let q2 = eval(1.0, 1.0)?;
         let (center0, axis, radius) = circumcircle_3d(p0, p1, p2)?;
-        if !(radius > 1.0e-9 && radius.is_finite()) {
+        if !(radius > min_radius && radius.is_finite()) {
             continue;
         }
         // Check rulings are parallel to `axis`.
@@ -4025,10 +6627,12 @@ fn recognize_sphere_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Estimate center from normal lines at two distinct interior points.
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Estimate center from normal lines at two distinct interior points.
     let (p0, du0, dv0) = net.eval_jet_uv([0.25, 0.25])?;
     let (p1, du1, dv1) = net.eval_jet_uv([0.75, 0.75])?;
     let n0 = normalize(cross(du0, dv0))?;
@@ -4040,20 +6644,82 @@ fn recognize_sphere_from_net(
     if norm(sub(c0, c1)) > tol * 5.0 {
         return None;
     }
-    let center = scale(add(c0, c1), 0.5);
-    let radius = norm(sub(p0, center));
-    if !(radius > 1.0e-9 && radius.is_finite()) {
+    let p_ref = p0;
+    let mut dc = sub(scale(add(c0, c1), 0.5), p_ref);
+    let mut radius = norm(dc);
+    if !(radius > min_radius && radius.is_finite()) {
+        return None;
+    }
+    let mut samples_p = Vec::with_capacity(25);
+    for iu in 0..=4 {
+        let u = iu as f64 / 4.0;
+        for iv in 0..=4 {
+            let v = iv as f64 / 4.0;
+            samples_p.push(net.eval_uv([u, v])?);
+        }
+    }
+    // Refine (dc, radius) in p_ref-centered coords to avoid FAR cancellation.
+    for _ in 0..4 {
+        let mut a = [[0.0_f64; 4]; 4];
+        let mut b = [0.0_f64; 4];
+        for &p in &samples_p {
+            let d = sub(sub(p, p_ref), dc);
+            let dist = norm(d);
+            let dist_floor = min_radius * 1.0e-6; // H-3: relative zero-distance guard
+            if dist <= dist_floor {
+                continue;
+            }
+            let u = scale(d, 1.0 / dist);
+            let res = dist - radius;
+            let row = [-u[0], -u[1], -u[2], -1.0];
+            for i in 0..4 {
+                b[i] -= row[i] * res;
+                for j in 0..4 {
+                    a[i][j] += row[i] * row[j];
+                }
+            }
+        }
+        let Some(step) = solve_4x4(a, b) else {
+            break;
+        };
+        if !step.iter().all(|v| v.is_finite()) {
+            break;
+        }
+        let step_dc = norm([step[0], step[1], step[2]]);
+        let next_r = radius + step[3];
+        if step_dc > 10.0 * patch_span || !(next_r > min_radius) {
+            break;
+        }
+        dc = [dc[0] + step[0], dc[1] + step[1], dc[2] + step[2]];
+        radius = next_r;
+    }
+    let center = add(p_ref, dc);
+    if !(radius > min_radius && radius.is_finite()) {
         return None;
     }
     for iu in 0..=4 {
         let u = iu as f64 / 4.0;
         for iv in 0..=4 {
             let v = iv as f64 / 4.0;
-            let p = net.eval_uv([u, v])?;
+            let p = samples_p[iu * 5 + iv];
             if (norm(sub(p, center)) - radius).abs() > tol {
                 return None;
             }
+            if (1..=3).contains(&iu) && (1..=3).contains(&iv) {
+                let (pj, du, dv) = net.eval_jet_uv([u, v])?;
+                let n_surf = normalize(cross(du, dv))?;
+                let radial_unit = normalize(sub(pj, center))?;
+                if 1.0 - dot(n_surf, radial_unit).abs() > CARRIER_FIT_RATIO {
+                    return None;
+                }
+            }
         }
+    }
+    if !outer
+        .iter()
+        .all(|&vi| (norm(sub(vertices[vi], center)) - radius).abs() <= tol * 10.0)
+    {
+        return None;
     }
     let mut score = 0.0;
     let n = outer.len();
@@ -4078,14 +6744,16 @@ fn recognize_torus_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
     let (du, dv) = net.degrees();
     if du < 2 || dv < 2 {
         return None;
     }
-    let tol = 1.0e-5 * scale_ref.max(1.0);
-    // Try u = tube section circle, v = revolution circle (and vice versa).
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
+    let min_radius = (1.0e-9 * patch_span).max(MIN_EXTENT); // H-3: relative non-degenerate radius floor
+                                                            // Try u = tube section circle, v = revolution circle (and vice versa).
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -4097,11 +6765,11 @@ fn recognize_torus_from_net(
         let (c0, _, minor0) = circumcircle_3d(eval(0.0, 0.0)?, eval(0.5, 0.0)?, eval(1.0, 0.0)?)?;
         let (c1, _, minor1) = circumcircle_3d(eval(0.0, 0.5)?, eval(0.5, 0.5)?, eval(1.0, 0.5)?)?;
         let (c2, _, minor2) = circumcircle_3d(eval(0.0, 1.0)?, eval(0.5, 1.0)?, eval(1.0, 1.0)?)?;
-        if (minor0 - minor1).abs() > tol || (minor0 - minor2).abs() > tol || minor0 < 1.0e-9 {
+        if (minor0 - minor1).abs() > tol || (minor0 - minor2).abs() > tol || minor0 < min_radius {
             continue;
         }
         let (center, axis, major) = circumcircle_3d(c0, c1, c2)?;
-        if major < 1.0e-9 {
+        if major < min_radius {
             continue;
         }
         let mut ok = true;
@@ -4164,9 +6832,10 @@ fn recognize_cone_from_net(
     outer: &[usize],
     net: &RationalNet,
     clipped_net: Option<RationalNet>,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> Option<FaceCarrier> {
-    let tol = 1.0e-5 * scale_ref.max(1.0);
+    let (patch_span, arith) = net_span_and_arith(net);
+    let tol = CARRIER_FIT_RATIO * patch_span + arith;
     for swap in [false, true] {
         let eval = |s: f64, t: f64| {
             if swap {
@@ -4297,7 +6966,7 @@ fn merge_coplanar_planar_faces(
             continue;
         }
         comp.sort_unstable();
-        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp) {
+        if let Some(out_faces) = merge_planar_component(&pts, faces, &comp, scale_ref) {
             for &fi in &comp {
                 replaced[fi] = true;
             }
@@ -4378,6 +7047,7 @@ fn merge_planar_component(
     pts: &[[f64; 3]],
     faces: &[ResultFace],
     comp: &[usize],
+    scale_ref: f64,
 ) -> Option<Vec<ResultFace>> {
     let rep = &faces[comp[0]];
     let FaceCarrier::Plane {
@@ -4466,14 +7136,15 @@ fn merge_planar_component(
         0.5 * s
     };
 
+    let min_area = (1.0e-10 * scale_ref * scale_ref).max(1.0e-24); // H-3: dimensionless area threshold
     let mut outers: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
     let mut holes: Vec<(Vec<usize>, Vec<[f64; 2]>, f64)> = Vec::new();
     for cyc in cycles {
         let p2 = proj2(&cyc);
         let a = area2(&p2);
-        if a > 1.0e-10 {
+        if a > min_area {
             outers.push((cyc, p2, a));
-        } else if a < -1.0e-10 {
+        } else if a < -min_area {
             holes.push((cyc, p2, a));
         } else {
             return None;
@@ -4498,7 +7169,8 @@ fn merge_planar_component(
         assigned_holes[host].push(h_cyc);
     }
 
-    if (total_out_area - input_area).abs() > 1.0e-4 * input_area.max(1.0) {
+    let area_tol = 1.0e-4 * input_area.abs().max(1.0e-24); // H-3: dimensionless area conservation
+    if (total_out_area - input_area).abs() > area_tol {
         return None;
     }
 
@@ -4694,6 +7366,9 @@ fn extract_logical_edges(
     faces: &[ResultFace],
     scale_ref: f64,
 ) -> Vec<ResultEdge> {
+    let pts: Vec<[f64; 3]> = vertices.iter().map(|v| v.point).collect();
+    let ref_pt = vertices_centroid(&pts);
+    let inv_scale = 1.0 / scale_ref.max(MIN_EXTENT);
     let mut half_edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     for (fi, face) in faces.iter().enumerate() {
         for lp in std::iter::once(&face.outer).chain(face.holes.iter()) {
@@ -4797,9 +7472,9 @@ fn extract_logical_edges(
                     .same_smooth_surface(&faces[rep_right].carrier, scale_ref);
             let c = carrier.center();
             let sort_key = [
-                (c[0] * 1.0e6).round() as i64,
-                (c[1] * 1.0e6).round() as i64,
-                (c[2] * 1.0e6).round() as i64,
+                ((c[0] - ref_pt[0]) * inv_scale * 1.0e6).round() as i64,
+                ((c[1] - ref_pt[1]) * inv_scale * 1.0e6).round() as i64,
+                ((c[2] - ref_pt[2]) * inv_scale * 1.0e6).round() as i64,
             ];
             let placeholder = ResultEdge {
                 id: EdgeId(0),
@@ -5014,10 +7689,12 @@ fn classify_edge_carrier(
     periodic: bool,
     f_left: &FaceCarrier,
     f_right: &FaceCarrier,
-    scale_ref: f64,
+    _scale_ref: f64,
 ) -> EdgeCarrier {
     let pts: Vec<[f64; 3]> = chain.iter().map(|&v| vertices[v].point).collect();
-    let tol = 1.0e-5 * scale_ref.max(1.0);
+    let edge_span = local_span(&pts);
+    let arith = ArithmeticBound::of_coords(&pts).as_f64();
+    let tol = (CARRIER_FIT_RATIO * edge_span).max(arith);
 
     // 1. Plane x Cylinder (or Plane x Cone / Torus) with plane perpendicular to axis -> exact Circle!
     let plane_cyl = match (f_left, f_right) {
@@ -5205,16 +7882,20 @@ fn face_area_and_centroid(
         }
     }
     let outer_n = loop_newell(vertices, outer);
-    let n_hat = normalize(outer_n).unwrap_or([0.0, 0.0, 1.0]);
-    let mut area = 0.5 * dot(outer_n, n_hat);
-    for h in holes {
-        area += 0.5 * dot(loop_newell(vertices, h), n_hat);
-    }
+    let area = if let Some(n_hat) = normalize(outer_n) {
+        let mut a = 0.5 * dot(outer_n, n_hat);
+        for h in holes {
+            a += 0.5 * dot(loop_newell(vertices, h), n_hat);
+        }
+        a.abs()
+    } else {
+        0.0
+    };
     let centroid = carrier
         .rational_net()
         .and_then(|net| net.eval_uv([0.5, 0.5]))
         .unwrap_or_else(|| loop_centroid(vertices, outer));
-    (area.abs(), centroid)
+    (area, centroid)
 }
 
 fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
@@ -5226,11 +7907,14 @@ fn loop_centroid(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
 }
 
 fn loop_newell(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
+    let Some(&p0) = lp.first().and_then(|&vi| vertices.get(vi)) else {
+        return [0.0; 3];
+    };
     let mut n = [0.0; 3];
     let m = lp.len();
     for i in 0..m {
-        let a = vertices[lp[i]];
-        let b = vertices[lp[(i + 1) % m]];
+        let a = sub(vertices[lp[i]], p0);
+        let b = sub(vertices[lp[(i + 1) % m]], p0);
         n[0] += (a[1] - b[1]) * (a[2] + b[2]);
         n[1] += (a[2] - b[2]) * (a[0] + b[0]);
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -5238,55 +7922,113 @@ fn loop_newell(vertices: &[[f64; 3]], lp: &[usize]) -> [f64; 3] {
     n
 }
 
-/// Whether a planar face without holes has zero width to rounding: twice its
-/// area over its perimeter is within the exact band of the model's
-/// coordinates. The input tolerance (0.1 mm) would drop real sliver faces and
-/// change the volume, so only the exact band decides.
+/// Whether a face without holes has zero width to rounding: a 2-gon/chord or
+/// twice its area over its perimeter within the exact band of the model's
+/// coordinates (for curved faces, also verifying any rational net stays within
+/// the exact band of the boundary chord).
 pub(crate) fn is_vanishing_face(pool: &[[f64; 3]], face: &FacePatchSpec) -> bool {
     vanishing_width(pool, face).is_some()
 }
 
 /// The width of a vanishing face (see [`is_vanishing_face`]), `None` when the
-/// face is not planar, has holes, or is wider than the exact band.
+/// face has holes, is a non-planar analytic carrier without a rational net, or
+/// exceeds the exact band (including curved net control hulls).
 fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
-    let FaceCarrier::Plane {
-        origin,
-        u_axis,
-        v_axis,
-        ..
-    } = face.carrier
-    else {
-        return None;
-    };
-    if !face.holes.is_empty() || face.outer.len() < 3 {
+    if !face.holes.is_empty() {
         return None;
     }
+    let tau = super::incidence::exact_at(pool);
     let point = |v: usize| pool.get(v).copied();
-    let mut doubled_area = 0.0f64;
-    let mut perimeter = 0.0f64;
     let count = face.outer.len();
-    for k in 0..count {
-        let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
-        let project = |p: [f64; 3]| {
-            let rel = [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]];
-            [
-                rel[0] * u_axis[0] + rel[1] * u_axis[1] + rel[2] * u_axis[2],
-                rel[0] * v_axis[0] + rel[1] * v_axis[1] + rel[2] * v_axis[2],
-            ]
-        };
-        let (pa, pb) = (project(a), project(b));
-        doubled_area += pa[0] * pb[1] - pb[0] * pa[1];
-        perimeter += ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2) + (b[2] - a[2]).powi(2)).sqrt();
-    }
-    let width = if perimeter > 0.0 {
-        doubled_area.abs() / perimeter
-    } else {
-        0.0
+
+    let net_within_chord = |net: &RationalNet| -> Option<bool> {
+        if count == 0 {
+            return Some(true);
+        }
+        if count == 1 {
+            let p0 = point(face.outer[0])?;
+            return Some(net.points().iter().all(|&q| norm(sub(q, p0)) <= 2.0 * tau));
+        }
+        for &q in net.points() {
+            let mut min_d = f64::INFINITY;
+            for k in 0..count {
+                let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
+                let ab = sub(b, a);
+                let l2 = dot(ab, ab);
+                let t = if l2 > 0.0 {
+                    (dot(sub(q, a), ab) / l2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let proj = add(a, scale(ab, t));
+                min_d = min_d.min(norm(sub(q, proj)));
+            }
+            if min_d > 2.0 * tau {
+                return Some(false);
+            }
+        }
+        Some(true)
     };
-    (width <= super::incidence::exact_at(pool)).then_some(width)
+
+    match &face.carrier {
+        FaceCarrier::Plane { u_axis, v_axis, .. } => {
+            if count < 3 {
+                return Some(0.0);
+            }
+            let p0 = point(face.outer[0])?;
+            let mut doubled_area = 0.0f64;
+            let mut perimeter = 0.0f64;
+            for k in 0..count {
+                let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
+                let project = |p: [f64; 3]| {
+                    let rel = [p[0] - p0[0], p[1] - p0[1], p[2] - p0[2]];
+                    [
+                        rel[0] * u_axis[0] + rel[1] * u_axis[1] + rel[2] * u_axis[2],
+                        rel[0] * v_axis[0] + rel[1] * v_axis[1] + rel[2] * v_axis[2],
+                    ]
+                };
+                let (pa, pb) = (project(a), project(b));
+                doubled_area += pa[0] * pb[1] - pb[0] * pa[1];
+                perimeter += norm(sub(b, a));
+            }
+            let width = if perimeter > 0.0 {
+                doubled_area.abs() / perimeter
+            } else {
+                0.0
+            };
+            (width <= tau).then_some(width)
+        }
+        other => {
+            let net = other.rational_net()?;
+            if count < 3 {
+                return net_within_chord(net)?.then_some(0.0);
+            }
+            let p0 = point(face.outer[0])?;
+            let mut n = [0.0f64; 3];
+            let mut perimeter = 0.0f64;
+            for k in 0..count {
+                let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
+                let qa = sub(a, p0);
+                let qb = sub(b, p0);
+                n[0] += qa[1] * qb[2] - qa[2] * qb[1];
+                n[1] += qa[2] * qb[0] - qa[0] * qb[2];
+                n[2] += qa[0] * qb[1] - qa[1] * qb[0];
+                perimeter += norm(sub(b, a));
+            }
+            let width = if perimeter > 0.0 {
+                norm(n) / perimeter
+            } else {
+                0.0
+            };
+            if width > tau {
+                return None;
+            }
+            net_within_chord(net)?.then_some(width)
+        }
+    }
 }
 
-fn weld_root(parent: &HashMap<usize, usize>, v: usize) -> usize {
+fn weld_root(parent: &BTreeMap<usize, usize>, v: usize) -> usize {
     let mut r = v;
     while let Some(&p) = parent.get(&r) {
         if p == r {
@@ -5297,9 +8039,31 @@ fn weld_root(parent: &HashMap<usize, usize>, v: usize) -> usize {
     r
 }
 
-fn weld_loop(lp: &[usize], parent: &HashMap<usize, usize>) -> Vec<usize> {
-    let mut out: Vec<usize> = Vec::with_capacity(lp.len());
-    for &v in lp {
+fn weld_loop(
+    lp: &[usize],
+    parent: &BTreeMap<usize, usize>,
+    edge_splits: &BTreeMap<(usize, usize), Vec<usize>>,
+) -> Vec<usize> {
+    let mut expanded: Vec<usize> = Vec::with_capacity(lp.len() + 2);
+    if !edge_splits.is_empty() && lp.len() >= 2 {
+        let count = lp.len();
+        for k in 0..count {
+            let (a, b) = (lp[k], lp[(k + 1) % count]);
+            expanded.push(a);
+            if let Some(mids) = edge_splits.get(&(a.min(b), a.max(b))) {
+                if a < b {
+                    expanded.extend(mids.iter().copied());
+                } else {
+                    expanded.extend(mids.iter().rev().copied());
+                }
+            }
+        }
+    } else {
+        expanded.extend_from_slice(lp);
+    }
+
+    let mut out: Vec<usize> = Vec::with_capacity(expanded.len());
+    for &v in &expanded {
         let w = weld_root(parent, v);
         if out.last() != Some(&w) {
             out.push(w);
@@ -5330,14 +8094,15 @@ fn weld_loop(lp: &[usize], parent: &HashMap<usize, usize>) -> Vec<usize> {
 
 fn apply_vertex_weld(
     mut face: FacePatchSpec,
-    parent: &HashMap<usize, usize>,
+    parent: &BTreeMap<usize, usize>,
+    edge_splits: &BTreeMap<(usize, usize), Vec<usize>>,
 ) -> Option<FacePatchSpec> {
     let orig_holes = face.holes.len();
-    face.outer = weld_loop(&face.outer, parent);
+    face.outer = weld_loop(&face.outer, parent, edge_splits);
     face.holes = face
         .holes
         .iter()
-        .map(|h| weld_loop(h, parent))
+        .map(|h| weld_loop(h, parent, edge_splits))
         .filter(|h| h.len() >= 3)
         .collect();
     if face.holes.len() < orig_holes {
@@ -5352,13 +8117,17 @@ fn apply_vertex_weld(
 
 /// Every face a rewrite publishes with zero width (a fillet as wide as its
 /// face) vanishes: its two long sides are one line, and the faces on either
-/// side meet there. It is dropped and its coincident vertices are welded
-/// across all published faces (both new and surviving), graded snapped within
-/// the exact band.
+/// side meet there. It is dropped and its coincident vertices (and mid-edge
+/// T-junctions) are welded across all published faces (both new and
+/// surviving), graded snapped within the exact band.
 fn collapse_vanishing_faces(
     pool: &[[f64; 3]],
     faces: Vec<FacePatchSpec>,
-) -> (Vec<FacePatchSpec>, HashMap<usize, usize>) {
+) -> (
+    Vec<FacePatchSpec>,
+    BTreeMap<usize, usize>,
+    BTreeMap<(usize, usize), Vec<usize>>,
+) {
     let tau = super::incidence::exact_at(pool);
     let mut collapsed: Vec<Vec<usize>> = Vec::new();
     let mut kept: Vec<FacePatchSpec> = Vec::with_capacity(faces.len());
@@ -5368,7 +8137,7 @@ fn collapse_vanishing_faces(
                 super::dlog::record("blend", "vanishing_face")
                     .outcome("snapped")
                     .gap(width, "exact", tau)
-                    .text(|| format!("planar face {:?} trimmed to width {width:.3e}", face.id))
+                    .text(|| format!("face {:?} trimmed to width {width:.3e}", face.id))
                     .emit();
                 super::witness::event("blend", "vanishing_face"); // @witness(blend.vanishing_face)
                 collapsed.push(face.outer);
@@ -5377,13 +8146,11 @@ fn collapse_vanishing_faces(
         }
     }
     if collapsed.is_empty() {
-        return (kept, HashMap::new());
+        return (kept, BTreeMap::new(), BTreeMap::new());
     }
-    let mut parent: HashMap<usize, usize> = HashMap::new();
+    let mut parent: BTreeMap<usize, usize> = BTreeMap::new();
     let gap = |a: usize, b: usize| match (pool.get(a), pool.get(b)) {
-        (Some(p), Some(q)) => {
-            ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
-        }
+        (Some(p), Some(q)) => norm(sub(*p, *q)),
         _ => f64::INFINITY,
     };
     for lp in &collapsed {
@@ -5398,11 +8165,69 @@ fn collapse_vanishing_faces(
             }
         }
     }
+    // Also detect any vertex `v` of a vanishing face lying strictly on the
+    // interior of another edge `(c, d)` of that vanishing face so opposite
+    // surviving faces split `(c, d)` at `v` instead of leaving an open edge.
+    let mut split_map: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
+    for lp in &collapsed {
+        let n = lp.len();
+        if n < 3 {
+            continue;
+        }
+        for k in 0..n {
+            let c = lp[k];
+            let d = lp[(k + 1) % n];
+            let (lo, hi) = (c.min(d), c.max(d));
+            if lo == hi || weld_root(&parent, lo) == weld_root(&parent, hi) {
+                continue;
+            }
+            let (Some(p_lo), Some(p_hi)) = (pool.get(lo).copied(), pool.get(hi).copied()) else {
+                continue;
+            };
+            let dir = sub(p_hi, p_lo);
+            let len2 = dot(dir, dir);
+            if !(len2 > 0.0) {
+                continue;
+            }
+            let len = len2.sqrt();
+            let margin = (2.0 * tau / len).clamp(1.0e-12, 0.25); // H-3: dimensionless parameter margin
+            for &v in lp {
+                let rv = weld_root(&parent, v);
+                if rv == weld_root(&parent, lo) || rv == weld_root(&parent, hi) {
+                    continue;
+                }
+                let Some(pv) = pool.get(v).copied() else {
+                    continue;
+                };
+                let r = sub(pv, p_lo);
+                let t = dot(r, dir) / len2;
+                if t > margin && t < 1.0 - margin {
+                    let perp = norm(sub(r, scale(dir, t)));
+                    if perp <= 2.0 * tau {
+                        split_map.entry((lo, hi)).or_default().push((t, rv));
+                    }
+                }
+            }
+        }
+    }
+    let mut edge_splits: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (edge, mut hits) in split_map {
+        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let mut chain: Vec<usize> = Vec::with_capacity(hits.len());
+        for (_, v) in hits {
+            if chain.last() != Some(&v) && !chain.contains(&v) {
+                chain.push(v);
+            }
+        }
+        if !chain.is_empty() {
+            edge_splits.insert(edge, chain);
+        }
+    }
     let welded = kept
         .into_iter()
-        .filter_map(|face| apply_vertex_weld(face, &parent))
+        .filter_map(|face| apply_vertex_weld(face, &parent, &edge_splits))
         .collect();
-    (welded, parent)
+    (welded, parent, edge_splits)
 }
 
 pub(crate) fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
@@ -5421,11 +8246,12 @@ fn circumcircle_3d(a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> Option<([f64; 3], [
     let ac = sub(c, a);
     let cr = cross(ab, ac);
     let cr2 = dot(cr, cr);
-    if cr2 < 1.0e-22 {
-        return None;
-    }
     let ab2 = dot(ab, ab);
     let ac2 = dot(ac, ac);
+    let sin2_tol = 1.0e-16 * ab2 * ac2; // H-3: dimensionless sin^2 collinearity guard
+    if !(ab2 > 0.0 && ac2 > 0.0) || cr2 <= sin2_tol {
+        return None;
+    }
     let num = add(scale(cross(cr, ab), ac2), scale(cross(ac, cr), ab2));
     let offset = scale(num, 1.0 / (2.0 * cr2));
     let center = add(a, offset);
@@ -5744,7 +8570,7 @@ mod topology_summary_tests {
     use super::*;
     use crate::boolean::nary::CarrierClass;
 
-    fn make_boundary(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> LeafBoundary {
+    pub(super) fn make_boundary(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> LeafBoundary {
         let parts: Vec<(Vec<usize>, Vec<CarrierClass>)> = faces
             .into_iter()
             .map(|loop_| {
@@ -5755,7 +8581,7 @@ mod topology_summary_tests {
         LeafBoundary::from_parts(vertices, parts).expect("valid boundary")
     }
 
-    fn make_table(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> ResultTable {
+    pub(super) fn make_table(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> ResultTable {
         let boundary = make_boundary(vertices, faces);
         let prov: Vec<FaceProvenance> = (0..boundary.faces().len())
             .map(|i| FaceProvenance::new(i as u32, 0, i as u32))
@@ -5763,7 +8589,7 @@ mod topology_summary_tests {
         ResultTable::from_assembly(None, &boundary, &prov)
     }
 
-    fn box_faces(o: usize) -> Vec<Vec<usize>> {
+    pub(super) fn box_faces(o: usize) -> Vec<Vec<usize>> {
         // Outward-oriented cube with vertices o..o+8:
         // bottom (z=0): 0,1,2,3; top (z=1): 4,5,6,7
         vec![
@@ -5776,7 +8602,7 @@ mod topology_summary_tests {
         ]
     }
 
-    fn box_verts(x0: f64, y0: f64, z0: f64, s: f64) -> Vec<[f64; 3]> {
+    pub(super) fn box_verts(x0: f64, y0: f64, z0: f64, s: f64) -> Vec<[f64; 3]> {
         vec![
             [x0, y0, z0],
             [x0 + s, y0, z0],
@@ -5908,5 +8734,565 @@ mod topology_summary_tests {
             edge_pinched.iter().map(|f| vec![f.as_slice()]).collect();
         let edge_unpinched = unpinch_vertex_umbrellas(&edge_refs);
         assert_eq!(edge_unpinched.irregular_vertex_links, 2);
+    }
+
+    #[test]
+    fn vanishing_face_prunes_2gon_with_mid_edge_t_junction_and_curved_check() {
+        let mut verts = box_verts(0.0, 0.0, 0.0, 2.0);
+        // Add midpoint vertex 8 = [1.0, 0.0, 2.0] on top-front edge (4, 5).
+        verts.push([1.0, 0.0, 2.0]);
+        let table = make_table(verts.clone(), box_faces(0));
+
+        // 2-gon face must be detected as vanishing; curved net bowing out must NOT.
+        let two_gon = FacePatchSpec {
+            id: FaceId(900),
+            group_id: FaceId(900),
+            carrier: FaceCarrier::Plane {
+                origin: [0.0, 0.0, 0.0],
+                normal: [0.0, 0.0, 1.0],
+                u_axis: [1.0, 0.0, 0.0],
+                v_axis: [0.0, 1.0, 0.0],
+            },
+            outer: vec![4, 5],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        assert!(is_vanishing_face(&verts, &two_gon));
+
+        let bowed_net = RationalNet::from_parts(
+            1,
+            1,
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            vec![
+                [0.0, 0.0, 2.0],
+                [2.0, 0.0, 2.0],
+                [0.0, 0.0, 2.5],
+                [2.0, 0.0, 2.5],
+            ],
+            vec![1.0; 4],
+            vec![[0.0, 0.0], [1.0, 0.0], [0.0, 0.0], [1.0, 0.0]],
+        )
+        .expect("valid net");
+        let curved_non_vanishing = FacePatchSpec {
+            id: FaceId(901),
+            group_id: FaceId(901),
+            carrier: FaceCarrier::Rational {
+                net: bowed_net.clone(),
+            },
+            outer: vec![4, 5, 5, 4],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        assert!(!is_vanishing_face(&verts, &curved_non_vanishing));
+
+        // Curved 2-gon (len == 2) with bowed RationalNet or netless Cylinder MUST NOT be vanishing!
+        let curved_2gon = FacePatchSpec {
+            id: FaceId(903),
+            group_id: FaceId(903),
+            carrier: FaceCarrier::Rational { net: bowed_net },
+            outer: vec![4, 5],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        assert!(!is_vanishing_face(&verts, &curved_2gon));
+        let cyl_netless_2gon = FacePatchSpec {
+            id: FaceId(904),
+            group_id: FaceId(904),
+            carrier: FaceCarrier::Cylinder {
+                origin: [0.0, 0.0, 0.0],
+                axis: [0.0, 0.0, 1.0],
+                radius: 1.0,
+                outward_radial: true,
+                net: None,
+            },
+            outer: vec![4, 5],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        assert!(!is_vanishing_face(&verts, &cyl_netless_2gon));
+
+        // Replace top face (idx 1) and front face (idx 2) with:
+        // - top face split at vertex 8: [4, 8, 5, 6, 7]
+        // - a zero-width planar strip [4, 5, 4, 8] between them (with mid-edge 8 on 4->5!)
+        // - front face unchanged [0, 1, 5, 4]
+        let removed: BTreeSet<usize> = [1usize, 2].into_iter().collect();
+        let top_spec = FacePatchSpec {
+            id: table.faces()[1].id,
+            group_id: table.faces()[1].group_id,
+            carrier: table.faces()[1].carrier.clone(),
+            outer: vec![4, 8, 5, 6, 7],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        let front_spec = FacePatchSpec {
+            id: table.faces()[2].id,
+            group_id: table.faces()[2].group_id,
+            carrier: table.faces()[2].carrier.clone(),
+            outer: vec![0, 1, 5, 4],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        let vanishing_strip = FacePatchSpec {
+            id: FaceId(902),
+            group_id: FaceId(902),
+            carrier: table.faces()[1].carrier.clone(),
+            outer: vec![4, 5, 4, 8],
+            holes: Vec::new(),
+            provenance: None,
+        };
+        let updated = table
+            .replace_faces(verts, &removed, vec![top_spec, front_spec, vanishing_strip])
+            .expect(
+                "replace_faces must prune vanishing face and split opposite edge at mid-vertex",
+            );
+        let topo = updated.topology_summary();
+        assert_eq!(topo.open_edges, 0);
+        assert_eq!(topo.nonmanifold_edges, 0);
+        assert_eq!(updated.faces().len(), 6);
+        let (vol, area) = updated.exact_volume_and_area();
+        assert!((vol - 8.0).abs() < 1.0e-8); // H-3: unit test volume tolerance
+        assert!((area - 24.0).abs() < 1.0e-8); // H-3: unit test area tolerance
+    }
+}
+
+#[cfg(test)]
+mod curved_area_tests {
+    use super::*;
+    use std::f64::consts::PI;
+
+    const TIGHT_REL: f64 = 1.0e-10; // H-3: dimensionless quadrature verification tolerance
+
+    fn assert_close_rel(actual: f64, expected: f64, label: &str) {
+        let denom = expected.abs().max(MIN_EXTENT);
+        let rel = (actual - expected).abs() / denom;
+        assert!(
+            rel <= TIGHT_REL,
+            "{label}: actual={actual:.15} expected={expected:.15} rel={rel:.3e}"
+        );
+    }
+
+    #[test]
+    fn gk15_integrates_polynomials_through_degree_22_and_singular_sqrt() {
+        for k in 0_i32..=11 {
+            let deg = 2 * k;
+            let exact = 2.0 / f64::from(deg + 1);
+            let abs_tol = 1.0e-15; // H-3: dimensionless unit-interval polynomial check
+            let (got, _) = gk15_adapt_pair(-1.0, 1.0, abs_tol, 0.0, 0, MAX_ADAPT_DEPTH, &mut |x| {
+                (x.powi(deg), 0.0)
+            });
+            assert!(
+                (got - exact).abs() <= 1.0e-14, // H-3: dimensionless polynomial error bound
+                "deg={deg}: got={got} exact={exact}"
+            );
+        }
+        // Adaptive bisection handles an endpoint sqrt singularity cleanly.
+        let sing_tol = 1.0e-14; // H-3: dimensionless unit-interval singularity check
+        let (got_sqrt, _) =
+            gk15_adapt_pair(0.0, 1.0, sing_tol, 0.0, 0, 16, &mut |x| (x.sqrt(), 0.0));
+        assert!(
+            (got_sqrt - 2.0 / 3.0).abs() <= 1.0e-12, // H-3: dimensionless adaptive error bound
+            "sqrt: got={got_sqrt}"
+        );
+    }
+
+    #[test]
+    fn analytic_chart_sphere_measures_polar_caps_napkin_ring_and_cavities() {
+        let r = 3.0_f64;
+        let offset = [12.0, -7.5, 4.25];
+        let mk_pts =
+            |raw: &[[f64; 3]]| -> Vec<[f64; 3]> { raw.iter().map(|&p| add(p, offset)).collect() };
+        let carrier_out = FaceCarrier::Sphere {
+            center: offset,
+            radius: r,
+            outward_radial: true,
+            net: None,
+        };
+        let carrier_in = FaceCarrier::Sphere {
+            center: offset,
+            radius: r,
+            outward_radial: false,
+            net: None,
+        };
+        let chart_out = AnalyticChart::of(&carrier_out).expect("sphere chart");
+        let chart_in = AnalyticChart::of(&carrier_in).expect("sphere cavity chart");
+
+        // 1. North polar cap above phi = pi/6 (sin(pi/6) = 0.5):
+        //    ring has 16 points at phi = pi/6 traversed CCW around +Z.
+        let phi0 = PI / 6.0;
+        let m = 16usize;
+        let ring: Vec<[f64; 3]> = (0..m)
+            .map(|k| {
+                let th = std::f64::consts::TAU * (k as f64) / (m as f64);
+                [
+                    r * phi0.cos() * th.cos(),
+                    r * phi0.cos() * th.sin(),
+                    r * phi0.sin(),
+                ]
+            })
+            .collect();
+        let pts = mk_pts(&ring);
+        let cap_face = ResultFace {
+            id: FaceId(1),
+            group_id: FaceId(1),
+            carrier: carrier_out.clone(),
+            outer: (0..m).collect(),
+            holes: Vec::new(),
+            provenance: None,
+            area: 0.0,
+            centroid: offset,
+        };
+        let loops = chart_out
+            .loops_unwrapped(&pts, &cap_face)
+            .expect("polar cap loops");
+        let empty_strips = vec![(0..m).map(|_| None).collect()];
+        let meas = chart_out.measure_with_strips(&pts, &cap_face, &loops, &empty_strips, offset, r);
+        let expected_cap_area = 2.0 * PI * r * r * (1.0 - phi0.sin());
+        assert_close_rel(meas.area, expected_cap_area, "sphere_north_polar_cap_area");
+        // Volume of cap = (pi/3)*h^2*(3r - h) with h = r*(1 - sin(phi0));
+        // at ref_pt = offset, sphere center flux is 3*V_cone_plus_cap = R * A_cap!
+        assert_close_rel(
+            meas.flux,
+            r * expected_cap_area,
+            "sphere_north_polar_cap_flux",
+        );
+
+        // 2. Spherical cavity cap (outward_radial = false, reversed loop).
+        let rev_outer: Vec<usize> = (0..m).rev().collect();
+        let cav_face = ResultFace {
+            id: FaceId(2),
+            group_id: FaceId(2),
+            carrier: carrier_in.clone(),
+            outer: rev_outer,
+            holes: Vec::new(),
+            provenance: None,
+            area: 0.0,
+            centroid: offset,
+        };
+        let cav_loops = chart_in
+            .loops_unwrapped(&pts, &cav_face)
+            .expect("cavity cap loops");
+        let cav_meas =
+            chart_in.measure_with_strips(&pts, &cav_face, &cav_loops, &empty_strips, offset, r);
+        assert_close_rel(cav_meas.area, expected_cap_area, "sphere_cavity_cap_area");
+        assert_close_rel(
+            cav_meas.flux,
+            -r * expected_cap_area,
+            "sphere_cavity_cap_flux",
+        );
+
+        // 3. Spherical napkin ring zone between phi = -pi/6 and phi = +pi/6.
+        let mut zone_raw = Vec::with_capacity(2 * m);
+        for k in 0..m {
+            let th = std::f64::consts::TAU * (k as f64) / (m as f64);
+            zone_raw.push([
+                r * (-phi0).cos() * th.cos(),
+                r * (-phi0).cos() * th.sin(),
+                r * (-phi0).sin(),
+            ]);
+        }
+        for k in 0..m {
+            let th = std::f64::consts::TAU * (k as f64) / (m as f64);
+            zone_raw.push([
+                r * phi0.cos() * th.cos(),
+                r * phi0.cos() * th.sin(),
+                r * phi0.sin(),
+            ]);
+        }
+        let zone_pts = mk_pts(&zone_raw);
+        let zone_face = ResultFace {
+            id: FaceId(3),
+            group_id: FaceId(3),
+            carrier: carrier_out.clone(),
+            outer: (0..m).collect(),
+            holes: vec![(m..2 * m).rev().collect()],
+            provenance: None,
+            area: 0.0,
+            centroid: offset,
+        };
+        let zone_loops = chart_out
+            .loops_unwrapped(&zone_pts, &zone_face)
+            .expect("napkin ring loops");
+        let zone_strips = vec![
+            (0..m).map(|_| None).collect(),
+            (0..m).map(|_| None).collect(),
+        ];
+        let zone_meas = chart_out.measure_with_strips(
+            &zone_pts,
+            &zone_face,
+            &zone_loops,
+            &zone_strips,
+            offset,
+            r,
+        );
+        let expected_zone_area = 4.0 * PI * r * r * phi0.sin();
+        assert_close_rel(
+            zone_meas.area,
+            expected_zone_area,
+            "sphere_napkin_ring_area",
+        );
+        assert_close_rel(
+            zone_meas.flux,
+            r * expected_zone_area,
+            "sphere_napkin_ring_flux",
+        );
+    }
+
+    #[test]
+    fn analytic_chart_torus_measures_axis_encircling_band() {
+        let big_r = 5.0_f64;
+        let small_r = 1.5_f64;
+        let offset = [-4.0, 9.0, 2.5];
+        let carrier = FaceCarrier::Torus {
+            center: offset,
+            axis: [0.0, 0.0, 1.0],
+            major_radius: big_r,
+            minor_radius: small_r,
+            outward_radial: true,
+            net: None,
+        };
+        let chart = AnalyticChart::of(&carrier).expect("torus chart");
+        // Torus zone for v in [-pi/4, +pi/4] (outer equator band).
+        let v0 = -PI / 4.0;
+        let v1 = PI / 4.0;
+        let m = 16usize;
+        let mut pts = Vec::with_capacity(2 * m);
+        for v in [v0, v1] {
+            let rho = big_r + small_r * v.cos();
+            let z = small_r * v.sin();
+            for k in 0..m {
+                let u = std::f64::consts::TAU * (k as f64) / (m as f64);
+                pts.push(add([rho * u.cos(), rho * u.sin(), z], offset));
+            }
+        }
+        let face = ResultFace {
+            id: FaceId(10),
+            group_id: FaceId(10),
+            carrier,
+            outer: (0..m).collect(),
+            holes: vec![(m..2 * m).rev().collect()],
+            provenance: None,
+            area: 0.0,
+            centroid: offset,
+        };
+        let loops = chart
+            .loops_unwrapped(&pts, &face)
+            .expect("torus band loops");
+        let strips = vec![
+            (0..m).map(|_| None).collect(),
+            (0..m).map(|_| None).collect(),
+        ];
+        let meas = chart.measure_with_strips(&pts, &face, &loops, &strips, offset, big_r);
+        let expected_area =
+            2.0 * PI * small_r * (big_r * (v1 - v0) + small_r * (v1.sin() - v0.sin()));
+        assert_close_rel(meas.area, expected_area, "torus_equator_band_area");
+    }
+
+    #[test]
+    fn cone_apex_blow_up_measures_exact_sector_and_rejects_opposite_nappe() {
+        // Test across micro, unit, and macro scales plus far translation.
+        for (scale_s, shift) in [
+            (1.0e-3_f64, [0.0, 0.0, 0.0]), // H-3: dimensionless test scale
+            (1.0_f64, [1.2345e4, -2.3456e4, 3.4567e4]),
+            (1.0e3_f64, [0.0, 0.0, 0.0]),
+        ] {
+            let r = 3.0 * scale_s;
+            let h = 4.0 * scale_s;
+            let slant = r.hypot(h);
+            let half_angle = (r / h).atan();
+            let apex = add([0.0, 0.0, h], shift);
+            let axis = [0.0, 0.0, -1.0];
+            let carrier = FaceCarrier::Cone {
+                apex,
+                axis,
+                half_angle,
+                outward_radial: true,
+                net: None,
+            };
+            let base_chart = AnalyticChart::of(&carrier).expect("cone chart");
+
+            // 270-degree cone sector meeting apex: tests inter-ruling theta_in -> theta_out > pi!
+            let m = 24usize;
+            let mut pts = vec![apex];
+            for k in 0..=m {
+                let th = (1.5 * PI) * (k as f64) / (m as f64);
+                pts.push(add([r * th.cos(), r * th.sin(), 0.0], shift));
+            }
+            // Outward orientation on cone pointing down from apex:
+            // apex -> last -> ... -> first -> apex (Wait: check sign via cross product).
+            let mut outer = vec![0usize];
+            for k in (1..=m + 1).rev() {
+                outer.push(k);
+            }
+            let face = ResultFace {
+                id: FaceId(20),
+                group_id: FaceId(20),
+                carrier: carrier.clone(),
+                outer,
+                holes: Vec::new(),
+                provenance: None,
+                area: 0.0,
+                centroid: shift,
+            };
+            let chart = base_chart.of_face(&pts, &face).expect("cone of_face");
+            let loops = chart
+                .loops_unwrapped(&pts, &face)
+                .expect("cone 270-deg apex loop");
+            let strips = vec![(0..loops[0].coords.len()).map(|_| None).collect()];
+            let meas = chart.measure_with_strips(&pts, &face, &loops, &strips, shift, slant);
+            let expected_area = 0.75 * PI * r * slant;
+            assert_close_rel(meas.area, expected_area, "cone_270_apex_area");
+
+            // Opposite nappe vertex must be rejected (`along < -apex_tol`).
+            let opp_pts = vec![
+                apex,
+                add([r, 0.0, 2.0 * h], shift),
+                add([0.0, r, 0.0], shift),
+            ];
+            let opp_face = ResultFace {
+                id: FaceId(21),
+                group_id: FaceId(21),
+                carrier,
+                outer: vec![0, 1, 2],
+                holes: Vec::new(),
+                provenance: None,
+                area: 0.0,
+                centroid: shift,
+            };
+            assert!(chart.loops_unwrapped(&opp_pts, &opp_face).is_none());
+        }
+    }
+
+    #[test]
+    fn cobb_sphere_recognition_rejects_non_spherical_degree_4_4_patch() {
+        // Construct an ellipsoid (4,4) patch (not spherical) and ensure Cobb recognition rejects it.
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 1.0];
+        let mut points = Vec::with_capacity(25);
+        let mut verts = Vec::new();
+        for j in 0..5 {
+            for i in 0..5 {
+                let u = i as f64 / 4.0;
+                let v = j as f64 / 4.0;
+                points.push([u, v, 0.2 * u * (1.0 - u) + 0.5 * v * (1.0 - v)]);
+            }
+        }
+        for &uv in &[[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]] {
+            verts.push([uv[0], uv[1], 0.0]);
+        }
+        let net = RationalNet::from_parts(
+            4,
+            4,
+            knots.clone(),
+            knots,
+            points,
+            vec![1.0; 25],
+            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+        )
+        .expect("net");
+        assert!(
+            recognize_sphere_from_net(&verts, &[0, 1, 2, 3], &net, Some(net.clone()), 1.0)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn hole_loops_on_net_accepts_pole_and_subtracts_hole_area() {
+        // Degree-(2,1) curved surface S(u, v) = (u, u*v, u^2) with a collapsed
+        // pole at u = 0 and a CW interior hole in (u, v).
+        // ||S_u x S_v|| = u * sqrt(1 + 4*u^2), exact antiderivative (1 + 4*u^2)^(3/2) / 12.
+        let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 1.0, 1.0];
+        let points = vec![
+            [0.0, 0.0, 0.0],
+            [0.5, 0.0, 0.0],
+            [1.0, 0.0, 1.0],
+            [0.0, 0.0, 0.0],
+            [0.5, 0.5, 0.0],
+            [1.0, 1.0, 1.0],
+        ];
+        let loop_uv = vec![[0.0, 1.0], [1.0, 0.0], [1.0, 1.0]];
+        let net = RationalNet::from_parts_with_pole(
+            2,
+            1,
+            ku,
+            kv,
+            points,
+            vec![1.0; 6],
+            loop_uv,
+            0,
+            [0.0, 0.0],
+        )
+        .expect("pole net");
+        let pt_uv = |u: f64, v: f64| [u, u * v, u * u];
+        let verts = vec![
+            pt_uv(0.0, 0.0),
+            pt_uv(1.0, 0.0),
+            pt_uv(1.0, 1.0),
+            // Hole [0.5, 0.25] -> [0.5, 0.75] -> [0.8, 0.75] -> [0.8, 0.25] (CW in uv).
+            pt_uv(0.5, 0.25),
+            pt_uv(0.5, 0.75),
+            pt_uv(0.8, 0.75),
+            pt_uv(0.8, 0.25),
+        ];
+        let hole_uvs = hole_loops_on_net(&verts, &[vec![3, 4, 5, 6]], &net)
+            .expect("hole_loops_on_net must allow pole nets");
+        assert_eq!(hole_uvs.len(), 1);
+        let boundary = topology_summary_tests::make_boundary(
+            topology_summary_tests::box_verts(0.0, 0.0, 0.0, 1.0),
+            topology_summary_tests::box_faces(0),
+        );
+        let tbl = ResultTable {
+            revision: 0,
+            vertices: verts
+                .into_iter()
+                .enumerate()
+                .map(|(i, point)| ResultVertex {
+                    id: VertexId(i as u64),
+                    point,
+                })
+                .collect(),
+            faces: vec![ResultFace {
+                id: FaceId(1),
+                group_id: FaceId(1),
+                carrier: FaceCarrier::Rational { net },
+                outer: vec![0, 1, 2],
+                holes: vec![vec![3, 4, 5, 6]],
+                provenance: None,
+                area: 0.0,
+                centroid: [0.5, 0.25, 0.3],
+            }],
+            edges: Vec::new(),
+            boundary,
+            witnesses: Vec::new(),
+        };
+        assert!(matches!(
+            tbl.faces()[0].carrier,
+            FaceCarrier::Rational { .. }
+        ));
+        let band_area = |u0: f64, u1: f64, dv: f64| {
+            dv * ((1.0 + 4.0 * u1 * u1).powf(1.5) - (1.0 + 4.0 * u0 * u0).powf(1.5)) / 12.0
+        };
+        let expected = band_area(0.0, 1.0, 1.0) - band_area(0.5, 0.8, 0.5);
+        let (_, area) = tbl.exact_volume_and_area();
+        assert_close_rel(area, expected, "pole_net_with_hole_subtracts_hole_area");
+    }
+
+    #[test]
+    fn logical_edge_sort_key_is_scale_and_translation_invariant() {
+        use topology_summary_tests::{box_faces, box_verts, make_table};
+        let make_edges = |scale_s: f64, shift: [f64; 3]| {
+            let verts = box_verts(shift[0], shift[1], shift[2], 2.0 * scale_s);
+            let faces = box_faces(0);
+            let tbl = make_table(verts, faces);
+            tbl.logical_edges()
+                .map(|e| (e.handle.face_a, e.handle.face_b, e.handle.restriction))
+                .collect::<Vec<_>>()
+        };
+        let ref_edges = make_edges(1.0, [0.0, 0.0, 0.0]);
+        assert_eq!(
+            make_edges(1.0e-3, [0.0, 0.0, 0.0]), // H-3: dimensionless test scale
+            ref_edges
+        );
+        assert_eq!(make_edges(1.0e3, [1.2e6, -3.4e6, 5.6e6]), ref_edges);
     }
 }

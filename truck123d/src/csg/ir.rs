@@ -96,8 +96,12 @@ pub struct AuthoredEdgeRef {
 pub enum ShellRewriteMode {
     /// Local analytic shelling (M5 Track D-A), falling back to global M7 arrangement on non-local collisions for closed shells.
     Auto,
-    /// Local analytic shelling only (M5 Track D-A).
+    /// Local analytic shelling only (M5 Track D-A), using sharp miter joins.
     Local,
+    /// Local analytic shelling only (M5 Track D-A), using rolling-ball round joins (`Kind::ARC`).
+    LocalArc,
+    /// Local analytic shelling (M5 Track D-A) with rolling-ball round joins (`Kind::ARC`), falling back to global M7 arrangement on non-local collisions for closed shells.
+    AutoArc,
     /// Global candidate-boundary arrangement with sharp miter joins (M7 Track D-B).
     GlobalMiter,
     /// Global candidate-boundary arrangement with rounded Euclidean reflex canals (M7 Track D-B).
@@ -106,7 +110,14 @@ pub enum ShellRewriteMode {
     MorphOpen,
     /// C5 declarative morphological closing `Close_r(M) = (M ⊕ B_r) ⊖ B_r`.
     MorphClose,
+    /// W5-3B closed-solid grow/shrink offset with sharp miter joins (`Kind::INTERSECTION`).
+    SolidIntersection,
+    /// W5-3B closed-solid grow/shrink offset with rolling-ball round joins (`Kind::ARC`).
+    SolidArc,
 }
+
+/// Maximum explicit reference face ids carried inline on [`BlendRewriteKind`].
+pub const MAX_BLEND_REF_FACES: usize = 32;
 
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub enum BlendRewriteKind {
@@ -119,6 +130,56 @@ pub enum BlendRewriteKind {
     Chamfer {
         /// Setback distance.
         distance: f64,
+    },
+    /// Asymmetric two-distance linear chamfer.
+    ChamferTwoDistance {
+        /// Setback distance along the reference face.
+        distance1: f64,
+        /// Setback distance along the opposite face.
+        distance2: f64,
+        /// Sorted logical reference face ids (`[..ref_len]`).
+        reference_faces: [u64; MAX_BLEND_REF_FACES],
+        /// Number of active entries in `reference_faces`.
+        ref_len: u8,
+    },
+    /// Asymmetric distance-angle linear chamfer.
+    ChamferDistanceAngle {
+        /// Setback distance along the reference face.
+        distance: f64,
+        /// Bevel angle in degrees.
+        angle_deg: f64,
+        /// Sorted logical reference face ids (`[..ref_len]`).
+        reference_faces: [u64; MAX_BLEND_REF_FACES],
+        /// Number of active entries in `reference_faces`.
+        ref_len: u8,
+    },
+    /// W9.3 variable-radius rolling-ball fillet (`r0` -> `r1`).
+    VariableFillet {
+        /// Radius at `s = 0`.
+        r0: f64,
+        /// Radius at `s = 1`.
+        r1: f64,
+        /// `false` for linear variation, `true` for symmetric corner-eased variation.
+        symmetric_ease: bool,
+    },
+    /// W9.3 quarter-ellipse cross-section fillet `(r_a, r_b)`.
+    EllipticFillet {
+        /// Setback along left support.
+        r_a: f64,
+        /// Setback along right support.
+        r_b: f64,
+    },
+    /// W9.3 curvature-continuous G2 quartic fillet.
+    G2Fillet {
+        /// Nominal radius scale.
+        radius: f64,
+    },
+    /// W9.3 linearly varying chamfer setback (`d0` -> `d1`).
+    VariableChamfer {
+        /// Setback at `s = 0`.
+        d0: f64,
+        /// Setback at `s = 1`.
+        d1: f64,
     },
 }
 

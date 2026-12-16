@@ -31,6 +31,143 @@ use super::nary::{FaceRef, LeafSolid};
 /// per unit of `1 + |x|`.
 pub(super) const SAME_POINT: f64 = 1.0e-6;
 
+/// Machine-precision arithmetic roundoff bound (`128 * ε * max|coord|`),
+/// scaling strictly with world-coordinate magnitude where floating-point
+/// coordinates are subtracted, dotted, or intersected (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ArithmeticBound(pub(super) f64);
+
+impl ArithmeticBound {
+    const ULP_FACTOR: f64 = 128.0 * f64::EPSILON;
+
+    #[inline]
+    pub(super) fn of_magnitude(max_abs: f64) -> Self {
+        let mag = if max_abs.is_finite() {
+            max_abs.abs()
+        } else {
+            0.0
+        };
+        Self(Self::ULP_FACTOR * mag)
+    }
+
+    #[inline]
+    pub(super) fn of_coords(points: &[[f64; 3]]) -> Self {
+        let max_abs = points
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+        Self::of_magnitude(max_abs)
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
+/// Translation-invariant geometric identity displacement band (`SAME_POINT * span`),
+/// scaling strictly with model extent or local feature span, never world-origin
+/// distance (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct IdentityDisplacement(pub(super) f64);
+
+impl IdentityDisplacement {
+    #[inline]
+    pub(super) fn from_span(span: f64) -> Self {
+        Self(SAME_POINT * span.max(1.0e-12)) // H-3: non-zero span floor
+    }
+
+    #[inline]
+    pub(super) fn with_arithmetic(self, arith: ArithmeticBound) -> f64 {
+        self.0.max(arith.0)
+    }
+}
+
+/// Translation-invariant exact-coincidence band (`10^-9 * span`), floored by the
+/// coordinate arithmetic bound so IEEE-754 evaluation jitter at large coordinates
+/// never splits an exact coincidence (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ExactBand(pub(super) f64);
+
+impl ExactBand {
+    #[inline]
+    pub(super) fn from_span(span: f64) -> Self {
+        Self(1.0e-9 * span.max(1.0e-12)) // H-3: non-zero span floor
+    }
+
+    #[inline]
+    pub(super) fn with_arithmetic(self, arith: ArithmeticBound) -> f64 {
+        self.0.max(arith.0)
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
+/// Computes the translation- and rotation-invariant centroid diameter
+/// (`2 * r_max / sqrt(3)`) across a point iterator, or `None` if no finite
+/// points exist.
+pub(super) fn centroid_diameter<'a>(
+    points: impl Iterator<Item = &'a [f64; 3]> + Clone,
+) -> Option<f64> {
+    let mut count = 0usize;
+    let mut sum = [0.0f64; 3];
+    for &p in points.clone() {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            sum[0] += p[0];
+            sum[1] += p[1];
+            sum[2] += p[2];
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let inv = 1.0 / count as f64;
+    let centroid = [sum[0] * inv, sum[1] * inv, sum[2] * inv];
+    let mut r_max = 0.0f64;
+    for &p in points {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            let dx = p[0] - centroid[0];
+            let dy = p[1] - centroid[1];
+            let dz = p[2] - centroid[2];
+            let r = (dx * dx + dy * dy + dz * dz).sqrt();
+            if r.is_finite() {
+                r_max = r_max.max(r);
+            }
+        }
+    }
+    let span = 2.0 * r_max / 3.0_f64.sqrt();
+    span.is_finite().then_some(span)
+}
+
+/// Translation-invariant local span (`max_k (hi[k] - lo[k])`) of a point set,
+/// floored at `10^-12`.
+pub(super) fn local_span(points: &[[f64; 3]]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in points {
+        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+            continue;
+        }
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if lo[0].is_finite() {
+        (hi[0] - lo[0])
+            .max(hi[1] - lo[1])
+            .max(hi[2] - lo[2])
+            .max(1.0e-12) // H-3: non-zero span floor
+    } else {
+        1.0
+    }
+}
+
 std::thread_local! {
     /// Active model bounding-box extent (translation-invariant) for the current
     /// Boolean pipeline scope.

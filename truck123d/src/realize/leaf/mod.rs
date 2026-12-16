@@ -85,11 +85,13 @@ pub(crate) struct HalfEdge {
     pub(crate) forward: bool,
 }
 
-/// One authored face: its id and the closed loop of half-edges bounding it.
+/// One authored face: its id, its outer closed loop of half-edges, and any
+/// interior hole loops (opposite orientation to `loop_`).
 #[derive(Clone, Debug)]
 pub(crate) struct Face {
     pub(crate) id: u32,
     pub(crate) loop_: Vec<HalfEdge>,
+    pub(crate) holes: Vec<Vec<HalfEdge>>,
 }
 
 /// One split of a recorded profile run (RZ-37): the original run's index and
@@ -150,6 +152,10 @@ impl AuthoredK {
     pub(crate) fn vertex(&mut self, p: P3) -> usize {
         self.vertices.push(p);
         self.vertices.len() - 1
+    }
+
+    pub(crate) fn vertex_count(&self) -> usize {
+        self.vertices.len()
     }
 
     /// Interns an undirected edge by its unordered vertex-index pair. This is
@@ -262,16 +268,64 @@ impl AuthoredK {
         net: Option<RationalNet>,
         carrier_tag: Option<(u32, CarrierProjection)>,
     ) {
+        let Some(loop_) = self.build_loop(verts, geoms) else {
+            return;
+        };
+        let id = self.next_face;
+        self.next_face += 1;
+        self.faces.push(Face {
+            id,
+            loop_,
+            holes: Vec::new(),
+        });
+        self.nets.push(net);
+        self.carrier_tags.push(carrier_tag);
+    }
+
+    /// Adds a planar face with an outer loop and zero or more interior hole
+    /// loops (each hole loop oriented opposite to the outer loop).
+    pub(crate) fn face_with_holes(
+        &mut self,
+        outer: &[usize],
+        outer_geoms: &[EdgeGeom],
+        holes: &[Vec<usize>],
+        hole_geoms: &[Vec<EdgeGeom>],
+    ) {
+        if holes.len() != hole_geoms.len() {
+            return;
+        }
+        let Some(loop_) = self.build_loop(outer, outer_geoms) else {
+            return;
+        };
+        let mut hole_loops = Vec::with_capacity(holes.len());
+        for (hv, hg) in holes.iter().zip(hole_geoms.iter()) {
+            let Some(hl) = self.build_loop(hv, hg) else {
+                return;
+            };
+            hole_loops.push(hl);
+        }
+        let id = self.next_face;
+        self.next_face += 1;
+        self.faces.push(Face {
+            id,
+            loop_,
+            holes: hole_loops,
+        });
+        self.nets.push(None);
+        self.carrier_tags.push(None);
+    }
+
+    fn build_loop(&mut self, verts: &[usize], geoms: &[EdgeGeom]) -> Option<Vec<HalfEdge>> {
         let n = verts.len();
         if n < 3 || geoms.len() != n {
-            return;
+            return None;
         }
         let mut loop_ = Vec::with_capacity(n);
         for i in 0..n {
             let a = verts[i];
             let b = verts[(i + 1) % n];
             if a == b {
-                return;
+                return None;
             }
             let e = self.edge(a, b, geoms[i]);
             loop_.push(HalfEdge {
@@ -279,23 +333,41 @@ impl AuthoredK {
                 forward: a <= b,
             });
         }
-        let id = self.next_face;
-        self.next_face += 1;
-        self.faces.push(Face { id, loop_ });
-        self.nets.push(net);
-        self.carrier_tags.push(carrier_tag);
+        Some(loop_)
     }
 
     /// The vertex loop of a face, in loop order.
     fn face_vertices(&self, f: &Face) -> Vec<usize> {
-        let mut out = Vec::with_capacity(f.loop_.len());
-        for h in &f.loop_ {
+        self.loop_vertices(&f.loop_)
+    }
+
+    fn loop_vertices(&self, lp: &[HalfEdge]) -> Vec<usize> {
+        let mut out = Vec::with_capacity(lp.len());
+        for h in lp {
             let Some(ed) = self.edges.get(h.edge) else {
                 continue;
             };
             out.push(if h.forward { ed.v0 } else { ed.v1 });
         }
         out
+    }
+
+    fn face_hole_vertices(&self, f: &Face) -> Vec<Vec<usize>> {
+        f.holes.iter().map(|h| self.loop_vertices(h)).collect()
+    }
+
+    fn loop_carriers(&self, lp: &[HalfEdge]) -> Vec<CarrierClass> {
+        lp.iter()
+            .map(|h| match self.edges.get(h.edge) {
+                Some(edge) => match edge.geom {
+                    EdgeGeom::Line => CarrierClass::Line,
+                    EdgeGeom::Circle => CarrierClass::Circle,
+                    EdgeGeom::Conic => CarrierClass::Conic,
+                    EdgeGeom::Spline => CarrierClass::Spline,
+                },
+                None => CarrierClass::Line,
+            })
+            .collect()
     }
 
     /// Reverses one face loop and keeps its net's `loop_uv` on the same
@@ -311,6 +383,12 @@ impl AuthoredK {
         f.loop_.reverse();
         for h in f.loop_.iter_mut() {
             h.forward = !h.forward;
+        }
+        for hole in f.holes.iter_mut() {
+            hole.reverse();
+            for h in hole.iter_mut() {
+                h.forward = !h.forward;
+            }
         }
         let Some(slot) = self.nets.get_mut(fi) else {
             return;
@@ -380,7 +458,19 @@ impl AuthoredK {
                     forward: h.forward,
                 })
                 .collect();
-            self.faces.push(Face { id, loop_ });
+            let holes = f
+                .holes
+                .iter()
+                .map(|hl| {
+                    hl.iter()
+                        .map(|h| HalfEdge {
+                            edge: h.edge + eoff,
+                            forward: h.forward,
+                        })
+                        .collect()
+                })
+                .collect();
+            self.faces.push(Face { id, loop_, holes });
         }
         for (key, &e) in &other.registry {
             self.registry.insert((key.0 + voff, key.1 + voff), e + eoff);
@@ -405,9 +495,10 @@ impl AuthoredK {
         self.reconciliation_fired |= other.reconciliation_fired;
     }
 
-    /// The authored Euler characteristic `V - E + F`.
+    /// The authored Euler characteristic `V - E + sum(1 - holes.len())`.
     pub(crate) fn euler(&self) -> i64 {
-        self.vertices.len() as i64 - self.edges.len() as i64 + self.faces.len() as i64
+        let face_euler: i64 = self.faces.iter().map(|f| 1 - f.holes.len() as i64).sum();
+        self.vertices.len() as i64 - self.edges.len() as i64 + face_euler
     }
 
     /// The boundary-closure / orientation certificate: every edge is used
@@ -418,17 +509,19 @@ impl AuthoredK {
         let mut uses = vec![0u32; self.edges.len()];
         let mut fwd = vec![0u32; self.edges.len()];
         for f in &self.faces {
-            if f.loop_.len() < 3 {
-                return Err(format!("face {} has fewer than three half-edges", f.id));
-            }
-            for h in &f.loop_ {
-                let Some(u) = uses.get_mut(h.edge) else {
-                    return Err(format!("face {} references unknown edge {}", f.id, h.edge));
-                };
-                *u += 1;
-                if h.forward {
-                    if let Some(x) = fwd.get_mut(h.edge) {
-                        *x += 1;
+            for lp in std::iter::once(&f.loop_).chain(f.holes.iter()) {
+                if lp.len() < 3 {
+                    return Err(format!("face {} has fewer than three half-edges", f.id));
+                }
+                for h in lp {
+                    let Some(u) = uses.get_mut(h.edge) else {
+                        return Err(format!("face {} references unknown edge {}", f.id, h.edge));
+                    };
+                    *u += 1;
+                    if h.forward {
+                        if let Some(x) = fwd.get_mut(h.edge) {
+                            *x += 1;
+                        }
                     }
                 }
             }
@@ -468,6 +561,20 @@ impl AuthoredK {
             if vs.len() < 3 {
                 continue;
             }
+            if !f.holes.is_empty() {
+                let hole_vs = self.face_hole_vertices(f);
+                for [i0, i1, i2] in truck_shapeops::boolean::nassemble::triangulate_face(
+                    &self.vertices,
+                    &vs,
+                    &hole_vs,
+                ) {
+                    let p0 = self.vertices[i0];
+                    let p1 = self.vertices[i1];
+                    let p2 = self.vertices[i2];
+                    six_v += dot(p0, cross(p1, p2));
+                }
+                continue;
+            }
             if let Some(tris) = self.uv_strip_triangles(fi, &vs) {
                 for [i0, i1, i2] in tris {
                     let p0 = self.vertices[i0];
@@ -497,6 +604,25 @@ impl AuthoredK {
         for (fi, f) in self.faces.iter().enumerate() {
             let vs = self.face_vertices(f);
             if vs.len() < 3 {
+                continue;
+            }
+            if !f.holes.is_empty() {
+                let hole_vs = self.face_hole_vertices(f);
+                for [i0, i1, i2] in truck_shapeops::boolean::nassemble::triangulate_face(
+                    &self.vertices,
+                    &vs,
+                    &hole_vs,
+                ) {
+                    if ray_hits_triangle(
+                        p,
+                        dir,
+                        self.vertices[i0],
+                        self.vertices[i1],
+                        self.vertices[i2],
+                    ) {
+                        hits += 1;
+                    }
+                }
                 continue;
             }
             if vs.len() == 3 {
@@ -562,14 +688,36 @@ impl AuthoredK {
             .iter()
             .all(|p| p[1].abs() <= EPS || (p[1] - 1.0).abs() <= EPS)
         {
-            1usize
+            Some(1usize)
         } else if uv
             .iter()
             .all(|p| p[0].abs() <= EPS || (p[0] - 1.0).abs() <= EPS)
         {
-            0usize
+            Some(0usize)
         } else {
-            return None;
+            None
+        };
+        let Some(rail_axis) = rail_axis else {
+            // General (u, v) boundary loop (e.g. a revolved curved meridian
+            // patch with vertices on all four sides, with or without a pole):
+            // triangulate the domain polygon in UV space and map back to `vs`.
+            let poly_uv = net.trim_uv();
+            let pos = net.trim_uv_positions();
+            let poly2d: Vec<(f64, f64)> = poly_uv.iter().map(|p| (p[0], p[1])).collect();
+            let tris = earclip_checked(&poly2d).ok()?;
+            let ccw = signed_area_2d(&poly2d) >= 0.0;
+            let mut out = Vec::with_capacity(tris.len());
+            for [a, b, c] in tris {
+                let (Some(&pa), Some(&pb), Some(&pc)) = (pos.get(a), pos.get(b), pos.get(c)) else {
+                    continue;
+                };
+                if pa == pb || pb == pc || pa == pc {
+                    continue;
+                }
+                let tri = [vs[pa], vs[pb], vs[pc]];
+                out.push(if ccw { tri } else { [tri[0], tri[2], tri[1]] });
+            }
+            return (!out.is_empty()).then_some(out);
         };
         let run_axis = 1 - rail_axis;
         let mut bot: Vec<(f64, usize)> = Vec::new();
@@ -632,25 +780,29 @@ impl AuthoredK {
         let mut faces = Vec::with_capacity(self.faces.len());
         for (index, f) in self.faces.iter().enumerate() {
             let loop_ = self.face_vertices(f);
-            let carriers: Vec<CarrierClass> = f
-                .loop_
-                .iter()
-                .map(|h| match self.edges.get(h.edge) {
-                    Some(edge) => match edge.geom {
-                        EdgeGeom::Line => CarrierClass::Line,
-                        EdgeGeom::Circle => CarrierClass::Circle,
-                        EdgeGeom::Conic => CarrierClass::Conic,
-                        EdgeGeom::Spline => CarrierClass::Spline,
-                    },
-                    None => CarrierClass::Line,
-                })
-                .collect();
+            let carriers = self.loop_carriers(&f.loop_);
+            let holes = self.face_hole_vertices(f);
+            let hole_carriers: Vec<Vec<CarrierClass>> =
+                f.holes.iter().map(|hl| self.loop_carriers(hl)).collect();
             let authored_net = self.nets.get(index).and_then(|net| net.clone());
-            let outer_uv = match authored_net.as_ref() {
-                Some(net) if loop_.len() > 4 => net.loop_uv().to_vec(),
-                _ => Vec::new(),
+            let (net, outer_uv, hole_uvs) = if let Some(net) = authored_net {
+                let outer_uv = if loop_.len() > 4 {
+                    net.loop_uv().to_vec()
+                } else {
+                    Vec::new()
+                };
+                (Some(net), outer_uv, Vec::new())
+            } else if !holes.is_empty() {
+                let (net, outer_uv, hole_uvs) =
+                    planar_polygon_net_with_holes(&vertices, &loop_, &holes);
+                (net, outer_uv, hole_uvs)
+            } else {
+                (
+                    planar_polygon_net(&vertices, &loop_),
+                    Vec::new(),
+                    Vec::new(),
+                )
             };
-            let net = authored_net.or_else(|| planar_polygon_net(&vertices, &loop_));
             let (carrier_id, span_uv_domain) = match self.carrier_tags.get(index).copied().flatten()
             {
                 Some((id, domain)) => (Some(CarrierId(id)), Some(domain)),
@@ -659,11 +811,11 @@ impl AuthoredK {
             faces.push(LeafFaceInput {
                 loop_,
                 carriers,
-                holes: Vec::new(),
-                hole_carriers: Vec::new(),
+                holes,
+                hole_carriers,
                 net,
                 outer_uv,
-                hole_uvs: Vec::new(),
+                hole_uvs,
                 carrier_id,
                 span_uv_domain,
             });
@@ -705,6 +857,24 @@ impl AuthoredK {
                     byte(&mut h, b);
                 }
                 byte(&mut h, if he.forward { 1 } else { 0 });
+            }
+        }
+        if self.faces.iter().any(|f| !f.holes.is_empty()) {
+            for f in &self.faces {
+                for b in f.holes.len().to_le_bytes() {
+                    byte(&mut h, b);
+                }
+                for hole in &f.holes {
+                    for b in hole.len().to_le_bytes() {
+                        byte(&mut h, b);
+                    }
+                    for he in hole {
+                        for b in he.edge.to_le_bytes() {
+                            byte(&mut h, b);
+                        }
+                        byte(&mut h, if he.forward { 1 } else { 0 });
+                    }
+                }
             }
         }
         // RZ-35: the station flags are part of the authored identity only when
@@ -933,7 +1103,7 @@ pub(crate) const RING_SEGMENTS: usize = 32;
 // ---------------------------------------------------------------------------
 
 /// Signed area of a closed 2-D loop (shoelace); positive for counter-clockwise.
-fn signed_area_2d(poly: &[(f64, f64)]) -> f64 {
+pub(crate) fn signed_area_2d(poly: &[(f64, f64)]) -> f64 {
     let mut a = 0.0;
     let n = poly.len();
     for i in 0..n {
@@ -1312,7 +1482,59 @@ pub(crate) fn conic_ruled_arc_net(
     )
 }
 
-/// Emits an exact 5-face O-grid planar disk cap (1 center degree-`(2,2)`
+/// Exact single-span degree-`(2, 1)` rational Bezier net for a conic segment
+/// with one end collapsed to the revolution axis (`r = 0`).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn conic_ruled_arc_pole_net(
+    z_pole: f64,
+    z_rim: f64,
+    r_rim: f64,
+    pole_at_v0: bool,
+    ax: P3,
+    ay: P3,
+    theta_a: f64,
+    theta_b: f64,
+    u_params: &[f64],
+) -> Option<RationalNet> {
+    let delta = theta_b - theta_a;
+    let alpha = 0.5 * delta;
+    let w_mid = alpha.cos();
+    if !(w_mid > 0.1 && w_mid.is_finite()) || u_params.len() < 2 {
+        return None;
+    }
+    let theta_m = 0.5 * (theta_a + theta_b);
+    let pole = [0.0, 0.0, z_pole];
+    let c_rim = [0.0, 0.0, z_rim];
+    let r0 = ellipse_pt(c_rim, ax, ay, r_rim, r_rim, theta_a);
+    let r1 = ellipse_pt(c_rim, ax, ay, r_rim / w_mid, r_rim / w_mid, theta_m);
+    let r2 = ellipse_pt(c_rim, ax, ay, r_rim, r_rim, theta_b);
+    let (points, loop_uv, depart) = if pole_at_v0 {
+        let mut luv = Vec::with_capacity(u_params.len() + 1);
+        luv.push([0.0, 0.0]);
+        for &u in u_params.iter().rev() {
+            luv.push([u, 1.0]);
+        }
+        (vec![pole, pole, pole, r0, r1, r2], luv, [1.0, 0.0])
+    } else {
+        let mut luv = Vec::with_capacity(u_params.len() + 1);
+        luv.push([1.0, 1.0]);
+        for &u in u_params {
+            luv.push([u, 0.0]);
+        }
+        (vec![r0, r1, r2, pole, pole, pole], luv, [0.0, 1.0])
+    };
+    RationalNet::from_parts_with_pole(
+        2,
+        1,
+        vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+        vec![0.0, 0.0, 1.0, 1.0],
+        points,
+        vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+        loop_uv,
+        0,
+        depart,
+    )
+}
 /// diamond + 4 exact 90-degree degree-`(2,1)` rational wings) onto `k` for a
 /// full 360-degree circular/elliptical rim `rim_verts` (`len = 4 * q_steps`).
 ///
@@ -1457,32 +1679,20 @@ fn flat_disk_cap(profile: &[(f64, f64)], full: bool, i: usize, j: usize) -> bool
 /// The number of exact rational quadratic chunks (1, 2 or 4, each at most 90
 /// degrees) [`revolve_profile`] builds this revolution from, or `None` when
 /// it builds the faceted ring of `segments` steps instead. The exact path
-/// applies whenever no non-flat segment touches the axis and the steps divide
-/// into the chunks.
+/// applies whenever `segments` divides evenly into the chunks.
 pub(crate) fn exact_revolution_chunks(
     profile: &[(f64, f64)],
     arc_deg: f64,
     segments: usize,
 ) -> Option<usize> {
-    let m = profile.len();
+    let _ = profile;
     let full = (arc_deg - 360.0).abs() <= f64::MIN_POSITIVE;
-    let has_non_flat_pole = (0..m).any(|i| {
-        let j = (i + 1) % m;
-        let (xi, zi) = profile[i];
-        let (xj, zj) = profile[j];
-        if xi == 0.0 && xj == 0.0 {
-            return false;
-        }
-        if flat_disk_cap(profile, full, i, j) {
-            return false;
-        }
-        xi == 0.0 || xj == 0.0 || (xi == 0.0 && zi != zj)
-    });
+    const DEG_EPS: f64 = 1.0e-9; // H-3: dimensionless angular degree guard
     let n_chunks = if full {
         4usize
-    } else if arc_deg <= 90.0 + 1.0e-9 {
+    } else if arc_deg <= 90.0 + DEG_EPS {
         1usize
-    } else if arc_deg <= 180.0 + 1.0e-9 {
+    } else if arc_deg <= 180.0 + DEG_EPS {
         2usize
     } else {
         4usize
@@ -1490,9 +1700,8 @@ pub(crate) fn exact_revolution_chunks(
     // A faceted ring is a different solid from the revolution: its facet
     // edges meet other parts where the revolution's surface would not.
     (std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
-        && !has_non_flat_pole
         && segments % n_chunks == 0
-        && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9)
+        && (arc_deg / (n_chunks as f64)) <= 90.0 + DEG_EPS)
         .then_some(n_chunks)
 }
 
@@ -1678,13 +1887,30 @@ fn revolve_profile_conic(
         ((xi == 0.0) ^ (xj == 0.0)) && zi == zj
     };
 
-    // Allocate shared axis vertices only for partial wedges touching x == 0.
-    let mut axis: Vec<Option<usize>> = vec![None; m];
-    if !full {
-        for (i, &(x, z)) in profile.iter().enumerate() {
-            if x == 0.0 {
-                axis[i] = Some(k.vertex([0.0, 0.0, z]));
+    // Allocate shared axis vertices for every on-axis profile vertex that
+    // belongs to at least one non-flat segment (both full cones/poles and
+    // partial wedges touching `x == 0`).
+    let mut axis_needed = vec![false; m];
+    for i in 0..m {
+        let j = (i + 1) % m;
+        let (xi, _) = profile[i];
+        let (xj, _) = profile[j];
+        if xi == 0.0 && xj == 0.0 {
+            continue;
+        }
+        if !flat_disk_cap(i, j) {
+            if xi == 0.0 {
+                axis_needed[i] = true;
             }
+            if xj == 0.0 {
+                axis_needed[j] = true;
+            }
+        }
+    }
+    let mut axis: Vec<Option<usize>> = vec![None; m];
+    for (i, &(x, z)) in profile.iter().enumerate() {
+        if x == 0.0 && axis_needed[i] {
+            axis[i] = Some(k.vertex([0.0, 0.0, z]));
         }
     }
 
@@ -1751,45 +1977,84 @@ fn revolve_profile_conic(
             }
             continue;
         }
-        let band_h = ((xj - xi).hypot(zj - zi)).max(1.0e-6);
-        let arc_len = (0.5 * (xi + xj) * chunk_rad).max(1.0e-6);
+        let raw_h = (xj - xi).hypot(zj - zi);
+        let raw_arc = 0.5 * (xi + xj) * chunk_rad;
+        let span_ref = raw_h.max(raw_arc).max(f64::MIN_POSITIVE);
+        let band_h = raw_h.max(1.0e-12 * span_ref); // H-3: scaled to patch span
+        let arc_len = raw_arc.max(1.0e-12 * span_ref); // H-3: scaled to patch span
         for q in 0..n_chunks {
             let st0 = chunk_bounds[q];
             let chunk_steps = chunk_bounds[q + 1] - st0;
             let u_params = chunk_u(q);
             let th_a = start_rad + (q as f64) * chunk_rad;
             let th_b = th_a + chunk_rad;
-            let net = conic_ruled_arc_net(
-                [0.0, 0.0, zi],
-                xi,
-                xi,
-                [0.0, 0.0, zj],
-                xj,
-                xj,
-                ax,
-                ay,
-                th_a,
-                th_b,
-                &u_params,
-            );
-            let mut verts = Vec::with_capacity(2 * (chunk_steps + 1));
-            let mut fgeoms = Vec::with_capacity(2 * (chunk_steps + 1));
-            for s in 0..=chunk_steps {
-                verts.push(vid[wrap(st0 + s)][i]);
-                if s < chunk_steps {
-                    fgeoms.push(EdgeGeom::Circle);
-                } else {
-                    fgeoms.push(geoms[i]);
+            let (net, verts, fgeoms) = if xi == 0.0 {
+                let axis_v = axis[i].unwrap_or(0);
+                let net = conic_ruled_arc_pole_net(zi, zj, xj, true, ax, ay, th_a, th_b, &u_params);
+                let mut verts = Vec::with_capacity(chunk_steps + 2);
+                let mut fgeoms = Vec::with_capacity(chunk_steps + 2);
+                verts.push(axis_v);
+                fgeoms.push(geoms[i]);
+                for s in (0..=chunk_steps).rev() {
+                    verts.push(vid[wrap(st0 + s)][j]);
+                    if s > 0 {
+                        fgeoms.push(EdgeGeom::Circle);
+                    } else {
+                        fgeoms.push(geoms[i]);
+                    }
                 }
-            }
-            for s in (0..=chunk_steps).rev() {
-                verts.push(vid[wrap(st0 + s)][j]);
-                if s > 0 {
-                    fgeoms.push(EdgeGeom::Circle);
-                } else {
-                    fgeoms.push(geoms[i]);
+                (net, verts, fgeoms)
+            } else if xj == 0.0 {
+                let axis_v = axis[j].unwrap_or(0);
+                let net =
+                    conic_ruled_arc_pole_net(zj, zi, xi, false, ax, ay, th_a, th_b, &u_params);
+                let mut verts = Vec::with_capacity(chunk_steps + 2);
+                let mut fgeoms = Vec::with_capacity(chunk_steps + 2);
+                verts.push(axis_v);
+                fgeoms.push(geoms[i]);
+                for s in 0..=chunk_steps {
+                    verts.push(vid[wrap(st0 + s)][i]);
+                    if s < chunk_steps {
+                        fgeoms.push(EdgeGeom::Circle);
+                    } else {
+                        fgeoms.push(geoms[i]);
+                    }
                 }
-            }
+                (net, verts, fgeoms)
+            } else {
+                let net = conic_ruled_arc_net(
+                    [0.0, 0.0, zi],
+                    xi,
+                    xi,
+                    [0.0, 0.0, zj],
+                    xj,
+                    xj,
+                    ax,
+                    ay,
+                    th_a,
+                    th_b,
+                    &u_params,
+                );
+                let mut verts = Vec::with_capacity(2 * (chunk_steps + 1));
+                let mut fgeoms = Vec::with_capacity(2 * (chunk_steps + 1));
+                for s in 0..=chunk_steps {
+                    verts.push(vid[wrap(st0 + s)][i]);
+                    if s < chunk_steps {
+                        fgeoms.push(EdgeGeom::Circle);
+                    } else {
+                        fgeoms.push(geoms[i]);
+                    }
+                }
+                for s in (0..=chunk_steps).rev() {
+                    verts.push(vid[wrap(st0 + s)][j]);
+                    if s > 0 {
+                        fgeoms.push(EdgeGeom::Circle);
+                    } else {
+                        fgeoms.push(geoms[i]);
+                    }
+                }
+                (net, verts, fgeoms)
+            };
             let cid = next_cid;
             next_cid += 1;
             let tag = Some((
@@ -1819,7 +2084,7 @@ fn revolve_profile_conic(
 /// when the profile is a simple polygon (a convex one for a quad), so a cap
 /// carries no internal diagonals another face could take for boundary;
 /// otherwise ear-clipped triangles (`LOOK_EARCLIP_CAPS=1` forces those).
-fn meridian_caps(
+pub(crate) fn meridian_caps(
     k: &mut AuthoredK,
     cap0: &[usize],
     capn: &[usize],
@@ -1891,10 +2156,13 @@ pub(crate) fn triangulate_cap(
 /// [`AuthoredK::validate`].
 pub(crate) fn orient_outward(k: &mut AuthoredK) {
     let nf = k.faces.len();
-    let mut incidence: HashMap<usize, Vec<(usize, bool)>> = HashMap::new();
+    let mut incidence: std::collections::BTreeMap<usize, Vec<(usize, bool)>> =
+        std::collections::BTreeMap::new();
     for (fi, f) in k.faces.iter().enumerate() {
-        for h in &f.loop_ {
-            incidence.entry(h.edge).or_default().push((fi, h.forward));
+        for lp in std::iter::once(&f.loop_).chain(f.holes.iter()) {
+            for h in lp {
+                incidence.entry(h.edge).or_default().push((fi, h.forward));
+            }
         }
     }
     let mut flipped = vec![false; nf];
@@ -1907,7 +2175,11 @@ pub(crate) fn orient_outward(k: &mut AuthoredK) {
         let mut stack = vec![start];
         while let Some(fi) = stack.pop() {
             let half: Vec<(usize, bool)> = match k.faces.get(fi) {
-                Some(f) => f.loop_.iter().map(|h| (h.edge, h.forward)).collect(),
+                Some(f) => std::iter::once(&f.loop_)
+                    .chain(f.holes.iter())
+                    .flat_map(|lp| lp.iter())
+                    .map(|h| (h.edge, h.forward))
+                    .collect(),
                 None => continue,
             };
             for (e, fwd) in half {
@@ -2420,10 +2692,39 @@ fn planar_polygon_net(vertices: &[P3], loop_: &[usize]) -> Option<RationalNet> {
     if loop_.len() < 3 || loop_.len() == 4 {
         return None;
     }
-    let points: Vec<P3> = loop_
+    planar_polygon_net_with_holes(vertices, loop_, &[]).0
+}
+
+fn planar_polygon_net_with_holes(
+    vertices: &[P3],
+    loop_: &[usize],
+    holes: &[Vec<usize>],
+) -> (Option<RationalNet>, Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) {
+    let empty = || (None, Vec::new(), Vec::new());
+    if loop_.len() < 3 {
+        return empty();
+    }
+    let Some(points) = loop_
         .iter()
         .map(|&index| vertices.get(index).copied())
-        .collect::<Option<_>>()?;
+        .collect::<Option<Vec<P3>>>()
+    else {
+        return empty();
+    };
+    let mut hole_pts: Vec<Vec<P3>> = Vec::with_capacity(holes.len());
+    for hole in holes {
+        if hole.len() < 3 {
+            return empty();
+        }
+        let Some(hp) = hole
+            .iter()
+            .map(|&index| vertices.get(index).copied())
+            .collect::<Option<Vec<P3>>>()
+        else {
+            return empty();
+        };
+        hole_pts.push(hp);
+    }
     let sub = |a: P3, b: P3| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: P3, b: P3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let cross = |a: P3, b: P3| {
@@ -2443,33 +2744,45 @@ fn planar_polygon_net(vertices: &[P3], loop_: &[usize]) -> Option<RationalNet> {
     }
     let length = dot(normal, normal).sqrt();
     if !(length > 0.0) {
-        return None;
+        return empty();
     }
     let normal = normal.map(|c| c / length);
     let origin = points[0];
     let edge = sub(points[1], origin);
     let along = dot(edge, edge).sqrt();
     if !(along > 0.0) {
-        return None;
+        return empty();
     }
     let e1 = edge.map(|c| c / along);
     let e2 = cross(normal, e1);
     let size = points
         .iter()
+        .chain(hole_pts.iter().flatten())
         .map(|&p| dot(sub(p, origin), sub(p, origin)).sqrt())
-        .fold(0.0, f64::max);
+        .fold(0.0_f64, f64::max)
+        .max(f64::MIN_POSITIVE);
+    let planar_tol = 1.0e-9 * size; // H-3: planarity check scaled by polygon extent `size`
     if points
         .iter()
-        .any(|&p| dot(sub(p, origin), normal).abs() > 1.0e-9 * size.max(1.0))
+        .chain(hole_pts.iter().flatten())
+        .any(|&p| dot(sub(p, origin), normal).abs() > planar_tol)
     {
-        return None;
+        return empty();
     }
     let local: Vec<[f64; 2]> = points
         .iter()
         .map(|&p| [dot(sub(p, origin), e1), dot(sub(p, origin), e2)])
         .collect();
+    let local_holes: Vec<Vec<[f64; 2]>> = hole_pts
+        .iter()
+        .map(|hp| {
+            hp.iter()
+                .map(|&p| [dot(sub(p, origin), e1), dot(sub(p, origin), e2)])
+                .collect()
+        })
+        .collect();
     let (mut s0, mut s1, mut t0, mut t1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
-    for &[s, t] in &local {
+    for &[s, t] in local.iter().chain(local_holes.iter().flatten()) {
         s0 = s0.min(s);
         s1 = s1.max(s);
         t0 = t0.min(t);
@@ -2477,7 +2790,7 @@ fn planar_polygon_net(vertices: &[P3], loop_: &[usize]) -> Option<RationalNet> {
     }
     let (ds, dt) = (s1 - s0, t1 - t0);
     if !(ds > 0.0 && dt > 0.0) {
-        return None;
+        return empty();
     }
     let corner = |s: f64, t: f64| -> P3 {
         [
@@ -2493,26 +2806,30 @@ fn planar_polygon_net(vertices: &[P3], loop_: &[usize]) -> Option<RationalNet> {
         corner(s0, t1),
         corner(s1, t1),
     ];
-    let loop_uv: Vec<[f64; 2]> = local
+    let to_uv = |&[s, t]: &[f64; 2]| {
+        [
+            ((s - s0) / ds).clamp(0.0, 1.0),
+            ((t - t0) / dt).clamp(0.0, 1.0),
+        ]
+    };
+    let loop_uv: Vec<[f64; 2]> = local.iter().map(to_uv).collect();
+    let hole_uvs: Vec<Vec<[f64; 2]>> = local_holes
         .iter()
-        .map(|&[s, t]| {
-            [
-                ((s - s0) / ds).clamp(0.0, 1.0),
-                ((t - t0) / dt).clamp(0.0, 1.0),
-            ]
-        })
+        .map(|lh| lh.iter().map(to_uv).collect())
         .collect();
-    let net = RationalNet::from_parts(
+    let Some(net) = RationalNet::from_parts(
         1,
         1,
         vec![0.0, 0.0, 1.0, 1.0],
         vec![0.0, 0.0, 1.0, 1.0],
         control,
         vec![1.0; 4],
-        loop_uv,
-    )?;
+        loop_uv.clone(),
+    ) else {
+        return empty();
+    };
     truck_shapeops::boolean::witness::event("leaf", "planar_polygon_net"); // @witness(leaf.planar_polygon_net)
-    Some(net)
+    (Some(net), loop_uv, hole_uvs)
 }
 
 fn net_patch(net: &RationalNet) -> Option<RationalPatch> {
@@ -2580,7 +2897,8 @@ pub fn g8_corner_gap_census(out: &LeafSolid) -> Vec<(usize, f64)> {
 pub fn g8_shared_edge_side_gap_census(out: &LeafSolid) -> SideGapCensus {
     let boundary = out.boundary();
     let tau_in = truck_epistemics::Policy::default_construction().tau_in;
-    let mut uses: HashMap<(usize, usize), Vec<(usize, usize)>> = HashMap::new();
+    let mut uses: std::collections::BTreeMap<(usize, usize), Vec<(usize, usize)>> =
+        std::collections::BTreeMap::new();
     for (fi, face) in boundary.faces().iter().enumerate() {
         if face.net().is_none() {
             continue;
@@ -2626,20 +2944,23 @@ pub fn g8_shared_edge_side_gap_census(out: &LeafSolid) -> SideGapCensus {
             continue;
         }
         // Parameterize the shared edge from the canonical low vertex to the
-        // high vertex on BOTH faces, so the 9 samples compare the same point.
+        // high vertex on BOTH faces, using `side_start_uv` so a pole edge
+        // leaves at its departure parameter rather than its arrival parameter.
         let left_uv = net_left.loop_uv();
         let right_uv = net_right.loop_uv();
+        let left_start = net_left.side_start_uv(left_uv);
+        let right_start = net_right.side_start_uv(right_uv);
         let left_next = (pos_a + 1) % count_left;
         let right_next = (pos_b + 1) % count_right;
         let (from_left, to_left) = if left.loop_()[pos_a] == edge.0 {
-            (left_uv[pos_a], left_uv[left_next])
+            (left_start[pos_a], left_uv[left_next])
         } else {
-            (left_uv[left_next], left_uv[pos_a])
+            (left_uv[left_next], left_start[pos_a])
         };
         let (from_right, to_right) = if right.loop_()[pos_b] == edge.0 {
-            (right_uv[pos_b], right_uv[right_next])
+            (right_start[pos_b], right_uv[right_next])
         } else {
-            (right_uv[right_next], right_uv[pos_b])
+            (right_uv[right_next], right_start[pos_b])
         };
         let mut gap = 0.0f64;
         for step in 0..SIDE_GAP_SAMPLES {
@@ -3165,5 +3486,40 @@ mod tests {
         let again = super::loft::build(&spec).expect("the second run builds");
         assert_eq!(again.k.digest(), built.k.digest());
         assert_eq!(again.k.correspondence(), built.k.correspondence());
+    }
+
+    #[test]
+    fn full_cone_revolve_emits_exact_pole_nets_across_scales() {
+        let scales = [1.0e-3, 1.0, 1.0e3]; // H-3: test multi-scale ladder
+        for scale in scales {
+            let spec = SolidSpec::Cone {
+                bottom_radius: 2.0 * scale,
+                top_radius: 0.0,
+                height: 3.0 * scale,
+            };
+            let recipe = Recipe::Solid(spec);
+            let leaf = build_leaf(&recipe, &identity()).expect("full cone builds");
+            let verdict = check_leaf(&leaf, (&recipe, &identity()));
+            assert!(
+                matches!(verdict, ClaimVerdict::Proven(())),
+                "scale {scale}: {verdict:?}"
+            );
+            let pole_faces = leaf
+                .boundary()
+                .faces()
+                .iter()
+                .filter(|f| f.net().is_some_and(|n| n.pole().is_some()))
+                .count();
+            assert_eq!(
+                pole_faces, 4,
+                "four exact conic pole sectors at scale {scale}"
+            );
+            let gaps = g8_corner_gap_census(&leaf);
+            let max_gap = gaps.iter().map(|&(_, g)| g).fold(0.0_f64, f64::max);
+            assert!(
+                max_gap <= 1.0e-12 * scale, // H-3: test gap scaled by cone scale
+                "scale {scale} max_gap {max_gap}"
+            );
+        }
     }
 }
