@@ -5,9 +5,13 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::OnceLock;
 
+use truck_epistemics::{
+    P2GradeRequirement, PerProperty, Policy, Requirement, with_construction_policy,
+};
 use truck_shapeops::boolean::blend_curved::rewrite_curved_edge;
-use truck_shapeops::boolean::blend_rewrite::BlendKind;
-use truck_shapeops::boolean::blend_rewrite::rewrite_blend;
+use truck_shapeops::boolean::blend_rewrite::{
+    BlendKind, VariableBlendKind, rewrite_blend, rewrite_variable_blend,
+};
 use truck_shapeops::boolean::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, FaceCarrier, ResultEdge, ResultTable,
 };
@@ -1030,4 +1034,406 @@ fn open_fillet_whose_spring_crosses_a_support_seam_consumes_the_strip() {
     let (v1, _) = out.exact_volume_and_area();
     eprintln!("seam: {rep:?} dv={} expected={}", v1 - v0, len * area);
     assert_rel(v1 - v0, len * area, 1.0e-9, "prism fillet across the seam");
+}
+
+#[test]
+fn g2_edge_quartic_bezier_exact_and_scale_invariant() {
+    const SCALE_MICRO: f64 = 1.0e-3; // H-3: dimensionless scale probe
+    const PROBE_REL: f64 = 1.0e-6; // H-3: dimensionless centroid match band
+    const G2_REL_TOL: f64 = 1.0e-7; // H-3: dimensionless test relative tolerance
+    for (tag, scale, shift) in [
+        ("micro", SCALE_MICRO, [0.0, 0.0, 0.0]),
+        ("unit", 1.0_f64, [0.0, 0.0, 0.0]),
+        ("macro", 1.0e3_f64, [0.0, 0.0, 0.0]),
+        ("far", 1.0_f64, [1234.5, -2345.6, 3456.7]),
+    ] {
+        let box_tree = box_node(
+            20.0 * scale,
+            10.0 * scale,
+            10.0 * scale,
+            10.0 * scale + shift[0],
+            5.0 * scale + shift[1],
+            5.0 * scale + shift[2],
+        );
+        let tbl = table_of(&box_tree);
+        let h = tbl
+            .logical_edges()
+            .find(|e| {
+                let c = e.carrier.center();
+                (c[0] - (20.0 * scale + shift[0])).abs() < PROBE_REL * scale
+                    && (c[2] - (10.0 * scale + shift[2])).abs() < PROBE_REL * scale
+            })
+            .expect("+X/+Z edge along Y")
+            .handle;
+
+        let out = rewrite_variable_blend(
+            &tbl,
+            &[h],
+            VariableBlendKind::G2Fillet {
+                radius: 3.0 * scale,
+            },
+        )
+        .unwrap_or_else(|e| panic!("g2-edge {tag} failed: {}", detail(&e)));
+        assert!(
+            !out.is_certified(),
+            "g2-edge {tag}: quartic spline canal must not claim Certified"
+        );
+        let out_tbl = out.value;
+        let summary = out_tbl.topology_summary();
+        assert_eq!(summary.open_edges, 0, "g2-edge {tag}: open edges");
+        assert_eq!(summary.nonmanifold_edges, 0, "g2-edge {tag}: nonmanifold");
+        assert!(
+            out_tbl
+                .faces()
+                .iter()
+                .all(|f| !matches!(f.carrier, FaceCarrier::Faceted)),
+            "g2-edge {tag}: no faceted fallback"
+        );
+        let (v, a) = out_tbl.exact_volume_and_area();
+        assert_rel(
+            v,
+            1991.0 * scale.powi(3),
+            G2_REL_TOL,
+            &format!("g2-edge {tag} V"),
+        );
+        assert_rel(
+            a,
+            989.543_194_396_835_2 * scale.powi(2),
+            G2_REL_TOL,
+            &format!("g2-edge {tag} A"),
+        );
+
+        if tag == "unit" {
+            let strict = Policy::new(
+                0.1,
+                0.1,
+                0.1,
+                PerProperty {
+                    p1: Requirement::Required,
+                    p2: Requirement::Required,
+                    p3: Requirement::Required,
+                    p4: Requirement::Reported,
+                    p5: Requirement::Required,
+                },
+                P2GradeRequirement::CertifiedMinimum,
+            )
+            .expect("policy");
+            let refused = with_construction_policy(strict, || {
+                rewrite_variable_blend(&tbl, &[h], VariableBlendKind::G2Fillet { radius: 3.0 })
+            });
+            assert!(refused.is_err(), "CertifiedMinimum must refuse G2Fillet");
+        }
+    }
+}
+
+#[test]
+fn asymmetric_variable_chamfer_exact_and_grade_honest() {
+    const SCALE_MICRO: f64 = 1.0e-3; // H-3: dimensionless scale probe
+    const PROBE_REL: f64 = 1.0e-6; // H-3: dimensionless centroid match band
+    const CHAMFER_REL_TOL: f64 = 1.0e-6; // H-3: dimensionless test relative tolerance
+    for (tag, scale, shift) in [
+        ("micro", SCALE_MICRO, [0.0, 0.0, 0.0]),
+        ("unit", 1.0_f64, [0.0, 0.0, 0.0]),
+        ("macro", 1.0e3_f64, [0.0, 0.0, 0.0]),
+        ("far", 1.0_f64, [1234.5, -2345.6, 3456.7]),
+    ] {
+        let box_tree = box_node(
+            20.0 * scale,
+            10.0 * scale,
+            10.0 * scale,
+            10.0 * scale + shift[0],
+            5.0 * scale + shift[1],
+            5.0 * scale + shift[2],
+        );
+        let tbl = table_of(&box_tree);
+        let h = tbl
+            .logical_edges()
+            .find(|e| {
+                let c = e.carrier.center();
+                (c[0] - (20.0 * scale + shift[0])).abs() < PROBE_REL * scale
+                    && (c[2] - (10.0 * scale + shift[2])).abs() < PROBE_REL * scale
+            })
+            .expect("+X/+Z edge along Y")
+            .handle;
+
+        let (d1_0, d1_1, d2_0, d2_1) = (1.0 * scale, 3.0 * scale, 2.0 * scale, 4.0 * scale);
+        let out = rewrite_variable_blend(
+            &tbl,
+            &[h],
+            VariableBlendKind::VariableChamferAsymmetric {
+                d1_0,
+                d1_1,
+                d2_0,
+                d2_1,
+            },
+        )
+        .unwrap_or_else(|e| panic!("asymmetric var chamfer {tag} failed: {}", detail(&e)));
+        assert!(
+            !out.is_certified(),
+            "asymmetric var chamfer {tag}: warped quad canal must not claim Certified"
+        );
+        let out_tbl = out.value;
+        let summary = out_tbl.topology_summary();
+        assert_eq!(summary.open_edges, 0);
+        assert_eq!(summary.nonmanifold_edges, 0);
+
+        // Exact integral along Y (length L = 10 * scale):
+        // Note `da` and `db` vary linearly between `(d1_0, d2_0)` and `(d1_1, d2_1)` independent of
+        // whether `chain` traverses +Y or -Y (symmetric integral wrt s -> 1 - s).
+        let len = 10.0 * scale;
+        let v_box = 2000.0 * scale.powi(3);
+        let v_rem = len * (19.0 / 6.0) * scale * scale;
+        let exp_v = v_box - v_rem;
+        // Exact bilinear bevel area via 2D Simpson rule over `S(u, s)` Jacobian `|dS/du x dS/ds|`:
+        // `S(u, s) = (20 - u*db(s), 10*s, 10 - (1-u)*da(s))` * scale.
+        let n_s = 64;
+        let n_u = 32;
+        let simp_w = |idx: usize, n: usize| -> f64 {
+            if idx == 0 || idx == n {
+                1.0
+            } else if idx % 2 == 1 {
+                4.0
+            } else {
+                2.0
+            }
+        };
+        let mut bevel_area_unit = 0.0_f64;
+        for is in 0..=n_s {
+            let s = is as f64 / n_s as f64;
+            let ws = simp_w(is, n_s);
+            let da = 1.0 + 2.0 * s;
+            let db = 2.0 + 2.0 * s;
+            for iu in 0..=n_u {
+                let u = iu as f64 / n_u as f64;
+                let wu = simp_w(iu, n_u);
+                let nx = -10.0 * da;
+                let ny = -(u * da * 2.0 + (1.0 - u) * db * 2.0);
+                let nz = -10.0 * db;
+                bevel_area_unit += ws * wu * (nx * nx + ny * ny + nz * nz).sqrt();
+            }
+        }
+        bevel_area_unit /= (3.0 * n_s as f64) * (3.0 * n_u as f64);
+        let exp_a =
+            1000.0 * scale.powi(2) - (1.0 + 6.0) * scale.powi(2) - len * (2.0 + 3.0) * scale
+                + bevel_area_unit * scale.powi(2);
+        let (v, a) = out_tbl.exact_volume_and_area();
+        assert_rel(
+            v,
+            exp_v,
+            CHAMFER_REL_TOL,
+            &format!("asym var chamfer {tag} V"),
+        );
+        assert_rel(
+            a,
+            exp_a,
+            CHAMFER_REL_TOL,
+            &format!("asym var chamfer {tag} A"),
+        );
+
+        if tag == "unit" {
+            // Single-end pinch on left support (`d1_0 = 0`) + CertifiedMinimum refusal check.
+            let pinched = rewrite_variable_blend(
+                &tbl,
+                &[h],
+                VariableBlendKind::VariableChamferAsymmetric {
+                    d1_0: 0.0,
+                    d1_1: 2.0,
+                    d2_0: 1.0,
+                    d2_1: 3.0,
+                },
+            )
+            .expect("pinched asymmetric variable chamfer")
+            .value;
+            let (vp, _) = pinched.exact_volume_and_area();
+            assert_rel(
+                vp,
+                2000.0 - 10.0 * (7.0 / 6.0),
+                CHAMFER_REL_TOL,
+                "pinched asym V",
+            );
+
+            let strict = Policy::new(
+                0.1,
+                0.1,
+                0.1,
+                PerProperty {
+                    p1: Requirement::Required,
+                    p2: Requirement::Required,
+                    p3: Requirement::Required,
+                    p4: Requirement::Reported,
+                    p5: Requirement::Required,
+                },
+                P2GradeRequirement::CertifiedMinimum,
+            )
+            .expect("policy");
+            let refused = with_construction_policy(strict, || {
+                rewrite_variable_blend(
+                    &tbl,
+                    &[h],
+                    VariableBlendKind::VariableChamferAsymmetric {
+                        d1_0: 1.0,
+                        d1_1: 3.0,
+                        d2_0: 2.0,
+                        d2_1: 4.0,
+                    },
+                )
+            });
+            assert!(
+                refused.is_err(),
+                "CertifiedMinimum must refuse VariableChamferAsymmetric"
+            );
+        }
+    }
+}
+
+#[test]
+fn fillet_hole_waist_knife_edge_sliver_strip_and_tiny_face_exact() {
+    const REL_6: f64 = 1.0e-6; // H-3: dimensionless test relative tolerance
+    // 1. `fillet/hole-waist`: 20x20x2 plate with hole r=3, both rims filleted to r=1.
+    let plate = placed_part(
+        SolidSpec::Box {
+            length: 20.0,
+            width: 20.0,
+            height: 2.0,
+        },
+        0.0,
+        0.0,
+        1.0,
+    );
+    let bore = cyl_node(3.0, 4.0, "z", 0.0, 0.0, 1.0);
+    let drilled = TreeNode::Boolean {
+        boolean: BooleanNode {
+            mode: ModeValue::Subtract,
+            a: Box::new(plate),
+            b: Box::new(bore),
+            label: None,
+            color: None,
+        },
+        placement: None,
+    };
+    let dtbl = table_of(&drilled);
+    let rims: Vec<_> = dtbl
+        .logical_edges()
+        .filter(|e| matches!(e.carrier, EdgeCarrier::Circle { .. }))
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(rims.len(), 2);
+    let hw_out = rewrite_blend(&dtbl, &rims, BlendKind::Fillet { radius: 1.0 })
+        .expect("hole-waist fillet succeeds");
+    assert_eq!(hw_out.topology_summary().open_edges, 0);
+    let (vhw, ahw) = hw_out.exact_volume_and_area();
+    assert_rel(vhw, 734.7586624846977, REL_6, "hole_waist V");
+    assert_rel(ahw, 925.8594996794824, REL_6, "hole_waist A");
+
+    // 2. `fillet/knife-edge`: 5-degree wedge prism height=6, edge on z axis filleted to r=0.1.
+    let beta = 5.0_f64.to_radians();
+    let wedge = placed_part(
+        SolidSpec::Prism {
+            profile: vec![
+                ProfileEdge::Line {
+                    a: [0.0, 0.0, 0.0],
+                    b: [10.0, 0.0, 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [10.0, 0.0, 0.0],
+                    b: [10.0, 10.0 * beta.tan(), 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [10.0, 10.0 * beta.tan(), 0.0],
+                    b: [0.0, 0.0, 0.0],
+                },
+            ],
+            amount: 6.0,
+            both: false,
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let wtbl = table_of(&wedge);
+    let k_edge = wtbl
+        .logical_edges()
+        .find(|e| e.carrier.center()[0].abs() < 0.05 && e.carrier.center()[1].abs() < 0.05)
+        .expect("knife edge")
+        .handle;
+    let kw_out = rewrite_blend(&wtbl, &[k_edge], BlendKind::Fillet { radius: 0.1 })
+        .expect("knife-edge 5 deg fillet");
+    let (vk, ak) = kw_out.exact_volume_and_area();
+    assert_rel(vk, 24.964002910601035, REL_6, "knife_edge V");
+    assert_rel(ak, 108.14792142416658, REL_6, "knife_edge A");
+
+    // 3. `fillet/sliver-strip`: 20x10x2 plate, two horizontal edges of y=10 filleted r=0.9999.
+    let slab = placed_part(
+        SolidSpec::Box {
+            length: 20.0,
+            width: 10.0,
+            height: 2.0,
+        },
+        10.0,
+        5.0,
+        1.0,
+    );
+    let stbl = table_of(&slab);
+    let y10_edges: Vec<_> = stbl
+        .logical_edges()
+        .filter(|e| {
+            (e.carrier.center()[1] - 10.0).abs() < 0.05
+                && (e.carrier.center()[0] - 10.0).abs() < 0.05
+        })
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(y10_edges.len(), 2);
+    let sl_out = rewrite_blend(&stbl, &y10_edges, BlendKind::Fillet { radius: 0.9999 })
+        .expect("sliver-strip fillet");
+    let (vs, as_) = sl_out.exact_volume_and_area();
+    assert_rel(vs, 391.41764326475004, REL_6, "sliver_strip V");
+    assert_rel(as_, 501.97533421296373, REL_6, "sliver_strip A");
+
+    // 4. `fillet/round-swallowing-a-tiny-face`: pentagon with 0.0001 corner chamfered, r=1.
+    let pent = placed_part(
+        SolidSpec::Prism {
+            profile: vec![
+                ProfileEdge::Line {
+                    a: [0.0, 0.0, 0.0],
+                    b: [10.0, 0.0, 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [10.0, 0.0, 0.0],
+                    b: [10.0, 9.9999, 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [10.0, 9.9999, 0.0],
+                    b: [9.9999, 10.0, 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [9.9999, 10.0, 0.0],
+                    b: [0.0, 10.0, 0.0],
+                },
+                ProfileEdge::Line {
+                    a: [0.0, 10.0, 0.0],
+                    b: [0.0, 0.0, 0.0],
+                },
+            ],
+            amount: 5.0,
+            both: false,
+        },
+        0.0,
+        0.0,
+        0.0,
+    );
+    let ptbl = table_of(&pent);
+    let tiny_edges: Vec<_> = ptbl
+        .logical_edges()
+        .filter(|e| {
+            let c = e.carrier.center();
+            c[0] > 9.99 && c[1] > 9.99 && (c[2] - 2.5).abs() < 0.1
+        })
+        .map(|e| e.handle)
+        .collect();
+    assert_eq!(tiny_edges.len(), 2);
+    let tin_out = rewrite_blend(&ptbl, &tiny_edges, BlendKind::Fillet { radius: 1.0 })
+        .expect("round-swallowing-a-tiny-face");
+    let (vt, at) = tin_out.exact_volume_and_area();
+    assert_rel(vt, 498.9269908169872, REL_6, "tiny_face V");
+    assert_rel(at, 397.42477796076935, REL_6, "tiny_face A");
 }

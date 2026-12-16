@@ -913,8 +913,10 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
-                let table = eval_blend_rewrite(base, *kind, handles)?;
-                Ok(Realized::from_result_table(table))
+                let out = eval_blend_rewrite_stage(base, *kind, handles)?;
+                Ok(Realized::from_result_table(out.value)
+                    .with_construction_grade(&out.grade)
+                    .with_residuals(out.residuals))
             })?;
             let _facts = stage(Stage::R7, node, || {
                 observe::facts::facts_of_realized(&realized)
@@ -939,8 +941,10 @@ fn realize_csg_uncached(csg: &Csg, node: &NodeId) -> Result<Realized, Refusal> {
     {
         if leaf::is_identity_placement(place) {
             let realized = stage(Stage::R6, node, || {
-                let table = eval_shell_rewrite(base, *thickness, opening_faces, *mode)?;
-                Ok(Realized::from_result_table(table))
+                let out = eval_shell_rewrite_stage(base, *thickness, opening_faces, *mode)?;
+                Ok(Realized::from_result_table(out.value)
+                    .with_construction_grade(&out.grade)
+                    .with_residuals(out.residuals))
             })?;
             let _facts = stage(Stage::R7, node, || {
                 observe::facts::facts_of_realized(&realized)
@@ -1097,14 +1101,17 @@ pub(crate) fn stage_refusal_not_built(node: &NodeId, link: &'static str) -> Refu
     }
 }
 
-/// Evaluates one Step 3 analytic boundary rewrite by realizing `base` once
-/// (cached by `NodeId`), resolving `handles` against its persistent
-/// `ResultTable`, and publishing the rewritten revision atomically.
-pub(crate) fn eval_blend_rewrite(
+fn realize_single_base_table(
     base: &TreeNode,
-    kind: crate::csg::BlendRewriteKind,
-    handles: &[crate::bd_bridge::BlendHandleRow],
-) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    op_name: &str,
+) -> Result<
+    (
+        SolidSet,
+        truck_shapeops::boolean::nary::ConstructionGrade,
+        Vec<String>,
+    ),
+    Cause,
+> {
     let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
         backing: refusal.backing(),
         kind: refusal.kind(),
@@ -1118,14 +1125,55 @@ pub(crate) fn eval_blend_rewrite(
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
             evidence: Evidence {
-                residual: Some(
-                    "analytic blend rewrite requires a single-solid realized base".to_string(),
-                ),
+                residual: Some(format!("{op_name} requires a single-solid realized base")),
                 ..Evidence::default()
             },
             partial: None,
         });
     }
+    let base_realized = base_set.members()[0].realized();
+    if base_realized.result_table().is_none() {
+        return Err(Cause::Local {
+            backing: Backing::Inconclusive,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some("realized base carries no ResultTable".to_string()),
+                ..Evidence::default()
+            },
+            partial: None,
+        });
+    }
+    let base_grade = base_realized.construction_grade().clone();
+    let base_residuals = base_realized.residuals().to_vec();
+    Ok((base_set, base_grade, base_residuals))
+}
+
+/// Evaluates one Step 3 analytic boundary rewrite by realizing `base` once
+/// (cached by `NodeId`), resolving `handles` against its persistent
+/// `ResultTable`, and publishing the rewritten revision atomically.
+pub(crate) fn eval_blend_rewrite(
+    base: &TreeNode,
+    kind: crate::csg::BlendRewriteKind,
+    handles: &[crate::bd_bridge::BlendHandleRow],
+) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    eval_blend_rewrite_stage(base, kind, handles).map(|out| out.value)
+}
+
+fn eval_blend_rewrite_stage(
+    base: &TreeNode,
+    kind: crate::csg::BlendRewriteKind,
+    handles: &[crate::bd_bridge::BlendHandleRow],
+) -> Result<
+    truck_shapeops::boolean::nary::StageOutput<truck_shapeops::boolean::result_table::ResultTable>,
+    Cause,
+> {
+    use truck_shapeops::boolean::blend_rewrite::{
+        BlendKind, RadiusProfileLaw, VariableBlendKind, rewrite_blend_stage, rewrite_variable_blend,
+    };
+
+    let (base_set, mut base_grade, mut base_residuals) =
+        realize_single_base_table(base, "analytic blend rewrite")?;
     let table = base_set.members()[0]
         .realized()
         .result_table()
@@ -1139,20 +1187,91 @@ pub(crate) fn eval_blend_rewrite(
             },
             partial: None,
         })?;
-    let blend_kind = match kind {
-        crate::csg::BlendRewriteKind::Fillet { radius } => {
-            truck_shapeops::boolean::blend_rewrite::BlendKind::Fillet { radius }
-        }
-        crate::csg::BlendRewriteKind::Chamfer { distance } => {
-            truck_shapeops::boolean::blend_rewrite::BlendKind::Chamfer { distance }
-        }
-    };
     let resolved_handles: Vec<truck_shapeops::boolean::result_table::EdgeHandle> = handles
         .iter()
         .copied()
         .map(query::row_to_edge_handle)
         .collect();
-    truck_shapeops::boolean::blend_rewrite::rewrite_blend(table, &resolved_handles, blend_kind)
+    let out = match kind {
+        crate::csg::BlendRewriteKind::Fillet { radius } => {
+            rewrite_blend_stage(table, &resolved_handles, BlendKind::Fillet { radius })?
+        }
+        crate::csg::BlendRewriteKind::Chamfer { distance } => {
+            rewrite_blend_stage(table, &resolved_handles, BlendKind::Chamfer { distance })?
+        }
+        crate::csg::BlendRewriteKind::ChamferTwoDistance {
+            distance1,
+            distance2,
+            reference_faces,
+            ref_len,
+        } => {
+            let n = (ref_len as usize).min(reference_faces.len());
+            rewrite_blend_stage(
+                table,
+                &resolved_handles,
+                BlendKind::ChamferTwoDistance {
+                    distance1,
+                    distance2,
+                    reference_faces: reference_faces[..n].to_vec(),
+                },
+            )?
+        }
+        crate::csg::BlendRewriteKind::ChamferDistanceAngle {
+            distance,
+            angle_deg,
+            reference_faces,
+            ref_len,
+        } => {
+            let n = (ref_len as usize).min(reference_faces.len());
+            rewrite_blend_stage(
+                table,
+                &resolved_handles,
+                BlendKind::ChamferDistanceAngle {
+                    distance,
+                    angle_deg,
+                    reference_faces: reference_faces[..n].to_vec(),
+                },
+            )?
+        }
+        crate::csg::BlendRewriteKind::VariableFillet {
+            r0,
+            r1,
+            symmetric_ease,
+        } => {
+            let law = if symmetric_ease {
+                RadiusProfileLaw::SymmetricEase
+            } else {
+                RadiusProfileLaw::Linear
+            };
+            rewrite_variable_blend(
+                table,
+                &resolved_handles,
+                VariableBlendKind::VariableFillet { r0, r1, law },
+            )?
+        }
+        crate::csg::BlendRewriteKind::EllipticFillet { r_a, r_b } => rewrite_variable_blend(
+            table,
+            &resolved_handles,
+            VariableBlendKind::EllipticFillet { r_a, r_b },
+        )?,
+        crate::csg::BlendRewriteKind::G2Fillet { radius } => rewrite_variable_blend(
+            table,
+            &resolved_handles,
+            VariableBlendKind::G2Fillet { radius },
+        )?,
+        crate::csg::BlendRewriteKind::VariableChamfer { d0, d1 } => rewrite_variable_blend(
+            table,
+            &resolved_handles,
+            VariableBlendKind::VariableChamfer { d0, d1 },
+        )?,
+    };
+    base_grade.join_grade(&out.grade);
+    base_residuals.extend(out.residuals);
+    Ok(truck_shapeops::boolean::nary::StageOutput::new(
+        out.value,
+        base_grade,
+        base_residuals,
+    ))
 }
 
 /// Evaluates an M5/M7 analytic shelling rewrite (`ShellRewrite`) by realizing
@@ -1164,35 +1283,30 @@ pub(crate) fn eval_shell_rewrite(
     opening_faces: &[u64],
     mode: crate::csg::ShellRewriteMode,
 ) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
+    eval_shell_rewrite_stage(base, thickness, opening_faces, mode).map(|out| out.value)
+}
+
+fn eval_shell_rewrite_stage(
+    base: &TreeNode,
+    thickness: f64,
+    opening_faces: &[u64],
+    mode: crate::csg::ShellRewriteMode,
+) -> Result<
+    truck_shapeops::boolean::nary::StageOutput<truck_shapeops::boolean::result_table::ResultTable>,
+    Cause,
+> {
     use truck_shapeops::boolean::candidate_arrange::{
         ShellJoinStyle, ShellRegionMode, global_shell_solid_with_join,
     };
+    use truck_shapeops::boolean::nary::StageOutput;
     use truck_shapeops::boolean::result_table::FaceId;
     use truck_shapeops::boolean::shell_rewrite::{
-        ShellRefusal, morph_close, morph_open, shell_result_table,
+        ShellRefusal, SolidOffsetJoin, morph_close, morph_open, shell_result_table_with_join_stage,
+        solid_grow_shrink_result_table_stage,
     };
 
-    let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
-        backing: refusal.backing(),
-        kind: refusal.kind(),
-        leaves: Vec::new(),
-        evidence: refusal.evidence().clone(),
-        partial: None,
-    })?;
-    if base_set.members().len() != 1 {
-        return Err(Cause::Local {
-            backing: Backing::NotBuilt,
-            kind: RefusalKind::AssemblyNonManifold,
-            leaves: Vec::new(),
-            evidence: Evidence {
-                residual: Some(
-                    "analytic shell rewrite requires a single-solid realized base".to_string(),
-                ),
-                ..Evidence::default()
-            },
-            partial: None,
-        });
-    }
+    let (base_set, mut base_grade, mut base_residuals) =
+        realize_single_base_table(base, "analytic shell rewrite")?;
     let table = base_set.members()[0]
         .realized()
         .result_table()
@@ -1222,19 +1336,62 @@ pub(crate) fn eval_shell_rewrite(
         },
         partial: None,
     };
+    let map_solid_offset_err = |err: ShellRefusal| -> Cause {
+        let (backing, kind) = match &err {
+            ShellRefusal::InvalidInput(_) => (Backing::Disproven, RefusalKind::ProfileCollapse),
+            ShellRefusal::FocalCollapse { .. } => {
+                (Backing::Disproven, RefusalKind::CarrierSingularity)
+            }
+            ShellRefusal::CurvedOpeningUnsupported { .. }
+            | ShellRefusal::NonAnalyticCarrier { .. } => {
+                (Backing::NotBuilt, RefusalKind::CarrierSingularity)
+            }
+            ShellRefusal::OffsetVertexUnsolved { .. }
+            | ShellRefusal::TopologyChange { .. }
+            | ShellRefusal::NonLocalCollision { .. }
+            | ShellRefusal::StarNotEmbedded { .. }
+            | ShellRefusal::AssemblyInvalid(_) => {
+                (Backing::Disproven, RefusalKind::AssemblyNonManifold)
+            }
+        };
+        Cause::Local {
+            backing,
+            kind,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some(format!("solid_offset refused: {err:?}")),
+                ..Evidence::default()
+            },
+            partial: None,
+        }
+    };
     match mode {
-        crate::csg::ShellRewriteMode::Local => shell_result_table(table, thickness, &openings)
-            .map(|(t, _)| t)
-            .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}"))),
+        crate::csg::ShellRewriteMode::Local | crate::csg::ShellRewriteMode::LocalArc => {
+            let join = if matches!(mode, crate::csg::ShellRewriteMode::LocalArc) {
+                SolidOffsetJoin::Arc
+            } else {
+                SolidOffsetJoin::Intersection
+            };
+            let out = shell_result_table_with_join_stage(table, thickness, &openings, join)
+                .map_err(|e| map_shell_err(format!("shell_rewrite refused: {e:?}")))?;
+            base_grade.join_grade(&out.grade);
+            base_residuals.extend(out.residuals);
+            Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+        }
         crate::csg::ShellRewriteMode::GlobalMiter => {
             if !openings.is_empty() {
                 return Err(map_shell_err(
                     "global_miter shelling supports closed shells only".to_string(),
                 ));
             }
-            global_shell_solid_with_join(table, thickness, region_mode, ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+            let (t, _) = global_shell_solid_with_join(
+                table,
+                thickness,
+                region_mode,
+                ShellJoinStyle::SharpMiter,
+            )
+            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::GlobalRound => {
             if !openings.is_empty() {
@@ -1242,14 +1399,14 @@ pub(crate) fn eval_shell_rewrite(
                     "global_round shelling supports closed shells only".to_string(),
                 ));
             }
-            global_shell_solid_with_join(
+            let (t, _) = global_shell_solid_with_join(
                 table,
                 thickness,
                 region_mode,
                 ShellJoinStyle::RoundedEuclidean { arc_segments: 6 },
             )
-            .map(|(t, _)| t)
-            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))
+            .map_err(|e| map_shell_err(format!("global_shell refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::MorphOpen => {
             if !openings.is_empty() {
@@ -1257,9 +1414,9 @@ pub(crate) fn eval_shell_rewrite(
                     "morph_open does not accept opening faces".to_string(),
                 ));
             }
-            morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))
+            let (t, _) = morph_open(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map_err(|e| map_shell_err(format!("morph_open refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
         crate::csg::ShellRewriteMode::MorphClose => {
             if !openings.is_empty() {
@@ -1267,23 +1424,63 @@ pub(crate) fn eval_shell_rewrite(
                     "morph_close does not accept opening faces".to_string(),
                 ));
             }
-            morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))
+            let (t, _) = morph_close(table, thickness.abs(), ShellJoinStyle::SharpMiter)
+                .map_err(|e| map_shell_err(format!("morph_close refused: {e:?}")))?;
+            Ok(StageOutput::new(t, base_grade, base_residuals))
         }
-        crate::csg::ShellRewriteMode::Auto => {
-            match shell_result_table(table, thickness, &openings) {
-                Ok((t, _)) => Ok(t),
+        crate::csg::ShellRewriteMode::SolidIntersection
+        | crate::csg::ShellRewriteMode::SolidArc => {
+            if !openings.is_empty() {
+                return Err(Cause::Local {
+                    backing: Backing::Disproven,
+                    kind: RefusalKind::ProfileCollapse,
+                    leaves: Vec::new(),
+                    evidence: Evidence {
+                        residual: Some(
+                            "closed solid grow/shrink offset does not accept opening faces"
+                                .to_string(),
+                        ),
+                        ..Evidence::default()
+                    },
+                    partial: None,
+                });
+            }
+            let join = if matches!(mode, crate::csg::ShellRewriteMode::SolidArc) {
+                SolidOffsetJoin::Arc
+            } else {
+                SolidOffsetJoin::Intersection
+            };
+            let out = solid_grow_shrink_result_table_stage(table, thickness, join)
+                .map_err(map_solid_offset_err)?;
+            base_grade.join_grade(&out.grade);
+            base_residuals.extend(out.residuals);
+            Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+        }
+        crate::csg::ShellRewriteMode::Auto | crate::csg::ShellRewriteMode::AutoArc => {
+            let (join, global_join) = if matches!(mode, crate::csg::ShellRewriteMode::AutoArc) {
+                (
+                    SolidOffsetJoin::Arc,
+                    ShellJoinStyle::RoundedEuclidean { arc_segments: 6 },
+                )
+            } else {
+                (SolidOffsetJoin::Intersection, ShellJoinStyle::SharpMiter)
+            };
+            match shell_result_table_with_join_stage(table, thickness, &openings, join) {
+                Ok(out) => {
+                    base_grade.join_grade(&out.grade);
+                    base_residuals.extend(out.residuals);
+                    Ok(StageOutput::new(out.value.0, base_grade, base_residuals))
+                }
                 Err(
                     ShellRefusal::NonLocalCollision { .. } | ShellRefusal::TopologyChange { .. },
-                ) if openings.is_empty() => global_shell_solid_with_join(
-                    table,
-                    thickness,
-                    region_mode,
-                    ShellJoinStyle::SharpMiter,
-                )
-                .map(|(t, _)| t)
-                .map_err(|e| map_shell_err(format!("global_shell fallback refused: {e:?}"))),
+                ) if openings.is_empty() => {
+                    let (t, _) =
+                        global_shell_solid_with_join(table, thickness, region_mode, global_join)
+                            .map_err(|e| {
+                                map_shell_err(format!("global_shell fallback refused: {e:?}"))
+                            })?;
+                    Ok(StageOutput::new(t, base_grade, base_residuals))
+                }
                 Err(e) => Err(map_shell_err(format!("shell_rewrite refused: {e:?}"))),
             }
         }

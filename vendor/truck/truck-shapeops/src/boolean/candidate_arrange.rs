@@ -949,6 +949,83 @@ pub fn global_shell_solid_with_join(
                     }
                 }
             }
+            // Also emit vertex-sphere tangent strata at vertices where >= 3 incident faces
+            // open a spherical normal cone (convex vertices for t > 0, reflex for t < 0).
+            let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); src_verts.len()];
+            for (fi, f) in src_faces.iter().enumerate() {
+                for &vi in &f.outer {
+                    if !vert_faces[vi].contains(&fi) {
+                        vert_faces[vi].push(fi);
+                    }
+                }
+            }
+            for (vi, v) in src_verts.iter().enumerate() {
+                let inc = &vert_faces[vi];
+                if inc.len() < 3 {
+                    continue;
+                }
+                let mut inc_normals: Vec<[f64; 3]> = Vec::with_capacity(inc.len());
+                const VERTEX_DEDUP_COS: f64 = 1.0 - 1.0e-6; // H-3: dimensionless unit normal dedup
+                for &fi in inc {
+                    if let FaceCarrier::Plane { normal, .. } = src_faces[fi].carrier {
+                        if !inc_normals
+                            .iter()
+                            .any(|&pn| dot(pn, normal) > VERTEX_DEDUP_COS)
+                        {
+                            inc_normals.push(normal);
+                        }
+                    }
+                }
+                if inc_normals.len() < 3 {
+                    continue;
+                }
+                // Only emit vertex cap when the vertex is strictly convex (t > 0) or
+                // strictly reflex (t < 0): every incident plane signed distance on neighbors is same sign.
+                let mut sum_n = [0.0_f64; 3];
+                for &n in &inc_normals {
+                    sum_n = add(sum_n, n);
+                }
+                let Some(n_cent) = normalize(sum_n) else {
+                    continue;
+                };
+                const CONE_COS_MIN: f64 = 1.0e-4; // H-3: dimensionless cone half-angle cap
+                if inc_normals.iter().any(|&n| dot(n, n_cent) <= CONE_COS_MIN) {
+                    continue;
+                }
+                let off_c = add(v.point, scale(n_cent, thickness));
+                if let Some(sheet) =
+                    make_plane_sheet(next_id, off_c, n_cent, SheetProvenance::VertexStratum(vi))
+                {
+                    next_id += 1;
+                    sheets.push(sheet);
+                }
+                const MIN_ARC_RAD: f64 = 1.0e-6; // H-3: dimensionless radian floor
+                for &ni in &inc_normals {
+                    let th = dot(n_cent, ni).clamp(-1.0, 1.0).acos();
+                    if th <= MIN_ARC_RAD {
+                        continue;
+                    }
+                    let half_segs = (segs / 2).max(2);
+                    for s in 1..half_segs {
+                        let frac = (s as f64) / (half_segs as f64);
+                        let w0 = ((1.0 - frac) * th).sin() / th.sin();
+                        let w1 = (frac * th).sin() / th.sin();
+                        let Some(n_s) = normalize(add(scale(n_cent, w0), scale(ni, w1))) else {
+                            continue;
+                        };
+                        let off_s = add(v.point, scale(n_s, thickness));
+                        if let Some(sheet) = make_plane_sheet(
+                            next_id,
+                            off_s,
+                            n_s,
+                            SheetProvenance::VertexStratum(vi),
+                        ) {
+                            next_id += 1;
+                            sheets.push(sheet);
+                        }
+                    }
+                }
+            }
             let oracle = DistanceOracle::from_result_table(source);
             let selector = EuclideanOffsetSelector {
                 source,

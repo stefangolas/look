@@ -994,7 +994,7 @@ mod lathe_fit_tests {
     }
 
     #[test]
-    fn a_lathe_with_a_chorded_spline_profile_is_unbounded() {
+    fn a_lathe_with_a_spline_profile_is_exact_rational_sampled_bound() {
         let ring = report(
             r#"{"part": {"solid": {"kind": "lathe", "profile": [
                 {"kind": "line", "a": [20.0, 0.0], "b": [30.0, 0.0]},
@@ -1003,7 +1003,24 @@ mod lathe_fit_tests {
                 {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
                 "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
         );
-        assert_eq!(ring.grade, "unbounded");
+        assert!(
+            ring.curved_faces > 0,
+            "expected curved rational faces: {ring:?}"
+        );
+        assert_eq!(ring.unrefined_curved_faces, 0);
+        assert!(
+            ring.max_fit_error.abs() <= 1.0e-12, // H-3: dimensionless rational fit error bound
+            "expected exact rational fit_error <= 1e-12, got {}", // H-3: diagnostic message
+            ring.max_fit_error
+        );
+        assert_eq!(ring.grade, "sampled_bound");
+    }
+
+    #[test]
+    fn unbounded_grade_when_curved_face_is_unrefined_or_non_finite() {
+        assert_eq!(accuracy_grade(4, 1, 0.0, 0.0, true), "unbounded");
+        assert_eq!(accuracy_grade(0, 0, f64::INFINITY, 0.0, true), "unbounded");
+        assert_eq!(accuracy_grade(0, 0, 0.0, 0.0, true), "exact_planar");
     }
 }
 
