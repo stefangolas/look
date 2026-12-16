@@ -714,6 +714,7 @@ Record { name: \"REPRESENTATION_CONTEXT\", parameter: List([String(\"2D SPACE\")
                 }
             )
         ]),
+        face_outer_bound_ids: [105].into_iter().collect(),
         closed_shell_ids: [110].into_iter().collect(),
         open_shell_ids: [109].into_iter().collect(),
         ..Default::default()
