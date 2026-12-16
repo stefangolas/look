@@ -1775,8 +1775,15 @@ impl FaceData {
     }
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
-        let hinted = self.project_hinted();
-        move |point| hinted(point, None)
+        move |point| {
+            let surface = self.surface.as_ref()?;
+            let grid = surface.cached_presearch(|| PresearchGrid::new(presearch_grid(surface)));
+            let hint = grid.nearest(point);
+            surface
+                .nurbs()
+                .search_nearest_parameter(point, Some(hint), 20)
+                .map(|(u, v)| [u, v])
+        }
     }
 
     fn project_hinted(
@@ -3112,7 +3119,8 @@ const TRUCK_PRESEARCH_DIVISION: usize = 50;
 /// order: `i` over `0..=division`, then `j`, with the same parameter formula.
 fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
     use truck_geometry::prelude::{BoundedSurface, ParametricSurface};
-    let ((u0, u1), (v0, v1)) = surface.evaluation_range();
+    let nurbs = surface.nurbs();
+    let ((u0, u1), (v0, v1)) = nurbs.evaluation_range();
     let division = TRUCK_PRESEARCH_DIVISION;
     let mut grid = Vec::with_capacity((division + 1) * (division + 1));
     for i in 0..=division {
@@ -3121,7 +3129,7 @@ fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
             let q = j as f64 / division as f64;
             let u = u0 * (1.0 - p) + u1 * p;
             let v = v0 * (1.0 - q) + v1 * q;
-            grid.push((u, v, surface.subs(u, v)));
+            grid.push((u, v, nurbs.subs(u, v)));
         }
     }
     grid
