@@ -67,6 +67,7 @@ fn march_pair_with_scalar(
     tau_in: f64,
     march_cfg: MarchStepConfig,
 ) -> MarchOutcome {
+    let min_len = march_cfg.h_min();
     let left_planar = affine_planar(left);
     let right_planar = affine_planar(right);
     if right_planar && !left_planar {
@@ -85,7 +86,7 @@ fn march_pair_with_scalar(
                 march_cfg,
             );
             if out.points.len() >= 2
-                && out.length > tau_in
+                && out.length > min_len
                 && matches!(
                     out.stop,
                     MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
@@ -115,7 +116,7 @@ fn march_pair_with_scalar(
                 swapped_cfg,
             );
             if out.points.len() >= 2
-                && out.length > tau_in
+                && out.length > min_len
                 && matches!(
                     out.stop,
                     MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
@@ -880,7 +881,21 @@ where
             q
         } else {
             match best {
-                Some((mag, best_q)) if mag <= 1.0e-9 => best_q,
+                Some((mag, best_q)) => {
+                    let p0 = edge.subs(from[0], from[1]);
+                    let p1 = edge.subs(to[0], to[1]);
+                    let pb = other.subs(best_q.y, best_q.z);
+                    let residual_tol = tau_in.min(super::incidence::exact_at(&[
+                        [p0.x, p0.y, p0.z],
+                        [p1.x, p1.y, p1.z],
+                        [pb.x, pb.y, pb.z],
+                    ]));
+                    if mag <= residual_tol {
+                        best_q
+                    } else {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         };
@@ -1481,7 +1496,13 @@ where
             for j in 0..LOOP_FREE_GRID {
                 let s = (i as f64 + 0.5) / LOOP_FREE_GRID as f64;
                 let t = (j as f64 + 0.5) / LOOP_FREE_GRID as f64;
-                out.push(surface(domain.eval_normalized(s, t)));
+                let n = surface(domain.eval_normalized(s, t));
+                let mag = n.magnitude();
+                out.push(if mag > 0.0 && mag.is_finite() {
+                    n / mag
+                } else {
+                    n
+                });
             }
         }
         out
@@ -1785,8 +1806,15 @@ impl FaceData {
                             .contains(&v)
                     {
                         if let Some(q) = surface_point(surface, uv) {
+                            let surf_span = super::incidence::local_span(&[
+                                surface.bbox()[0],
+                                surface.bbox()[1],
+                            ]);
+                            let warm_slack = 1.0e-4 * surf_span; // H-3: dimensionless surface span fraction
                             let d_warm = distance(point, q);
-                            if d_warm <= 2.0e-2 && d_warm <= prev_dist + step_chord + 1.0e-4 {
+                            if d_warm <= 2.0e-2 * surf_span
+                                && d_warm <= prev_dist + step_chord + warm_slack
+                            {
                                 return Some(uv);
                             }
                         }
@@ -2986,7 +3014,9 @@ fn planar_rational_chord(
     // Subdivide where a segment straight in a chart strays from the model
     // chord by more than the march's own chord bound; every inserted point
     // is the chord's, inverted into both charts and verified.
-    let tolerance = super::float_march::DEFAULT_SAG_TOL;
+    let l_span = super::incidence::local_span(&[ls.bbox()[0], ls.bbox()[1]]);
+    let r_span = super::incidence::local_span(&[rs.bbox()[0], rs.bbox()[1]]);
+    let tolerance = 1.0e-4 * l_span.min(r_span); // H-3: dimensionless chord-to-feature ratio
     struct Node {
         model: [f64; 3],
         left: [f64; 2],
@@ -3508,11 +3538,14 @@ fn edge_face_roots_fast(
                         return Vec::new();
                     }
                     let seg_len = distance(p0, p1);
+                    let edge_span =
+                        super::incidence::local_span(&[[p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z]])
+                            .max(seg_len);
                     let dd = d0 - d1;
-                    let transverse = dd.abs() > 1.0e-7 * seg_len.max(1.0);
-                    // A straight edge parallel to the plane on one side of it,
-                    // off it by more than the exact band, never touches it:
-                    // contact is exact coincidence, not nearness.
+                    let transverse = dd.abs() > 1.0e-7 * seg_len; // H-3: dimensionless direction cosine
+                                                                  // A straight edge parallel to the plane on one side of it,
+                                                                  // off it by more than the exact band, never touches it:
+                                                                  // contact is exact coincidence, not nearness.
                     let exact =
                         super::incidence::exact_at(&[[p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z]]);
                     if !transverse
@@ -3524,7 +3557,8 @@ fn edge_face_roots_fast(
                     }
                     // Strictly transverse straight-edge x plane crossing (neither
                     // lying in the plane nor nearly parallel to it).
-                    if transverse && (d0.abs() > 1.0e-4 || d1.abs() > 1.0e-4) {
+                    let edge_off = 1.0e-4 * edge_span; // H-3: dimensionless edge span fraction
+                    if transverse && (d0.abs() > edge_off || d1.abs() > edge_off) {
                         let tau_raw = d0 / dd;
                         if (-1.0e-9..=1.0 + 1.0e-9).contains(&tau_raw) {
                             let tau = tau_raw.clamp(0.0, 1.0);
@@ -4070,7 +4104,10 @@ fn trace_operands_inner(
                             && p1.y.is_finite()
                             && p1.z.is_finite()
                         {
-                            let pad = 1.0e-9;
+                            let pad = super::incidence::exact_at(&[
+                                [p0.x, p0.y, p0.z],
+                                [p1.x, p1.y, p1.z],
+                            ]);
                             let mut boxes = Vec::with_capacity(n);
                             for k in 0..n {
                                 let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
@@ -4766,11 +4803,7 @@ fn trace_operands_inner(
         // spurious retrace seeds inside a narrow active window), while skipping
         // `project_right` on points far outside `right_surface.bbox()`.
         let r_box = right_surface.bbox();
-        let pad = 0.25
-            * ((r_box[1][0] - r_box[0][0])
-                .max(r_box[1][1] - r_box[0][1])
-                .max(r_box[1][2] - r_box[0][2])
-                .max(1.0));
+        let pad = 0.25 * super::incidence::local_span(&[r_box[0], r_box[1]]);
         let proj = right_data.project();
         let mut seeds_found = interior_seeds(
             left_surface,
@@ -5230,6 +5263,9 @@ fn trace_operands_inner(
                         .entry(pair.1)
                         .or_default()
                         .push(right.clone());
+                    *degree.entry(a.id).or_insert(0) += 1;
+                    *degree.entry(b.id).or_insert(0) += 1;
+                    outcome.report.open_curves += 1;
                     outcome.report.arcs += 1;
                     outcome.arcs.push(TraceArc {
                         pair,
@@ -5273,6 +5309,14 @@ fn trace_operands_inner(
                     .entry(pair.1)
                     .or_default()
                     .push(arc.right_points.clone());
+                if let Some(id) = arc.start {
+                    *degree.entry(id).or_insert(0) += 1;
+                }
+                if let Some(id) = arc.end {
+                    *degree.entry(id).or_insert(0) += 1;
+                }
+                outcome.report.open_curves += 1;
+                outcome.report.max_eta = outcome.report.max_eta.max(arc.eta);
                 outcome.report.arcs += 1;
                 outcome.arcs.push(arc);
                 continue;
@@ -5299,8 +5343,17 @@ fn trace_operands_inner(
                     .map(|point| distance(*point, point3(start.model)))
                     .fold(f64::INFINITY, f64::min);
                 closed_ns += closed_started.elapsed().as_nanos();
-                let close_to_existing = closest <= tau_in;
-                crate::boolean::witness::margin("trace.close_to_existing", closest, tau_in); // @witness(trace.close_to_existing)
+                let pair_span =
+                    super::incidence::local_span(&[left_surface.bbox()[0], left_surface.bbox()[1]])
+                        .min(super::incidence::local_span(&[
+                            right_surface.bbox()[0],
+                            right_surface.bbox()[1],
+                        ]));
+                let close_tol = tau_in
+                    .min(0.1 * pair_span)
+                    .max(super::incidence::same_point(&[start.model]));
+                let close_to_existing = closest <= close_tol;
+                crate::boolean::witness::margin("trace.close_to_existing", closest, close_tol); // @witness(trace.close_to_existing)
                 if close_to_existing {
                     crate::boolean::witness::event("trace", "start_dropped_close_to_existing"); // @witness(trace.start_dropped_close_to_existing)
                     outcome.report.starts_dropped_close += 1;
@@ -5993,8 +6046,8 @@ fn trace_operands_inner(
                         .search_nearest_parameter(target, Some((hint[0], hint[1])), 20)
                         .or_else(|| surf.search_nearest_parameter(target, None, 20))?;
                     let dom = surface_domain_of(surf);
-                    let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0);
-                    let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0);
+                    let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs(); // H-3: dimensionless UV domain margin
+                    let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs(); // H-3: dimensionless UV domain margin
                     if !(dom.u[0] - u_pad..=dom.u[1] + u_pad).contains(&u)
                         || !(dom.v[0] - v_pad..=dom.v[1] + v_pad).contains(&v)
                     {
@@ -6049,6 +6102,10 @@ fn trace_operands_inner(
             .entry(pair.1)
             .or_default()
             .push(right_pts.clone());
+        *degree.entry(a.id).or_insert(0) += 1;
+        *degree.entry(b.id).or_insert(0) += 1;
+        outcome.report.open_curves += 1;
+        outcome.report.max_eta = outcome.report.max_eta.max(chord_gap);
         outcome.report.arcs += 1;
         outcome.arcs.push(TraceArc {
             pair: *pair,

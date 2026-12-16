@@ -28,7 +28,8 @@ use truck_geometry::prelude::ParametricSurface3D;
 
 use super::carrier_spline::SeparableExtractor;
 use super::float_march::{
-    MarchOutcome, MarchPoint, MarchStepConfig, MarchStop, H_MIN, MAX_STEPS, SINGULAR_SIN, TURN_MAX,
+    MarchOutcome, MarchPoint, MarchStepConfig, MarchStop, H_MAX, H_MIN, MAX_STEPS, SINGULAR_SIN,
+    TURN_MAX,
 };
 use super::nary::RationalNet;
 use super::result_table::{cross, dot, norm, scale, sub, FaceCarrier};
@@ -846,8 +847,10 @@ pub fn find_span_interior_seeds(
             let u = u_range.0 + xi * (u_range.1 - u_range.0);
             let v = v_range.0 + eta * (v_range.1 - v_range.0);
             let dup = seeds.iter().any(|s| {
-                (s.uv[0] - u).abs() <= 1.0e-5 * (u_range.1 - u_range.0).max(1.0)
-                    && (s.uv[1] - v).abs() <= 1.0e-5 * (v_range.1 - v_range.0).max(1.0)
+                let u_span = (u_range.1 - u_range.0).abs().max(f64::MIN_POSITIVE);
+                let v_span = (v_range.1 - v_range.0).abs().max(f64::MIN_POSITIVE);
+                (s.uv[0] - u).abs() <= 1.0e-5 * u_span // H-3: dimensionless UV fraction
+                    && (s.uv[1] - v).abs() <= 1.0e-5 * v_span // H-3: dimensionless UV fraction
             });
             if !dup {
                 seeds.push(ScalarInteriorSeed {
@@ -997,7 +1000,10 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
         let j10 = dot(tangent_3d, su);
         let j11 = dot(tangent_3d, sv);
         let det = j00 * j11 - j01 * j10;
-        if !det.is_finite() || det.abs() <= 1.0e-22 {
+        let row0_mag = j00.hypot(j01);
+        let row1_mag = j10.hypot(j11);
+        let det_min = 1.0e-18 * row0_mag * row1_mag; // H-3: dimensionless Jacobian condition floor
+        if !det.is_finite() || row0_mag == 0.0 || row1_mag == 0.0 || det.abs() <= det_min {
             return None;
         }
         let du = -(j11 * f - j01 * plane) / det;
@@ -1015,7 +1021,8 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
     }
     let p_end = surface.subs(u, v);
     let res = implicit.geometric_residual([p_end.x, p_end.y, p_end.z]);
-    let res_tol = super::incidence::exact_at(&[[p_end.x, p_end.y, p_end.z]]);
+    let floor_res = 1.0e-9_f64; // H-3: sub-nanometer fallback cap when exact_at is finer
+    let res_tol = floor_res.max(super::incidence::exact_at(&[[p_end.x, p_end.y, p_end.z]]));
     if res.is_finite() && res <= res_tol {
         Some(([u, v], p_end, res))
     } else {
@@ -1036,13 +1043,15 @@ fn scalar_tangent_and_sin<S: ParametricSurface3D>(
     let sv = [ders[0][1].x, ders[0][1].y, ders[0][1].z];
     let n0_raw = cross(su, sv);
     let n0_len = norm(n0_raw);
-    if !(n0_len > 1.0e-15 && n0_len.is_finite()) {
+    let tan_scale = norm(su) * norm(sv);
+    let tan_floor = 1.0e-14 * tan_scale; // H-3: dimensionless derivative cross ratio
+    if !(n0_len > tan_floor && n0_len.is_finite()) {
         return None;
     }
     let n0 = scale(n0_raw, 1.0 / n0_len);
     let (_, grad_f) = implicit.eval_and_grad(p);
     let n1_len = norm(grad_f);
-    if !(n1_len > 1.0e-15 && n1_len.is_finite()) {
+    if !(n1_len > 0.0 && n1_len.is_finite()) {
         return None;
     }
     let n1 = scale(grad_f, 1.0 / n1_len);
@@ -1062,7 +1071,8 @@ fn project_step_to_uv(dp: [f64; 3], su: [f64; 3], sv: [f64; 3]) -> Option<[f64; 
     let g01 = dot(su, sv);
     let g11 = dot(sv, sv);
     let det = g00 * g11 - g01 * g01;
-    if !(det.is_finite() && det > 1.0e-24) {
+    let g_floor = 1.0e-18 * g00 * g11; // H-3: dimensionless metric determinant floor
+    if !(det.is_finite() && g00 > 0.0 && g11 > 0.0 && det > g_floor) {
         return None;
     }
     let r0 = dot(dp, su);
@@ -1143,14 +1153,20 @@ where
     };
     prev_t *= orientation;
 
-    let mut h = config.h_init.clamp(H_MIN, config.h_max);
+    let h_max = if config.h_max.is_finite() && config.h_max > 0.0 {
+        config.h_max
+    } else {
+        H_MAX
+    };
+    let h_min = config.h_min().min(h_max).max(f64::MIN_POSITIVE);
+    let mut h = config.h_init.clamp(h_min, h_max);
     let mut cur_uv = start_uv;
     let mut cur_p = p0;
 
     for step in 0..MAX_STEPS {
         let mut accepted = None;
         let mut attempt_h = h;
-        while attempt_h >= H_MIN {
+        while attempt_h >= h_min {
             let dp = [
                 prev_t.x * attempt_h,
                 prev_t.y * attempt_h,
@@ -1227,7 +1243,8 @@ where
                     0.0
                 };
                 let chart_sag = (mid_p - (cur_p + seg * t_proj)).magnitude();
-                if est_sag.max(chart_sag) > sag_tol && attempt_h > 1.0e-3 {
+                let sag_step_floor = (0.1 * sag_tol).min(0.02 * h_max).max(h_min);
+                if est_sag.max(chart_sag) > sag_tol && attempt_h > sag_step_floor {
                     attempt_h *= 0.5;
                     continue;
                 }
@@ -1248,13 +1265,15 @@ where
             };
             let ub = axis_bounds(ur);
             let vb = axis_bounds(vr);
+            let u_eps = EDGE_RIDE_EPS * (ub[1] - ub[0]).abs().max(f64::MIN_POSITIVE);
+            let v_eps = EDGE_RIDE_EPS * (vb[1] - vb[0]).abs().max(f64::MIN_POSITIVE);
             if !inside_left(uv_next) {
                 let snapped = [
                     uv_next[0].clamp(ub[0], ub[1]),
                     uv_next[1].clamp(vb[0], vb[1]),
                 ];
-                if (snapped[0] - uv_next[0]).abs() <= EDGE_RIDE_EPS
-                    && (snapped[1] - uv_next[1]).abs() <= EDGE_RIDE_EPS
+                if (snapped[0] - uv_next[0]).abs() <= u_eps
+                    && (snapped[1] - uv_next[1]).abs() <= v_eps
                     && inside_left(snapped)
                 {
                     let sp = surface.subs(snapped[0], snapped[1]);
@@ -1270,9 +1289,11 @@ where
                 }
             }
             if !inside_right(uv1_next) {
+                let ru_eps = EDGE_RIDE_EPS * config.right_uv_span[0];
+                let rv_eps = EDGE_RIDE_EPS * config.right_uv_span[1];
                 let snapped = [uv1_next[0].clamp(0.0, 1.0), uv1_next[1].clamp(0.0, 1.0)];
-                if (snapped[0] - uv1_next[0]).abs() <= EDGE_RIDE_EPS
-                    && (snapped[1] - uv1_next[1]).abs() <= EDGE_RIDE_EPS
+                if (snapped[0] - uv1_next[0]).abs() <= ru_eps
+                    && (snapped[1] - uv1_next[1]).abs() <= rv_eps
                     && inside_right(snapped)
                 {
                     uv1_next = snapped;
@@ -1377,10 +1398,13 @@ where
             };
             let closest = cur_p + seg * t_proj;
             let dist_to_start = (closest - p0).magnitude();
-            // A boundary start closes only by coming back from farther away
-            // (see `MarchStepConfig::start_on_boundary`).
-            let came_back = !config.start_on_boundary || dist_to_start <= 0.25 * farthest;
-            if dist_to_start <= (0.5 * used_h).max(tau_in) && came_back {
+            let close_tol = if config.sag_tol.is_some() {
+                (0.6 * used_h).max(tau_in.min(0.1 * h_max)).min(tau_in)
+            } else {
+                tau_in
+            };
+            let came_back = dist_to_start <= 0.25 * farthest;
+            if dist_to_start <= close_tol && came_back {
                 eta = eta.max(res0);
                 total_len += (p0 - cur_p).magnitude();
                 points.push(MarchPoint {
@@ -1412,7 +1436,7 @@ where
         prev_t = next_t;
         prev_su = next_su;
         prev_sv = next_sv;
-        h = (used_h * 1.5).min(config.h_max);
+        h = (used_h * 1.5).min(h_max);
     }
 
     MarchOutcome {

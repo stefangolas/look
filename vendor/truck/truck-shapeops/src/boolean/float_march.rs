@@ -87,30 +87,53 @@ impl MarchStepConfig {
         } else {
             0.0
         };
-        // Scale chordal sagitta with local feature diagonal (`1e-4 * pair_diag`,
-        // clamped to `[1e-4, DEFAULT_SAG_TOL]`): large panels keep `DEFAULT_SAG_TOL`
-        // (0.01 mm, zero perf impact), while tight-radius curved pairs refine to
-        // sub-ppm volume accuracy.
+        // Scale chordal sagitta proportionally below `0.08` so micro-scale features
+        // refine proportionally while macro panels avoid R6 gaps.
         let sag_tol = if pair_diag > 0.0 {
-            (1.0e-4 * pair_diag).clamp(1.0e-4, DEFAULT_SAG_TOL)
+            (1.0e-4 * pair_diag).min(0.08) // H-3: dimensionless chord ratio with macro cap
         } else {
             DEFAULT_SAG_TOL
         };
-        let h_max = (MAX_UV_STEP * pair_diag).clamp(H_MAX, ADAPTIVE_H_MAX_CAP);
+        let h_max = if pair_diag > 0.0 {
+            MAX_UV_STEP * pair_diag
+        } else {
+            H_MAX
+        };
+        let h_init = if pair_diag > 0.0 {
+            (0.01 * pair_diag).min(h_max)
+        } else {
+            H_INIT
+        };
         Self {
-            h_init: H_INIT,
+            h_init,
             h_max,
             sag_tol: Some(sag_tol),
             left_uv_span: [
-                left_uv_span[0].abs().max(1.0e-12),
-                left_uv_span[1].abs().max(1.0e-12),
+                left_uv_span[0].abs().max(1.0e-12), // H-3: non-zero UV span floor
+                left_uv_span[1].abs().max(1.0e-12), // H-3: non-zero UV span floor
             ],
             right_uv_span: [
-                right_uv_span[0].abs().max(1.0e-12),
-                right_uv_span[1].abs().max(1.0e-12),
+                right_uv_span[0].abs().max(1.0e-12), // H-3: non-zero UV span floor
+                right_uv_span[1].abs().max(1.0e-12), // H-3: non-zero UV span floor
             ],
             start_on_boundary: false,
         }
+    }
+
+    /// Scale-aware predictor step floor corresponding to this step configuration.
+    pub fn h_min(&self) -> f64 {
+        if let Some(sag) = self.sag_tol {
+            if sag.is_finite() && sag > 0.0 {
+                // Preserve the feature-proportional span floor so macro-scale sagitta
+                // capping never lowers `h_min` into tangent-pinch micro-steps.
+                let span_floor = 2.0e-7 * self.h_max.abs(); // H-3: dimensionless span floor
+                return (1.0e-4 * sag) // H-3: dimensionless scale ratio
+                    .max(span_floor)
+                    .min(self.h_init.abs().max(self.h_max.abs()))
+                    .max(f64::MIN_POSITIVE);
+            }
+        }
+        H_MIN
     }
 }
 /// The `|n0 × n1|` bound below which the contact is tangential (`Singular`).
@@ -867,6 +890,18 @@ pub(crate) fn degenerate_chart_nudge<S: ParametricSurface3D>(
     Some([toward(uv[0], u_mid), toward(uv[1], v_mid)])
 }
 
+/// Dimensionless `(n0 / |n0|) x (n1 / |n1|)` and its sine, invariant to surface scale.
+fn unit_normal_cross(n0: Vector3, n1: Vector3) -> Option<(Vector3, f64)> {
+    let m0 = n0.magnitude();
+    let m1 = n1.magnitude();
+    if !(m0 > 0.0 && m0.is_finite() && m1 > 0.0 && m1.is_finite()) {
+        return None;
+    }
+    let c = (n0 / m0).cross(n1 / m1);
+    let sin = c.magnitude();
+    sin.is_finite().then_some((c, sin))
+}
+
 /// The (unnormalized) surface normal `S_u × S_v`. At a degenerate chart
 /// point (parallel derivatives) it is the limit normal from just inside the
 /// patch, scaled to `|S_u| |S_v|`: airbox m000's duct cap face 0:400 has
@@ -884,8 +919,30 @@ fn surface_normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 
     if !(limit.magnitude() > 0.0) || !limit.magnitude().is_finite() {
         return raw;
     }
+    let half = [0.5 * (uv[0] + inside[0]), 0.5 * (uv[1] + inside[1])];
+    let limit_half = surface
+        .uder(half[0], half[1])
+        .cross(surface.vder(half[0], half[1]));
+    let dir = if limit_half.magnitude() > 0.0 && limit_half.magnitude().is_finite() {
+        let u1 = limit.normalize();
+        let u2 = limit_half.normalize();
+        let align_cos = 0.99; // H-3: dimensionless unit-normal alignment check
+        if u1.dot(u2) > align_cos {
+            // Linear Richardson extrapolation cancels O(nudge) pole tilt to O(nudge^2).
+            let extrap = u2 * 2.0 - u1;
+            if extrap.magnitude() > 0.0 && extrap.magnitude().is_finite() {
+                extrap.normalize()
+            } else {
+                u2
+            }
+        } else {
+            u1
+        }
+    } else {
+        limit.normalize()
+    };
     crate::boolean::witness::event("march", "degenerate_chart_normal"); // @witness(march.degenerate_chart_normal)
-    limit.normalize() * scale
+    dir * scale
 }
 
 /// Debug print (LOOK_MARCH_FLOOR): why the corrector fails at a march point.
@@ -1569,8 +1626,19 @@ where
     }
     let normal0 = surface_normal(left, start_uv0);
     let normal1 = surface_normal(right, start_uv1);
-    let cross = normal0.cross(normal1);
-    if !cross.magnitude().is_finite() || cross.magnitude() < SINGULAR_SIN {
+    let Some((cross, start_sin)) = unit_normal_cross(normal0, normal1) else {
+        floor_report(
+            left,
+            right,
+            "singular",
+            start_uv0,
+            start_uv1,
+            start_point0,
+            direction,
+        );
+        return MarchOutcome::refused(MarchStop::Singular, raw);
+    };
+    if start_sin < SINGULAR_SIN {
         floor_report(
             left,
             right,
@@ -1587,7 +1655,7 @@ where
     } else {
         1.0_f64
     };
-    let mut tangent = cross.normalize() * orientation;
+    let mut tangent = (cross / start_sin) * orientation;
     let start_plane = start_point0 + (start_point1 - start_point0) * 0.5;
     let hint = Vector4::new(start_uv0[0], start_uv0[1], start_uv1[0], start_uv1[1]);
     let Some((solution, start_residual, start_ders)) =
@@ -1619,8 +1687,14 @@ where
     let mut eta = start_residual;
     let mut steps = 0usize;
     let mut length = 0.0_f64;
-    let mut step = config.h_init;
-    let h_max = config.h_max.max(H_MIN);
+    let h_max = if config.h_max.is_finite() && config.h_max > 0.0 {
+        config.h_max
+    } else {
+        H_MAX
+    };
+    let h_min = config.h_min().min(h_max).max(f64::MIN_POSITIVE);
+    let mut step = config.h_init.clamp(h_min, h_max);
+    let coarse_floor = (0.1 * h_max).max(h_min);
     let mut left_start_ball = false;
     let mut farthest_from_start = 0.0f64;
     let mut cached_ders: Option<[Vector3; 4]> = start_ders;
@@ -1631,14 +1705,14 @@ where
             stop = MarchStop::MaxSteps;
             break;
         }
-        if step < H_MIN {
+        if step < h_min {
             floor_report(
                 left,
                 right,
                 "step",
                 uv0,
                 uv1,
-                point + tangent * H_MIN,
+                point + tangent * h_min,
                 tangent,
             );
             stop = MarchStop::StepFloor;
@@ -1755,10 +1829,12 @@ where
             }
         }
         let next_point = left.subs(next_uv0[0], next_uv0[1]);
-        let next_normal = surface_normal(left, next_uv0).cross(surface_normal(right, next_uv1));
-        if !next_normal.magnitude().is_finite() || next_normal.magnitude() < SINGULAR_SIN {
-            if config.sag_tol.is_some() && step > H_MAX {
-                step = (step * 0.5).max(H_MAX);
+        let next_n0 = surface_normal(left, next_uv0);
+        let next_n1 = surface_normal(right, next_uv1);
+        let next_cross = unit_normal_cross(next_n0, next_n1);
+        let Some((next_normal, next_sin)) = next_cross.filter(|&(_, s)| s >= SINGULAR_SIN) else {
+            if config.sag_tol.is_some() && step > coarse_floor {
+                step = (step * 0.5).max(coarse_floor);
                 continue;
             }
             let left_out = !inside_left(next_uv0);
@@ -1794,7 +1870,7 @@ where
                 MarchStop::Singular
             };
             break;
-        }
+        };
         // Preserve the canonical branch orientation sign of `n0 x n1`: along any
         // connected regular component of S0 ∩ S1, `orientation * (n0 x n1)` is
         // continuous and never reverses sign. A non-positive dot product means
@@ -1808,11 +1884,11 @@ where
         //      continuation (`-cos_turn >= cos(TURN_MAX)`, `sec_dot >= cos(TURN_MAX)`)
         //      with `mid_gap <= 1e-6` flips `step_orientation` cleanly at normal
         //      step size without Zeno micro-steps; or
-        //  (c) `step <= H_MIN` on a microscopic tangency oval.
+        //  (c) `step <= h_min` on a microscopic tangency oval.
         // Never mutate `orientation` until the step is accepted (after `turn`
         // and `sag_tol` checks), so rejected steps never corrupt branch state.
         let mut step_orientation = orientation;
-        let mut next_tangent = next_normal.normalize() * orientation;
+        let mut next_tangent = (next_normal / next_sin) * orientation;
         let mut cos_turn = next_tangent.dot(tangent).clamp(-1.0, 1.0);
         if cos_turn <= 0.0 {
             let sec = next_point - point;
@@ -1843,13 +1919,13 @@ where
             } else {
                 0.0
             };
-            let pair_scale = (config.h_max / MAX_UV_STEP).max(1.0);
-            let crossing_tol = (1.0e-8 * pair_scale).clamp(1.0e-9, 1.0e-6);
+            let pair_scale = h_max / MAX_UV_STEP;
+            let crossing_tol = 1.0e-8 * pair_scale; // H-3: dimensionless crossing-tangent band
             let exact_crossing = mid_normal_gap.is_finite()
                 && mid_normal_gap <= crossing_tol
                 && -cos_turn >= TURN_MAX.cos()
                 && sec_dot >= TURN_MAX.cos();
-            if !exact_crossing && step > H_MIN {
+            if !exact_crossing && step > h_min {
                 step *= 0.5;
                 continue;
             }
@@ -1860,7 +1936,7 @@ where
             // @witness(march.branch_orientation_flipped)
         }
         let turn = cos_turn.acos();
-        if turn > TURN_MAX && step > H_MIN {
+        if turn > TURN_MAX && step > h_min {
             step *= 0.5;
             continue;
         }
@@ -1869,13 +1945,22 @@ where
         if let Some(sag_tol) = config.sag_tol {
             let d0 = unwrap_delta(left, uv0, next_uv0);
             let d1 = unwrap_delta(right, uv1, next_uv1);
-            if step > H_MAX {
+            if step > coarse_floor {
                 let uv_too_big = d0[0].abs() > MAX_UV_STEP * config.left_uv_span[0]
                     || d0[1].abs() > MAX_UV_STEP * config.left_uv_span[1]
                     || d1[0].abs() > MAX_UV_STEP * config.right_uv_span[0]
                     || d1[1].abs() > MAX_UV_STEP * config.right_uv_span[1];
                 if uv_too_big {
-                    step = (step * 0.5).max(H_MAX);
+                    step = (step * 0.5).max(coarse_floor);
+                    continue;
+                }
+            } else if step > h_min && turn > 0.01 {
+                let uv_jump = d0[0].abs() > 0.35 * config.left_uv_span[0]
+                    || d0[1].abs() > 0.35 * config.left_uv_span[1]
+                    || d1[0].abs() > 0.35 * config.right_uv_span[0]
+                    || d1[1].abs() > 0.35 * config.right_uv_span[1];
+                if uv_jump {
+                    step = (step * 0.5).max(h_min);
                     continue;
                 }
             }
@@ -1885,12 +1970,13 @@ where
             // high-curvature intersection loops refine proportionally to their
             // own radius instead of freezing at `TURN_MAX = 0.5`.
             let eff_sag_tol = if turn > 1.0e-9 && step_len > 0.0 {
+                // H-3: non-zero turn angle threshold
                 let local_r = step_len / turn;
                 sag_tol.min(3.0e-4 * local_r)
             } else {
                 sag_tol
             };
-            let sag_step_floor = (0.1 * eff_sag_tol).clamp(H_MIN, 1.0e-3);
+            let sag_step_floor = (0.1 * eff_sag_tol).min(0.02 * h_max).max(h_min);
             if step > sag_step_floor {
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
                 let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
@@ -1909,17 +1995,22 @@ where
         }
         let left_out = !inside_left(next_uv0);
         let right_out = !inside_right(next_uv1);
-        if config.sag_tol.is_some() && step > H_MAX && (left_out || right_out) {
-            step = (step * 0.5).max(H_MAX);
+        if config.sag_tol.is_some() && step > coarse_floor && (left_out || right_out) {
+            step = (step * 0.5).max(coarse_floor);
             continue;
         }
         let dist_start = distance(next_point, start_model);
+        let close_tol = if config.sag_tol.is_some() {
+            tau_in.min(step.max(h_min * 4.0))
+        } else {
+            tau_in
+        };
         if left_start_ball
-            && step > H_MAX
-            && dist_start > tau_in
-            && point_segment_distance(start_model, point, next_point) <= tau_in
+            && step > coarse_floor
+            && dist_start > close_tol
+            && point_segment_distance(start_model, point, next_point) <= close_tol
         {
-            step = (step * 0.5).max(H_MAX);
+            step = (step * 0.5).max(coarse_floor);
             continue;
         }
         steps += 1;
@@ -1967,13 +2058,14 @@ where
         // back toward the start from at least four times farther away (or
         // leave the 2*tau_in ball first).
         let _ = config.start_on_boundary;
-        let near_start = steps > 1 && returned <= tau_in && returned <= 0.25 * farthest_from_start;
-        if near_start || (left_start_ball && returned <= tau_in) {
+        let near_start =
+            steps > 1 && returned <= close_tol && returned <= 0.25 * farthest_from_start;
+        if near_start || (left_start_ball && returned <= close_tol) {
             stop = MarchStop::ClosedLoop;
             break;
         }
         farthest_from_start = farthest_from_start.max(dist_start);
-        if dist_start > 2.0 * tau_in {
+        if dist_start > 2.0 * close_tol {
             left_start_ball = true;
         }
         uv0 = next_uv0;
@@ -1986,7 +2078,7 @@ where
             (Some(_), Some((sag, eff_tol))) if sag <= 0.25 * eff_tol => (step * 1.8).min(h_max),
             (Some(_), Some((sag, eff_tol))) if sag <= 0.5 * eff_tol => (step * 1.25).min(h_max),
             (Some(_), Some(_)) => step.min(h_max),
-            (Some(_), None) => (step * 1.5).min(H_MAX),
+            (Some(_), None) => (step * 1.5).min(h_max),
             (None, _) => (step * 1.5).min(h_max),
         };
     }
