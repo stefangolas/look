@@ -22,6 +22,662 @@ use super::*;
 // Facts: analytic volume and bounding box
 // ---------------------------------------------------------------------------
 
+fn spline_net_bbox(
+    net: &crate::bd_bridge::SplineNet,
+    min: &mut [f64; 3],
+    max: &mut [f64; 3],
+) -> Result<(), Refusal> {
+    if net.control_points.is_empty()
+        || net
+            .control_points
+            .iter()
+            .flat_map(|p| p.iter())
+            .any(|c| !c.is_finite())
+    {
+        return Err(Refusal::Empty);
+    }
+    for p in &net.control_points {
+        for k in 0..3 {
+            min[k] = min[k].min(p[k]);
+            max[k] = max[k].max(p[k]);
+        }
+    }
+    Ok(())
+}
+
+fn solid_sweep_tool_bbox(tool: &crate::bd_bridge::SweepToolSpec) -> Result<[[f64; 3]; 2], Refusal> {
+    use crate::bd_bridge::SweepToolSpec;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    let expand_pt = |p: [f64; 3], pad: f64, lo: &mut [f64; 3], hi: &mut [f64; 3]| {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k] - pad);
+            hi[k] = hi[k].max(p[k] + pad);
+        }
+    };
+    let unit = |v: [f64; 3]| -> Option<[f64; 3]> {
+        let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        (len.is_finite() && len > 0.0).then(|| [v[0] / len, v[1] / len, v[2] / len])
+    };
+    match tool {
+        SweepToolSpec::Sphere { center, radius } => {
+            if !radius.is_finite() || *radius <= 0.0 {
+                return Err(Refusal::Empty);
+            }
+            expand_pt(*center, *radius, &mut min, &mut max);
+        }
+        SweepToolSpec::Ellipsoid {
+            center,
+            radii,
+            x_dir,
+            y_dir,
+            z_dir,
+        } => {
+            if radii.iter().any(|r| !r.is_finite() || *r <= 0.0) {
+                return Err(Refusal::Empty);
+            }
+            let r_max = radii[0].max(radii[1]).max(radii[2]);
+            let _ = (x_dir, y_dir, z_dir);
+            expand_pt(*center, r_max, &mut min, &mut max);
+        }
+        SweepToolSpec::Cylinder {
+            origin,
+            axis,
+            radius,
+            height,
+        } => {
+            let a = unit(*axis).ok_or(Refusal::Empty)?;
+            if !radius.is_finite() || *radius <= 0.0 || !height.is_finite() {
+                return Err(Refusal::Empty);
+            }
+            let p1 = [
+                origin[0] + height * a[0],
+                origin[1] + height * a[1],
+                origin[2] + height * a[2],
+            ];
+            expand_pt(*origin, *radius, &mut min, &mut max);
+            expand_pt(p1, *radius, &mut min, &mut max);
+        }
+        SweepToolSpec::Cone {
+            origin,
+            axis,
+            r0,
+            r1,
+            height,
+        } => {
+            let a = unit(*axis).ok_or(Refusal::Empty)?;
+            if !r0.is_finite() || !r1.is_finite() || *r0 < 0.0 || *r1 < 0.0 || !height.is_finite() {
+                return Err(Refusal::Empty);
+            }
+            let p1 = [
+                origin[0] + height * a[0],
+                origin[1] + height * a[1],
+                origin[2] + height * a[2],
+            ];
+            expand_pt(*origin, *r0, &mut min, &mut max);
+            expand_pt(p1, *r1, &mut min, &mut max);
+        }
+        SweepToolSpec::Torus {
+            center,
+            axis,
+            major_radius,
+            minor_radius,
+        } => {
+            let _ = unit(*axis).ok_or(Refusal::Empty)?;
+            if !major_radius.is_finite()
+                || !minor_radius.is_finite()
+                || *major_radius <= 0.0
+                || *minor_radius <= 0.0
+            {
+                return Err(Refusal::Empty);
+            }
+            expand_pt(*center, *major_radius + *minor_radius, &mut min, &mut max);
+        }
+        SweepToolSpec::Box {
+            center,
+            half_extents,
+            x_dir,
+            y_dir,
+            z_dir,
+        }
+        | SweepToolSpec::RoundedBox {
+            center,
+            half_extents,
+            x_dir,
+            y_dir,
+            z_dir,
+            ..
+        } => {
+            let pad = match tool {
+                SweepToolSpec::RoundedBox { radius, .. } => *radius,
+                _ => 0.0,
+            };
+            for sx in [-1.0_f64, 1.0] {
+                for sy in [-1.0_f64, 1.0] {
+                    for sz in [-1.0_f64, 1.0] {
+                        let p = [
+                            center[0]
+                                + sx * half_extents[0] * x_dir[0]
+                                + sy * half_extents[1] * y_dir[0]
+                                + sz * half_extents[2] * z_dir[0],
+                            center[1]
+                                + sx * half_extents[0] * x_dir[1]
+                                + sy * half_extents[1] * y_dir[1]
+                                + sz * half_extents[2] * z_dir[1],
+                            center[2]
+                                + sx * half_extents[0] * x_dir[2]
+                                + sy * half_extents[1] * y_dir[2]
+                                + sz * half_extents[2] * z_dir[2],
+                        ];
+                        expand_pt(p, pad, &mut min, &mut max);
+                    }
+                }
+            }
+        }
+        SweepToolSpec::Polyhedron { vertices, .. } => {
+            if vertices.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            for &v in vertices {
+                expand_pt(v, 0.0, &mut min, &mut max);
+            }
+        }
+        SweepToolSpec::Revolved {
+            origin,
+            axis,
+            profile,
+        } => {
+            let a = unit(*axis).ok_or(Refusal::Empty)?;
+            let ([_, r_max], [z_lo, z_hi]) = lathe_profile_extents(profile)?;
+            let p0 = [
+                origin[0] + z_lo * a[0],
+                origin[1] + z_lo * a[1],
+                origin[2] + z_lo * a[2],
+            ];
+            let p1 = [
+                origin[0] + z_hi * a[0],
+                origin[1] + z_hi * a[1],
+                origin[2] + z_hi * a[2],
+            ];
+            expand_pt(p0, r_max, &mut min, &mut max);
+            expand_pt(p1, r_max, &mut min, &mut max);
+        }
+        SweepToolSpec::SplinePrism {
+            spline,
+            origin,
+            x_dir,
+            y_dir,
+            z_dir,
+            y_min,
+            y_max,
+        } => {
+            let mut smin = [f64::INFINITY; 3];
+            let mut smax = [f64::NEG_INFINITY; 3];
+            spline_net_bbox(spline, &mut smin, &mut smax)?;
+            for &px in &[smin[0], smax[0]] {
+                for &pz in &[smin[2], smax[2]] {
+                    for &py in &[*y_min, *y_max] {
+                        let p = [
+                            origin[0] + px * x_dir[0] + py * y_dir[0] + pz * z_dir[0],
+                            origin[1] + px * x_dir[1] + py * y_dir[1] + pz * z_dir[1],
+                            origin[2] + px * x_dir[2] + py * y_dir[2] + pz * z_dir[2],
+                        ];
+                        expand_pt(p, 0.0, &mut min, &mut max);
+                    }
+                }
+            }
+        }
+        SweepToolSpec::BallStem {
+            ball_center,
+            ball_radius,
+            stem_axis,
+            stem_radius,
+            stem_length,
+        } => {
+            let a = unit(*stem_axis).ok_or(Refusal::Empty)?;
+            expand_pt(*ball_center, *ball_radius, &mut min, &mut max);
+            let p1 = [
+                ball_center[0] + stem_length * a[0],
+                ball_center[1] + stem_length * a[1],
+                ball_center[2] + stem_length * a[2],
+            ];
+            expand_pt(p1, *stem_radius, &mut min, &mut max);
+        }
+        SweepToolSpec::HelicalCoil {
+            origin,
+            axis,
+            helix_radius,
+            tube_radius,
+            pitch,
+            turn_rad,
+            ..
+        } => {
+            let a = unit(*axis).ok_or(Refusal::Empty)?;
+            let adv = pitch * (turn_rad / std::f64::consts::TAU);
+            let r_pad = *helix_radius + *tube_radius;
+            for &z in &[
+                0.0_f64.min(adv) - *tube_radius,
+                0.0_f64.max(adv) + *tube_radius,
+            ] {
+                for k in 0..3 {
+                    let c = origin[k] + z * a[k];
+                    let rad_k =
+                        r_pad * (1.0 - a[k] * a[k]).max(0.0).sqrt() + *tube_radius * a[k].abs();
+                    min[k] = min[k].min(c - rad_k);
+                    max[k] = max[k].max(c + rad_k);
+                }
+            }
+        }
+        SweepToolSpec::WormThread {
+            axis_origin,
+            axis_dir,
+            x_min,
+            x_max,
+            r_at_x0,
+            dr_dx,
+            half_radial_height,
+            ..
+        } => {
+            let a = unit(*axis_dir).ok_or(Refusal::Empty)?;
+            let r_max = (r_at_x0 + dr_dx * x_min)
+                .abs()
+                .max((r_at_x0 + dr_dx * x_max).abs())
+                + half_radial_height.abs();
+            for &x in &[*x_min, *x_max] {
+                let p = [
+                    axis_origin[0] + x * a[0],
+                    axis_origin[1] + x * a[1],
+                    axis_origin[2] + x * a[2],
+                ];
+                expand_pt(p, r_max, &mut min, &mut max);
+            }
+        }
+        SweepToolSpec::PlanarPolygonPrism {
+            origin,
+            x_dir,
+            y_dir,
+            z_dir,
+            polygon,
+            z_min,
+            z_max,
+        } => {
+            if polygon.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            for &[px, py] in polygon {
+                for &pz in &[*z_min, *z_max] {
+                    let p = [
+                        origin[0] + px * x_dir[0] + py * y_dir[0] + pz * z_dir[0],
+                        origin[1] + px * x_dir[1] + py * y_dir[1] + pz * z_dir[1],
+                        origin[2] + px * x_dir[2] + py * y_dir[2] + pz * z_dir[2],
+                    ];
+                    expand_pt(p, 0.0, &mut min, &mut max);
+                }
+            }
+        }
+    }
+    if min.iter().chain(max.iter()).all(|c| c.is_finite()) {
+        Ok([min, max])
+    } else {
+        Err(Refusal::Empty)
+    }
+}
+
+fn rot_helical_aabb(
+    t_min: [f64; 3],
+    t_max: [f64; 3],
+    origin: [f64; 3],
+    axis: [f64; 3],
+    z_adv_min: f64,
+    z_adv_max: f64,
+) -> Result<[[f64; 3]; 2], Refusal> {
+    let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+    if !(len.is_finite() && len > 0.0) {
+        return Err(Refusal::Empty);
+    }
+    let a = [axis[0] / len, axis[1] / len, axis[2] / len];
+    let mut z_lo = f64::INFINITY;
+    let mut z_hi = f64::NEG_INFINITY;
+    let mut r_max = 0.0_f64;
+    for &x in &[t_min[0], t_max[0]] {
+        for &y in &[t_min[1], t_max[1]] {
+            for &z in &[t_min[2], t_max[2]] {
+                let d = [x - origin[0], y - origin[1], z - origin[2]];
+                let z_proj = d[0] * a[0] + d[1] * a[1] + d[2] * a[2];
+                let r2 = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - z_proj * z_proj).max(0.0);
+                z_lo = z_lo.min(z_proj);
+                z_hi = z_hi.max(z_proj);
+                r_max = r_max.max(r2.sqrt());
+            }
+        }
+    }
+    let z0 = z_lo + z_adv_min;
+    let z1 = z_hi + z_adv_max;
+    let mut min = [f64::INFINITY; 3];
+    let mut max = [f64::NEG_INFINITY; 3];
+    for &z in &[z0, z1] {
+        for k in 0..3 {
+            let c = origin[k] + z * a[k];
+            let rad_k = r_max * (1.0 - a[k] * a[k]).max(0.0).sqrt();
+            min[k] = min[k].min(c - rad_k);
+            max[k] = max[k].max(c + rad_k);
+        }
+    }
+    Ok([min, max])
+}
+
+fn sweep_motion_bbox(
+    t_min: [f64; 3],
+    t_max: [f64; 3],
+    motion: &crate::bd_bridge::SweepMotionSpec,
+) -> Result<[[f64; 3]; 2], Refusal> {
+    use crate::bd_bridge::SweepMotionSpec;
+    match motion {
+        SweepMotionSpec::Translation { delta } => {
+            if delta.iter().any(|c| !c.is_finite()) {
+                return Err(Refusal::Empty);
+            }
+            let mut min = [0.0_f64; 3];
+            let mut max = [0.0_f64; 3];
+            for k in 0..3 {
+                min[k] = t_min[k].min(t_min[k] + delta[k]);
+                max[k] = t_max[k].max(t_max[k] + delta[k]);
+            }
+            Ok([min, max])
+        }
+        SweepMotionSpec::Rotation { origin, axis, .. } => {
+            rot_helical_aabb(t_min, t_max, *origin, *axis, 0.0, 0.0)
+        }
+        SweepMotionSpec::Helical {
+            origin,
+            axis,
+            lead,
+            turn_rad,
+        } => {
+            let adv = lead * turn_rad;
+            rot_helical_aabb(
+                t_min,
+                t_max,
+                *origin,
+                *axis,
+                0.0_f64.min(adv),
+                0.0_f64.max(adv),
+            )
+        }
+        SweepMotionSpec::AlongPlanarBezier {
+            ctrl,
+            up,
+            orient_with_tangent,
+        } => {
+            if ctrl.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            let ulen = (up[0] * up[0] + up[1] * up[1] + up[2] * up[2]).sqrt();
+            if !(ulen.is_finite() && ulen > 0.0) {
+                return Err(Refusal::Empty);
+            }
+            let u = [up[0] / ulen, up[1] / ulen, up[2] / ulen];
+            let mut c_min = [f64::INFINITY; 3];
+            let mut c_max = [f64::NEG_INFINITY; 3];
+            for c in ctrl {
+                for k in 0..3 {
+                    c_min[k] = c_min[k].min(c[k]);
+                    c_max[k] = c_max[k].max(c[k]);
+                }
+            }
+            let c0 = ctrl[0];
+            if !*orient_with_tangent {
+                let mut min = [0.0_f64; 3];
+                let mut max = [0.0_f64; 3];
+                for k in 0..3 {
+                    min[k] = c_min[k] + (t_min[k] - c0[k]);
+                    max[k] = c_max[k] + (t_max[k] - c0[k]);
+                }
+                return Ok([min, max]);
+            }
+            let [r_lo, r_hi] = rot_helical_aabb(t_min, t_max, c0, u, 0.0, 0.0)?;
+            let mut min = [0.0_f64; 3];
+            let mut max = [0.0_f64; 3];
+            for k in 0..3 {
+                min[k] = c_min[k] + (r_lo[k] - c0[k]);
+                max[k] = c_max[k] + (r_hi[k] - c0[k]);
+            }
+            Ok([min, max])
+        }
+        SweepMotionSpec::Trochoidal {
+            origin,
+            axis,
+            delta,
+            ..
+        } => {
+            if delta.iter().any(|c| !c.is_finite()) {
+                return Err(Refusal::Empty);
+            }
+            let [r_lo, r_hi] = rot_helical_aabb(t_min, t_max, *origin, *axis, 0.0, 0.0)?;
+            let mut min = [0.0_f64; 3];
+            let mut max = [0.0_f64; 3];
+            for k in 0..3 {
+                min[k] = r_lo[k].min(r_lo[k] + delta[k]);
+                max[k] = r_hi[k].max(r_hi[k] + delta[k]);
+            }
+            Ok([min, max])
+        }
+        SweepMotionSpec::GrowingLeadHelical {
+            origin,
+            axis,
+            lead_a,
+            lead_b,
+            turn_rad,
+        } => {
+            let s1 = turn_rad / std::f64::consts::TAU;
+            let z_end = lead_a * s1 + lead_b * s1 * s1;
+            let mut z_lo = 0.0_f64.min(z_end);
+            let mut z_hi = 0.0_f64.max(z_end);
+            const ZERO_LEAD_B: f64 = 1.0e-18; // H-3
+            if lead_b.abs() > ZERO_LEAD_B * (lead_a.abs() + 1.0) {
+                let s_crit = -lead_a / (2.0 * lead_b);
+                if s_crit > 0.0_f64.min(s1) && s_crit < 0.0_f64.max(s1) {
+                    let z_crit = lead_a * s_crit + lead_b * s_crit * s_crit;
+                    z_lo = z_lo.min(z_crit);
+                    z_hi = z_hi.max(z_crit);
+                }
+            }
+            rot_helical_aabb(t_min, t_max, *origin, *axis, z_lo, z_hi)
+        }
+        SweepMotionSpec::HelicalThenTranslation {
+            origin,
+            axis,
+            lead,
+            turn_rad,
+            withdraw_delta,
+        } => {
+            if withdraw_delta.iter().any(|c| !c.is_finite()) {
+                return Err(Refusal::Empty);
+            }
+            let adv = lead * turn_rad;
+            let [r_lo, r_hi] = rot_helical_aabb(
+                t_min,
+                t_max,
+                *origin,
+                *axis,
+                0.0_f64.min(adv),
+                0.0_f64.max(adv),
+            )?;
+            let mut min = [0.0_f64; 3];
+            let mut max = [0.0_f64; 3];
+            for k in 0..3 {
+                min[k] = r_lo[k].min(r_lo[k] + withdraw_delta[k]);
+                max[k] = r_hi[k].max(r_hi[k] + withdraw_delta[k]);
+            }
+            Ok([min, max])
+        }
+        SweepMotionSpec::DualRotation {
+            axis_a_origin,
+            axis_a_dir,
+            axis_b_origin,
+            axis_b_dir,
+            ..
+        } => {
+            let [a_lo, a_hi] =
+                rot_helical_aabb(t_min, t_max, *axis_a_origin, *axis_a_dir, 0.0, 0.0)?;
+            rot_helical_aabb(a_lo, a_hi, *axis_b_origin, *axis_b_dir, 0.0, 0.0)
+        }
+        SweepMotionSpec::RackRoll {
+            axis_origin,
+            axis_dir,
+            slide_dir,
+            pitch_radius,
+            angle_min,
+            angle_max,
+        } => {
+            let slen = (slide_dir[0] * slide_dir[0]
+                + slide_dir[1] * slide_dir[1]
+                + slide_dir[2] * slide_dir[2])
+                .sqrt();
+            if !(slen.is_finite() && slen > 0.0) {
+                return Err(Refusal::Empty);
+            }
+            let su = [
+                slide_dir[0] / slen,
+                slide_dir[1] / slen,
+                slide_dir[2] / slen,
+            ];
+            let d0 = pitch_radius * angle_min;
+            let d1 = pitch_radius * angle_max;
+            let mut s_lo = [f64::INFINITY; 3];
+            let mut s_hi = [f64::NEG_INFINITY; 3];
+            for &d in &[d0, d1] {
+                for k in 0..3 {
+                    s_lo[k] = s_lo[k].min(t_min[k] + d * su[k]);
+                    s_hi[k] = s_hi[k].max(t_max[k] + d * su[k]);
+                }
+            }
+            rot_helical_aabb(s_lo, s_hi, *axis_origin, *axis_dir, 0.0, 0.0)
+        }
+    }
+}
+
+fn solid_sweep_bbox(sweep: &crate::bd_bridge::SolidSweepSpec) -> Result<[[f64; 3]; 2], Refusal> {
+    use crate::bd_bridge::{CncCutterSpec, CncMoveSpec, SolidSweepSpec};
+    match sweep {
+        SolidSweepSpec::Motion { tool, motion } => {
+            let [t_min, t_max] = solid_sweep_tool_bbox(tool)?;
+            sweep_motion_bbox(t_min, t_max, motion)
+        }
+        SolidSweepSpec::Cnc3Axis { cutter, moves } => {
+            if moves.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            let (r, h) = match cutter {
+                CncCutterSpec::FlatEnd { radius, height }
+                | CncCutterSpec::BallEnd { radius, height }
+                | CncCutterSpec::BullNose { radius, height, .. }
+                | CncCutterSpec::Drill { radius, height, .. } => (*radius, *height),
+            };
+            if !(r.is_finite() && r > 0.0 && h.is_finite() && h > 0.0) {
+                return Err(Refusal::Empty);
+            }
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            for mv in moves {
+                match mv {
+                    CncMoveSpec::Line { from, to } => {
+                        for p in [from, to] {
+                            for k in 0..3 {
+                                min[k] = min[k].min(p[k]);
+                                max[k] = max[k].max(p[k]);
+                            }
+                        }
+                    }
+                    CncMoveSpec::Arc {
+                        from, to, center, ..
+                    } => {
+                        let rad = ((from[0] - center[0]).powi(2) + (from[1] - center[1]).powi(2))
+                            .sqrt()
+                            .max(
+                                ((to[0] - center[0]).powi(2) + (to[1] - center[1]).powi(2)).sqrt(),
+                            );
+                        for k in 0..2 {
+                            min[k] = min[k].min(center[k] - rad);
+                            max[k] = max[k].max(center[k] + rad);
+                        }
+                        min[2] = min[2].min(from[2]).min(to[2]);
+                        max[2] = max[2].max(from[2]).max(to[2]);
+                    }
+                }
+            }
+            min[0] -= r;
+            max[0] += r;
+            min[1] -= r;
+            max[1] += r;
+            max[2] += h;
+            if min.iter().chain(max.iter()).all(|c| c.is_finite()) {
+                Ok([min, max])
+            } else {
+                Err(Refusal::Empty)
+            }
+        }
+        SolidSweepSpec::Cnc5Axis { passes } => {
+            if passes.is_empty() {
+                return Err(Refusal::Empty);
+            }
+            let mut min = [f64::INFINITY; 3];
+            let mut max = [f64::NEG_INFINITY; 3];
+            for pass in passes {
+                let (r, h) = match pass.cutter {
+                    CncCutterSpec::FlatEnd { radius, height }
+                    | CncCutterSpec::BallEnd { radius, height }
+                    | CncCutterSpec::BullNose { radius, height, .. }
+                    | CncCutterSpec::Drill { radius, height, .. } => (radius, height),
+                };
+                let alen = (pass.tool_axis[0] * pass.tool_axis[0]
+                    + pass.tool_axis[1] * pass.tool_axis[1]
+                    + pass.tool_axis[2] * pass.tool_axis[2])
+                    .sqrt();
+                if !(r.is_finite()
+                    && r > 0.0
+                    && h.is_finite()
+                    && h > 0.0
+                    && alen.is_finite()
+                    && alen > 0.0)
+                {
+                    return Err(Refusal::Empty);
+                }
+                let ax = [
+                    pass.tool_axis[0] / alen,
+                    pass.tool_axis[1] / alen,
+                    pass.tool_axis[2] / alen,
+                ];
+                let top = [
+                    pass.tip[0] + h * ax[0],
+                    pass.tip[1] + h * ax[1],
+                    pass.tip[2] + h * ax[2],
+                ];
+                let t_min = [
+                    pass.tip[0].min(top[0]) - r,
+                    pass.tip[1].min(top[1]) - r,
+                    pass.tip[2].min(top[2]) - r,
+                ];
+                let t_max = [
+                    pass.tip[0].max(top[0]) + r,
+                    pass.tip[1].max(top[1]) + r,
+                    pass.tip[2].max(top[2]) + r,
+                ];
+                let [p_lo, p_hi] = sweep_motion_bbox(t_min, t_max, &pass.motion)?;
+                for k in 0..3 {
+                    min[k] = min[k].min(p_lo[k]);
+                    max[k] = max[k].max(p_hi[k]);
+                }
+            }
+            if min.iter().chain(max.iter()).all(|c| c.is_finite()) {
+                Ok([min, max])
+            } else {
+                Err(Refusal::Empty)
+            }
+        }
+    }
+}
+
 /// The analytic volume of one unplaced solid.
 pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
     match solid {
@@ -210,6 +866,7 @@ pub fn solid_volume(solid: &SolidSpec) -> Result<f64, Refusal> {
             y_dir,
             pieces,
         } => tube_volume(*radius, (*x_dir, *y_dir), pieces),
+        SolidSpec::SolidSweep { sweep } => crate::realize::solid_sweep_volume(sweep),
     }
 }
 
@@ -1059,6 +1716,7 @@ pub(crate) fn solid_local_bbox(solid: &SolidSpec) -> Result<[[f64; 3]; 2], Refus
             y_dir,
             pieces,
         } => tube_bbox(*radius, (*x_dir, *y_dir), pieces),
+        SolidSpec::SolidSweep { sweep } => solid_sweep_bbox(sweep),
         SolidSpec::Member {
             profile, stations, ..
         } => {
@@ -5414,7 +6072,7 @@ pub(crate) fn reflect_solid(solid: &SolidSpec, axis: &str) -> Result<SolidSpec, 
         SolidSpec::ScrewSweep { .. } => return Err(Refusal::Empty),
         // A reflected tube keeps its pieces but flips each arc's turn sense;
         // the test helper does not author it.
-        SolidSpec::Tube { .. } => return Err(Refusal::Empty),
+        SolidSpec::Tube { .. } | SolidSpec::SolidSweep { .. } => return Err(Refusal::Empty),
         SolidSpec::Polyhedron {
             vertices,
             faces,

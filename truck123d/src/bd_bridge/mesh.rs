@@ -535,6 +535,7 @@ pub(crate) fn solid_mesh(
             y_dir,
             pieces,
         } => tube_mesh(*radius, (*x_dir, *y_dir), pieces),
+        SolidSpec::SolidSweep { .. } => Err(Refusal::Empty),
     }
 }
 

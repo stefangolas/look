@@ -185,7 +185,8 @@ fn solid_membership(spec: &SolidSpec, p: [f64; 3]) -> Result<bool, NotBuilt> {
         | SolidSpec::Member { .. }
         | SolidSpec::ScrewSweep { .. }
         | SolidSpec::Polyhedron { .. }
-        | SolidSpec::Tube { .. } => Err(not_built()),
+        | SolidSpec::Tube { .. }
+        | SolidSpec::SolidSweep { .. } => Err(not_built()),
     }
 }
 

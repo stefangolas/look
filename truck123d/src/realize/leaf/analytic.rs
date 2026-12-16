@@ -58,6 +58,7 @@ pub(crate) fn build(spec: &crate::bd_bridge::SolidSpec) -> Result<LeafBuilt, Cau
         | SolidSpec::ScrewSweep { .. }
         | SolidSpec::Polyhedron { .. }
         | SolidSpec::Tube { .. }
+        | SolidSpec::SolidSweep { .. }
         | SolidSpec::Loft { .. } => Err(refuse(
             RefusalKind::ProfileCollapse,
             "analytic builder dispatched a non-analytic recipe",
