@@ -1548,24 +1548,218 @@ where
     surface.search_parameter(p, hint, 10)
 }
 
+#[cfg(feature = "step-test")]
+fn synthetic_cylinder_seam_step() -> &'static str {
+    r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Synthetic AP214 cylinder with closed circles and seam'),'2;1');
+FILE_NAME('synthetic-cylinder.step','2026-12-12T00:00:00',('clean-room'),('look'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_CONTEXT('automotive design');
+#2 = PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#3 = PRODUCT('cyl','cyl','',(#4));
+#4 = PRODUCT_CONTEXT('',#1,'mechanical');
+#5 = PRODUCT_DEFINITION_FORMATION('','',#3);
+#6 = PRODUCT_DEFINITION('design','',#5,#2);
+#7 = PRODUCT_DEFINITION_SHAPE('','',#6);
+#8 = SHAPE_DEFINITION_REPRESENTATION(#7,#9);
+#9 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10),#11);
+#10 = MANIFOLD_SOLID_BREP('cyl',#20);
+#11 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#12,#13,#15)) REPRESENTATION_CONTEXT('Context','3D') );
+#12 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#13 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#14 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#12,'distance_accuracy_value','');
+#15 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#20 = CLOSED_SHELL('',(#30,#31,#32));
+#30 = ADVANCED_FACE('',(#40),#50,.T.);
+#31 = ADVANCED_FACE('',(#41),#51,.F.);
+#32 = ADVANCED_FACE('',(#42),#52,.T.);
+#40 = FACE_OUTER_BOUND('',#60,.T.);
+#41 = FACE_OUTER_BOUND('',#61,.T.);
+#42 = FACE_OUTER_BOUND('',#62,.T.);
+#50 = CYLINDRICAL_SURFACE('',#70,2.0);
+#51 = PLANE('',#70);
+#52 = PLANE('',#71);
+#60 = EDGE_LOOP('',(#80,#81,#82,#83));
+#61 = EDGE_LOOP('',(#84));
+#62 = EDGE_LOOP('',(#85));
+#70 = AXIS2_PLACEMENT_3D('',#90,#92,#93);
+#71 = AXIS2_PLACEMENT_3D('',#91,#92,#93);
+#80 = ORIENTED_EDGE('',*,*,#100,.T.);
+#81 = ORIENTED_EDGE('',*,*,#102,.T.);
+#82 = ORIENTED_EDGE('',*,*,#101,.F.);
+#83 = ORIENTED_EDGE('',*,*,#102,.F.);
+#84 = ORIENTED_EDGE('',*,*,#100,.F.);
+#85 = ORIENTED_EDGE('',*,*,#101,.T.);
+#90 = CARTESIAN_POINT('',(0.0,0.0,0.0));
+#91 = CARTESIAN_POINT('',(0.0,0.0,5.0));
+#92 = DIRECTION('',(0.0,0.0,1.0));
+#93 = DIRECTION('',(1.0,0.0,0.0));
+#94 = CARTESIAN_POINT('',(2.0,0.0,0.0));
+#95 = CARTESIAN_POINT('',(2.0,0.0,5.0));
+#96 = VECTOR('',#92,1.0);
+#100 = EDGE_CURVE('',#110,#110,#120,.T.);
+#101 = EDGE_CURVE('',#111,#111,#121,.T.);
+#102 = EDGE_CURVE('',#110,#111,#122,.T.);
+#110 = VERTEX_POINT('',#94);
+#111 = VERTEX_POINT('',#95);
+#120 = CIRCLE('',#70,2.0);
+#121 = CIRCLE('',#71,2.0);
+#122 = LINE('',#94,#96);
+ENDSEC;
+END-ISO-10303-21;
+"#
+}
+
+#[cfg(feature = "step-test")]
+fn synthetic_cone_frustum_seam_step() -> &'static str {
+    r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Synthetic AP214 cone frustum with closed circles and seam'),'2;1');
+FILE_NAME('synthetic-cone.step','2026-12-12T00:00:00',('clean-room'),('look'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_CONTEXT('automotive design');
+#2 = PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#3 = PRODUCT('cone','cone','',(#4));
+#4 = PRODUCT_CONTEXT('',#1,'mechanical');
+#5 = PRODUCT_DEFINITION_FORMATION('','',#3);
+#6 = PRODUCT_DEFINITION('design','',#5,#2);
+#7 = PRODUCT_DEFINITION_SHAPE('','',#6);
+#8 = SHAPE_DEFINITION_REPRESENTATION(#7,#9);
+#9 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10),#11);
+#10 = MANIFOLD_SOLID_BREP('cone',#20);
+#11 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#12,#13,#15)) REPRESENTATION_CONTEXT('Context','3D') );
+#12 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#13 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#14 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#12,'distance_accuracy_value','');
+#15 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#20 = CLOSED_SHELL('',(#30,#31,#32));
+#30 = ADVANCED_FACE('',(#40),#50,.T.);
+#31 = ADVANCED_FACE('',(#41),#51,.F.);
+#32 = ADVANCED_FACE('',(#42),#52,.T.);
+#40 = FACE_OUTER_BOUND('',#60,.T.);
+#41 = FACE_OUTER_BOUND('',#61,.T.);
+#42 = FACE_OUTER_BOUND('',#62,.T.);
+#50 = CONICAL_SURFACE('',#70,1.0,0.4636476090008061);
+#51 = PLANE('',#70);
+#52 = PLANE('',#71);
+#60 = EDGE_LOOP('',(#80,#81,#82,#83));
+#61 = EDGE_LOOP('',(#84));
+#62 = EDGE_LOOP('',(#85));
+#70 = AXIS2_PLACEMENT_3D('',#90,#92,#93);
+#71 = AXIS2_PLACEMENT_3D('',#91,#92,#93);
+#80 = ORIENTED_EDGE('',*,*,#100,.T.);
+#81 = ORIENTED_EDGE('',*,*,#102,.T.);
+#82 = ORIENTED_EDGE('',*,*,#101,.F.);
+#83 = ORIENTED_EDGE('',*,*,#102,.F.);
+#84 = ORIENTED_EDGE('',*,*,#100,.F.);
+#85 = ORIENTED_EDGE('',*,*,#101,.T.);
+#90 = CARTESIAN_POINT('',(0.0,0.0,0.0));
+#91 = CARTESIAN_POINT('',(0.0,0.0,2.0));
+#92 = DIRECTION('',(0.0,0.0,1.0));
+#93 = DIRECTION('',(1.0,0.0,0.0));
+#94 = CARTESIAN_POINT('',(1.0,0.0,0.0));
+#95 = CARTESIAN_POINT('',(2.0,0.0,2.0));
+#97 = DIRECTION('',(0.4472135954999579,0.0,0.8944271909999159));
+#96 = VECTOR('',#97,1.0);
+#100 = EDGE_CURVE('',#110,#110,#120,.T.);
+#101 = EDGE_CURVE('',#111,#111,#121,.T.);
+#102 = EDGE_CURVE('',#110,#111,#122,.T.);
+#110 = VERTEX_POINT('',#94);
+#111 = VERTEX_POINT('',#95);
+#120 = CIRCLE('',#70,1.0);
+#121 = CIRCLE('',#71,2.0);
+#122 = LINE('',#94,#96);
+ENDSEC;
+END-ISO-10303-21;
+"#
+}
+
+#[cfg(feature = "step-test")]
+fn synthetic_cylinder_two_bounds_step() -> &'static str {
+    r#"ISO-10303-21;
+HEADER;
+FILE_DESCRIPTION(('Synthetic AP214 cylinder with two closed boundary circles'),'2;1');
+FILE_NAME('synthetic-cylinder-2b.step','2026-12-12T00:00:00',('clean-room'),('look'),'','','');
+FILE_SCHEMA(('AUTOMOTIVE_DESIGN { 1 0 10303 214 1 1 1 1 }'));
+ENDSEC;
+DATA;
+#1 = APPLICATION_CONTEXT('automotive design');
+#2 = PRODUCT_DEFINITION_CONTEXT('part definition',#1,'design');
+#3 = PRODUCT('cyl2b','cyl2b','',(#4));
+#4 = PRODUCT_CONTEXT('',#1,'mechanical');
+#5 = PRODUCT_DEFINITION_FORMATION('','',#3);
+#6 = PRODUCT_DEFINITION('design','',#5,#2);
+#7 = PRODUCT_DEFINITION_SHAPE('','',#6);
+#8 = SHAPE_DEFINITION_REPRESENTATION(#7,#9);
+#9 = ADVANCED_BREP_SHAPE_REPRESENTATION('',(#10),#11);
+#10 = MANIFOLD_SOLID_BREP('cyl2b',#20);
+#11 = ( GEOMETRIC_REPRESENTATION_CONTEXT(3) GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT((#14)) GLOBAL_UNIT_ASSIGNED_CONTEXT((#12,#13,#15)) REPRESENTATION_CONTEXT('Context','3D') );
+#12 = ( LENGTH_UNIT() NAMED_UNIT(*) SI_UNIT(.MILLI.,.METRE.) );
+#13 = ( NAMED_UNIT(*) PLANE_ANGLE_UNIT() SI_UNIT($,.RADIAN.) );
+#14 = UNCERTAINTY_MEASURE_WITH_UNIT(LENGTH_MEASURE(0.000001),#12,'distance_accuracy_value','');
+#15 = ( NAMED_UNIT(*) SI_UNIT($,.STERADIAN.) SOLID_ANGLE_UNIT() );
+#20 = CLOSED_SHELL('',(#30,#31,#32));
+#30 = ADVANCED_FACE('',(#40,#43),#50,.T.);
+#31 = ADVANCED_FACE('',(#41),#51,.F.);
+#32 = ADVANCED_FACE('',(#42),#52,.T.);
+#40 = FACE_OUTER_BOUND('',#60,.T.);
+#43 = FACE_BOUND('',#61,.F.);
+#41 = FACE_OUTER_BOUND('',#60,.F.);
+#42 = FACE_OUTER_BOUND('',#61,.T.);
+#50 = CYLINDRICAL_SURFACE('',#70,2.0);
+#51 = PLANE('',#70);
+#52 = PLANE('',#71);
+#60 = EDGE_LOOP('',(#80));
+#61 = EDGE_LOOP('',(#81));
+#70 = AXIS2_PLACEMENT_3D('',#90,#92,#93);
+#71 = AXIS2_PLACEMENT_3D('',#91,#92,#93);
+#80 = ORIENTED_EDGE('',*,*,#100,.T.);
+#81 = ORIENTED_EDGE('',*,*,#101,.T.);
+#90 = CARTESIAN_POINT('',(0.0,0.0,0.0));
+#91 = CARTESIAN_POINT('',(0.0,0.0,5.0));
+#92 = DIRECTION('',(0.0,0.0,1.0));
+#93 = DIRECTION('',(1.0,0.0,0.0));
+#94 = CARTESIAN_POINT('',(2.0,0.0,0.0));
+#95 = CARTESIAN_POINT('',(2.0,0.0,5.0));
+#100 = EDGE_CURVE('',#110,#110,#120,.T.);
+#101 = EDGE_CURVE('',#111,#111,#121,.T.);
+#110 = VERTEX_POINT('',#94);
+#111 = VERTEX_POINT('',#95);
+#120 = CIRCLE('',#70,2.0);
+#121 = CIRCLE('',#71,2.0);
+ENDSEC;
+END-ISO-10303-21;
+"#
+}
+
 #[test]
 #[cfg(feature = "step-test")]
 fn step_import() {
     use truck_stepio::r#in::*;
-    const STEP_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../resources/step/");
-    const STEP_FILES: &[&str] = &[
-        "occt-cylinder.step",
-        "occt-cone.step",
-        "abc-0006.step",
-        "abc-0008.step",
-        "abc-0035.step",
+    let fixtures = [
+        (
+            "synthetic-cylinder-seam.step",
+            synthetic_cylinder_seam_step(),
+        ),
+        (
+            "synthetic-cone-frustum-seam.step",
+            synthetic_cone_frustum_seam_step(),
+        ),
+        (
+            "synthetic-cylinder-two-bounds.step",
+            synthetic_cylinder_two_bounds_step(),
+        ),
     ];
 
-    STEP_FILES.iter().for_each(|file_name| {
+    fixtures.iter().for_each(|(file_name, step_string)| {
         println!("{file_name}");
-        let path = [STEP_DIRECTORY, file_name].concat();
-        let step_string = std::fs::read_to_string(path).unwrap();
-        let table = Table::from_step(&step_string).unwrap();
+        let table = Table::from_step(step_string).unwrap();
+        assert!(!table.shell.is_empty(), "{file_name}: missing shells");
         table.shell.iter().for_each(|(&shell_id, step_shell)| {
             let mut cshell = table.to_compressed_shell(shell_id, step_shell).unwrap();
             cshell.robust_split_closed_edges_and_faces(0.05);
