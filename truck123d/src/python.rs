@@ -749,6 +749,60 @@ pub fn bd_realize_accuracy(py: Python<'_>, tree_json: &str, surface_tol: f64) ->
     }
 }
 
+/// Imports an AP203 / AP214 / AP242 STEP file or Part-21 STEP string into exact
+/// `ResultTable`-backed solids and returns a JSON report.
+#[cfg(not(test))]
+#[pyfunction(
+    signature = (step_path_or_str, strict_certified = false),
+    text_signature = "(step_path_or_str, strict_certified=False)"
+)]
+pub fn bd_import_step(
+    py: Python<'_>,
+    step_path_or_str: &str,
+    strict_certified: bool,
+) -> PyResult<String> {
+    let owned_input = step_path_or_str.to_string();
+    let mut config = crate::step_import::StepImportConfig::default();
+    if strict_certified {
+        config.grade_policy.required_p2_grade =
+            truck_epistemics::P2GradeRequirement::CertifiedMinimum;
+    }
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        on_tree_stack(move || {
+            if owned_input.trim_start().starts_with("ISO-10303-21;") {
+                crate::step_import::import_step_str(&owned_input, &config)
+            } else {
+                crate::step_import::import_step_file(std::path::Path::new(&owned_input), &config)
+            }
+        })
+    });
+    match outcome {
+        Ok(report) => serde_json::to_string(&report.to_inspect_payload())
+            .map_err(|e| PyRuntimeError::new_err(format!("step import serialization failed: {e}"))),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
+/// Inspects a STEP file on disk using the AP203 / AP214 / AP242 ingestion pipeline
+/// and returns JSON summary facts (`solids`, `faces`, `volume`, `area`, `mesh_volume`).
+#[cfg(not(test))]
+#[pyfunction(signature = (step_path), text_signature = "(step_path)")]
+pub fn bd_inspect_step(py: Python<'_>, step_path: &str) -> PyResult<String> {
+    let owned_path = step_path.to_string();
+    let config = crate::step_import::StepImportConfig::default();
+    let outcome = gil::with_kernel_gil_released(py, move || {
+        on_tree_stack(move || {
+            crate::step_import::import_step_file(std::path::Path::new(&owned_path), &config)
+        })
+    });
+    match outcome {
+        Ok(report) => serde_json::to_string(&report.to_inspect_payload()).map_err(|e| {
+            PyRuntimeError::new_err(format!("step inspect serialization failed: {e}"))
+        }),
+        Err(refusal) => Err(realize_refusal_to_pyerr(py, &refusal)),
+    }
+}
+
 /// Maps the realize `Refusal` to the typed `Refused` exception, payload and
 /// all. The payload is the E-R5 two-namespace shape; Python writes only
 /// `client`, never `kernel.*`.

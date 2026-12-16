@@ -714,6 +714,8 @@ Record { name: \"REPRESENTATION_CONTEXT\", parameter: List([String(\"2D SPACE\")
                 }
             )
         ]),
+        closed_shell_ids: [110].into_iter().collect(),
+        open_shell_ids: [109].into_iter().collect(),
         ..Default::default()
     };
     assert_eq!(table, ans_table);

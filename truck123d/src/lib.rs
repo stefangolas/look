@@ -78,6 +78,7 @@ mod python;
 #[cfg(feature = "test-internals")]
 pub mod python;
 pub mod realize;
+pub mod step_import;
 mod tables;
 
 // TH-1: the one integration-test door. Only the `test-internals` feature opens
@@ -93,6 +94,7 @@ pub mod test_internals {
     pub use crate::glb_emit;
     pub use crate::marshal;
     pub use crate::python;
+    pub use crate::step_import;
 
     pub mod leaf {
         pub use crate::realize::leaf::{LeafSolid, seam_analytic_box_leaf};
@@ -122,6 +124,10 @@ pub use marshal::{
     envelope_case_name, ledger_from_budget, prop_name, truth_name, witness_name,
 };
 pub use python::PyTruckSolid;
+pub use step_import::{
+    ImportedSolid, StepImportConfig, StepImportReport, StepInspectPayload, StepInspectSolidSummary,
+    import_step_file, import_step_str,
+};
 pub use tables::{AmphoraTable, TeapotTable, WaterslideTable};
 
 pub use bd_bridge::{
@@ -177,6 +183,10 @@ pub fn truck123d(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(python::bd_realize_glb, m)?)?;
     #[cfg(not(test))]
     m.add_function(wrap_pyfunction!(python::bd_realize_accuracy, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_import_step, m)?)?;
+    #[cfg(not(test))]
+    m.add_function(wrap_pyfunction!(python::bd_inspect_step, m)?)?;
     // LP-ARM-BLOSSOM-1 Part A: the flux-arm census knob. `door.py` calls
     // `set_flux_arm_enabled(True)` after import when `LOOK_FLUX_ARM` is set,
     // and *may* read `flux_arm_census()` for the run's producer counters.

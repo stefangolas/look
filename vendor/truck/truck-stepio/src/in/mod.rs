@@ -11,7 +11,10 @@ use ruststep::{
 };
 use serde::{Deserialize, Serialize};
 use std::result::Result;
-use std::{collections::HashMap, f64::consts::PI};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    f64::consts::PI,
+};
 use truck_assembly::assy::*;
 use truck_geometry::prelude as truck;
 use truck_topology::compress::*;
@@ -196,6 +199,27 @@ pub struct Table {
     /// assignment so a shape representation can be resolved to its uncertainty
     /// by way of its `context_of_items` reference.
     pub global_uncertainty_assigned_contexts: HashMap<u64, Vec<u64>>,
+    /// Shell entity ids that arrived as `CLOSED_SHELL`.
+    pub closed_shell_ids: BTreeSet<u64>,
+    /// Shell entity ids that arrived as `OPEN_SHELL`.
+    pub open_shell_ids: BTreeSet<u64>,
+    /// `LENGTH_UNIT` declarations by entity id.
+    pub length_units: BTreeMap<u64, LengthUnit>,
+    /// `LENGTH_MEASURE_WITH_UNIT` declarations by entity id: `(factor, base_unit)`.
+    pub length_measure_with_units: BTreeMap<u64, (f64, Option<u64>)>,
+    /// `GLOBAL_UNIT_ASSIGNED_CONTEXT` unit references, by context entity id.
+    pub global_unit_assigned_contexts: BTreeMap<u64, Vec<u64>>,
+    /// `UNCERTAINTY_MEASURE_WITH_UNIT` unit reference by uncertainty entity id.
+    pub uncertainty_measure_units: BTreeMap<u64, u64>,
+}
+
+/// A `LENGTH_UNIT` declaration, reduced to its millimeter scale factor.
+#[derive(Clone, Debug, PartialEq)]
+pub enum LengthUnit {
+    /// `SI_UNIT(prefix, .METRE.)` with precomputed millimeter multiplier.
+    Si { scale_to_mm: f64 },
+    /// `CONVERSION_BASED_UNIT(name, #measure)`.
+    Converted { name: String, measure: u64 },
 }
 
 /// A `PLANE_ANGLE_UNIT` declaration, reduced to what conversion needs.
@@ -447,6 +471,49 @@ impl Table {
                 if self.push_presentation(*id, record) {
                     return Ok(());
                 }
+                if let Parameter::List(params) = &record.parameter {
+                    let is_excluded = matches!(
+                        record.name.as_str(),
+                        "SHAPE_DEFINITION_REPRESENTATION"
+                            | "CONTEXT_DEPENDENT_SHAPE_REPRESENTATION"
+                            | "GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT"
+                            | "GLOBAL_UNIT_ASSIGNED_CONTEXT"
+                            | "UNCERTAINTY_MEASURE_WITH_UNIT"
+                            | "LENGTH_MEASURE_WITH_UNIT"
+                            | "PLANE_ANGLE_MEASURE_WITH_UNIT"
+                    );
+                    let string_slots: &[usize] = match record.name.as_str() {
+                        "PRODUCT" | "GENERAL_PROPERTY" => &[0, 1, 2],
+                        "PRODUCT_DEFINITION"
+                        | "PRODUCT_DEFINITION_FORMATION"
+                        | "PROPERTY_DEFINITION" => &[0, 1],
+                        _ if !is_excluded => &[0],
+                        _ => &[],
+                    };
+                    let needs_norm = string_slots.iter().any(|&idx| {
+                        params
+                            .get(idx)
+                            .is_some_and(|p| matches!(Option::<String>::deserialize(p), Ok(None)))
+                    });
+                    if needs_norm {
+                        let mut norm_params = params.clone();
+                        for &idx in string_slots {
+                            if let Some(p) = norm_params.get_mut(idx) {
+                                if matches!(Option::<String>::deserialize(&*p), Ok(None)) {
+                                    *p = Parameter::String(String::new());
+                                }
+                            }
+                        }
+                        let normalized = EntityInstance::Simple {
+                            id: *id,
+                            record: Record {
+                                name: record.name.clone(),
+                                parameter: Parameter::List(norm_params),
+                            },
+                        };
+                        return self.push_instance(&normalized);
+                    }
+                }
                 match record.name.as_str() {
                     "CARTESIAN_POINT" => {
                         self.cartesian_point
@@ -657,10 +724,12 @@ impl Table {
                         }
                     }
                     "OPEN_SHELL" => {
+                        self.open_shell_ids.insert(*id);
                         self.shell
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
                     "CLOSED_SHELL" => {
+                        self.closed_shell_ids.insert(*id);
                         self.shell
                             .insert(*id, Deserialize::deserialize(&record.parameter)?);
                     }
@@ -1141,6 +1210,7 @@ impl Table {
             }
         }
         self.collect_plane_angle_unit(instance);
+        self.collect_length_unit(instance);
         self.collect_geometric_uncertainty(instance);
         Ok(())
     }
@@ -1223,6 +1293,9 @@ impl Table {
                         if let Some(value) = value {
                             self.uncertainty_measures.insert(*id, value);
                         }
+                        if let Some(Parameter::Ref(Name::Entity(unit_id))) = params.get(1) {
+                            self.uncertainty_measure_units.insert(*id, *unit_id);
+                        }
                     }
                 }
             }
@@ -1262,73 +1335,307 @@ impl Table {
         }
     }
 
+    /// Record the file's length-unit declarations and context unit assignments.
+    fn collect_length_unit(&mut self, instance: &EntityInstance) {
+        let extract_measure_value = |param: &Parameter| -> Option<f64> {
+            match param {
+                Parameter::Real(value) => Some(*value),
+                Parameter::Integer(value) => Some(*value as f64),
+                Parameter::Typed { parameter, .. } => match &**parameter {
+                    Parameter::Real(value) => Some(*value),
+                    Parameter::Integer(value) => Some(*value as f64),
+                    _ => None,
+                },
+                _ => None,
+            }
+        };
+        match instance {
+            EntityInstance::Simple { id, record } => {
+                if record.name == "LENGTH_MEASURE_WITH_UNIT" {
+                    if let Parameter::List(params) = &record.parameter {
+                        if let Some(value) = params.first().and_then(extract_measure_value) {
+                            let base = match params.get(1) {
+                                Some(Parameter::Ref(Name::Entity(unit))) => Some(*unit),
+                                _ => None,
+                            };
+                            self.length_measure_with_units.insert(*id, (value, base));
+                        }
+                    }
+                }
+            }
+            EntityInstance::Complex {
+                id,
+                subsuper: SubSuperRecord(records),
+            } => {
+                if let Some(guac) = records
+                    .iter()
+                    .find(|r| r.name == "GLOBAL_UNIT_ASSIGNED_CONTEXT")
+                {
+                    let mut units = Vec::new();
+                    if let Parameter::List(params) = &guac.parameter {
+                        for set in params {
+                            if let Parameter::List(members) = set {
+                                for member in members {
+                                    if let Parameter::Ref(Name::Entity(unit_id)) = member {
+                                        units.push(*unit_id);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !units.is_empty() {
+                        self.global_unit_assigned_contexts.insert(*id, units);
+                    }
+                }
+                if !records.iter().any(|r| r.name == "LENGTH_UNIT") {
+                    return;
+                }
+                if let Some(cbu) = records.iter().find(|r| r.name == "CONVERSION_BASED_UNIT") {
+                    if let Parameter::List(params) = &cbu.parameter {
+                        let name = match params.first() {
+                            Some(Parameter::String(s)) => s.clone(),
+                            _ => String::new(),
+                        };
+                        if let Some(Parameter::Ref(Name::Entity(measure))) = params.get(1) {
+                            self.length_units.insert(
+                                *id,
+                                LengthUnit::Converted {
+                                    name,
+                                    measure: *measure,
+                                },
+                            );
+                            return;
+                        }
+                    }
+                }
+                if let Some(si) = records.iter().find(|r| r.name == "SI_UNIT") {
+                    if let Parameter::List(params) = &si.parameter {
+                        let unit_name = match params.get(1) {
+                            Some(Parameter::Enumeration(s)) => {
+                                s.trim_matches('.').to_ascii_uppercase()
+                            }
+                            _ => String::new(),
+                        };
+                        if unit_name == "METRE" || unit_name == "METER" || unit_name.is_empty() {
+                            let scale_to_mm = match params.first() {
+                                Some(Parameter::Enumeration(prefix)) => {
+                                    match prefix.trim_matches('.').to_ascii_uppercase().as_str() {
+                                        "NANO" => 1.0e-6,  // H-3: SI nano-to-mm factor
+                                        "MICRO" => 1.0e-3, // H-3: SI micro-to-mm factor
+                                        "MILLI" => 1.0,
+                                        "CENTI" => 10.0,
+                                        "DECI" => 100.0,
+                                        "KILO" => 1.0e6,
+                                        _ => 1000.0,
+                                    }
+                                }
+                                _ => 1000.0,
+                            };
+                            self.length_units
+                                .insert(*id, LengthUnit::Si { scale_to_mm });
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn resolve_length_unit_to_mm(&self, unit_id: u64, depth: usize) -> Option<f64> {
+        if depth > 8 {
+            return None;
+        }
+        match self.length_units.get(&unit_id)? {
+            LengthUnit::Si { scale_to_mm } => Some(*scale_to_mm),
+            LengthUnit::Converted { name, measure } => {
+                if let Some((factor, base)) = self.length_measure_with_units.get(measure) {
+                    let base_mm = base
+                        .and_then(|b| self.resolve_length_unit_to_mm(b, depth + 1))
+                        .unwrap_or(1.0);
+                    let scale = factor * base_mm;
+                    if scale.is_finite() && scale > 0.0 {
+                        return Some(scale);
+                    }
+                }
+                match name.trim().to_ascii_uppercase().as_str() {
+                    "INCH" | "INCHES" => Some(25.4),
+                    "FOOT" | "FEET" => Some(304.8),
+                    "MIL" | "THOU" => Some(0.0254),
+                    _ => None,
+                }
+            }
+        }
+    }
+
+    fn shell_representation_context_ids(&self, shell_id: u64) -> Vec<u64> {
+        use PlaceHolder::Ref;
+        let mut target_ids = BTreeSet::new();
+        target_ids.insert(shell_id);
+        for (&oid, oriented) in &self.oriented_shell {
+            if let Ref(Name::Entity(elem)) = oriented.shell_element {
+                if elem == shell_id {
+                    target_ids.insert(oid);
+                }
+            }
+        }
+        for (&id, solid) in &self.manifold_solid_brep {
+            let matches_outer = self.shell_entity_id(&solid.outer) == Some(shell_id);
+            let matches_void = solid
+                .voids
+                .iter()
+                .any(|v| self.oriented_shell_entity_id(v) == Some(shell_id));
+            if matches_outer || matches_void {
+                target_ids.insert(id);
+            }
+        }
+        for (&id, model) in &self.shell_based_surface_model {
+            if model
+                .sbsm_boundary
+                .iter()
+                .any(|b| self.shell_entity_id(b) == Some(shell_id))
+            {
+                target_ids.insert(id);
+            }
+        }
+        let mut direct_sr_ids = BTreeSet::new();
+        let mut contexts = Vec::new();
+        for (&sr_id, sr) in &self.shape_representation {
+            let owns_target = sr.items.iter().any(
+                |item| matches!(item, Ref(Name::Entity(item_id)) if target_ids.contains(item_id)),
+            );
+            if owns_target {
+                direct_sr_ids.insert(sr_id);
+                if let Ref(Name::Entity(ctx_id)) = &sr.context_of_items {
+                    if !contexts.contains(ctx_id) {
+                        contexts.push(*ctx_id);
+                    }
+                }
+            }
+        }
+        let mut related_sr_ids = BTreeSet::new();
+        for rel in self.shape_representation_relationship.values() {
+            if let (Ref(Name::Entity(r1)), Ref(Name::Entity(r2))) = (&rel.rep_1, &rel.rep_2) {
+                if direct_sr_ids.contains(r1) && !direct_sr_ids.contains(r2) {
+                    related_sr_ids.insert(*r2);
+                } else if direct_sr_ids.contains(r2) && !direct_sr_ids.contains(r1) {
+                    related_sr_ids.insert(*r1);
+                }
+            }
+        }
+        for rel in self
+            .shape_representation_relationship_with_transformation
+            .values()
+        {
+            if let (Ref(Name::Entity(r1)), Ref(Name::Entity(r2))) = (&rel.rep_1, &rel.rep_2) {
+                if direct_sr_ids.contains(r1) && !direct_sr_ids.contains(r2) {
+                    related_sr_ids.insert(*r2);
+                } else if direct_sr_ids.contains(r2) && !direct_sr_ids.contains(r1) {
+                    related_sr_ids.insert(*r1);
+                }
+            }
+        }
+        for sr_id in related_sr_ids {
+            if let Some(sr) = self.shape_representation.get(&sr_id) {
+                if let Ref(Name::Entity(ctx_id)) = &sr.context_of_items {
+                    if !contexts.contains(ctx_id) {
+                        contexts.push(*ctx_id);
+                    }
+                }
+            }
+        }
+        contexts
+    }
+
+    /// Millimeters per native length unit for the shape representation owning `shell_id`.
+    pub fn shell_length_unit_to_mm(&self, shell_id: u64) -> f64 {
+        let contexts = self.shell_representation_context_ids(shell_id);
+        for ctx_id in &contexts {
+            if let Some(unit_ids) = self.global_unit_assigned_contexts.get(ctx_id) {
+                for &unit_id in unit_ids {
+                    if let Some(scale) = self.resolve_length_unit_to_mm(unit_id, 0) {
+                        return scale;
+                    }
+                }
+            }
+        }
+        if contexts.is_empty() && self.global_unit_assigned_contexts.len() == 1 {
+            if let Some(unit_ids) = self.global_unit_assigned_contexts.values().next() {
+                for &unit_id in unit_ids {
+                    if let Some(scale) = self.resolve_length_unit_to_mm(unit_id, 0) {
+                        return scale;
+                    }
+                }
+            }
+        }
+        1.0
+    }
+
+    /// The declared geometric uncertainty of the shape representation that owns
+    /// `shell_id`, in the file's native length units, along with its optional
+    /// declared unit entity id.
+    pub fn source_geometric_uncertainty_with_unit(
+        &self,
+        shell_id: u64,
+    ) -> Option<(f64, Option<u64>)> {
+        for context_id in self.shell_representation_context_ids(shell_id) {
+            let Some(measures) = self.global_uncertainty_assigned_contexts.get(&context_id) else {
+                continue;
+            };
+            if let Some(found) = measures.iter().find_map(|measure_id| {
+                let value = self.uncertainty_measures.get(measure_id)?;
+                if value.is_finite() && *value > 0.0 {
+                    Some((
+                        *value,
+                        self.uncertainty_measure_units.get(measure_id).copied(),
+                    ))
+                } else {
+                    None
+                }
+            }) {
+                return Some(found);
+            }
+        }
+        None
+    }
+
+    /// The declared geometric uncertainty of the shape representation that owns
+    /// `shell_id`, converted to millimeters.
+    pub fn source_geometric_uncertainty_mm(&self, shell_id: u64) -> Option<f64> {
+        let (value, unit_id) = self.source_geometric_uncertainty_with_unit(shell_id)?;
+        let scale = unit_id
+            .and_then(|u| self.resolve_length_unit_to_mm(u, 0))
+            .unwrap_or_else(|| self.shell_length_unit_to_mm(shell_id));
+        Some(value * scale)
+    }
+
     /// The declared geometric uncertainty of the shape representation that owns
     /// `shell_id`, in the file's native length units.
-    ///
-    /// Resolves the chain
-    ///
-    /// ```text
-    /// shell → owning solid/shell model → shape representation
-    ///     → representation context → GLOBAL_UNCERTAINTY_ASSIGNED_CONTEXT
-    ///     → UNCERTAINTY_MEASURE_WITH_UNIT
-    /// ```
-    ///
-    /// and returns the first finite, positive value, or `None` when the shell is
-    /// not owned by any representation, the representation declares no
-    /// uncertainty, or the declared value is unusable. `None` is the honest
-    /// answer to "the source supplies no usable uncertainty" -- the caller then
-    /// falls back to its own numerical tolerance rather than inventing one.
     pub fn source_geometric_uncertainty(&self, shell_id: u64) -> Option<f64> {
+        self.source_geometric_uncertainty_with_unit(shell_id)
+            .map(|(v, _)| v)
+    }
+
+    /// The entity id of an `ORIENTED_CLOSED_SHELL` / `ORIENTED_OPEN_SHELL` reference.
+    pub fn oriented_shell_entity_id(
+        &self,
+        oriented_ph: &PlaceHolder<OrientedShellHolder>,
+    ) -> Option<u64> {
         use PlaceHolder::Ref;
-        // The shell id is what the owning solid's `outer` (or a shell model's
-        // boundary) names. Find a solid or shell model that references it.
-        let solid_id = self
-            .manifold_solid_brep
-            .iter()
-            .find_map(|(&id, solid)| {
-                self.shell_entity_id(&solid.outer)
-                    .filter(|outer| *outer == shell_id)
-                    .map(|_| id)
-            })
-            .or_else(|| {
-                self.shell_based_surface_model
-                    .iter()
-                    .find_map(|(&id, model)| {
-                        model
-                            .sbsm_boundary
-                            .iter()
-                            .any(|boundary| {
-                                self.shell_entity_id(boundary)
-                                    .map_or(false, |b| b == shell_id)
-                            })
-                            .then_some(id)
-                    })
-            })?;
-        // The shape representation whose items name that solid or model.
-        let representation = self.shape_representation.values().find(|sr| {
-            sr.items.iter().any(|item| {
-                if let Ref(Name::Entity(item_id)) = item {
-                    *item_id == solid_id
-                } else {
-                    false
-                }
-            })
-        })?;
-        // The context the representation declares, resolved to an entity id.
-        let Ref(Name::Entity(context_id)) = &representation.context_of_items else {
+        let Ref(Name::Entity(id)) = oriented_ph else {
             return None;
         };
-        // The uncertainty assigned to that context.
-        let measures = self.global_uncertainty_assigned_contexts.get(context_id)?;
-        measures.iter().find_map(|measure_id| {
-            let value = self.uncertainty_measures.get(measure_id)?;
-            value.is_finite().then_some(*value).filter(|v| *v > 0.0)
-        })
+        if self.shell.contains_key(id) {
+            return Some(*id);
+        }
+        let oriented = self.oriented_shell.get(id)?;
+        let Ref(Name::Entity(element)) = &oriented.shell_element else {
+            return None;
+        };
+        Some(*element)
     }
 
     /// The entity id of the shell a solid's `outer` or a shell model's boundary
     /// names, following an oriented-shell indirection when present.
-    fn shell_entity_id(&self, shell_any: &PlaceHolder<ShellAnyHolder>) -> Option<u64> {
+    pub fn shell_entity_id(&self, shell_any: &PlaceHolder<ShellAnyHolder>) -> Option<u64> {
         use PlaceHolder::Ref;
         let Ref(Name::Entity(id)) = shell_any else {
             return None;
@@ -1414,6 +1721,37 @@ impl Table {
     /// `ftc_07` contains none, so they are outside what the reproducer
     /// demonstrates, but 20 of the 33 NIST files do contain them and `ctc_05`
     /// is one. Expect to come back here for that.
+    fn is_angular_basis_curve(&self, basis: &PlaceHolder<CurveAnyHolder>, depth: usize) -> bool {
+        if depth > 8 {
+            return false;
+        }
+        match basis {
+            PlaceHolder::Ref(Name::Entity(id)) => {
+                if self.circle.contains_key(id) || self.ellipse.contains_key(id) {
+                    return true;
+                }
+                if let Some(inner) = self.trimmed_curve.get(id) {
+                    return self.is_angular_basis_curve(&inner.basis_curve, depth + 1);
+                }
+                false
+            }
+            PlaceHolder::Owned(CurveAnyHolder::Conic(conic)) => {
+                matches!(
+                    conic.as_ref(),
+                    ConicHolder::Circle(_) | ConicHolder::Ellipse(_)
+                )
+            }
+            PlaceHolder::Owned(CurveAnyHolder::BoundedCurve(bounded)) => {
+                if let BoundedCurveAnyHolder::TrimmedCurve(inner) = bounded.as_ref() {
+                    self.is_angular_basis_curve(&inner.basis_curve, depth + 1)
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
     fn normalize_angle_units(&mut self) {
         let factor = self.plane_angle_factor();
         if (factor - 1.0).abs() < f64::EPSILON {
@@ -1421,6 +1759,24 @@ impl Table {
         }
         for cone in self.conical_surface.values_mut() {
             cone.semi_angle *= factor;
+        }
+        let angular_trimmed_ids: Vec<u64> = self
+            .trimmed_curve
+            .iter()
+            .filter_map(|(&id, tc)| {
+                self.is_angular_basis_curve(&tc.basis_curve, 0)
+                    .then_some(id)
+            })
+            .collect();
+        for id in angular_trimmed_ids {
+            if let Some(tc) = self.trimmed_curve.get_mut(&id) {
+                if let Some(p) = &mut tc.trim_1.parameter {
+                    *p *= factor;
+                }
+                if let Some(p) = &mut tc.trim_2.parameter {
+                    *p *= factor;
+                }
+            }
         }
     }
 
@@ -2461,6 +2817,60 @@ pub struct BSplineCurveWithKnots {
     pub knots: Vec<f64>,
     pub knot_spec: KnotType,
 }
+fn clamp_bspline_curve_to_eval_range(mut bsp: BSplineCurve<Point3>) -> BSplineCurve<Point3> {
+    let (u_min, u_max) = bsp.evaluation_range();
+    let k0 = bsp.knot_vec()[0];
+    let kn = bsp.knot_vec()[bsp.knot_vec().len() - 1];
+    if !(u_min > k0 || u_max < kn) {
+        return bsp;
+    }
+    const PARAM_RATIO: f64 = 1.0e-6; // H-3: dimensionless knot-margin ratio before Cut
+    let span = (u_max - u_min).max(f64::MIN_POSITIVE);
+    if (u_min - k0) < PARAM_RATIO * span || (kn - u_max) < PARAM_RATIO * span {
+        let len = (kn - k0).max(span);
+        bsp.parameter_transform(1.0 / len, -k0 / len);
+    }
+    let (e_min, e_max) = bsp.evaluation_range();
+    if e_min > bsp.knot_vec()[0] {
+        bsp = bsp.cut(e_min);
+    }
+    if e_max < bsp.knot_vec()[bsp.knot_vec().len() - 1] {
+        let _ = bsp.cut(e_max);
+    }
+    bsp
+}
+
+fn clamp_nurbs_curve_to_eval_range(mut nurbs: NurbsCurve<Vector4>) -> NurbsCurve<Vector4> {
+    let deg = nurbs.degree();
+    let n = nurbs.control_points().len();
+    let kv_len = nurbs.knot_vec().len();
+    if kv_len >= 2 * (deg + 1) {
+        let u_min = nurbs.knot_vec()[deg];
+        let u_max = nurbs.knot_vec()[n];
+        let k0 = nurbs.knot_vec()[0];
+        let kn = nurbs.knot_vec()[kv_len - 1];
+        if u_min > k0 || u_max < kn {
+            const PARAM_RATIO: f64 = 1.0e-6; // H-3: dimensionless knot-margin ratio before Cut
+            let span = (u_max - u_min).max(f64::MIN_POSITIVE);
+            if (u_min - k0) < PARAM_RATIO * span || (kn - u_max) < PARAM_RATIO * span {
+                let len = (kn - k0).max(span);
+                nurbs.parameter_transform(1.0 / len, -k0 / len);
+            }
+            let e_min = nurbs.knot_vec()[deg];
+            if e_min > nurbs.knot_vec()[0] {
+                nurbs = nurbs.cut(e_min);
+            }
+            let n2 = nurbs.control_points().len();
+            let kv_len2 = nurbs.knot_vec().len();
+            let e_max = nurbs.knot_vec()[n2];
+            if e_max < nurbs.knot_vec()[kv_len2 - 1] {
+                let _ = nurbs.cut(e_max);
+            }
+        }
+    }
+    nurbs
+}
+
 impl<P: for<'a> From<&'a CartesianPoint>> TryFrom<&BSplineCurveWithKnots> for BSplineCurve<P> {
     type Error = StepConvertingError;
     #[inline(always)]
@@ -2480,13 +2890,13 @@ impl<P: for<'a> From<&'a CartesianPoint>> TryFrom<&BSplineCurveWithKnots> for BS
         // A STEP exporter may parameterize a perfectly valid curve over a tiny,
         // nonzero knot interval (measured: the six lost core_xy edge curves
         // span ~2e-8..6e-7). `BSplineCurve::try_new` treats any total range
-        // under `TOLERANCE` (1e-6, absolute) as zero and refuses it, which
+        // under `TOLERANCE` as zero and refuses it, which // H-3
         // would surface here as `EdgeCurveConversionFailed` even though the
         // source curve is well-formed. Normalizing the knot vector to `[0, 1]`
         // is an exact, shape-preserving reparameterization of the same curve,
         // so it is the faithful recovery of the source geometry rather than an
         // approximation. `ValidatedKnotVector::validate` has already proved
-        // the active domain is nonzero (it rejects `<= 1e-12`), so `transform`
+        // the active domain is nonzero, so `transform` // H-3
         // never divides by a zero range here.
         if ctx.is_small_ratio(kv.range_length()) {
             // BG-TOL-001: param
@@ -2657,7 +3067,7 @@ where
     #[inline(always)]
     fn try_from(curve: &RationalBSplineCurve) -> Result<Self, StepConvertingError> {
         Ok(Self::try_from_bspline_and_weights(
-            BSplineCurve::try_from(&curve.non_rational_b_spline_curve)?,
+            (&curve.non_rational_b_spline_curve).try_into()?,
             curve.weights_data.clone(),
         )?)
     }
@@ -3847,6 +4257,10 @@ impl EdgeCurve {
                         // BG-TOL-001: param
                         v += 2.0 * PI;
                     }
+                    if (v - u).abs() <= ctx.ratio_margin() {
+                        // BG-TOL-001: param — closed 1-vertex circle wraps full 2*pi
+                        v += 2.0 * PI;
+                    }
                     let circle = TrimmedCurve::new(UnitCircle::<Point2>::new(), (u, v));
                     let mut ellipse = Processor::new(circle);
                     ellipse.transform_by(mat);
@@ -3869,6 +4283,10 @@ impl EdgeCurve {
                     );
                     if v < u - ctx.ratio_margin() {
                         // BG-TOL-001: param
+                        v += 2.0 * PI;
+                    }
+                    if (v - u).abs() <= ctx.ratio_margin() {
+                        // BG-TOL-001: param — closed 1-vertex ellipse wraps full 2*pi
                         v += 2.0 * PI;
                     }
                     let circle = TrimmedCurve::new(UnitCircle::<Point2>::new(), (u, v));
@@ -3931,6 +4349,13 @@ impl EdgeCurve {
         Ok(curve)
     }
     pub fn parse_curve3d(&self) -> Result<Curve3D, StepConvertingError> {
+        self.parse_curve3d_with_tol(0.0)
+    }
+
+    pub fn parse_curve3d_with_tol(
+        &self,
+        length_margin: f64,
+    ) -> Result<Curve3D, StepConvertingError> {
         let p = Point3::from(&self.edge_start.vertex_geometry);
         let q = Point3::from(&self.edge_end.vertex_geometry);
         let (p, q) = match self.same_sense {
@@ -3938,21 +4363,12 @@ impl EdgeCurve {
             false => (q, p),
         };
         let ctx = ToleranceCtx::unscaled_legacy();
-        // OCCT-HIGH-ROI-CLUSTER-001 C2: the converted curve must reconcile with
-        // the two vertex positions. A folded-anchor realization puts its
-        // endpoint on the wrong side of a seam, at a residual on the order of
-        // the model diameter; refusing here carries that evidence instead of
-        // leaving the face to fail far downstream as `EdgeTraversalUnresolved`
-        // with nothing at the layer that held both curve and vertices.
+        let tol = length_margin.max(ctx.length_margin());
         let primary = Self::sub_parse_curve3d(&self.edge_geometry, p, q, self.same_sense);
         match primary {
-            Ok(curve) if Self::reconciles_edge_curve(&ctx, &curve, p, q) => Ok(curve),
+            Ok(curve) if Self::reconciles_edge_curve_within(&curve, p, q, tol) => Ok(curve),
             Ok(curve) => {
-                // The declared 3D curve parses but does not cover its vertices.
-                // The controlled rescue is the pcurve fallback (C2), gated by
-                // the same reconciliation predicate; it never fires for an
-                // edge that converted correctly today.
-                if let Some(fallback) = Self::reconciling_pcurve_fallback(&ctx, self, p, q)? {
+                if let Some(fallback) = Self::reconciling_pcurve_fallback_within(self, p, q, tol)? {
                     return Ok(fallback);
                 }
                 let (front_residual, back_residual) = Self::best_endpoint_residuals(&curve, p, q);
@@ -3963,24 +4379,74 @@ impl EdgeCurve {
                 )
                 .into())
             }
-            Err(original) => {
-                // The declared 3D curve failed to parse. The pcurve fallback
-                // is gated on a primary that *parsed* but failed
-                // reconciliation only; it never masks a broken `curve_3d`
-                // (OCCT-HIGH-ROI-CLUSTER-001 test: broken_curve_3d_refuses).
-                Err(original)
-            }
+            Err(original) => Err(original),
         }
     }
 
-    /// The C2 reconciliation predicate: the curve's two range endpoints must
-    /// both cover the vertex positions under one of the two endpoint
-    /// assignments, each within the context tolerance (the `near_pt`
-    /// semantics: Euclidean distance against `tau_rep * model_scale`).
-    fn reconciles_edge_curve(ctx: &ToleranceCtx, curve: &Curve3D, p: Point3, q: Point3) -> bool {
+    /// Parse a 3D edge curve for STEP ingestion, returning the curve and the
+    /// observed worst endpoint residual against the topological vertices.
+    ///
+    /// When `declared_uncertainty` is `None`, enforces strict reconciliation
+    /// against `ToleranceCtx::unscaled_legacy().length_margin()`. When
+    /// `declared_uncertainty` is `Some(u)`, tries `u` first, then `pcurve`
+    /// fallback within `max_model_slack`, so slack STEP edges (with declared
+    /// context uncertainty) still preserve the exact residual for honest
+    /// `ConstructionGrade` downgrading.
+    pub fn parse_curve3d_for_import(
+        &self,
+        declared_uncertainty: Option<f64>,
+        max_model_slack: f64,
+    ) -> Result<(Curve3D, f64), StepConvertingError> {
+        let p = Point3::from(&self.edge_start.vertex_geometry);
+        let q = Point3::from(&self.edge_end.vertex_geometry);
+        let (p, q) = match self.same_sense {
+            true => (p, q),
+            false => (q, p),
+        };
+        let ctx = ToleranceCtx::unscaled_legacy();
+        let primary = Self::sub_parse_curve3d(&self.edge_geometry, p, q, self.same_sense)?;
+        let (pf, pb) = Self::best_endpoint_residuals(&primary, p, q);
+        let primary_res = pf.max(pb);
+        let strict_tol = declared_uncertainty.unwrap_or(0.0).max(ctx.length_margin());
+        if primary_res <= strict_tol {
+            return Ok((primary, primary_res));
+        }
+        let mut best_curve = primary;
+        let mut best_res = primary_res;
+        if let CurveAny::SurfaceCurve(surface_curve) = &self.edge_geometry {
+            for idx in 0..2 {
+                if let Some(PcurveOrSurface::Pcurve(pcurve)) =
+                    surface_curve.associated_geometry.get(idx)
+                {
+                    if let Ok(candidate) =
+                        Self::sub_parse_curve3d(&CurveAny::Pcurve(pcurve.clone()), p, q, true)
+                    {
+                        let (cf, cb) = Self::best_endpoint_residuals(&candidate, p, q);
+                        let res = cf.max(cb);
+                        if res < best_res {
+                            best_curve = candidate;
+                            best_res = res;
+                        }
+                        if best_res <= strict_tol {
+                            return Ok((best_curve, best_res));
+                        }
+                    }
+                }
+            }
+        }
+        if declared_uncertainty.is_some() && best_res <= max_model_slack {
+            return Ok((best_curve, best_res));
+        }
+        Err(format!(
+            "edge curve does not reconcile with its vertex positions (best residual {best_res:.3e} > tol {strict_tol:.3e})"
+        )
+        .into())
+    }
+
+    fn reconciles_edge_curve_within(curve: &Curve3D, p: Point3, q: Point3, tol: f64) -> bool {
         let front = curve.front();
         let back = curve.back();
-        let within = |a: Point3, b: Point3| (a - b).magnitude() <= ctx.length_margin();
+        let within = |a: Point3, b: Point3| (a - b).magnitude() <= tol;
         (within(front, p) && within(back, q)) || (within(front, q) && within(back, p))
     }
 
@@ -4001,11 +4467,11 @@ impl EdgeCurve {
 
     /// Try the `SURFACE_CURVE`'s associated pcurves, S1 then S2, accepting the
     /// first one that reconciles at both ends under the C2 predicate.
-    fn reconciling_pcurve_fallback(
-        ctx: &ToleranceCtx,
+    fn reconciling_pcurve_fallback_within(
         edge: &EdgeCurve,
         p: Point3,
         q: Point3,
+        tol: f64,
     ) -> Result<Option<Curve3D>, StepConvertingError> {
         let CurveAny::SurfaceCurve(surface_curve) = &edge.edge_geometry else {
             return Ok(None);
@@ -4018,13 +4484,12 @@ impl EdgeCurve {
             candidates.push(pcurve.as_ref().clone());
         }
         for pcurve in candidates {
-            // A candidate that fails to parse is not the rescue; move on.
             let Ok(candidate) =
                 Self::sub_parse_curve3d(&CurveAny::Pcurve(Box::new(pcurve)), p, q, true)
             else {
                 continue;
             };
-            if Self::reconciles_edge_curve(ctx, &candidate, p, q) {
+            if Self::reconciles_edge_curve_within(&candidate, p, q, tol) {
                 return Ok(Some(candidate));
             }
         }
@@ -4040,7 +4505,15 @@ impl EdgeCurve {
         let ctx = ToleranceCtx::unscaled_legacy();
         let mut curve = match curve {
             CurveAny::Line(_) => Curve3D::Line(Line(p, q)),
-            CurveAny::BoundedCurve(b) => b.as_ref().try_into()?,
+            CurveAny::BoundedCurve(b) => match b.as_ref().try_into()? {
+                Curve3D::BSplineCurve(bsp) => {
+                    Curve3D::BSplineCurve(clamp_bspline_curve_to_eval_range(bsp))
+                }
+                Curve3D::NurbsCurve(nurbs) => {
+                    Curve3D::NurbsCurve(clamp_nurbs_curve_to_eval_range(nurbs))
+                }
+                other => other,
+            },
             CurveAny::Conic(curve) => match curve.as_ref() {
                 Conic::Circle(circle) => {
                     let mat =
@@ -4059,6 +4532,10 @@ impl EdgeCurve {
                     );
                     if v < u - ctx.ratio_margin() {
                         // BG-TOL-001: param
+                        v += 2.0 * PI;
+                    }
+                    if (v - u).abs() <= ctx.ratio_margin() {
+                        // BG-TOL-001: param — closed 1-vertex circle wraps full 2*pi
                         v += 2.0 * PI;
                     }
                     let circle = TrimmedCurve::new(UnitCircle::<Point3>::new(), (u, v));
@@ -4092,6 +4569,10 @@ impl EdgeCurve {
                     );
                     if v < u - ctx.ratio_margin() {
                         // BG-TOL-001: param
+                        v += 2.0 * PI;
+                    }
+                    if (v - u).abs() <= ctx.ratio_margin() {
+                        // BG-TOL-001: param — closed 1-vertex ellipse wraps full 2*pi
                         v += 2.0 * PI;
                     }
                     let circle = TrimmedCurve::new(UnitCircle::<Point3>::new(), (u, v));

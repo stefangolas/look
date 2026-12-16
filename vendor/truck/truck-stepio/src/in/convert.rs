@@ -102,6 +102,24 @@ impl Table {
         arena
     }
 
+    /// Bounding box `(min, max)` of vertex coordinates referenced by `shell_id`.
+    pub fn shell_vertex_points_bbox(&self, shell_id: u64) -> Option<([f64; 3], [f64; 3])> {
+        let sh = self.shell.get(&shell_id)?;
+        let vertices = self.shell_vertices(sh);
+        let mut lo = [f64::INFINITY; 3];
+        let mut hi = [f64::NEG_INFINITY; 3];
+        let mut any = false;
+        for pt in vertices.into_items() {
+            let coords = [pt.x, pt.y, pt.z];
+            for ax in 0..3 {
+                lo[ax] = lo[ax].min(coords[ax]);
+                hi[ax] = hi[ax].max(coords[ax]);
+            }
+            any = true;
+        }
+        any.then_some((lo, hi))
+    }
+
     /// The `TRUCK_PROBE_IDENTITY` probe used to live here, checking after the
     /// fact that every mapped index addressed the edge it named. It is gone
     /// because the question it asked can no longer have a bad answer:
@@ -110,10 +128,12 @@ impl Table {
     /// diagnostic to certificate the plan calls for — the check moved from
     /// runtime to the shape of the code, and its regression lives in
     /// `arena::tests`.
-    fn shell_edges(
+    fn shell_edges_with_tol(
         &self,
         shell: &ShellHolder,
         vertices: &Arena<VertexKind, Point3>,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
     ) -> Arena<EdgeKind, CompressedEdge<Curve3D>> {
         use PlaceHolder::Ref;
         let mut arena = Arena::new();
@@ -135,20 +155,21 @@ impl Table {
                     .into_owned(self)
                     .map_err(|e| eprintln!("{e}"))
                     .ok()?;
-                let curve = edge_curve
-                    .parse_curve3d()
-                    .map_err(|e| eprintln!("{e}"))
-                    .ok()?;
+                let curve = if declared_uncertainty.is_some() || edge_tol > 0.0 {
+                    edge_curve
+                        .parse_curve3d_for_import(declared_uncertainty, edge_tol)
+                        .map(|(c, _)| c)
+                } else {
+                    edge_curve.parse_curve3d()
+                }
+                .map_err(|e| eprintln!("{e}"))
+                .ok()?;
                 let Ref(Name::Entity(front_idx)) = edge.edge_start else {
                     return None;
                 };
                 let Ref(Name::Entity(back_idx)) = edge.edge_end else {
                     return None;
                 };
-                // An edge whose endpoints did not convert is not an edge. The
-                // bare `usize` pair is what `CompressedEdge` demands, so this is
-                // one of the few places a `VertexIndex` has to be unwrapped, and
-                // it happens only after the lookup proved the vertex exists.
                 let endpoints = (
                     vertices.index_of(VertexPointId::new(front_idx))?.position(),
                     vertices.index_of(VertexPointId::new(back_idx))?.position(),
@@ -618,6 +639,22 @@ impl Table {
         Ok((cshell, losses))
     }
 
+    /// As [`Self::to_compressed_shell_with_losses`], permitting edge curves
+    /// to reconcile up to `edge_tol` when `declared_uncertainty` is present.
+    pub fn to_compressed_shell_with_losses_and_tol(
+        &self,
+        shell_id: u64,
+        shell: &impl StepShell,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
+        let (mut cshell, losses) =
+            shell.to_compressed_shell_with_losses_and_tol(self, edge_tol, declared_uncertainty)?;
+        cshell.source_geometric_uncertainty = self.source_geometric_uncertainty(shell_id);
+        Ok((cshell, losses))
+    }
+
     /// Constructs `CompressedShell`s of `truck` from `ShellBasedSurfaceModel` in STEP file
     pub fn to_compressed_shells(
         &self,
@@ -676,13 +713,17 @@ impl Table {
         }?;
         let mut boundaries = vec![outer_shell];
         for shell in &solid.voids {
-            let PlaceHolder::Ref(Name::Entity(outer_idx)) = shell else {
+            let PlaceHolder::Ref(Name::Entity(void_idx)) = shell else {
                 return Err("failed to reference an element of `solid.voids`".into());
             };
-            let Some(oriented_shell) = self.oriented_shell.get(outer_idx) else {
+            let void_shell = if let Some(oriented_shell) = self.oriented_shell.get(void_idx) {
+                self.to_compressed_shell(*void_idx, oriented_shell)?
+            } else if let Some(raw_shell) = self.shell.get(void_idx) {
+                self.to_compressed_shell(*void_idx, raw_shell)?
+            } else {
                 return Err("failed to reference an element of `solid.voids`".into());
             };
-            boundaries.push(self.to_compressed_shell(*outer_idx, oriented_shell)?);
+            boundaries.push(void_shell);
         }
         Ok(CompressedSolid { boundaries })
     }
@@ -990,17 +1031,29 @@ pub trait StepShell {
     fn to_compressed_shell_with_losses(
         &self,
         table: &Table,
+    ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
+    {
+        self.to_compressed_shell_with_losses_and_tol(table, 0.0, None)
+    }
+
+    fn to_compressed_shell_with_losses_and_tol(
+        &self,
+        table: &Table,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>;
 }
 
 impl StepShell for ShellHolder {
-    fn to_compressed_shell_with_losses(
+    fn to_compressed_shell_with_losses_and_tol(
         &self,
         table: &Table,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
         let vertices = table.shell_vertices(self);
-        let edges = table.shell_edges(self, &vertices);
+        let edges = table.shell_edges_with_tol(self, &vertices, edge_tol, declared_uncertainty);
         // Faces are resolved while the arenas are still arenas, so a face can
         // only name an edge that converted. Only then are they flattened to the
         // bare vectors `CompressedShell` requires.
@@ -1029,9 +1082,11 @@ impl StepShell for ShellHolder {
 }
 
 impl StepShell for OrientedShellHolder {
-    fn to_compressed_shell_with_losses(
+    fn to_compressed_shell_with_losses_and_tol(
         &self,
         table: &Table,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
         let PlaceHolder::Ref(Name::Entity(idx)) = &self.shell_element else {
@@ -1040,7 +1095,8 @@ impl StepShell for OrientedShellHolder {
         let Some(shell) = table.shell.get(idx) else {
             return Err("failed to reference shell".into());
         };
-        let (mut res, losses) = shell.to_compressed_shell_with_losses(table)?;
+        let (mut res, losses) =
+            shell.to_compressed_shell_with_losses_and_tol(table, edge_tol, declared_uncertainty)?;
         if !self.orientation {
             for face in &mut res.faces {
                 face.orientation = !face.orientation;
@@ -1051,14 +1107,20 @@ impl StepShell for OrientedShellHolder {
 }
 
 impl StepShell for ShellAnyHolder {
-    fn to_compressed_shell_with_losses(
+    fn to_compressed_shell_with_losses_and_tol(
         &self,
         table: &Table,
+        edge_tol: f64,
+        declared_uncertainty: Option<f64>,
     ) -> Result<(CompressedShell<Point3, Curve3D, Surface>, Vec<FaceLoss>), StepConvertingError>
     {
         match self {
-            ShellAnyHolder::OrientedShell(shell) => shell.to_compressed_shell_with_losses(table),
-            ShellAnyHolder::Shell(shell) => shell.to_compressed_shell_with_losses(table),
+            ShellAnyHolder::OrientedShell(shell) => {
+                shell.to_compressed_shell_with_losses_and_tol(table, edge_tol, declared_uncertainty)
+            }
+            ShellAnyHolder::Shell(shell) => {
+                shell.to_compressed_shell_with_losses_and_tol(table, edge_tol, declared_uncertainty)
+            }
         }
     }
 }
