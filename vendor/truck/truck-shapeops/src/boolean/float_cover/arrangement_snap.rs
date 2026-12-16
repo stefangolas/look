@@ -2320,7 +2320,8 @@ fn upgrade_restored_cell_shared_edges(
             if let (Some(&a), Some(&b)) = (pos_by_id.get(&seg.from()), pos_by_id.get(&seg.to())) {
                 let flips = shared_edge_flip(stretches, a, b);
                 super::witness::event_if("cover", "shared_edge_retagged", !flips.is_empty()); // @witness(cover.shared_edge_retagged)
-                if let Some(first_leaf) = flips.iter().next() {
+                let first_leaf = flips.iter().next();
+                if let Some(first_leaf) = first_leaf {
                     super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
                     changed = true;
                     let mut also = seg.also().clone();
@@ -2337,7 +2338,7 @@ fn upgrade_restored_cell_shared_edges(
                         .with_also(also),
                     );
                     continue;
-                }
+                };
             }
         }
         segments.push(seg.clone());
