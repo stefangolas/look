@@ -2547,7 +2547,7 @@ mod watertight_glb_tests {
     #[test]
     fn sanitize_eliminates_collinear_sliver_without_opening_mesh() {
         // Tetrahedron [0,1,2,3] with vertex 4 placed on edge 0->1, and a
-        // collinear zero-area triangle [0,4,1] paired against [1,0,3].
+        // collinear zero-area triangle [0,4,1] paired against [0,1,3].
         let mut verts = vec![
             [0.0, 0.0, 0.0],
             [2.0, 0.0, 0.0],
@@ -2559,9 +2559,9 @@ mod watertight_glb_tests {
             [0, 2, 4],
             [4, 2, 1],
             [0, 4, 1], // zero-area collinear ear
-            [1, 0, 3],
-            [1, 3, 2],
-            [2, 3, 0],
+            [0, 1, 3],
+            [1, 2, 3],
+            [2, 0, 3],
         ];
         sanitize_and_close_f64_mesh(&mut verts, &mut tris);
         assert!(is_closed_manifold_and_noncollinear(&verts, &tris, 4.0));
