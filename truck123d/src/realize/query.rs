@@ -4,6 +4,8 @@
 //! realized GLB emission, and read-only selection queries (`edges`, `faces`)
 //! over the persistent [`ResultTable`].
 
+use std::collections::{BTreeMap, BTreeSet};
+
 use serde::{Deserialize, Serialize};
 use truck_shapeops::boolean::nary::Realized;
 use truck_shapeops::boolean::nassemble::{
@@ -488,6 +490,1165 @@ pub fn tree_max_fit_error(tree: &TreeNode) -> f64 {
     }
 }
 
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn norm3(a: [f64; 3]) -> f64 {
+    dot3(a, a).sqrt()
+}
+
+fn dist2_3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    let d = sub3(a, b);
+    dot3(d, d)
+}
+
+fn bbox_from_points(pts: &[[f64; 3]]) -> [[f64; 3]; 2] {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in pts {
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if !lo[0].is_finite() {
+        return [[0.0; 3]; 2];
+    }
+    [lo, hi]
+}
+
+fn bbox_diag_from_bounds(bbox: [[f64; 3]; 2]) -> f64 {
+    const MIN_QUANT_DIAG: f64 = 1.0e-12; // H-3: STL quant_scale floor matching run.py
+    let diag = norm3(sub3(bbox[1], bbox[0]));
+    if diag.is_finite() && diag > MIN_QUANT_DIAG {
+        diag
+    } else {
+        1.0
+    }
+}
+
+fn choose_center_origin(pts: &[[f64; 3]]) -> [f32; 3] {
+    let [lo, hi] = bbox_from_points(pts);
+    let span = (hi[0] - lo[0])
+        .max(hi[1] - lo[1])
+        .max(hi[2] - lo[2])
+        .max(1.0e-12); // H-3: non-zero span floor for centering ratio
+    let coord_mag = lo
+        .iter()
+        .chain(hi.iter())
+        .fold(0.0_f64, |m, &c| m.max(c.abs()));
+    if coord_mag > 16.0 * span {
+        [
+            (0.5 * (lo[0] + hi[0])) as f32,
+            (0.5 * (lo[1] + hi[1])) as f32,
+            (0.5 * (lo[2] + hi[2])) as f32,
+        ]
+    } else {
+        [0.0; 3]
+    }
+}
+
+fn collinear_split_info(verts: &[[f64; 3]], tri: [usize; 3]) -> Option<(usize, usize, usize)> {
+    const ASPECT_TOL: f64 = 1.0e-10; // H-3: dimensionless height-to-longest-edge aspect ratio
+    const PARAM_MARGIN: f64 = 1.0e-9; // H-3: dimensionless interior segment parameter margin
+    let [a, b, c] = tri;
+    let (pa, pb, pc) = (verts[a], verts[b], verts[c]);
+    let d_ab = norm3(sub3(pb, pa));
+    let d_bc = norm3(sub3(pc, pb));
+    let d_ca = norm3(sub3(pa, pc));
+    let max_e = d_ab.max(d_bc).max(d_ca);
+    if !(max_e > 0.0) {
+        return None;
+    }
+    let area2 = norm3(cross3(sub3(pb, pa), sub3(pc, pa)));
+    if area2 > ASPECT_TOL * max_e * max_e {
+        return None;
+    }
+    let (p0, p1, p2) = if d_ab >= d_bc && d_ab >= d_ca {
+        (a, b, c)
+    } else if d_bc >= d_ab && d_bc >= d_ca {
+        (b, c, a)
+    } else {
+        (c, a, b)
+    };
+    let seg = sub3(verts[p1], verts[p0]);
+    let len2 = dot3(seg, seg);
+    if !(len2 > 0.0) {
+        return None;
+    }
+    let t = dot3(sub3(verts[p2], verts[p0]), seg) / len2;
+    if t > PARAM_MARGIN && t < 1.0 - PARAM_MARGIN {
+        Some((p0, p1, p2))
+    } else {
+        None
+    }
+}
+
+fn is_closed_manifold_and_noncollinear(
+    verts: &[[f64; 3]],
+    tris: &[[usize; 3]],
+    scale: f64,
+) -> bool {
+    const REL_EDGE_FLOOR: f64 = 1.0e-12; // H-3: dimensionless min edge ratio relative to scale
+    const ASPECT_TOL: f64 = 1.0e-10; // H-3: dimensionless height-to-longest-edge aspect ratio
+    if tris.is_empty() {
+        return false;
+    }
+    let mut edges: Vec<(usize, usize)> = Vec::with_capacity(tris.len() * 3);
+    let mut rev_edges: Vec<(usize, usize)> = Vec::with_capacity(tris.len() * 3);
+    for &[a, b, c] in tris {
+        if a >= verts.len() || b >= verts.len() || c >= verts.len() || a == b || b == c || c == a {
+            return false;
+        }
+        let (pa, pb, pc) = (verts[a], verts[b], verts[c]);
+        let max_e = norm3(sub3(pb, pa))
+            .max(norm3(sub3(pc, pb)))
+            .max(norm3(sub3(pa, pc)));
+        let area2 = norm3(cross3(sub3(pb, pa), sub3(pc, pa)));
+        if !(max_e > REL_EDGE_FLOOR * scale && area2 > ASPECT_TOL * max_e * max_e) {
+            return false;
+        }
+        edges.push((a, b));
+        edges.push((b, c));
+        edges.push((c, a));
+        rev_edges.push((b, a));
+        rev_edges.push((c, b));
+        rev_edges.push((a, c));
+    }
+    edges.sort_unstable();
+    if edges.windows(2).any(|w| w[0] == w[1]) {
+        return false;
+    }
+    rev_edges.sort_unstable();
+    edges == rev_edges
+}
+
+fn cross2_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> f64 {
+    (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
+}
+
+fn point_in_triangle_2d(p: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> bool {
+    let d1 = cross2_2d(a, b, p);
+    let d2 = cross2_2d(b, c, p);
+    let d3 = cross2_2d(c, a, p);
+    let has_neg = d1 < 0.0 || d2 < 0.0 || d3 < 0.0;
+    let has_pos = d1 > 0.0 || d2 > 0.0 || d3 > 0.0;
+    !(has_neg && has_pos)
+}
+
+fn clip_3d_loop(verts: &[[f64; 3]], cycle: &[usize]) -> Vec<[usize; 3]> {
+    let n = cycle.len();
+    if n < 3 {
+        return Vec::new();
+    }
+    if n == 3 {
+        return vec![[cycle[0], cycle[1], cycle[2]]];
+    }
+    // Split at any repeated vertex (handles bridge edges and figure-8 loops).
+    for i in 0..n {
+        for j in (i + 1)..n {
+            if cycle[i] == cycle[j] {
+                let first = &cycle[i..j];
+                let mut second = Vec::with_capacity(n - (j - i));
+                second.extend_from_slice(&cycle[j..]);
+                second.extend_from_slice(&cycle[..i]);
+                let mut out = clip_3d_loop(verts, first);
+                out.extend(clip_3d_loop(verts, &second));
+                return out;
+            }
+        }
+    }
+
+    let origin = verts[cycle[0]];
+    let mut normal = [0.0_f64; 3];
+    for i in 0..n {
+        let a = sub3(verts[cycle[i]], origin);
+        let b = sub3(verts[cycle[(i + 1) % n]], origin);
+        normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let n_len = norm3(normal);
+    if !(n_len > 0.0 && n_len.is_finite()) {
+        return (1..(n - 1))
+            .map(|k| [cycle[0], cycle[k], cycle[k + 1]])
+            .collect();
+    }
+    let unit_n = [normal[0] / n_len, normal[1] / n_len, normal[2] / n_len];
+    let ref_axis = if unit_n[0].abs() < 0.9 {
+        [1.0, 0.0, 0.0]
+    } else {
+        [0.0, 1.0, 0.0]
+    };
+    let raw_e1 = cross3(unit_n, ref_axis);
+    let e1_len = norm3(raw_e1);
+    if !(e1_len > 0.0 && e1_len.is_finite()) {
+        return (1..(n - 1))
+            .map(|k| [cycle[0], cycle[k], cycle[k + 1]])
+            .collect();
+    }
+    let e1 = [raw_e1[0] / e1_len, raw_e1[1] / e1_len, raw_e1[2] / e1_len];
+    let e2 = cross3(unit_n, e1);
+    let pts2d: Vec<[f64; 2]> = cycle
+        .iter()
+        .map(|&vi| {
+            let d = sub3(verts[vi], origin);
+            [dot3(d, e1), dot3(d, e2)]
+        })
+        .collect();
+
+    let mut signed_area = 0.0_f64;
+    for i in 0..n {
+        let a = pts2d[i];
+        let b = pts2d[(i + 1) % n];
+        signed_area += a[0] * b[1] - b[0] * a[1];
+    }
+    let reversed = signed_area < 0.0;
+    let mut ring: Vec<usize> = (0..n).collect();
+    if reversed {
+        ring.reverse();
+    }
+    let scale2 = pts2d
+        .iter()
+        .map(|&p| (p[0] * p[0] + p[1] * p[1]).sqrt())
+        .fold(1.0_f64, f64::max);
+    let area_tol = 1.0e-12 * scale2 * scale2; // H-3: squared-extent collinearity threshold
+
+    let mut out = Vec::with_capacity(n - 2);
+    while ring.len() > 3 {
+        let m = ring.len();
+        let mut chosen: Option<usize> = None;
+        for strict in [true, false] {
+            for pos in 0..m {
+                let i0 = ring[(pos + m - 1) % m];
+                let i1 = ring[pos];
+                let i2 = ring[(pos + 1) % m];
+                let (a, b, c) = (pts2d[i0], pts2d[i1], pts2d[i2]);
+                let cr = cross2_2d(a, b, c);
+                if strict && cr <= area_tol {
+                    continue;
+                }
+                if !strict && cr < -area_tol {
+                    continue;
+                }
+                let contains_other = ring.iter().any(|&other| {
+                    if other == i0 || other == i1 || other == i2 {
+                        return false;
+                    }
+                    let p = pts2d[other];
+                    if p == a || p == b || p == c {
+                        return false;
+                    }
+                    point_in_triangle_2d(p, a, b, c)
+                });
+                if !contains_other {
+                    chosen = Some(pos);
+                    break;
+                }
+            }
+            if chosen.is_some() {
+                break;
+            }
+        }
+        let pos = chosen.unwrap_or_else(|| {
+            let mut best_pos = 0usize;
+            let mut best_score = f64::NEG_INFINITY;
+            for p_idx in 0..m {
+                let i0 = ring[(p_idx + m - 1) % m];
+                let i1 = ring[p_idx];
+                let i2 = ring[(p_idx + 1) % m];
+                let (a, b, c) = (pts2d[i0], pts2d[i1], pts2d[i2]);
+                let perim2 = (b[0] - a[0]).powi(2)
+                    + (b[1] - a[1]).powi(2)
+                    + (c[0] - b[0]).powi(2)
+                    + (c[1] - b[1]).powi(2)
+                    + (a[0] - c[0]).powi(2)
+                    + (a[1] - c[1]).powi(2);
+                const MIN_PERIM2: f64 = 1.0e-30; // H-3: nonzero perimeter-squared denominator guard
+                let score = cross2_2d(a, b, c) / perim2.max(MIN_PERIM2);
+                if score > best_score {
+                    best_score = score;
+                    best_pos = p_idx;
+                }
+            }
+            best_pos
+        });
+        let i0 = ring[(pos + m - 1) % m];
+        let i1 = ring[pos];
+        let i2 = ring[(pos + 1) % m];
+        let tri = if reversed {
+            [cycle[i0], cycle[i2], cycle[i1]]
+        } else {
+            [cycle[i0], cycle[i1], cycle[i2]]
+        };
+        out.push(tri);
+        ring.remove(pos);
+    }
+    if ring.len() == 3 {
+        let tri = if reversed {
+            [cycle[ring[0]], cycle[ring[2]], cycle[ring[1]]]
+        } else {
+            [cycle[ring[0]], cycle[ring[1]], cycle[ring[2]]]
+        };
+        out.push(tri);
+    }
+    out
+}
+
+fn collect_unpaired_counts(tris: &[[usize; 3]]) -> BTreeMap<(usize, usize), usize> {
+    let mut counts: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+    for &[a, b, c] in tris {
+        *counts.entry((a, b)).or_insert(0) += 1;
+        *counts.entry((b, c)).or_insert(0) += 1;
+        *counts.entry((c, a)).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn eliminate_collinear_triangles(verts: &[[f64; 3]], tris: &mut Vec<[usize; 3]>) {
+    for _ in 0..64 {
+        let mut edge_owner: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (ti, &[a, b, c]) in tris.iter().enumerate() {
+            edge_owner.entry((a, b)).or_default().push(ti);
+            edge_owner.entry((b, c)).or_default().push(ti);
+            edge_owner.entry((c, a)).or_default().push(ti);
+        }
+        let mut active = vec![true; tris.len()];
+        let mut touched = vec![false; tris.len()];
+        let mut pass_changed = false;
+        let base_len = tris.len();
+        for ti in 0..base_len {
+            if !active[ti] || touched[ti] {
+                continue;
+            }
+            let Some((p0, p1, p2)) = collinear_split_info(verts, tris[ti]) else {
+                continue;
+            };
+            let Some(opps) = edge_owner.get(&(p1, p0)) else {
+                continue;
+            };
+            let mut found_opp = None;
+            for &tj in opps {
+                if tj != ti && active[tj] && !touched[tj] {
+                    found_opp = Some(tj);
+                    break;
+                }
+            }
+            let Some(tj) = found_opp else {
+                continue;
+            };
+            let opp_tri = tris[tj];
+            let d = if (opp_tri[0], opp_tri[1]) == (p1, p0) {
+                opp_tri[2]
+            } else if (opp_tri[1], opp_tri[2]) == (p1, p0) {
+                opp_tri[0]
+            } else {
+                opp_tri[1]
+            };
+            touched[ti] = true;
+            touched[tj] = true;
+            if d == p2 {
+                active[ti] = false;
+                active[tj] = false;
+            } else {
+                tris[ti] = [p0, d, p2];
+                tris[tj] = [p2, d, p1];
+            }
+            pass_changed = true;
+        }
+        if !pass_changed {
+            break;
+        }
+        let mut next_tris = Vec::with_capacity(tris.len());
+        for (ti, tri) in tris.iter().copied().enumerate() {
+            if active[ti] {
+                next_tris.push(tri);
+            }
+        }
+        *tris = next_tris;
+    }
+}
+
+fn split_tjunction_edges(verts: &[[f64; 3]], tris: &mut Vec<[usize; 3]>) {
+    for _ in 0..64 {
+        let counts = collect_unpaired_counts(tris);
+        let mut unpaired: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for (&(u, v), &cnt) in &counts {
+            let opp = counts.get(&(v, u)).copied().unwrap_or(0);
+            if cnt > opp {
+                unpaired.insert((u, v));
+            }
+        }
+        if unpaired.is_empty() {
+            break;
+        }
+        let mut adj_out: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        let mut adj_in: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+        for &(u, v) in &unpaired {
+            adj_out.entry(u).or_default().push(v);
+            adj_in.entry(v).or_default().push(u);
+        }
+        let mut edge_owner: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+        for (ti, &[a, b, c]) in tris.iter().enumerate() {
+            edge_owner.entry((a, b)).or_default().push(ti);
+            edge_owner.entry((b, c)).or_default().push(ti);
+            edge_owner.entry((c, a)).or_default().push(ti);
+        }
+        let mut touched = vec![false; tris.len()];
+        let mut added: Vec<[usize; 3]> = Vec::new();
+        let mut pass_changed = false;
+        for &(u, v) in &unpaired {
+            let Some(owners) = edge_owner.get(&(u, v)) else {
+                continue;
+            };
+            let Some(&ti) = owners.iter().find(|&&idx| !touched[idx]) else {
+                continue;
+            };
+            let tri = tris[ti];
+            let x = if (tri[0], tri[1]) == (u, v) {
+                tri[2]
+            } else if (tri[1], tri[2]) == (u, v) {
+                tri[0]
+            } else {
+                tri[1]
+            };
+            let seg = sub3(verts[v], verts[u]);
+            let len2 = dot3(seg, seg);
+            let len = len2.sqrt();
+            if !(len > 0.0) {
+                continue;
+            }
+            let mut candidates: BTreeSet<usize> = BTreeSet::new();
+            if let Some(out_v) = adj_out.get(&v) {
+                for &w in out_v {
+                    candidates.insert(w);
+                }
+            }
+            if let Some(in_u) = adj_in.get(&u) {
+                for &w in in_u {
+                    candidates.insert(w);
+                }
+            }
+            let mut best_w = None;
+            let mut best_dist = f64::INFINITY;
+            for w in candidates {
+                if w == u || w == v || w == x {
+                    continue;
+                }
+                const T_MARGIN: f64 = 1.0e-7; // H-3: dimensionless interior parameter check
+                const DIST_RATIO: f64 = 1.0e-5; // H-3: collinear T-junction ratio scaled to edge length
+                let rel = sub3(verts[w], verts[u]);
+                let t = dot3(rel, seg) / len2;
+                if t > T_MARGIN && t < 1.0 - T_MARGIN {
+                    let proj = [
+                        verts[u][0] + t * seg[0],
+                        verts[u][1] + t * seg[1],
+                        verts[u][2] + t * seg[2],
+                    ];
+                    let dist = norm3(sub3(verts[w], proj));
+                    if dist <= DIST_RATIO * len && dist < best_dist {
+                        best_dist = dist;
+                        best_w = Some(w);
+                    }
+                }
+            }
+            if let Some(w) = best_w {
+                touched[ti] = true;
+                tris[ti] = [u, w, x];
+                added.push([w, v, x]);
+                pass_changed = true;
+            }
+        }
+        if !pass_changed {
+            break;
+        }
+        tris.extend(added);
+    }
+}
+
+fn close_open_cycles(verts: &[[f64; 3]], tris: &mut Vec<[usize; 3]>) -> bool {
+    let counts = collect_unpaired_counts(tris);
+    let mut needed: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
+    for (&(u, v), &cnt) in &counts {
+        let opp = counts.get(&(v, u)).copied().unwrap_or(0);
+        if cnt > opp {
+            for _ in 0..(cnt - opp) {
+                needed.entry(v).or_default().push(u);
+            }
+        }
+    }
+    if needed.is_empty() {
+        return false;
+    }
+    for adj in needed.values_mut() {
+        adj.sort_unstable();
+        adj.reverse();
+    }
+
+    let mut cycles: Vec<Vec<usize>> = Vec::new();
+    let all_starts: Vec<usize> = needed.keys().copied().collect();
+    for start in all_starts {
+        while needed.get(&start).is_some_and(|v| !v.is_empty()) {
+            let mut path: Vec<usize> = vec![start];
+            let mut pos_map: BTreeMap<usize, usize> = BTreeMap::new();
+            pos_map.insert(start, 0);
+            loop {
+                let Some(&cur) = path.last() else {
+                    break;
+                };
+                let Some(nxt) = needed.get_mut(&cur).and_then(Vec::pop) else {
+                    break;
+                };
+                if let Some(&k) = pos_map.get(&nxt) {
+                    let cycle = path.split_off(k);
+                    for &v in &cycle {
+                        pos_map.remove(&v);
+                    }
+                    if k > 0 {
+                        path.push(nxt);
+                        pos_map.insert(nxt, k);
+                    }
+                    if cycle.len() >= 3 {
+                        cycles.push(cycle);
+                    }
+                    if path.is_empty() {
+                        break;
+                    }
+                } else {
+                    let idx = path.len();
+                    path.push(nxt);
+                    pos_map.insert(nxt, idx);
+                }
+            }
+        }
+    }
+
+    if cycles.is_empty() {
+        return false;
+    }
+
+    let mut edge_owner: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
+    for (ti, &[a, b, c]) in tris.iter().enumerate() {
+        edge_owner.entry((a, b)).or_default().push(ti);
+        edge_owner.entry((b, c)).or_default().push(ti);
+        edge_owner.entry((c, a)).or_default().push(ti);
+    }
+    let mut touched = vec![false; tris.len()];
+    let mut added: Vec<[usize; 3]> = Vec::new();
+    for cycle in cycles {
+        if cycle.len() == 3 {
+            let tri = [cycle[0], cycle[1], cycle[2]];
+            if let Some((p0, p1, p2)) = collinear_split_info(verts, tri) {
+                // `cycle` needs `p0 -> p1`, so existing mesh holds `p1 -> p0`.
+                if let Some(ti) = edge_owner
+                    .get(&(p1, p0))
+                    .and_then(|v| v.iter().copied().find(|&idx| !touched[idx]))
+                {
+                    let existing = tris[ti];
+                    let d = if (existing[0], existing[1]) == (p1, p0) {
+                        existing[2]
+                    } else if (existing[1], existing[2]) == (p1, p0) {
+                        existing[0]
+                    } else {
+                        existing[1]
+                    };
+                    if d != p2 {
+                        touched[ti] = true;
+                        tris[ti] = [p1, p2, d];
+                        added.push([p2, p0, d]);
+                        continue;
+                    }
+                }
+            }
+            added.push(tri);
+        } else {
+            added.extend(clip_3d_loop(verts, &cycle));
+        }
+    }
+    if added.is_empty() {
+        return false;
+    }
+    tris.extend(added);
+    true
+}
+
+fn sanitize_and_close_f64_mesh(verts: &mut Vec<[f64; 3]>, tris: &mut Vec<[usize; 3]>) {
+    tris.retain(|&[a, b, c]| {
+        a < verts.len() && b < verts.len() && c < verts.len() && a != b && b != c && c != a
+    });
+    let scale = bbox_diag_from_bounds(bbox_from_points(verts));
+    if is_closed_manifold_and_noncollinear(verts, tris, scale) {
+        return;
+    }
+    for _ in 0..8 {
+        eliminate_collinear_triangles(verts, tris);
+        split_tjunction_edges(verts, tris);
+        let closed_some = close_open_cycles(verts, tris);
+        if closed_some {
+            eliminate_collinear_triangles(verts, tris);
+        }
+        if is_closed_manifold_and_noncollinear(verts, tris, scale) {
+            break;
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct QuantPair {
+    local: [u32; 3],
+    world_bits: [u32; 3],
+    world_f32: [f32; 3],
+}
+
+fn compute_quant_pair(p: [f64; 3], origin_f64: [f64; 3]) -> QuantPair {
+    let loc = [
+        (p[0] - origin_f64[0]) as f32,
+        (p[1] - origin_f64[1]) as f32,
+        (p[2] - origin_f64[2]) as f32,
+    ];
+    let wrd = [
+        (f64::from(loc[0]) + origin_f64[0]) as f32,
+        (f64::from(loc[1]) + origin_f64[1]) as f32,
+        (f64::from(loc[2]) + origin_f64[2]) as f32,
+    ];
+    QuantPair {
+        local: [loc[0].to_bits(), loc[1].to_bits(), loc[2].to_bits()],
+        world_bits: [wrd[0].to_bits(), wrd[1].to_bits(), wrd[2].to_bits()],
+        world_f32: wrd,
+    }
+}
+
+fn pairs_collide(a: QuantPair, b: QuantPair, stl_step: f64) -> bool {
+    a.local == b.local
+        || a.world_bits == b.world_bits
+        || ((f64::from(a.world_f32[0]) - f64::from(b.world_f32[0])).abs() <= stl_step
+            && (f64::from(a.world_f32[1]) - f64::from(b.world_f32[1])).abs() <= stl_step
+            && (f64::from(a.world_f32[2]) - f64::from(b.world_f32[2])).abs() <= stl_step)
+}
+
+fn collapse_quantized_edges(
+    verts: &mut Vec<[f64; 3]>,
+    tris: &mut Vec<[usize; 3]>,
+    origin_f32: [f32; 3],
+    quant_scale: f64,
+    protected_prefix: usize,
+) {
+    if verts.is_empty() || tris.is_empty() {
+        return;
+    }
+    let origin_f64 = [
+        f64::from(origin_f32[0]),
+        f64::from(origin_f32[1]),
+        f64::from(origin_f32[2]),
+    ];
+    let stl_step = 1.01e-6 * quant_scale.max(1.0e-12); // H-3: 6-decimal STL quantization step
+    let mut cache: Vec<QuantPair> = verts
+        .iter()
+        .map(|&p| compute_quant_pair(p, origin_f64))
+        .collect();
+
+    let mut tri_active = vec![true; tris.len()];
+    let mut active_tri_count = tris.len();
+    let mut vert_tris: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); verts.len()];
+    for (ti, &[a, b, c]) in tris.iter().enumerate() {
+        vert_tris[a].insert(ti);
+        vert_tris[b].insert(ti);
+        vert_tris[c].insert(ti);
+    }
+
+    let mut queue: BTreeSet<(u64, usize, usize)> = BTreeSet::new();
+    for &[a, b, c] in tris.iter() {
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            let (lo, hi) = if u < v { (u, v) } else { (v, u) };
+            if pairs_collide(cache[lo], cache[hi], stl_step) {
+                let d2 = dist2_3(verts[lo], verts[hi]);
+                queue.insert((d2.to_bits(), lo, hi));
+            }
+        }
+    }
+
+    let find_edge_pair = |u: usize,
+                          v: usize,
+                          tris: &[[usize; 3]],
+                          tri_active: &[bool],
+                          vert_tris: &[BTreeSet<usize>]|
+     -> Option<(usize, usize, usize, usize)> {
+        let mut t_uv = None;
+        let mut a = 0usize;
+        let mut t_vu = None;
+        let mut b = 0usize;
+        for &ti in &vert_tris[u] {
+            if !tri_active[ti] {
+                continue;
+            }
+            let [v0, v1, v2] = tris[ti];
+            for (x, y, z) in [(v0, v1, v2), (v1, v2, v0), (v2, v0, v1)] {
+                if x == u && y == v {
+                    if t_uv.is_some() {
+                        return None;
+                    }
+                    t_uv = Some(ti);
+                    a = z;
+                } else if x == v && y == u {
+                    if t_vu.is_some() {
+                        return None;
+                    }
+                    t_vu = Some(ti);
+                    b = z;
+                }
+            }
+        }
+        match (t_uv, t_vu) {
+            (Some(t1), Some(t2)) if a != b => Some((t1, a, t2, b)),
+            _ => None,
+        }
+    };
+
+    let vert_neighbors = |u: usize,
+                          tris: &[[usize; 3]],
+                          tri_active: &[bool],
+                          vert_tris: &[BTreeSet<usize>]|
+     -> BTreeSet<usize> {
+        let mut nbrs = BTreeSet::new();
+        for &ti in &vert_tris[u] {
+            if !tri_active[ti] {
+                continue;
+            }
+            for &v in &tris[ti] {
+                if v != u {
+                    nbrs.insert(v);
+                }
+            }
+        }
+        nbrs
+    };
+
+    let try_unblock_deg3 = |v: usize,
+                            tris: &mut [[usize; 3]],
+                            tri_active: &mut [bool],
+                            active_tri_count: &mut usize,
+                            vert_tris: &mut [BTreeSet<usize>]|
+     -> bool {
+        if *active_tri_count <= 4 {
+            return false;
+        }
+        let inc: Vec<usize> = vert_tris[v]
+            .iter()
+            .copied()
+            .filter(|&ti| tri_active[ti])
+            .collect();
+        if inc.len() != 3 {
+            return false;
+        }
+        let mut opp_edges = [(0usize, 0usize); 3];
+        for (slot, &ti) in inc.iter().enumerate() {
+            let [a, b, c] = tris[ti];
+            opp_edges[slot] = if a == v {
+                (b, c)
+            } else if b == v {
+                (c, a)
+            } else {
+                (a, b)
+            };
+        }
+        let cycle = if opp_edges[0].1 == opp_edges[1].0
+            && opp_edges[1].1 == opp_edges[2].0
+            && opp_edges[2].1 == opp_edges[0].0
+        {
+            [opp_edges[0].0, opp_edges[0].1, opp_edges[1].1]
+        } else if opp_edges[0].1 == opp_edges[2].0
+            && opp_edges[2].1 == opp_edges[1].0
+            && opp_edges[1].1 == opp_edges[0].0
+        {
+            [opp_edges[0].0, opp_edges[0].1, opp_edges[2].1]
+        } else {
+            return false;
+        };
+        if cycle[0] == cycle[1] || cycle[1] == cycle[2] || cycle[2] == cycle[0] {
+            return false;
+        }
+        let already_exists = vert_tris[cycle[0]].iter().any(|&ti| {
+            tri_active[ti]
+                && tris[ti].contains(&cycle[0])
+                && tris[ti].contains(&cycle[1])
+                && tris[ti].contains(&cycle[2])
+        });
+        if already_exists {
+            return false;
+        }
+        let keep_tri = inc[0];
+        let drop1 = inc[1];
+        let drop2 = inc[2];
+        tris[keep_tri] = cycle;
+        tri_active[drop1] = false;
+        tri_active[drop2] = false;
+        *active_tri_count -= 2;
+        for &vi in &cycle {
+            vert_tris[vi].remove(&drop1);
+            vert_tris[vi].remove(&drop2);
+            vert_tris[vi].insert(keep_tri);
+        }
+        vert_tris[v].clear();
+        true
+    };
+
+    while let Some((_, u, v)) = queue.pop_first() {
+        if active_tri_count <= 4 {
+            break;
+        }
+        if !pairs_collide(cache[u], cache[v], stl_step) {
+            continue;
+        }
+        let Some((t_uv, a, t_vu, b)) = find_edge_pair(u, v, tris, &tri_active, &vert_tris) else {
+            continue;
+        };
+        let n_u = vert_neighbors(u, tris, &tri_active, &vert_tris);
+        let n_v = vert_neighbors(v, tris, &tri_active, &vert_tris);
+        let common: Vec<usize> = n_u.intersection(&n_v).copied().collect();
+        if common.len() != 2 || !common.contains(&a) || !common.contains(&b) {
+            continue;
+        }
+        let deg_a = vert_neighbors(a, tris, &tri_active, &vert_tris).len();
+        let deg_b = vert_neighbors(b, tris, &tri_active, &vert_tris).len();
+        if deg_a <= 3 || deg_b <= 3 {
+            let mut unblocked = false;
+            if deg_a == 3
+                && try_unblock_deg3(
+                    a,
+                    tris,
+                    &mut tri_active,
+                    &mut active_tri_count,
+                    &mut vert_tris,
+                )
+            {
+                unblocked = true;
+            }
+            if deg_b == 3
+                && try_unblock_deg3(
+                    b,
+                    tris,
+                    &mut tri_active,
+                    &mut active_tri_count,
+                    &mut vert_tris,
+                )
+            {
+                unblocked = true;
+            }
+            if unblocked {
+                let d2 = dist2_3(verts[u], verts[v]);
+                queue.insert((d2.to_bits(), u.min(v), u.max(v)));
+            }
+            continue;
+        }
+
+        let (keep, remove) = if (u < protected_prefix) != (v < protected_prefix) {
+            if u < protected_prefix { (u, v) } else { (v, u) }
+        } else if n_u.len() != n_v.len() {
+            if n_u.len() > n_v.len() {
+                (u, v)
+            } else {
+                (v, u)
+            }
+        } else {
+            (u.min(v), u.max(v))
+        };
+
+        tri_active[t_uv] = false;
+        tri_active[t_vu] = false;
+        active_tri_count -= 2;
+        for vi in [keep, remove, a, b] {
+            vert_tris[vi].remove(&t_uv);
+            vert_tris[vi].remove(&t_vu);
+        }
+        let rem_tris: Vec<usize> = vert_tris[remove].iter().copied().collect();
+        for ti in rem_tris {
+            if !tri_active[ti] {
+                continue;
+            }
+            for slot in &mut tris[ti] {
+                if *slot == remove {
+                    *slot = keep;
+                }
+            }
+            vert_tris[keep].insert(ti);
+        }
+        vert_tris[remove].clear();
+
+        let new_nbrs = vert_neighbors(keep, tris, &tri_active, &vert_tris);
+        for w in new_nbrs {
+            if w != keep && pairs_collide(cache[keep], cache[w], stl_step) {
+                let (lo, hi) = if keep < w { (keep, w) } else { (w, keep) };
+                let d2 = dist2_3(verts[lo], verts[hi]);
+                queue.insert((d2.to_bits(), lo, hi));
+            }
+        }
+    }
+
+    // Safety net for any remaining non-adjacent vertex collisions under world f32 / STL quantization.
+    let [lo_b, hi_b] = bbox_from_points(verts);
+    let span = (hi_b[0] - lo_b[0])
+        .max(hi_b[1] - lo_b[1])
+        .max(hi_b[2] - lo_b[2])
+        .max(1.0e-12); // H-3: span floor for safety-net nudge bound
+    let mut active_verts = vec![false; verts.len()];
+    for (ti, &[a, b, c]) in tris.iter().enumerate() {
+        if tri_active[ti] {
+            active_verts[a] = true;
+            active_verts[b] = true;
+            active_verts[c] = true;
+        }
+    }
+    let cell_size = stl_step.max(1.0e-12); // H-3: grid bucket size matches STL quantization step
+    let cell_of = |w: [f32; 3]| -> [i64; 3] {
+        [
+            (f64::from(w[0]) / cell_size).floor() as i64,
+            (f64::from(w[1]) / cell_size).floor() as i64,
+            (f64::from(w[2]) / cell_size).floor() as i64,
+        ]
+    };
+    let mut seen_world: BTreeSet<[u32; 3]> = BTreeSet::new();
+    let mut seen_local: BTreeSet<[u32; 3]> = BTreeSet::new();
+    let mut grid: BTreeMap<[i64; 3], Vec<usize>> = BTreeMap::new();
+    let has_collision = |cand: QuantPair,
+                         seen_w: &BTreeSet<[u32; 3]>,
+                         seen_l: &BTreeSet<[u32; 3]>,
+                         gr: &BTreeMap<[i64; 3], Vec<usize>>,
+                         cache: &[QuantPair]|
+     -> bool {
+        if seen_w.contains(&cand.world_bits) || seen_l.contains(&cand.local) {
+            return true;
+        }
+        let c = cell_of(cand.world_f32);
+        for dx in -1..=1_i64 {
+            for dy in -1..=1_i64 {
+                for dz in -1..=1_i64 {
+                    if let Some(bucket) = gr.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
+                        for &other in bucket {
+                            if pairs_collide(cand, cache[other], stl_step) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        false
+    };
+
+    let mut offsets: Vec<[i8; 3]> = Vec::with_capacity(26);
+    for dx in -1..=1_i8 {
+        for dy in -1..=1_i8 {
+            for dz in -1..=1_i8 {
+                if dx != 0 || dy != 0 || dz != 0 {
+                    offsets.push([dx, dy, dz]);
+                }
+            }
+        }
+    }
+    offsets.sort_by_key(|&[dx, dy, dz]| {
+        i32::from(dx) * i32::from(dx)
+            + i32::from(dy) * i32::from(dy)
+            + i32::from(dz) * i32::from(dz)
+    });
+
+    for vi in 0..verts.len() {
+        if !active_verts[vi] {
+            continue;
+        }
+        if has_collision(cache[vi], &seen_world, &seen_local, &grid, &cache) {
+            let mut step = [0.0_f64; 3];
+            for k in 0..3 {
+                let w = f64::from(cache[vi].world_f32[k]);
+                let next_up = f64::from(f32::from_bits(cache[vi].world_bits[k].wrapping_add(1)));
+                let ulp = (next_up - w).abs().max(f64::from(f32::EPSILON) * w.abs());
+                step[k] = ulp.max(1.05 * stl_step);
+            }
+            if step[0].max(step[1]).max(step[2]) <= 0.05 * span {
+                // H-3: dimensionless nudge cap relative to part span
+                let base = verts[vi];
+                for &[dx, dy, dz] in &offsets {
+                    let cand_pos = [
+                        base[0] + f64::from(dx) * step[0],
+                        base[1] + f64::from(dy) * step[1],
+                        base[2] + f64::from(dz) * step[2],
+                    ];
+                    let cand_pair = compute_quant_pair(cand_pos, origin_f64);
+                    if !has_collision(cand_pair, &seen_world, &seen_local, &grid, &cache) {
+                        verts[vi] = cand_pos;
+                        cache[vi] = cand_pair;
+                        break;
+                    }
+                }
+            }
+        }
+        seen_world.insert(cache[vi].world_bits);
+        seen_local.insert(cache[vi].local);
+        grid.entry(cell_of(cache[vi].world_f32))
+            .or_default()
+            .push(vi);
+    }
+
+    let mut remap: Vec<Option<usize>> = vec![None; verts.len()];
+    let mut new_verts: Vec<[f64; 3]> = Vec::new();
+    let mut new_tris: Vec<[usize; 3]> = Vec::with_capacity(active_tri_count);
+    for (ti, &[a, b, c]) in tris.iter().enumerate() {
+        if !tri_active[ti] {
+            continue;
+        }
+        let mut tri_out = [0usize; 3];
+        for (slot, vi) in [a, b, c].into_iter().enumerate() {
+            let mapped = match remap[vi] {
+                Some(idx) => idx,
+                None => {
+                    let idx = new_verts.len();
+                    new_verts.push(verts[vi]);
+                    remap[vi] = Some(idx);
+                    idx
+                }
+            };
+            tri_out[slot] = mapped;
+        }
+        if tri_out[0] != tri_out[1] && tri_out[1] != tri_out[2] && tri_out[2] != tri_out[0] {
+            new_tris.push(tri_out);
+        }
+    }
+    *verts = new_verts;
+    *tris = new_tris;
+}
+
+fn build_glb_mesh(
+    verts: &[[f64; 3]],
+    tris: &[[usize; 3]],
+    origin_f32: [f32; 3],
+) -> Result<GlbMesh, String> {
+    let origin_f64 = [
+        f64::from(origin_f32[0]),
+        f64::from(origin_f32[1]),
+        f64::from(origin_f32[2]),
+    ];
+    let mut positions: Vec<f32> = Vec::with_capacity(verts.len() * 3);
+    for p in verts {
+        positions.push((p[0] - origin_f64[0]) as f32);
+        positions.push((p[1] - origin_f64[1]) as f32);
+        positions.push((p[2] - origin_f64[2]) as f32);
+    }
+    let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
+    for &[i, j, k] in tris {
+        indices.push(u32::try_from(i).map_err(|_| "vertex index overflow".to_string())?);
+        indices.push(u32::try_from(j).map_err(|_| "vertex index overflow".to_string())?);
+        indices.push(u32::try_from(k).map_err(|_| "vertex index overflow".to_string())?);
+    }
+    if indices.is_empty() {
+        return Err("realized boundary produced zero triangles".to_string());
+    }
+    Ok(GlbMesh { positions, indices })
+}
+
+fn realized_to_centered_glb_mesh_with_tol(
+    realized: &Realized,
+    tol: Option<f64>,
+    center_far: bool,
+) -> Result<(GlbMesh, [f32; 3], TessellationReport), String> {
+    let with_nets = truck_shapeops::boolean::result_table::assembled_with_source_nets(realized);
+    let boundary = with_nets
+        .as_ref()
+        .or_else(|| realized.assembled())
+        .ok_or_else(|| "realized solid carries no assembled boundary".to_string())?;
+    let protected_prefix = boundary.vertices().len();
+    let (mut verts, mut tris, report) = if let Some(t) = tol.filter(|t| t.is_finite() && *t > 0.0) {
+        tessellate_boundary_adaptive(boundary, t)
+    } else {
+        let base = boundary.vertices();
+        let mut all_tris = Vec::new();
+        for face in boundary.faces() {
+            all_tris.extend(triangulate_leaf_face(base, face));
+        }
+        (base.to_vec(), all_tris, TessellationReport::default())
+    };
+    let quant_scale = realized
+        .result_table()
+        .map(|t| bbox_diag_from_bounds(t.bbox()))
+        .unwrap_or_else(|| bbox_diag_from_bounds(bbox_from_points(&verts)));
+    let origin_f32 = if center_far {
+        choose_center_origin(&verts)
+    } else {
+        [0.0; 3]
+    };
+    sanitize_and_close_f64_mesh(&mut verts, &mut tris);
+    if tol.is_none() && !is_closed_manifold_and_noncollinear(&verts, &tris, quant_scale) {
+        const DEFLECTION_RATIO: f64 = 5.0e-4; // H-3: scale-aware deflection ratio matching run.py
+        const MIN_DEFLECTION: f64 = 1.0e-7; // H-3: minimum scale-aware deflection floor
+        let fallback_tol = (DEFLECTION_RATIO * quant_scale).clamp(MIN_DEFLECTION, 0.02);
+        let (mut fb_verts, mut fb_tris, _) = tessellate_boundary_adaptive(boundary, fallback_tol);
+        sanitize_and_close_f64_mesh(&mut fb_verts, &mut fb_tris);
+        let fb_scale = bbox_diag_from_bounds(bbox_from_points(&fb_verts));
+        if is_closed_manifold_and_noncollinear(&fb_verts, &fb_tris, fb_scale) {
+            verts = fb_verts;
+            tris = fb_tris;
+        }
+    }
+    collapse_quantized_edges(
+        &mut verts,
+        &mut tris,
+        origin_f32,
+        quant_scale,
+        protected_prefix,
+    );
+    let mesh = build_glb_mesh(&verts, &tris, origin_f32)?;
+    Ok((mesh, origin_f32, report))
+}
+
+fn triangles_to_centered_glb_mesh(triangles: &[[f64; 9]]) -> Result<(GlbMesh, [f32; 3]), String> {
+    let mut index_map: BTreeMap<[u64; 3], usize> = BTreeMap::new();
+    let mut verts: Vec<[f64; 3]> = Vec::new();
+    let mut tris: Vec<[usize; 3]> = Vec::with_capacity(triangles.len());
+    for tri in triangles {
+        let mut idx = [0usize; 3];
+        for (slot, dst) in idx.iter_mut().enumerate() {
+            let p = [tri[slot * 3], tri[slot * 3 + 1], tri[slot * 3 + 2]];
+            let bits = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
+            *dst = match index_map.get(&bits) {
+                Some(&existing) => existing,
+                None => {
+                    let id = verts.len();
+                    verts.push(p);
+                    index_map.insert(bits, id);
+                    id
+                }
+            };
+        }
+        if idx[0] != idx[1] && idx[1] != idx[2] && idx[2] != idx[0] {
+            tris.push(idx);
+        }
+    }
+    let quant_scale = bbox_diag_from_bounds(bbox_from_points(&verts));
+    let origin_f32 = choose_center_origin(&verts);
+    let protected_prefix = verts.len();
+    sanitize_and_close_f64_mesh(&mut verts, &mut tris);
+    collapse_quantized_edges(
+        &mut verts,
+        &mut tris,
+        origin_f32,
+        quant_scale,
+        protected_prefix,
+    );
+    let mesh = build_glb_mesh(&verts, &tris, origin_f32)?;
+    Ok((mesh, origin_f32))
+}
+
 /// Tessellates one [`Realized`] boundary into an indexed [`GlbMesh`] using the
 /// existing boundary vertices (legacy unrefined mode).
 pub fn realized_to_glb_mesh(realized: &Realized) -> Result<GlbMesh, String> {
@@ -500,43 +1661,26 @@ pub fn realized_to_glb_mesh_with_tol(
     realized: &Realized,
     tol: Option<f64>,
 ) -> Result<(GlbMesh, TessellationReport), String> {
-    let with_nets = truck_shapeops::boolean::result_table::assembled_with_source_nets(realized);
-    let boundary = with_nets
-        .as_ref()
-        .or_else(|| realized.assembled())
-        .ok_or_else(|| "realized solid carries no assembled boundary".to_string())?;
-    let (verts, tris, report) = if let Some(t) = tol.filter(|t| t.is_finite() && *t > 0.0) {
-        tessellate_boundary_adaptive(boundary, t)
-    } else {
-        let base = boundary.vertices();
-        let mut all_tris = Vec::new();
-        for face in boundary.faces() {
-            all_tris.extend(triangulate_leaf_face(base, face));
-        }
-        (base.to_vec(), all_tris, TessellationReport::default())
-    };
-    let mut positions: Vec<f32> = Vec::with_capacity(verts.len() * 3);
-    for p in &verts {
-        positions.push(p[0] as f32);
-        positions.push(p[1] as f32);
-        positions.push(p[2] as f32);
-    }
-    let mut indices: Vec<u32> = Vec::with_capacity(tris.len() * 3);
-    for [i, j, k] in tris {
-        indices.push(u32::try_from(i).map_err(|_| "vertex index overflow".to_string())?);
-        indices.push(u32::try_from(j).map_err(|_| "vertex index overflow".to_string())?);
-        indices.push(u32::try_from(k).map_err(|_| "vertex index overflow".to_string())?);
-    }
-    if indices.is_empty() {
-        return Err("realized boundary produced zero triangles".to_string());
-    }
-    Ok((GlbMesh { positions, indices }, report))
+    realized_to_centered_glb_mesh_with_tol(realized, tol, false)
+        .map(|(mesh, _, report)| (mesh, report))
 }
 
 /// Emits a [`SolidSet`] directly to a GLB file from its realized boundary
 /// (Step 3 P0d), returning `(parts, triangles)`.
 pub fn write_solid_set_glb(set: &SolidSet, path: &str) -> Result<(usize, usize), String> {
     write_render_glb(set, path, None)
+}
+
+/// Emits a [`SolidSet`] to a GLB file using the adaptive deflection and render-normal
+/// path exercised by `bd_realize_glb`, returning `(parts, triangles)`.
+#[doc(hidden)]
+pub fn write_solid_set_glb_with_deflection(
+    set: &SolidSet,
+    path: &str,
+    tree: &TreeNode,
+    deflection: f64,
+) -> Result<(usize, usize), String> {
+    write_render_glb(set, path, Some((tree, deflection)))
 }
 
 fn render_members<'a>(tree: &'a TreeNode, rows: &mut Vec<&'a TreeNode>) {
@@ -550,53 +1694,118 @@ fn render_members<'a>(tree: &'a TreeNode, rows: &mut Vec<&'a TreeNode>) {
 }
 
 /// Split vertex attributes at sharp creases before emitting interpolated normals.
+/// Deterministic (`BTreeMap`) and preserves every triangle in closed meshes.
 fn render_normals(mesh: &GlbMesh) -> Result<(GlbMesh, Vec<f32>), String> {
-    use truck_meshalgo::prelude::{
-        Faces, InnerSpace, NormalFilters, Point3, PolygonMesh, StandardAttributes,
-    };
-    let positions: Vec<_> = mesh
-        .positions
-        .chunks_exact(3)
-        .map(|p| Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
-        .collect();
-    let mut faces = Faces::default();
-    for f in mesh.indices.chunks_exact(3) {
-        let ids = [f[0] as usize, f[1] as usize, f[2] as usize];
-        let [a, b, c] = ids.map(|i| positions[i]);
-        if (b - a).cross(c - a).magnitude2() > 0. {
-            faces.push(ids);
-        }
-    }
-    if faces.tri_faces().is_empty() {
+    let vert_count = mesh.positions.len() / 3;
+    let tri_count = mesh.indices.len() / 3;
+    if vert_count == 0 || tri_count == 0 {
         return Err("display mesh contains no nondegenerate triangle".into());
     }
-    let mut poly = PolygonMesh::new(
-        StandardAttributes {
-            positions,
-            ..Default::default()
-        },
-        faces,
-    );
-    poly.add_smooth_normals(45_f64.to_radians(), true);
-    let mut keys = std::collections::HashMap::new();
+    let positions_f64: Vec<[f64; 3]> = mesh
+        .positions
+        .chunks_exact(3)
+        .map(|p| [f64::from(p[0]), f64::from(p[1]), f64::from(p[2])])
+        .collect();
+    let mut face_normals: Vec<[f64; 3]> = Vec::with_capacity(tri_count);
+    let mut valid_normal: Vec<bool> = Vec::with_capacity(tri_count);
+    let mut vert_corners: Vec<Vec<(usize, usize)>> = vec![Vec::new(); vert_count];
+    let mut any_valid = false;
+    for ti in 0..tri_count {
+        let base = 3 * ti;
+        let ids = [
+            mesh.indices[base] as usize,
+            mesh.indices[base + 1] as usize,
+            mesh.indices[base + 2] as usize,
+        ];
+        if ids[0] >= vert_count || ids[1] >= vert_count || ids[2] >= vert_count {
+            return Err("render vertex index out of bounds".into());
+        }
+        let cr = cross3(
+            sub3(positions_f64[ids[1]], positions_f64[ids[0]]),
+            sub3(positions_f64[ids[2]], positions_f64[ids[0]]),
+        );
+        let len = norm3(cr);
+        if len > 0.0 && len.is_finite() {
+            face_normals.push([cr[0] / len, cr[1] / len, cr[2] / len]);
+            valid_normal.push(true);
+            any_valid = true;
+        } else {
+            face_normals.push([0.0, 0.0, 1.0]);
+            valid_normal.push(false);
+        }
+        for (slot, &vid) in ids.iter().enumerate() {
+            vert_corners[vid].push((ti, base + slot));
+        }
+    }
+    if !any_valid {
+        return Err("display mesh contains no nondegenerate triangle".into());
+    }
+
+    let cos_thresh = 45_f64.to_radians().cos();
+    let mut corner_normals: Vec<[f32; 3]> = vec![[0.0, 0.0, 1.0]; mesh.indices.len()];
+    for corners in &vert_corners {
+        let mut clusters: Vec<([f64; 3], [f64; 3], Vec<usize>)> = Vec::new();
+        let mut fallback_corners: Vec<usize> = Vec::new();
+        for &(ti, corner_idx) in corners {
+            if !valid_normal[ti] {
+                fallback_corners.push(corner_idx);
+                continue;
+            }
+            let fn_i = face_normals[ti];
+            let mut matched = false;
+            for (sum_n, unit_n, members) in &mut clusters {
+                if dot3(fn_i, *unit_n) > cos_thresh {
+                    sum_n[0] += fn_i[0];
+                    sum_n[1] += fn_i[1];
+                    sum_n[2] += fn_i[2];
+                    let slen = norm3(*sum_n);
+                    if slen > 0.0 && slen.is_finite() {
+                        *unit_n = [sum_n[0] / slen, sum_n[1] / slen, sum_n[2] / slen];
+                    }
+                    members.push(corner_idx);
+                    matched = true;
+                    break;
+                }
+            }
+            if !matched {
+                clusters.push((fn_i, fn_i, vec![corner_idx]));
+            }
+        }
+        if !fallback_corners.is_empty() {
+            if let Some((_, _, first_members)) = clusters.first_mut() {
+                first_members.extend(fallback_corners);
+            } else {
+                clusters.push(([0.0, 0.0, 1.0], [0.0, 0.0, 1.0], fallback_corners));
+            }
+        }
+        for (_, unit_n, members) in clusters {
+            let n32 = [unit_n[0] as f32, unit_n[1] as f32, unit_n[2] as f32];
+            if !n32.iter().all(|x| x.is_finite()) {
+                return Err("degenerate render triangle".into());
+            }
+            for corner_idx in members {
+                corner_normals[corner_idx] = n32;
+            }
+        }
+    }
+
+    let mut keys: BTreeMap<(usize, [u32; 3]), u32> = BTreeMap::new();
     let mut positions = Vec::new();
     let mut normals = Vec::new();
     let mut indices = Vec::with_capacity(mesh.indices.len());
-    for v in poly.tri_faces().iter().flatten() {
-        let n = poly.normals()[v.nor.ok_or("missing render normal")?];
-        let normal = [n.x as f32, n.y as f32, n.z as f32];
-        if !normal.iter().all(|x| x.is_finite()) {
-            return Err("degenerate render triangle".into());
-        }
-        let key = (v.pos, normal.map(f32::to_bits));
-        let index = match keys.entry(key) {
-            std::collections::hash_map::Entry::Occupied(e) => *e.get(),
-            std::collections::hash_map::Entry::Vacant(e) => {
+    for (corner_idx, &orig_vid) in mesh.indices.iter().enumerate() {
+        let vid = orig_vid as usize;
+        let normal = corner_normals[corner_idx];
+        let key = (vid, normal.map(f32::to_bits));
+        let index = match keys.get(&key) {
+            Some(&id) => id,
+            None => {
                 let id =
                     u32::try_from(positions.len() / 3).map_err(|_| "render vertex overflow")?;
-                positions.extend_from_slice(&mesh.positions[3 * v.pos..3 * v.pos + 3]);
+                positions.extend_from_slice(&mesh.positions[3 * vid..3 * vid + 3]);
                 normals.extend(normal);
-                *e.insert(id)
+                keys.insert(key, id);
+                id
             }
         };
         indices.push(index);
@@ -762,7 +1971,7 @@ pub(crate) fn write_render_glb_with_report(
 
     for (idx, member) in set.members().iter().enumerate() {
         let mut used_lathe_override = false;
-        let mut mesh = if let Some((_, deflection)) = source {
+        let (mut mesh, origin_f32) = if let Some((_, deflection)) = source {
             if rows.len() == set.len()
                 && let Some(TreeNode::Part { part }) = rows.get(idx).copied()
             {
@@ -775,11 +1984,12 @@ pub(crate) fn write_render_glb_with_report(
                 let d = tess_tol.unwrap_or(deflection) / scale.max(1.0e-12);
                 if let Some(tris) = super::leaf::lathe_display_triangles(&part.solid, d)? {
                     used_lathe_override = true;
-                    crate::bd_bridge::triangles_to_glb_mesh(
-                        &crate::bd_bridge::place_part_triangles(part, &tris),
-                    )
+                    triangles_to_centered_glb_mesh(&crate::bd_bridge::place_part_triangles(
+                        part, &tris,
+                    ))?
                 } else {
-                    let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+                    let (m, origin, rep) =
+                        realized_to_centered_glb_mesh_with_tol(member.realized(), tess_tol, true)?;
                     curved_faces += rep.curved_faces;
                     unrefined_curved_faces += rep.unrefined_curved_faces;
                     interior_points_added += rep.interior_points_added;
@@ -789,10 +1999,11 @@ pub(crate) fn write_render_glb_with_report(
                         worst_part = Some(idx);
                         worst_face = rep.worst_face;
                     }
-                    m
+                    (m, origin)
                 }
             } else {
-                let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+                let (m, origin, rep) =
+                    realized_to_centered_glb_mesh_with_tol(member.realized(), tess_tol, true)?;
                 curved_faces += rep.curved_faces;
                 unrefined_curved_faces += rep.unrefined_curved_faces;
                 interior_points_added += rep.interior_points_added;
@@ -802,10 +2013,11 @@ pub(crate) fn write_render_glb_with_report(
                     worst_part = Some(idx);
                     worst_face = rep.worst_face;
                 }
-                m
+                (m, origin)
             }
         } else {
-            let (m, rep) = realized_to_glb_mesh_with_tol(member.realized(), tess_tol)?;
+            let (m, origin, rep) =
+                realized_to_centered_glb_mesh_with_tol(member.realized(), tess_tol, true)?;
             curved_faces += rep.curved_faces;
             unrefined_curved_faces += rep.unrefined_curved_faces;
             interior_points_added += rep.interior_points_added;
@@ -815,7 +2027,7 @@ pub(crate) fn write_render_glb_with_report(
                 worst_part = Some(idx);
                 worst_face = rep.worst_face;
             }
-            m
+            (m, origin)
         };
         if source.is_some() || used_lathe_override {
             let (shaded, n) = render_normals(&mesh)?;
@@ -835,7 +2047,22 @@ pub(crate) fn write_render_glb_with_report(
             mesh: Some(mesh),
             parent: None,
             matrix: [
-                1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                1.0,
+                0.0,
+                origin_f32[0],
+                origin_f32[1],
+                origin_f32[2],
+                1.0,
             ],
         });
     }
@@ -1157,5 +2384,215 @@ mod analytic_flux_tests {
             (frustum - frustum_exact).abs() <= 1.0e-9 * frustum_exact,
             "frustum {frustum} vs {frustum_exact}"
         );
+    }
+}
+
+#[cfg(test)]
+mod watertight_glb_tests {
+    use super::*;
+
+    fn parse_glb_world_tris(bytes: &[u8]) -> (Vec<[f32; 16]>, Vec<[[f32; 3]; 3]>, bool, f64) {
+        assert!(bytes.len() >= 12);
+        let total_len = u32::from_le_bytes([bytes[8], bytes[9], bytes[10], bytes[11]]) as usize;
+        assert!(total_len <= bytes.len());
+        let mut offset = 12usize;
+        let mut gltf: serde_json::Value = serde_json::Value::Null;
+        let mut bin: &[u8] = &[];
+        while offset + 8 <= total_len {
+            let chunk_len = u32::from_le_bytes([
+                bytes[offset],
+                bytes[offset + 1],
+                bytes[offset + 2],
+                bytes[offset + 3],
+            ]) as usize;
+            let chunk_type = u32::from_le_bytes([
+                bytes[offset + 4],
+                bytes[offset + 5],
+                bytes[offset + 6],
+                bytes[offset + 7],
+            ]);
+            offset += 8;
+            let chunk = &bytes[offset..offset + chunk_len];
+            offset += chunk_len;
+            if chunk_type == 0x4e4f_534a {
+                gltf = serde_json::from_slice(chunk).expect("valid gltf json");
+            } else if chunk_type == 0x004e_4942 {
+                bin = chunk;
+            }
+        }
+        let buffer_views = gltf["bufferViews"].as_array().expect("bufferViews");
+        let accessors = gltf["accessors"].as_array().expect("accessors");
+        let meshes = gltf["meshes"].as_array().expect("meshes");
+        let nodes = gltf["nodes"].as_array().expect("nodes");
+
+        let mut matrices = Vec::new();
+        let mut tris = Vec::new();
+        let mut vert_map: BTreeMap<[u32; 3], usize> = BTreeMap::new();
+        let mut edges: BTreeMap<(usize, usize), usize> = BTreeMap::new();
+        let mut has_degenerate = false;
+
+        for node in nodes {
+            let Some(mesh_idx) = node.get("mesh").and_then(|v| v.as_u64()) else {
+                continue;
+            };
+            let mut mat = [0.0_f32; 16];
+            if let Some(arr) = node.get("matrix").and_then(|v| v.as_array()) {
+                for (i, v) in arr.iter().take(16).enumerate() {
+                    mat[i] = v.as_f64().expect("matrix float") as f32;
+                }
+            } else {
+                mat = [
+                    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+                ];
+            }
+            matrices.push(mat);
+            let prim = &meshes[mesh_idx as usize]["primitives"][0];
+            let pos_acc =
+                &accessors[prim["attributes"]["POSITION"].as_u64().expect("pos acc") as usize];
+            let pos_bv = &buffer_views[pos_acc["bufferView"].as_u64().expect("pos bv") as usize];
+            let pos_off = pos_bv["byteOffset"].as_u64().unwrap_or(0) as usize
+                + pos_acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let pos_count = pos_acc["count"].as_u64().expect("pos count") as usize;
+            let mut local_to_vid = Vec::with_capacity(pos_count);
+            let mut world_pts = Vec::with_capacity(pos_count);
+            for i in 0..pos_count {
+                let p_off = pos_off + i * 12;
+                let lx = f64::from(f32::from_le_bytes([
+                    bin[p_off],
+                    bin[p_off + 1],
+                    bin[p_off + 2],
+                    bin[p_off + 3],
+                ]));
+                let ly = f64::from(f32::from_le_bytes([
+                    bin[p_off + 4],
+                    bin[p_off + 5],
+                    bin[p_off + 6],
+                    bin[p_off + 7],
+                ]));
+                let lz = f64::from(f32::from_le_bytes([
+                    bin[p_off + 8],
+                    bin[p_off + 9],
+                    bin[p_off + 10],
+                    bin[p_off + 11],
+                ]));
+                let wx = (f64::from(mat[0]) * lx
+                    + f64::from(mat[4]) * ly
+                    + f64::from(mat[8]) * lz
+                    + f64::from(mat[12])) as f32;
+                let wy = (f64::from(mat[1]) * lx
+                    + f64::from(mat[5]) * ly
+                    + f64::from(mat[9]) * lz
+                    + f64::from(mat[13])) as f32;
+                let wz = (f64::from(mat[2]) * lx
+                    + f64::from(mat[6]) * ly
+                    + f64::from(mat[10]) * lz
+                    + f64::from(mat[14])) as f32;
+                let bits = [wx.to_bits(), wy.to_bits(), wz.to_bits()];
+                let vid = match vert_map.get(&bits) {
+                    Some(&id) => id,
+                    None => {
+                        let id = vert_map.len();
+                        vert_map.insert(bits, id);
+                        id
+                    }
+                };
+                local_to_vid.push(vid);
+                world_pts.push([wx, wy, wz]);
+            }
+
+            let idx_acc = &accessors[prim["indices"].as_u64().expect("idx acc") as usize];
+            let idx_bv = &buffer_views[idx_acc["bufferView"].as_u64().expect("idx bv") as usize];
+            let idx_off = idx_bv["byteOffset"].as_u64().unwrap_or(0) as usize
+                + idx_acc["byteOffset"].as_u64().unwrap_or(0) as usize;
+            let idx_count = idx_acc["count"].as_u64().expect("idx count") as usize;
+            for i in (0..idx_count).step_by(3) {
+                let mut tri_idx = [0usize; 3];
+                for (slot, dst) in tri_idx.iter_mut().enumerate() {
+                    let o = idx_off + (i + slot) * 4;
+                    *dst =
+                        u32::from_le_bytes([bin[o], bin[o + 1], bin[o + 2], bin[o + 3]]) as usize;
+                }
+                let [ua, ub, uc] = tri_idx.map(|id| local_to_vid[id]);
+                if ua == ub || ub == uc || uc == ua {
+                    has_degenerate = true;
+                }
+                *edges.entry((ua, ub)).or_insert(0) += 1;
+                *edges.entry((ub, uc)).or_insert(0) += 1;
+                *edges.entry((uc, ua)).or_insert(0) += 1;
+                tris.push([
+                    world_pts[tri_idx[0]],
+                    world_pts[tri_idx[1]],
+                    world_pts[tri_idx[2]],
+                ]);
+            }
+        }
+        let closed = !tris.is_empty()
+            && !has_degenerate
+            && edges
+                .iter()
+                .all(|(&(u, v), &cnt)| cnt == 1 && edges.get(&(v, u)) == Some(&1));
+        let anchor = tris.first().map(|t| t[0]).unwrap_or([0.0; 3]);
+        let vol6: f64 = tris
+            .iter()
+            .map(|t| {
+                let a = sub3(t[0].map(f64::from), anchor.map(f64::from));
+                let b = sub3(t[1].map(f64::from), anchor.map(f64::from));
+                let c = sub3(t[2].map(f64::from), anchor.map(f64::from));
+                dot3(a, cross3(b, c))
+            })
+            .sum();
+        (matrices, tris, closed, (vol6 / 6.0).abs())
+    }
+
+    #[test]
+    fn sanitize_eliminates_collinear_sliver_without_opening_mesh() {
+        // Tetrahedron [0,1,2,3] with vertex 4 placed on edge 0->1, and a
+        // collinear zero-area triangle [0,4,1] paired against [0,1,3].
+        let mut verts = vec![
+            [0.0, 0.0, 0.0],
+            [2.0, 0.0, 0.0],
+            [1.0, 2.0, 0.0],
+            [1.0, 1.0, 2.0],
+            [1.0, 0.0, 0.0],
+        ];
+        let mut tris = vec![
+            [0, 2, 4],
+            [4, 2, 1],
+            [0, 4, 1], // zero-area collinear ear
+            [0, 1, 3],
+            [1, 2, 3],
+            [2, 0, 3],
+        ];
+        sanitize_and_close_f64_mesh(&mut verts, &mut tris);
+        assert!(is_closed_manifold_and_noncollinear(&verts, &tris, 4.0));
+        assert_eq!(tris.len(), 6);
+    }
+
+    #[test]
+    fn write_render_glb_centers_1e6_and_stays_watertight_with_normals() {
+        let tree_str = r#"{"boolean":{"mode":"union","a":{"part":{"solid":{"kind":"sphere","radius":5.0},"x":600000.0,"y":-800000.0,"z":0.0}},"b":{"part":{"solid":{"kind":"sphere","radius":4.0},"x":600002.0,"y":-799997.0,"z":6.0}}}}"#;
+        let tree: TreeNode = serde_json::from_str(tree_str).expect("tree");
+        let set = crate::realize::realize_tree(&tree).expect("realizes");
+        let facts = solid_set_facts(&set);
+        assert!(facts.valid);
+        assert!(
+            set.members()
+                .iter()
+                .all(|m| m.realized().result_table().is_some())
+        );
+        let diag = bbox_diag_from_bounds(facts.bbox);
+        let deflection = (5.0e-4 * diag).clamp(1.0e-7, 0.02); // H-3: scale-aware deflection
+        let path = std::env::temp_dir().join("query_unit_1e6_balls.glb");
+        let path_str = path.to_str().expect("utf8 path");
+        let (_, _, _) =
+            write_render_glb_with_report(&set, path_str, Some((&tree, deflection)), None)
+                .expect("writes glb");
+        let bytes = std::fs::read(&path).expect("reads glb");
+        let _ = std::fs::remove_file(&path);
+        let (mats, _, closed, vol) = parse_glb_world_tris(&bytes);
+        assert!(closed, "1e6 GLB mesh must be closed");
+        assert!(mats[0][12].abs() > 1.0e5, "expected centered node matrix");
+        let rel = (vol - facts.volume).abs() / facts.volume.abs().max(1.0e-12); // H-3: rel tol check
+        assert!(rel <= 2.0e-2, "volume rel err {rel} > 2e-2");
     }
 }
