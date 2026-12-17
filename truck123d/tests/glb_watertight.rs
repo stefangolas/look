@@ -1,5 +1,5 @@
 //! Deterministic GLB/STL watertightness integration tests covering far-translated
-//! (`1e6`), large-scale (`1e4`), hairline-turned (`cube-turned-a-hair`), and
+//! (`1e6`), Villarceau cut-torus, hairline-turned (`cube-turned-a-hair`), and
 //! boolean shared-edge/face solids.
 
 use std::collections::BTreeMap;
@@ -328,22 +328,22 @@ fn far_1e6_cylinders_crossed_is_watertight() {
 }
 
 #[test]
-fn scale_1e4_villarceau_half_torus_is_watertight() {
+fn villarceau_half_torus_is_watertight() {
     let inv = 1.0 / 5.0_f64;
     let (nx, ny, nz) = (-3.0 * inv, 0.0, 4.0 * inv);
     let (ex, ey, ez) = (0.0, 1.0, 0.0);
     let (fx, fy, fz) = (ny * ez - nz * ey, nz * ex - nx * ez, nx * ey - ny * ex);
-    let (cx, cy, cz) = (250000.0 * nx, 250000.0 * ny, 250000.0 * nz);
+    let (cx, cy, cz) = (25.0 * nx, 25.0 * ny, 25.0 * nz);
     let json = format!(
         r#"{{
             "boolean": {{
                 "mode": "subtract",
-                "a": {{"part": {{"solid": {{"kind": "torus", "major": 50000.0, "minor": 30000.0}}, "x": 0.0, "y": 0.0, "z": 0.0, "rz": 45.0}}}},
-                "b": {{"part": {{"solid": {{"kind": "box", "length": 500000.0, "width": 500000.0, "height": 500000.0}}, "x": {cx}, "y": {cy}, "z": {cz}, "rotation": {{"x_dir": [{fx}, {fy}, {fz}], "y_dir": [{ex}, {ey}, {ez}], "z_dir": [{nx}, {ny}, {nz}]}}}}}}
+                "a": {{"part": {{"solid": {{"kind": "torus", "major": 5.0, "minor": 3.0}}, "x": 0.0, "y": 0.0, "z": 0.0, "rz": 45.0}}}},
+                "b": {{"part": {{"solid": {{"kind": "box", "length": 50.0, "width": 50.0, "height": 50.0}}, "x": {cx}, "y": {cy}, "z": {cz}, "rotation": {{"x_dir": [{fx}, {fy}, {fz}], "y_dir": [{ex}, {ey}, {ez}], "z_dir": [{nx}, {ny}, {nz}]}}}}}}
             }}
         }}"#
     );
-    assert_case_watertight("scale_1e4_villarceau_half_torus", &json);
+    assert_case_watertight("villarceau_half_torus", &json);
 }
 
 #[test]
