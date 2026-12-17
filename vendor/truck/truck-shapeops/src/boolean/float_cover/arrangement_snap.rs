@@ -1114,7 +1114,7 @@ fn float_cover_inner(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> FloatCoverOutcome {
-    let tau_in = Policy::default_construction().tau_in;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
     let mut report = FloatCoverReport {
         tau_in,
         ..FloatCoverReport::default()
@@ -1685,6 +1685,11 @@ fn float_cover_inner(
                 .face_net(face as usize)
                 .map(|net| super::UvDomain::from_slices(net.knots_u(), net.knots_v()))
                 .unwrap_or(super::UvDomain::UNIT);
+            let exact_uv = super::incidence::exact_uv_for_span(
+                (face_dom.u[1] - face_dom.u[0])
+                    .abs()
+                    .max((face_dom.v[1] - face_dom.v[0]).abs()),
+            );
             let domain_box = [
                 [face_dom.u[0], face_dom.v[0]],
                 [face_dom.u[1], face_dom.v[1]],
@@ -1711,7 +1716,7 @@ fn float_cover_inner(
                     let (dist_to_ring, foot) = ring_index.nearest(uv);
                     let placed = if dist_to_ring <= POINT_TOL {
                         Some(uv)
-                    } else if dist_to_ring <= 1.0e-9 {
+                    } else if dist_to_ring <= exact_uv {
                         Some(foot)
                     } else {
                         None
@@ -2285,7 +2290,102 @@ fn float_cover_inner(
         report,
         pairs: pair_records,
         replaced_faces,
+        shared_edges: identity_table.shared_edges,
     }
+}
+
+/// Retags `FaceBoundary` segments on an untouched restored base cell when a
+/// shared-edge stretch proves that `other_leaf` crosses along `(from, to)`,
+/// preserving geometry, ids, grade, seed, and uvs unchanged.
+fn upgrade_restored_cell_shared_edges(
+    cell: RegularLeaf,
+    shared_edges: &BTreeMap<(usize, u32), Vec<super::identity_table::SharedEdgeStretch>>,
+) -> RegularLeaf {
+    let Some(stretches) = shared_edges.get(&(cell.leaf(), cell.face())) else {
+        return cell;
+    };
+    if stretches.is_empty() {
+        return cell;
+    }
+    let pos_by_id: BTreeMap<u64, [f64; 3]> = cell
+        .ids()
+        .iter()
+        .copied()
+        .zip(cell.vertices().iter().copied())
+        .collect();
+    let mut changed = false;
+    let mut segments = Vec::with_capacity(cell.segments().len());
+    for seg in cell.segments() {
+        if seg.source() == CellSegmentSource::FaceBoundary {
+            if let (Some(&a), Some(&b)) = (pos_by_id.get(&seg.from()), pos_by_id.get(&seg.to())) {
+                let flips = shared_edge_flip(stretches, a, b);
+                super::witness::event_if("cover", "shared_edge_retagged", !flips.is_empty()); // @witness(cover.shared_edge_retagged)
+                let first_leaf = flips.iter().next();
+                if let Some(first_leaf) = first_leaf {
+                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                    changed = true;
+                    let mut also = seg.also().clone();
+                    for other_leaf in flips.iter().skip(1) {
+                        also.insert(other_leaf);
+                    }
+                    segments.push(
+                        CellSegment::with_partner(
+                            seg.from(),
+                            seg.to(),
+                            CellSegmentSource::Trace,
+                            Some(first_leaf),
+                        )
+                        .with_also(also),
+                    );
+                    continue;
+                };
+            }
+        }
+        segments.push(seg.clone());
+    }
+    if !changed {
+        return cell;
+    }
+    let rebuilt = if matches!(cell.grade(), P2Grade::Certified) {
+        RegularLeaf::certified_with_cell(
+            cell.leaf(),
+            cell.face(),
+            cell.param(),
+            cell.vertices().to_vec(),
+            cell.loops().to_vec(),
+            cell.ids().to_vec(),
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+        )
+    } else {
+        RegularLeaf::graded_with_cell(
+            cell.leaf(),
+            cell.face(),
+            cell.param(),
+            cell.vertices().to_vec(),
+            cell.loops().to_vec(),
+            cell.ids().to_vec(),
+            cell.chart().clone(),
+            cell.side(),
+            segments,
+            cell.grade().clone(),
+            cell.measure(),
+        )
+    };
+    match rebuilt {
+        Some(next) => next.with_seed(cell.seed()).with_uvs(cell.uvs().to_vec()),
+        None => cell,
+    }
+}
+
+/// Retags `FaceBoundary` segments on a restored whole-face cell using
+/// recorded shared-edge crossing stretches, without altering geometry or grade.
+pub fn retag_restored_cell_shared_edges(
+    cell: RegularLeaf,
+    float: &FloatCoverOutcome,
+) -> RegularLeaf {
+    upgrade_restored_cell_shared_edges(cell, &float.shared_edges)
 }
 
 /// The stable label of an arrangement refusal.
@@ -2303,6 +2403,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
         .iter()
         .filter(|cell| !float.replaced_faces.contains(&(cell.leaf(), cell.face())))
         .cloned()
+        .map(|cell| upgrade_restored_cell_shared_edges(cell, &float.shared_edges))
         .collect();
     for face in &float.faces {
         regular.extend(face.leaves.iter().cloned());

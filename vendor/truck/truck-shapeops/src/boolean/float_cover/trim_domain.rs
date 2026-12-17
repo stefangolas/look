@@ -836,14 +836,14 @@ pub(in crate::boolean) struct FaceTrim {
 
 impl FaceTrim {
     /// Classifies `point` against this multi-loop trim: `Boundary` if within
-    /// `TRIM_BOUNDARY_UV` of any outer or hole side, `Inside` if strictly inside
+    /// `exact_uv_for_span` of any outer or hole side, `Inside` if strictly inside
     /// `polygon` and strictly outside every hole, else `Outside`.
     pub(in crate::boolean) fn side(&self, point: [f64; 2]) -> TrimSide {
+        let tol = polygon_uv_tol(&self.polygon);
         let on_loop = |lp: &[[f64; 2]]| {
             let count = lp.len();
-            (0..count).any(|index| {
-                point_segment_gap_uv(point, lp[index], lp[(index + 1) % count]) <= TRIM_BOUNDARY_UV
-            })
+            (0..count)
+                .any(|index| point_segment_gap_uv(point, lp[index], lp[(index + 1) % count]) <= tol)
         };
         if on_loop(&self.polygon) || self.holes.iter().any(|h| on_loop(h)) {
             return TrimSide::Boundary;
@@ -890,7 +890,7 @@ pub(in crate::boolean) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<F
 }
 
 /// Where a uv point lies against an authored trim: inside, on its boundary
-/// (within `TRIM_BOUNDARY_UV` of a segment), or outside. The one membership
+/// (within `exact_uv_for_span` of a segment), or outside. The one membership
 /// test: the parity test alone decides a point on a trim side by its last
 /// bit (refined run ends were dropped that way), so the boundary is decided
 /// first and explicitly.
@@ -898,22 +898,42 @@ pub(in crate::boolean) fn face_trim(leaf: &LeafSolid, face: FaceRef) -> Option<F
 pub(in crate::boolean) enum TrimSide {
     /// Strictly inside the polygon.
     Inside,
-    /// On a polygon side, within `TRIM_BOUNDARY_UV`.
+    /// On a polygon side, within `exact_uv_for_span`.
     Boundary,
     /// Outside the polygon.
     Outside,
 }
 
-/// The boundary band of [`trim_side`] in parameter units (the band the
-/// existing border tests use).
-pub(in crate::boolean) const TRIM_BOUNDARY_UV: f64 = 1.0e-9;
+/// Scale-invariant UV boundary slack for `polygon`, via `incidence::exact_uv_for_span`.
+fn polygon_uv_tol(polygon: &[[f64; 2]]) -> f64 {
+    let (mut u0, mut u1, mut v0, mut v1) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for p in polygon {
+        if p[0].is_finite() && p[1].is_finite() {
+            u0 = u0.min(p[0]);
+            u1 = u1.max(p[0]);
+            v0 = v0.min(p[1]);
+            v1 = v1.max(p[1]);
+        }
+    }
+    let span = if u0.is_finite() && v0.is_finite() {
+        (u1 - u0).max(v1 - v0)
+    } else {
+        1.0
+    };
+    crate::boolean::incidence::exact_uv_for_span(span)
+}
 
 /// Classifies `point` against `polygon` (see [`TrimSide`]).
 pub(in crate::boolean) fn trim_side(point: [f64; 2], polygon: &[[f64; 2]]) -> TrimSide {
+    let tol = polygon_uv_tol(polygon);
     let count = polygon.len();
     if (0..count).any(|index| {
-        point_segment_gap_uv(point, polygon[index], polygon[(index + 1) % count])
-            <= TRIM_BOUNDARY_UV
+        point_segment_gap_uv(point, polygon[index], polygon[(index + 1) % count]) <= tol
     }) {
         TrimSide::Boundary
     } else if in_trim_polygon(point, polygon) {

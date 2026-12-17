@@ -482,7 +482,9 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
         if unresolved_no_curve {
             match certify_cell_float(leaves, key.0, key.1 as usize, (&vertex_ids, &vertex_points)) {
                 CellVerdict::Regular(cell) => {
-                    regular.push(cell);
+                    regular.push(super::float_cover::retag_restored_cell_shared_edges(
+                        cell, &float,
+                    ));
                     continue;
                 }
                 CellVerdict::Singular(cell) => {

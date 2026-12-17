@@ -34,7 +34,9 @@ use crate::face_arrangement::{
     POINT_TOL,
 };
 use truck_base::cgmath64::{InnerSpace, Point3, Vector4};
-use truck_epistemics::{P2Grade, Policy};
+use truck_epistemics::P2Grade;
+#[cfg(test)]
+use truck_epistemics::Policy;
 use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface, ParametricSurface};
 
 /// Why one crossed face could not be covered by the float path.
@@ -406,7 +408,7 @@ pub struct FloatFaceOutcome {
 }
 
 /// The whole float-cover result: per-face outcomes and the L1-L5 report.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct FloatCoverOutcome {
     /// One outcome per crossed face, in ascending `(leaf, face)` order.
     pub faces: Vec<FloatFaceOutcome>,
@@ -417,6 +419,8 @@ pub struct FloatCoverOutcome {
     /// Originally whole faces that acquired support subdivisions from the
     /// overlay. Their base cells must be replaced, including on failure.
     pub replaced_faces: BTreeSet<(usize, u32)>,
+    /// Shared-edge crossing stretches per face for retagging untouched base cells.
+    pub(super) shared_edges: BTreeMap<(usize, u32), Vec<super::identity_table::SharedEdgeStretch>>,
 }
 
 impl FloatCoverOutcome {
@@ -450,7 +454,7 @@ mod trace_reconcile;
 mod trim_domain;
 
 // Public API preserved identically from the original monolithic module.
-pub use arrangement_snap::{float_cover, merge_float_cover};
+pub use arrangement_snap::{float_cover, merge_float_cover, retag_restored_cell_shared_edges};
 pub use diagnostics::{
     gm4_identity_audit, slit_chains, slit_dcel_vertices, Gm4FallbackHits, Gm4IdentityAudit,
     Gm4IdentityConflict, Gm4IdentityDrop, Gm4LocalIdCollision, Gm4RebuildFallback, Gm4Relabel,

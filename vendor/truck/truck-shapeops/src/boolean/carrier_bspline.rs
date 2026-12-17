@@ -1910,7 +1910,7 @@ fn subdivision_separates_within(
     budget: usize,
 ) -> bool {
     type Cell = ([f64; 2], [f64; 2]);
-    let margin = truck_epistemics::Policy::default_construction().tau_in;
+    let margin = crate::boolean::incidence::default_scaled_tau_in();
     let whole: Cell = ([0.0, 1.0], [0.0, 1.0]);
     let mut stack: Vec<(Cell, Cell)> = vec![(whole, whole)];
     let mut examined = 0usize;

@@ -1466,7 +1466,7 @@ fn planar_faces_miss(
     };
     let left_spans = spans(&a, na);
     let right_spans = spans(&b, nb);
-    let margin = 1.0e-9 * size;
+    let margin = band;
     !left_spans.iter().any(|&(l0, l1)| {
         right_spans
             .iter()
@@ -1520,14 +1520,13 @@ fn planar_pair_chart(
     // coordinate scale (exact separation is decided by `planar_faces_miss`).
     let mut lo = [0.0; 3];
     let mut hi = [0.0; 3];
+    let slack = crate::boolean::incidence::exact_at(&[
+        left_box[0],
+        left_box[1],
+        right_box[0],
+        right_box[1],
+    ]);
     for axis in 0..3 {
-        let magnitude = left_box[0][axis]
-            .abs()
-            .max(left_box[1][axis].abs())
-            .max(right_box[0][axis].abs())
-            .max(right_box[1][axis].abs())
-            .max(1.0);
-        let slack = 1.0e-9 * magnitude;
         lo[axis] = left_box[0][axis].max(right_box[0][axis]) - slack;
         hi[axis] = left_box[1][axis].min(right_box[1][axis]) + slack;
         if lo[axis] > hi[axis] {
@@ -1552,10 +1551,11 @@ fn planar_pair_chart(
         return Ok(None);
     }
     let center = add(point, scale(direction, 0.5 * (t_min + t_max)));
+    let slack_floor = slack.max(f64::MIN_POSITIVE);
     let radius = [
-        (hi[0] - lo[0]).max(1.0e-6),
-        (hi[1] - lo[1]).max(1.0e-6),
-        (hi[2] - lo[2]).max(1.0e-6),
+        (hi[0] - lo[0]).max(slack_floor),
+        (hi[1] - lo[1]).max(slack_floor),
+        (hi[2] - lo[2]).max(slack_floor),
     ];
     let Some(witness) = super::UniquenessWitness::certified(center, radius, 0.0) else {
         // @allow(R2-certificate-literal): two planes give an affine line–line system, so the closed-form solve and the constant determinant are exact; contraction 0 is the exact contraction, not a sampled guess

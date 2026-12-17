@@ -30,23 +30,8 @@ type Point = [f64; 3];
 /// The boundary band of M1, per unit of the leaf's extent (the band the old
 /// ray membership used, now measured on the true surface).
 const BOUNDARY_BAND: f64 = super::geomap::BOUNDARY_BAND;
-/// M2's distance band, relative to the extent, floored by
-/// [`coincident_floor`].
-const COINCIDENT_BAND: f64 = 1.0e-9;
-
-/// The absolute floor of the coincidence band: the exact band of the
-/// coordinates (1e-9 per unit of `scale` = 1 + the largest coordinate), the
-/// band identity and splitting decide coincidence with. Classification must
-/// call two faces one surface exactly when those stages do: a wider band
-/// here reads faces they keep apart as coincident, and the cells do not
-/// stitch.
-pub(super) fn coincident_floor(scale: f64) -> f64 {
-    1.0e-9 * scale
-}
 /// The largest sine between two normals still called parallel.
 const COINCIDENT_SINE: f64 = 1.0e-6;
-/// A uv within this of a trim side counts as on the trim (inclusive).
-const UV_SLACK: f64 = 1.0e-9;
 /// Ray directions: none contains an axis-aligned feature.
 const DIRECTIONS: [[f64; 3]; 3] = [
     [0.9213, 0.3374, 0.1931],
@@ -83,18 +68,50 @@ fn unit(a: Point) -> Option<Point> {
 struct UvTrim {
     outer: Vec<[f64; 2]>,
     holes: Vec<Vec<[f64; 2]>>,
+    u_bounds: [f64; 2],
+    v_bounds: [f64; 2],
+    uv_slack: f64,
 }
 
 impl UvTrim {
+    fn new(outer: Vec<[f64; 2]>, holes: Vec<Vec<[f64; 2]>>) -> Self {
+        let mut u_min = f64::INFINITY;
+        let mut u_max = f64::NEG_INFINITY;
+        let mut v_min = f64::INFINITY;
+        let mut v_max = f64::NEG_INFINITY;
+        for uv in outer.iter().chain(holes.iter().flat_map(|h| h.iter())) {
+            u_min = u_min.min(uv[0]);
+            u_max = u_max.max(uv[0]);
+            v_min = v_min.min(uv[1]);
+            v_max = v_max.max(uv[1]);
+        }
+        if !(u_min.is_finite() && u_max.is_finite() && v_min.is_finite() && v_max.is_finite()) {
+            u_min = 0.0;
+            u_max = 1.0;
+            v_min = 0.0;
+            v_max = 1.0;
+        }
+        let span = (u_max - u_min).max(v_max - v_min);
+        let uv_slack = super::incidence::exact_uv_for_span(if span > 0.0 { span } else { 1.0 });
+        Self {
+            outer,
+            holes,
+            u_bounds: [u_min, u_max],
+            v_bounds: [v_min, v_max],
+            uv_slack,
+        }
+    }
+
     fn rings(&self) -> impl Iterator<Item = &Vec<[f64; 2]>> {
         std::iter::once(&self.outer).chain(self.holes.iter())
     }
 
-    /// Within `slack` of a side of the outer loop or of any hole.
-    fn on_side(&self, uv: [f64; 2], slack: f64) -> bool {
+    /// Within the face's scaled parameter slack of a side of the outer loop or of any hole.
+    fn on_side(&self, uv: [f64; 2]) -> bool {
         self.rings().any(|ring| {
-            (0..ring.len())
-                .any(|k| point_segment_gap_uv(uv, ring[k], ring[(k + 1) % ring.len()]) <= slack)
+            (0..ring.len()).any(|k| {
+                point_segment_gap_uv(uv, ring[k], ring[(k + 1) % ring.len()]) <= self.uv_slack
+            })
         })
     }
 
@@ -198,8 +215,8 @@ impl Region {
                 let mut projected = Vec::with_capacity(face.holes().len());
                 let mut all_projected = true;
                 let dom = surface.domain();
-                let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0);
-                let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0);
+                let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0e-12); // H-3: relative UV domain slack
+                let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0e-12); // H-3: relative UV domain slack
                 for hole in face.holes() {
                     let mut ring = Vec::with_capacity(hole.len());
                     for &vi in hole {
@@ -269,10 +286,7 @@ impl Region {
                     shape: Shape::Surface {
                         surface,
                         chart: std::sync::OnceLock::new(),
-                        trim: UvTrim {
-                            outer: corners,
-                            holes,
-                        },
+                        trim: UvTrim::new(corners, holes),
                         plane,
                         orient,
                         scale,
@@ -345,13 +359,55 @@ impl Region {
                 scale,
                 ..
             } => {
-                let [u, v] = nearest_uv_lazy(surface, chart, *scale, p);
-                let (q, su, sv) = surface.eval_ders1(u, v);
-                let gap = norm(sub([q.x, q.y, q.z], p));
+                let mut uv = nearest_uv_lazy(surface, chart, *scale, p);
+                let (mut q, mut su, mut sv) = surface.eval_ders1(uv[0], uv[1]);
+                let mut gap = norm(sub([q.x, q.y, q.z], p));
+                let polish_lo = 1.0e-13 * (*scale); // H-3: relative Newton polish floor
+                let polish_hi = 1.0e-3 * (*scale); // H-3: near-surface Newton polish ceiling
+                if !surface.is_planar_fast() && gap > polish_lo && gap <= polish_hi {
+                    let dom = surface.domain();
+                    for _ in 0..4 {
+                        let r = [p[0] - q.x, p[1] - q.y, p[2] - q.z];
+                        let su_v = [su.x, su.y, su.z];
+                        let sv_v = [sv.x, sv.y, sv.z];
+                        let g00 = dot(su_v, su_v);
+                        let g01 = dot(su_v, sv_v);
+                        let g11 = dot(sv_v, sv_v);
+                        let det = g00 * g11 - g01 * g01;
+                        let det_floor = 1.0e-30 * g00 * g11; // H-3: dimensionless Jacobian ratio
+                        if !(det.is_finite() && det > det_floor) {
+                            break;
+                        }
+                        let rhs0 = dot(su_v, r);
+                        let rhs1 = dot(sv_v, r);
+                        let du = (g11 * rhs0 - g01 * rhs1) / det;
+                        let dv = (g00 * rhs1 - g01 * rhs0) / det;
+                        if !(du.is_finite() && dv.is_finite()) {
+                            break;
+                        }
+                        let next_uv = [
+                            (uv[0] + du).clamp(dom.u[0], dom.u[1]),
+                            (uv[1] + dv).clamp(dom.v[0], dom.v[1]),
+                        ];
+                        let (nq, nsu, nsv) = surface.eval_ders1(next_uv[0], next_uv[1]);
+                        let next_gap = norm(sub([nq.x, nq.y, nq.z], p));
+                        if next_gap < gap {
+                            uv = next_uv;
+                            q = nq;
+                            su = nsu;
+                            sv = nsv;
+                            gap = next_gap;
+                            if gap <= polish_lo {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
                 let normal =
                     unit(cross([su.x, su.y, su.z], [sv.x, sv.y, sv.z])).map(|n| scale3(n, *orient));
-                let uv = [u, v];
-                let in_trim = trim.inside(uv) || trim.on_side(uv, UV_SLACK);
+                let in_trim = trim.inside(uv) || trim.on_side(uv);
                 Some(Projection {
                     gap,
                     in_trim,
@@ -369,10 +425,14 @@ impl Region {
                     p[1] - d * normal[1],
                     p[2] - d * normal[2],
                 ];
-                let scale = 1.0 + foot.iter().fold(0.0f64, |m, x| m.max(x.abs()));
+                let face_span = (self.hi[0] - self.lo[0])
+                    .max(self.hi[1] - self.lo[1])
+                    .max(self.hi[2] - self.lo[2]);
+                let slack = super::incidence::ExactBand::from_span(face_span)
+                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[foot]));
                 Some(Projection {
                     gap: d.abs(),
-                    in_trim: polygon_contains(rings, *normal, foot, 1.0e-9 * scale),
+                    in_trim: polygon_contains(rings, *normal, foot, slack),
                     normal: Some(*normal),
                 })
             }
@@ -456,10 +516,12 @@ impl Region {
                         1,
                     ) {
                         let uv = [u, v];
-                        if (-UV_SLACK..=1.0 + UV_SLACK).contains(&u)
-                            && (-UV_SLACK..=1.0 + UV_SLACK).contains(&v)
+                        if (trim.u_bounds[0] - trim.uv_slack..=trim.u_bounds[1] + trim.uv_slack)
+                            .contains(&u)
+                            && (trim.v_bounds[0] - trim.uv_slack..=trim.v_bounds[1] + trim.uv_slack)
+                                .contains(&v)
                         {
-                            if trim.on_side(uv, UV_SLACK) {
+                            if trim.on_side(uv) {
                                 return None;
                             }
                             return Some(usize::from(trim.inside(uv)));
@@ -486,7 +548,7 @@ impl Region {
                     );
                 }
                 let uv = [u, v];
-                if trim.on_side(uv, UV_SLACK) {
+                if trim.on_side(uv) {
                     return None;
                 }
                 Some(usize::from(trim.inside(uv)))
@@ -587,8 +649,21 @@ fn nearest_uv_lazy(
     let u_hi = dom.u[1];
     let v_lo = dom.v[0];
     let v_hi = dom.v[1];
-    let u_pad = 1.0e-9 * (u_hi - u_lo).abs().max(1.0);
-    let v_pad = 1.0e-9 * (v_hi - v_lo).abs().max(1.0);
+    let u_span = (u_hi - u_lo).abs().max(1.0e-12); // H-3: relative UV domain span
+    let v_span = (v_hi - v_lo).abs().max(1.0e-12); // H-3: relative UV domain span
+    let u_pad = 1.0e-9 * u_span; // H-3: relative UV domain slack
+    let v_pad = 1.0e-9 * v_span; // H-3: relative UV domain slack
+    let u_clamp_pad = 1.0e-3 * u_span; // H-3: boundary Newton overshoot clamp slack
+    let v_clamp_pad = 1.0e-3 * v_span; // H-3: boundary Newton overshoot clamp slack
+    let best_of = |cand: [f64; 2], fallback: [f64; 2]| {
+        let sc = surface.subs(cand[0], cand[1]);
+        let sf = surface.subs(fallback[0], fallback[1]);
+        if norm(sub([sc.x, sc.y, sc.z], p)) <= norm(sub([sf.x, sf.y, sf.z], p)) {
+            cand
+        } else {
+            fallback
+        }
+    };
     if surface.is_planar_fast() {
         if let Some((u, v)) = surface.search_nearest_parameter(target, None, 1) {
             if (u_lo - u_pad..=u_hi + u_pad).contains(&u)
@@ -606,12 +681,21 @@ fn nearest_uv_lazy(
         .map_or([0.5 * (u_lo + u_hi), 0.5 * (v_lo + v_hi)], |sample| {
             sample.0
         });
-    surface
-        .search_nearest_parameter(target, Some((start[0], start[1])), 30)
-        .filter(|&(u, v)| {
-            (u_lo - u_pad..=u_hi + u_pad).contains(&u) && (v_lo - v_pad..=v_hi + v_pad).contains(&v)
-        })
-        .map_or(start, |(u, v)| [u, v])
+    match surface.search_nearest_parameter(target, Some((start[0], start[1])), 30) {
+        Some((u, v))
+            if (u_lo - u_pad..=u_hi + u_pad).contains(&u)
+                && (v_lo - v_pad..=v_hi + v_pad).contains(&v) =>
+        {
+            [u, v]
+        }
+        Some((u, v))
+            if (u_lo - u_clamp_pad..=u_hi + u_clamp_pad).contains(&u)
+                && (v_lo - v_clamp_pad..=v_hi + v_clamp_pad).contains(&v) =>
+        {
+            best_of([u.clamp(u_lo, u_hi), v.clamp(v_lo, v_hi)], start)
+        }
+        _ => start,
+    }
 }
 
 fn ray_box(origin: Point, d: Point, lo: Point, hi: Point, pad: f64) -> Option<(f64, f64)> {
@@ -774,9 +858,11 @@ fn surface_ray_hits(
             let res_norm = norm(res);
             if res_norm < best_res {
                 best_res = res_norm;
-                best_in_trim = t > 0.0 && (trim.inside([u, v]) || trim.on_side([u, v], UV_SLACK));
+                best_in_trim = t > 0.0 && (trim.inside([u, v]) || trim.on_side([u, v]));
             }
-            if res_norm <= 1.0e-10 * scale {
+            let newton_tol = (1.0e-10 * scale) // H-3: model-scaled ray-Newton convergence ratio
+                .max(super::incidence::ArithmeticBound::of_coords(&[origin]).as_f64());
+            if res_norm <= newton_tol {
                 converged = true;
                 break;
             }
@@ -789,7 +875,7 @@ fn surface_ray_hits(
             if !(dm.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
                 if t > 0.0
                     && res_norm <= sag.max(1.0e-6 * scale)
-                    && (trim.inside([u, v]) || trim.on_side([u, v], UV_SLACK))
+                    && (trim.inside([u, v]) || trim.on_side([u, v]))
                 {
                     singular_near = true;
                 }
@@ -829,7 +915,7 @@ fn surface_ray_hits(
             continue;
         }
         let uv = [u, v];
-        if trim.on_side(uv, UV_SLACK) {
+        if trim.on_side(uv) {
             return None;
         }
         if !trim.inside(uv) {
@@ -853,6 +939,7 @@ struct LeafRegions {
     lo: Point,
     hi: Point,
     extent: f64,
+    max_abs: f64,
     scale: f64,
 }
 
@@ -866,11 +953,18 @@ impl LeafRegions {
                 hi[k] = hi[k].max(p[k]);
             }
         }
-        let scale = 1.0
-            + vertices
-                .iter()
-                .flat_map(|p| p.iter())
-                .fold(0.0f64, |m, x| m.max(x.abs()));
+        let max_abs = vertices
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+        let vert_extent = if lo[0].is_finite() {
+            (0..3).map(|k| hi[k] - lo[k]).fold(0.0f64, f64::max)
+        } else {
+            0.0
+        };
+        let arith_scale = super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64() * 1.0e9; // H-3: dimensionless ULP scale
+        let scale = vert_extent.max(arith_scale).max(1.0e-12); // H-3: model-scaled extent floored by arithmetic bound
         let faces: Vec<Option<Region>> = (0..leaf.boundary().faces().len())
             .map(|index| Region::build(leaf, index, scale))
             .collect();
@@ -903,6 +997,7 @@ impl LeafRegions {
             lo,
             hi,
             extent,
+            max_abs,
             scale,
         }
     }
@@ -912,7 +1007,9 @@ impl LeafRegions {
     }
 
     fn coincident_band(&self) -> f64 {
-        (COINCIDENT_BAND * self.extent).max(coincident_floor(self.scale))
+        super::incidence::ExactBand::from_span(self.extent).with_arithmetic(
+            super::incidence::ArithmeticBound::of_magnitude(self.max_abs),
+        )
     }
 }
 
@@ -1008,7 +1105,10 @@ fn regions(leaf: &LeafSolid) -> std::sync::Arc<LeafRegions> {
 /// Whether `p` lies within the boundary band of `leaf`'s true surface,
 /// inside some face's trim (the band [`point_in_leaf`] refuses in).
 pub(crate) fn on_boundary(p: Point, leaf: &LeafSolid) -> bool {
-    let band = BOUNDARY_BAND * regions(leaf).extent.max(1.0);
+    let regions = regions(leaf);
+    let band =
+        (BOUNDARY_BAND * regions.extent.max(1.0e-12)) // H-3: model-scaled boundary band
+            .max(super::incidence::ArithmeticBound::of_magnitude(regions.max_abs).as_f64());
     on_surface(p, leaf, band)
 }
 
@@ -1067,9 +1167,13 @@ impl SurfaceIndex {
             .filter(|d| d.is_finite())
             .collect();
         sizes.sort_by(f64::total_cmp);
-        let extent = regions.iter().map(|r| r.extent).fold(1.0, f64::max);
+        let extent = regions
+            .iter()
+            .map(|r| r.extent)
+            .fold(0.0_f64, f64::max)
+            .max(1.0e-12); // H-3: model-scaled extent floor
         let median = sizes.get(sizes.len() / 2).copied().unwrap_or(extent);
-        let cell = median.max(extent * 1.0e-4).max(1.0e-9);
+        let cell = median.max(extent * 1.0e-4).max(1.0e-12); // H-3: relative spatial hash cell floor
         let mut cells: rustc_hash::FxHashMap<[i64; 3], Vec<(u32, u32)>> =
             rustc_hash::FxHashMap::default();
         let mut large = Vec::new();
@@ -1425,7 +1529,9 @@ fn ray_box_fast(origin: Point, inv_d: Point, lo: Point, hi: Point, pad: f64) -> 
 pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
     stats::bump(&stats::IN_LEAF, 1);
     let regions = regions(leaf);
-    let band = BOUNDARY_BAND * regions.extent.max(1.0);
+    let band =
+        (BOUNDARY_BAND * regions.extent.max(1.0e-12)) // H-3: model-scaled boundary band
+            .max(super::incidence::ArithmeticBound::of_magnitude(regions.max_abs).as_f64());
     if !regions.near(p, band) {
         return Membership::Outside { agreeing: 0 };
     }
@@ -1526,6 +1632,17 @@ pub(crate) fn point_in_leaf(p: Point, leaf: &LeafSolid) -> Option<bool> {
         ); // @witness(r4.membership.unresolved_split_vote)
     }
     answer.inside()
+}
+
+/// Returns `true` when every boundary face of `leaf` has an affine planar
+/// carrier (zero chord sag in exact surface vs polygon boundary).
+pub(crate) fn leaf_is_all_planar(leaf: &LeafSolid) -> bool {
+    let regions = regions(leaf);
+    !regions.faces.is_empty()
+        && regions
+            .faces
+            .iter()
+            .all(|face| face.as_ref().is_some_and(|region| region.plane().is_some()))
 }
 
 /// M2: the other leaves the fragment sample `sample` (on face `face` of leaf
@@ -1900,5 +2017,20 @@ mod tests {
         assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
         // Point in the solid rim must be Inside.
         assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
+    }
+
+    #[test]
+    fn micron_scale_boundary_band_scales_without_unit_clamp() {
+        let s = 1.0e-3; // H-3: micron test cube size
+        let leaf = LeafSolid::from_boundary(99, box_boundary([0.0, 0.0, 0.0], [s, s, s]));
+        // Probe beyond BOUNDARY_BAND must classify Outside, not Boundary.
+        let outside_probe = [0.5 * s, 0.5 * s, -1.0e-7 * s]; // H-3: relative probe
+        let inside_band_probe = [0.5 * s, 0.5 * s, -1.0e-10 * s]; // H-3: relative probe
+        assert!(!on_boundary(outside_probe, &leaf));
+        assert!(matches!(
+            classify_point(outside_probe, &leaf),
+            Membership::Outside { .. }
+        ));
+        assert!(on_boundary(inside_band_probe, &leaf));
     }
 }

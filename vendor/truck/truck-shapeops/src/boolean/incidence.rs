@@ -14,8 +14,10 @@
 //! - [`SupportPoint`]: a point named by `(support, t)`. Only this module
 //!   constructs one.
 //!
-//! Tolerances are millimetres scaled by `1 + |coordinates|` (the identity
-//! table's convention). No bare uv tolerances. Every decision carries a
+//! Tolerances separate coordinate-magnitude floating-point roundoff
+//! (`ArithmeticBound`, scaling with `|x| * ε`) from translation-invariant
+//! geometric bands (`IdentityDisplacement`, `ExactBand`, `InputUncertainty`,
+//! scaling with model extent / local feature span). Every decision carries a
 //! [`P2Grade`]; nothing here is certified except identity by vertex index.
 
 use std::collections::BTreeMap;
@@ -28,46 +30,213 @@ use super::float_cover::{authored_loop_uv, face_surface};
 use super::nary::{FaceRef, LeafSolid};
 
 /// The rounding band shared with the identity policy (S9a), dimensionless
-/// per unit of `1 + |x|`.
+/// per unit of translation-invariant model span.
 pub(super) const SAME_POINT: f64 = 1.0e-6;
 
+/// Machine-precision arithmetic roundoff bound (`128 * ε * max|coord|`),
+/// scaling strictly with world-coordinate magnitude where floating-point
+/// coordinates are subtracted, dotted, or intersected (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ArithmeticBound(pub(super) f64);
+
+impl ArithmeticBound {
+    const ULP_FACTOR: f64 = 128.0 * f64::EPSILON;
+
+    #[inline]
+    pub(super) fn of_magnitude(max_abs: f64) -> Self {
+        let mag = if max_abs.is_finite() {
+            max_abs.abs()
+        } else {
+            0.0
+        };
+        Self(Self::ULP_FACTOR * mag)
+    }
+
+    #[inline]
+    pub(super) fn of_coords(points: &[[f64; 3]]) -> Self {
+        let max_abs = points
+            .iter()
+            .flat_map(|p| p.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+        Self::of_magnitude(max_abs)
+    }
+
+    #[inline]
+    pub(super) fn of_leaves(leaves: &[LeafSolid]) -> Self {
+        let max_abs = leaves
+            .iter()
+            .flat_map(|l| l.boundary().vertices().iter())
+            .flat_map(|p| p.iter())
+            .filter(|x| x.is_finite())
+            .fold(0.0f64, |m, x| m.max(x.abs()));
+        Self::of_magnitude(max_abs)
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
+/// Authored input uncertainty (`tau_in` / policy tolerance), fixed by the
+/// input contract or capped proportionally for sub-millimetre features, never
+/// growing with world-origin distance (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct InputUncertainty(pub(super) f64);
+
+impl InputUncertainty {
+    #[inline]
+    pub(super) fn from_tau_in(tau_in: f64) -> Self {
+        Self(if tau_in.is_finite() {
+            tau_in.max(0.0)
+        } else {
+            0.0
+        })
+    }
+
+    #[inline]
+    pub(super) fn default_construction() -> Self {
+        Self::from_tau_in(truck_epistemics::Policy::default_construction().tau_in)
+    }
+
+    /// Returns `min(self, max_value)`, scaled down proportionally to
+    /// `fraction_of_extent * extent` only when `extent < 1.0` so sub-millimetre
+    /// micro-parts keep resolution while `>= 1.0` mm models keep exact contract
+    /// tolerances, independent of world translation.
+    #[inline]
+    pub(super) fn capped_by_feature(self, max_value: f64, fraction_of_extent: f64) -> f64 {
+        let base = self.0.min(max_value);
+        match current_model_extent() {
+            Some(ext) if ext.is_finite() && ext > 0.0 && ext < 1.0 => {
+                (fraction_of_extent * ext).min(base)
+            }
+            _ => base,
+        }
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
+/// Translation-invariant geometric identity displacement band (`SAME_POINT * span`),
+/// scaling strictly with model extent or local feature span, never world-origin
+/// distance (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct IdentityDisplacement(pub(super) f64);
+
+impl IdentityDisplacement {
+    #[inline]
+    pub(super) fn from_span(span: f64) -> Self {
+        Self(SAME_POINT * span.max(1.0e-12)) // H-3: non-zero extent floor
+    }
+
+    #[inline]
+    pub(super) fn with_arithmetic(self, arith: ArithmeticBound) -> f64 {
+        self.0.max(arith.0)
+    }
+}
+
+/// Translation-invariant exact-coincidence band (`1e-9 * span`), floored by the // H-3: doc note
+/// coordinate arithmetic bound so IEEE-754 evaluation jitter at large coordinates
+/// never splits an exact coincidence (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct ExactBand(pub(super) f64);
+
+impl ExactBand {
+    #[inline]
+    pub(super) fn from_span(span: f64) -> Self {
+        Self(1.0e-9 * span.max(1.0e-12)) // H-3: dimensionless exact-band ratio & floor
+    }
+
+    #[inline]
+    pub(super) fn with_arithmetic(self, arith: ArithmeticBound) -> f64 {
+        self.0.max(arith.0)
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
+/// Conservative broad-phase search expansion pad: may only widen (A6).
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd)]
+pub(super) struct BroadPhasePad(pub(super) f64);
+
+impl BroadPhasePad {
+    #[inline]
+    pub(super) fn from_band_and_arith(band: f64, arith: ArithmeticBound) -> Self {
+        Self(band.max(arith.0) + arith.0)
+    }
+
+    #[inline]
+    pub(super) fn as_f64(self) -> f64 {
+        self.0
+    }
+}
+
 std::thread_local! {
-    /// Active model bounding-box extent (translation-invariant) for the current
-    /// Boolean pipeline scope.
+    /// Active translation- and rotation-invariant model feature scale for
+    /// the current Boolean pipeline scope.
     static MODEL_EXTENT: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
-/// Returns the active scoped model extent, if any.
+/// Returns the active scoped model feature scale, if any.
 #[allow(dead_code)]
 pub(crate) fn current_model_extent() -> Option<f64> {
     MODEL_EXTENT.with(|cell| cell.get())
 }
 
-/// Computes the translation-invariant bounding-box extent `max_k (hi[k] - lo[k])`
-/// across a set of leaves (`>= 1e-12`).
-pub(crate) fn leaves_extent(leaves: &[LeafSolid]) -> f64 {
-    let mut lo = [f64::INFINITY; 3];
-    let mut hi = [f64::NEG_INFINITY; 3];
-    for leaf in leaves {
-        for &p in leaf.boundary().vertices() {
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+/// Computes the translation- and rotation-invariant centroid diameter
+/// (`2 * r_max / sqrt(3)`) across a point iterator, or `None` if no finite
+/// points exist.
+pub(super) fn centroid_diameter<'a>(
+    points: impl Iterator<Item = &'a [f64; 3]> + Clone,
+) -> Option<f64> {
+    let mut count = 0usize;
+    let mut sum = [0.0f64; 3];
+    for &p in points.clone() {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            sum[0] += p[0];
+            sum[1] += p[1];
+            sum[2] += p[2];
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+    let inv = 1.0 / count as f64;
+    let centroid = [sum[0] * inv, sum[1] * inv, sum[2] * inv];
+    let mut r_max = 0.0f64;
+    for &p in points {
+        if p[0].is_finite() && p[1].is_finite() && p[2].is_finite() {
+            let dx = p[0] - centroid[0];
+            let dy = p[1] - centroid[1];
+            let dz = p[2] - centroid[2];
+            let r = (dx * dx + dy * dy + dz * dz).sqrt();
+            if r.is_finite() {
+                r_max = r_max.max(r);
             }
         }
     }
-    if lo[0].is_finite() {
-        (hi[0] - lo[0])
-            .max(hi[1] - lo[1])
-            .max(hi[2] - lo[2])
-            .max(1.0e-12)
-    } else {
-        1.0
-    }
+    let span = 2.0 * r_max / 3.0_f64.sqrt();
+    span.is_finite().then_some(span)
 }
 
-/// Runs `f` with the scoped translation-invariant model extent set to `extent`
-/// (preserving and restoring any outer scope even across panics).
+/// Computes the translation- and rotation-invariant centroid diameter
+/// (`2 * r_max / sqrt(3)`) across a set of leaves (`>= 10^-12`).
+pub(crate) fn leaves_extent(leaves: &[LeafSolid]) -> f64 {
+    centroid_diameter(leaves.iter().flat_map(|l| l.boundary().vertices().iter()))
+        .map(|span| span.max(1.0e-12)) // H-3: non-zero extent floor
+        .unwrap_or(1.0)
+}
+
+/// Runs `f` with the scoped translation- and rotation-invariant model feature
+/// scale set to `extent` (preserving and restoring any outer scope even across panics).
 pub(crate) fn with_optional_model_extent<R>(extent: Option<f64>, f: impl FnOnce() -> R) -> R {
     struct Guard(Option<f64>);
     impl Drop for Guard {
@@ -75,14 +244,32 @@ pub(crate) fn with_optional_model_extent<R>(extent: Option<f64>, f: impl FnOnce(
             MODEL_EXTENT.with(|cell| cell.set(self.0));
         }
     }
-    let prev = MODEL_EXTENT.with(|cell| cell.replace(extent.filter(|e| e.is_finite() && *e > 0.0)));
+    let filtered = extent.filter(|e| e.is_finite() && *e > 0.0);
+    let prev = MODEL_EXTENT.with(|cell| cell.replace(filtered));
     let _guard = Guard(prev);
     f()
 }
 
-/// Runs `f` with the scoped translation-invariant model extent derived from `leaves`.
+/// Computes a homogeneous, translation- and rotation-invariant feature scale
+/// via each leaf's centroid bounding half-span (`r_max / sqrt(3)`), floored
+/// at `10^-12`.
+pub(crate) fn leaves_feature_scale(leaves: &[LeafSolid]) -> f64 {
+    let max_half = leaves
+        .iter()
+        .filter_map(|leaf| centroid_diameter(leaf.boundary().vertices().iter()))
+        .map(|d| 0.5 * d)
+        .fold(0.0f64, f64::max);
+    if max_half > 0.0 {
+        max_half.max(1.0e-12) // H-3: non-zero extent floor
+    } else {
+        1.0
+    }
+}
+
+/// Runs `f` with the scoped translation- and rotation-invariant model feature
+/// scale derived from `leaves`.
 pub(crate) fn with_leaves_extent<R>(leaves: &[LeafSolid], f: impl FnOnce() -> R) -> R {
-    with_optional_model_extent(Some(leaves_extent(leaves)), f)
+    with_optional_model_extent(Some(leaves_feature_scale(leaves)), f)
 }
 
 /// How close (per unit of scale) an edge's curve must be to its chord, with
@@ -92,49 +279,157 @@ const STRAIGHT_ROUNDING: f64 = 1.0e-12;
 /// Samples of the coarse scan before refinement (curve projection).
 const SCAN: usize = 64;
 
+/// Translation- and rotation-invariant geometric scale for `points`: active
+/// scoped feature scale when inside a pipeline scope, else `1 + max|x|` for
+/// unscoped legacy unit-test callers.
 fn scale_of(points: &[[f64; 3]]) -> f64 {
+    if let Some(scale) = current_model_extent() {
+        return scale.max(1.0e-12); // H-3: non-zero extent floor
+    }
     1.0 + points
         .iter()
         .flat_map(|p| p.iter())
+        .filter(|x| x.is_finite())
         .fold(0.0f64, |m, x| m.max(x.abs()))
+}
+
+/// Translation-invariant local span (`max_k (hi[k] - lo[k])`) of a point set,
+/// floored at `1e-12`. // H-3: doc note
+pub(super) fn local_span(points: &[[f64; 3]]) -> f64 {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in points {
+        if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
+            continue;
+        }
+        for k in 0..3 {
+            lo[k] = lo[k].min(p[k]);
+            hi[k] = hi[k].max(p[k]);
+        }
+    }
+    if lo[0].is_finite() {
+        (hi[0] - lo[0])
+            .max(hi[1] - lo[1])
+            .max(hi[2] - lo[2])
+            .max(1.0e-12) // H-3: non-zero extent floor
+    } else {
+        1.0
+    }
 }
 
 fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-/// The identity band at a point: [`SAME_POINT`] per unit of `1 + |x|`
-/// (invariant I-1). The one "same point" every stage reads (W2).
+/// The identity band at a point: translation-invariant [`IdentityDisplacement`]
+/// floored by coordinate [`ArithmeticBound`] (invariant I-1 / A6).
 pub(super) fn band_at(point: [f64; 3]) -> f64 {
-    SAME_POINT * scale_of(&[point])
+    same_point(&[point])
 }
 
-/// The band for comparing two points: the larger of their bands.
+/// The band for comparing two points: translation-invariant
+/// [`IdentityDisplacement`] floored by [`ArithmeticBound`].
 pub(super) fn band_between(a: [f64; 3], b: [f64; 3]) -> f64 {
-    SAME_POINT * scale_of(&[a, b])
+    same_point(&[a, b])
 }
 
-/// "Same point" for a site that used an absolute 1e-6: the band at
-/// the points compared.
+/// "Same point" identity band: translation-invariant [`IdentityDisplacement`]
+/// over the model scale, floored by coordinate [`ArithmeticBound`].
 pub(super) fn same_point(points: &[[f64; 3]]) -> f64 {
-    SAME_POINT * scale_of(points)
+    IdentityDisplacement::from_span(scale_of(points))
+        .with_arithmetic(ArithmeticBound::of_coords(points))
 }
 
 /// The cell of a spatial hash whose neighbour test is [`same_point`]: no
 /// smaller than the band at the largest coordinate of the set, so every pair
 /// within the band lies in adjacent cells.
 pub(super) fn same_point_cell<'a>(points: impl Iterator<Item = &'a [f64; 3]>) -> f64 {
-    let scale = points.fold(0.0f64, |m, p| {
-        m.max(p[0].abs()).max(p[1].abs()).max(p[2].abs())
-    });
-    (SAME_POINT * (1.0 + scale)).max(1.0e-9)
+    let max_coord = points
+        .flat_map(|p| p.iter())
+        .filter(|x| x.is_finite())
+        .fold(0.0f64, |m, x| m.max(x.abs()));
+    let arith = ArithmeticBound::of_magnitude(max_coord);
+    if let Some(scale) = current_model_extent() {
+        return IdentityDisplacement::from_span(scale)
+            .with_arithmetic(arith)
+            .max(1.0e-12); // H-3: non-zero spatial cell floor
+    }
+    (SAME_POINT * (1.0 + max_coord)).max(1.0e-9) // H-3: unscoped legacy fallback cell
 }
 
 /// Exactly coincident (Certified under the near-band policy):
-/// within 1e-9 of the scale. What is Snapped (within the band
-/// but not exact) is preserved as real thin geometry.
+/// within `1e-9` of the translation-invariant model scale, floored by // H-3: doc note
+/// coordinate [`ArithmeticBound`] (A6). What is Snapped (within the identity
+/// band but not exact) is preserved as real thin geometry.
 pub(super) fn exact_at(points: &[[f64; 3]]) -> f64 {
-    1.0e-9 * scale_of(points)
+    ExactBand::from_span(scale_of(points)).with_arithmetic(ArithmeticBound::of_coords(points))
+}
+
+/// Coplanar / exact-slab coincidence band (`2e-11 * span`, floored by
+/// coordinate [`ArithmeticBound`]): keeps `2e-11` quantization-straddling planes
+/// grouped while preserving nanometre-class physical slabs and remaining
+/// invariant under `FAR_1E4` + Rodrigues rotation.
+pub(super) fn coplanar_band_with_mag(span: f64, max_abs: f64) -> f64 {
+    const COPLANAR_REL: f64 = 2.0e-11; // H-3: dimensionless coplanar exact-band ratio
+    let s = if span.is_finite() {
+        span.abs().max(1.0e-12) // H-3: non-zero extent floor
+    } else {
+        1.0
+    };
+    (COPLANAR_REL * s).max(ArithmeticBound::of_magnitude(max_abs).as_f64())
+}
+
+/// Maximum chord sagitta for discretizing curved trim boundaries in coplanar
+/// overlay (sub-millimetre cap scaled proportionally on tiny features).
+pub(super) fn coplanar_curve_tol(points: &[[f64; 3]]) -> f64 {
+    const MAX_CURVE_SAG: f64 = 1.0e-3; // H-3: macro chord-sampling sagitta ceiling (scaled on sub-mm parts)
+    InputUncertainty::from_tau_in(MAX_CURVE_SAG)
+        .capped_by_feature(MAX_CURVE_SAG, MAX_CURVE_SAG)
+        .max(ArithmeticBound::of_coords(points).as_f64())
+}
+
+/// Feature-scaled construction budget `tau_in` (`InputUncertainty`), scaling
+/// proportionally below `1.0` mm so micro-parts never collapse under macro `0.1`.
+pub(super) fn scaled_tau_in(tau_in: f64) -> f64 {
+    InputUncertainty::from_tau_in(tau_in).capped_by_feature(tau_in, 0.1) // H-3: dimensionless 10% micro-feature cap
+}
+
+/// Default construction budget `tau_in` scaled by active model feature extent.
+pub(super) fn default_scaled_tau_in() -> f64 {
+    scaled_tau_in(truck_epistemics::Policy::default_construction().tau_in)
+}
+
+/// Translation- and scale-invariant 2D parameter-space exact coincidence band
+/// (`EXACT_BAND * span`) for a UV axis of length `span`.
+#[inline]
+pub(super) fn exact_uv_for_span(span: f64) -> f64 {
+    let s = if span.is_finite() { span.abs() } else { 1.0 };
+    ExactBand::from_span(s).as_f64()
+}
+
+/// Scale- and magnitude-invariant 2D parameter-space exact coincidence band
+/// over `[lo, hi]`, floored by coordinate roundoff (`ArithmeticBound`).
+#[inline]
+pub(super) fn exact_uv_for_range(lo: f64, hi: f64) -> f64 {
+    let span = if lo.is_finite() && hi.is_finite() {
+        (hi - lo).abs()
+    } else {
+        1.0
+    };
+    let mag = [lo, hi]
+        .into_iter()
+        .filter(|x| x.is_finite())
+        .fold(0.0_f64, |m, x| m.max(x.abs()));
+    ExactBand::from_span(span).with_arithmetic(ArithmeticBound::of_magnitude(mag))
+}
+
+/// Scale-invariant arc-point weld band (`min(SAME_POINT, SAME_POINT * extent)`
+/// floored by `ArithmeticBound`), shared across cover weld and T-junction passes.
+#[inline]
+pub(super) fn arc_point_weld_gap(max_abs: f64) -> f64 {
+    InputUncertainty::from_tau_in(SAME_POINT)
+        .capped_by_feature(SAME_POINT, SAME_POINT)
+        .max(ArithmeticBound::of_magnitude(max_abs).as_f64())
 }
 
 /// Whether a face's recorded net is a planar polygon net: degree (1, 1),
@@ -285,7 +580,8 @@ impl EdgeCurve {
 
     /// The rounding band of this edge, in mm.
     pub(super) fn band(&self) -> f64 {
-        SAME_POINT * self.scale
+        IdentityDisplacement::from_span(self.scale)
+            .with_arithmetic(ArithmeticBound::of_coords(&[self.lo_point, self.hi_point]))
     }
 
     /// The box every point within the band of this curve lies in: prefers the
@@ -524,9 +820,11 @@ impl EdgeCurve {
     }
 
     /// The exact band of this edge: 1e-9 of its scale (Certified
-    /// coincidence under the near-band policy).
+    /// coincidence under the near-band policy), floored by coordinate
+    /// [`ArithmeticBound`].
     pub(super) fn exact(&self) -> f64 {
-        self.band() * 1.0e-3
+        ExactBand::from_span(self.scale)
+            .with_arithmetic(ArithmeticBound::of_coords(&[self.lo_point, self.hi_point]))
     }
 
     /// The support point at parameter `t`.
@@ -1115,8 +1413,18 @@ pub(super) struct Incidence {
 impl Incidence {
     /// Builds every curve and region once.
     pub(super) fn build(leaves: &[LeafSolid]) -> Self {
+        if current_model_extent().is_some() {
+            Self::build_inner(leaves)
+        } else {
+            with_leaves_extent(leaves, || Self::build_inner(leaves))
+        }
+    }
+
+    fn build_inner(leaves: &[LeafSolid]) -> Self {
         let mut out = Incidence::default();
-        let extent = super::support_audit::model_extent(leaves);
+        let geom_extent = leaves_extent(leaves);
+        let arith_extent = ArithmeticBound::of_leaves(leaves).as_f64() / 1.0e-9; // H-3: dimensionless extent ratio
+        let extent = geom_extent.max(arith_extent);
         for (leaf_index, leaf) in leaves.iter().enumerate() {
             let boundary = leaf.boundary();
             let vertices = boundary.vertices();
@@ -1219,7 +1527,7 @@ impl Incidence {
                 // is the primary side's (netted first, then lowest face); the
                 // gap is kept on the curve (`agreement`) and counted, so its
                 // points are graded FloatDecided, never certified.
-                if agreement > SAME_POINT * scale {
+                if agreement > same_point(&[lo_point, hi_point]) {
                     super::witness::event("incidence", "edge_nets_disagree_kept");
                     // @witness(incidence.edge_nets_disagree_kept)
                 }
@@ -1327,7 +1635,7 @@ impl Incidence {
         let region = self.regions.get(&face)?;
         let corners = &region.corners_uv;
         let n = corners.len();
-        let band = SAME_POINT * scale_of(&[point]);
+        let band = band_at(point);
         for i in 0..n {
             if super::float_cover::point_segment_gap_uv(uv, corners[i], corners[(i + 1) % n])
                 > 1.0e-12
@@ -1411,19 +1719,23 @@ impl Incidence {
         };
         let band = curve.band() * 1.0e-3;
         // per point: 0 on the edge, 1 off and inside the trim, 2 off and outside
-        let states: Vec<u8> = points
-            .iter()
-            .map(|uv| {
-                let p = arr(region.surface.subs(uv[0], uv[1]));
-                if curve.project(p).gap <= band {
-                    0
-                } else if region.uv_in_trim(*uv) {
-                    1
-                } else {
-                    2
-                }
-            })
-            .collect();
+        let classify_uv = |uv: [f64; 2]| -> u8 {
+            let p = arr(region.surface.subs(uv[0], uv[1]));
+            if curve.project(p).gap <= band {
+                0
+            } else if region.uv_in_trim(uv) {
+                1
+            } else {
+                2
+            }
+        };
+        let mut states: Vec<u8> = points.iter().copied().map(classify_uv).collect();
+        for w in points.windows(2) {
+            states.push(classify_uv([
+                0.5 * (w[0][0] + w[1][0]),
+                0.5 * (w[0][1] + w[1][1]),
+            ]));
+        }
         if super::diag::on("LOOK_BORDER_CHORD_TRACE") {
             let count = |k: u8| states.iter().filter(|s| **s == k).count();
             let changes = states.windows(2).filter(|w| w[0] != w[1]).count();
@@ -1594,7 +1906,7 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
                 face_probes += 1;
                 let projection = region.project(p, None);
                 worst_face = worst_face.max(projection.gap);
-                if projection.gap > SAME_POINT * scale_of(&[p]) {
+                if projection.gap > band_at(p) {
                     face_miss += 1;
                 }
                 // a convex combination of the corners is inside a convex trim;
@@ -1651,7 +1963,12 @@ pub(super) fn exact_face_ray_hits(
         }
     }
     let scale = scale_of(&[lo, hi]);
-    let pad = 1.0e-6 * scale;
+    let arith = ArithmeticBound::of_coords(&[lo, hi]);
+    let pad = BroadPhasePad::from_band_and_arith(
+        IdentityDisplacement::from_span(scale).with_arithmetic(arith),
+        arith,
+    )
+    .as_f64();
     let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
     for k in 0..3 {
         let (a, b) = (lo[k] - pad, hi[k] + pad);
@@ -1697,7 +2014,8 @@ pub(super) fn exact_face_ray_hits(
             let s = surface.subs(u, v);
             let r = ray(t);
             let res = [s.x - r[0], s.y - r[1], s.z - r[2]];
-            if (res[0] * res[0] + res[1] * res[1] + res[2] * res[2]).sqrt() <= 1.0e-10 * scale {
+            let ray_tol = (1.0e-10 * scale).max(arith.as_f64()); // H-3: dimensionless ray convergence ratio
+            if (res[0] * res[0] + res[1] * res[1] + res[2] * res[2]).sqrt() <= ray_tol {
                 converged = true;
                 break;
             }
@@ -1750,7 +2068,8 @@ pub(super) fn exact_face_ray_hits(
             return None;
         }
         let q = ray(t);
-        if !hits.iter().any(|h| dist(*h, q) <= 1.0e-7 * scale) {
+        let hit_tol = (1.0e-7 * scale).max(arith.as_f64()); // H-3: dimensionless hit dedup ratio
+        if !hits.iter().any(|h| dist(*h, q) <= hit_tol) {
             hits.push(q);
         }
     }
@@ -2131,11 +2450,16 @@ impl CurveGrid {
                 grid.lo[k] = grid.lo[k].min(bounds.0[k]);
                 grid.hi[k] = grid.hi[k].max(bounds.1[k]);
             }
-            let finite = (0..3).all(|k| bounds.0[k].is_finite() && bounds.1[k].is_finite());
-            let (a, b) = (grid.key(bounds.0), grid.key(bounds.1));
+            let finite = (0..3).all(|k| {
+                bounds.0[k].is_finite() && bounds.1[k].is_finite() && bounds.0[k] <= bounds.1[k]
+            });
+            let (Some(a), Some(b)) = (grid.key(bounds.0), grid.key(bounds.1)) else {
+                grid.always.push(index);
+                continue;
+            };
             let span = |k: usize| b[k].saturating_sub(a[k]).saturating_add(1);
             let count = span(0).saturating_mul(span(1)).saturating_mul(span(2));
-            if !finite || !(1..=4096).contains(&count) {
+            if !finite || (0..3).any(|k| a[k] > b[k]) || !(1..=4096).contains(&count) {
                 grid.always.push(index);
                 continue;
             }
@@ -2158,20 +2482,25 @@ impl CurveGrid {
     /// Every curve that may pass near `p`: those binned in `p`'s cell and
     /// those too large to bin.
     fn candidates(&self, p: [f64; 3]) -> impl Iterator<Item = usize> + '_ {
-        self.cells
-            .get(&self.key(p))
+        self.key(p)
+            .and_then(|key| self.cells.get(&key))
             .into_iter()
             .flatten()
             .chain(self.always.iter())
             .copied()
     }
 
-    fn key(&self, p: [f64; 3]) -> [i64; 3] {
-        [
-            (p[0] / self.cell).floor() as i64,
-            (p[1] / self.cell).floor() as i64,
-            (p[2] / self.cell).floor() as i64,
-        ]
+    fn key(&self, p: [f64; 3]) -> Option<[i64; 3]> {
+        const MAX_GRID_COORD: f64 = 4.5e18;
+        let mut out = [0i64; 3];
+        for k in 0..3 {
+            let scaled = (p[k] / self.cell).floor();
+            if !scaled.is_finite() || scaled.abs() > MAX_GRID_COORD {
+                return None;
+            }
+            out[k] = scaled as i64;
+        }
+        Some(out)
     }
 
     /// Every edge `p` lies on (within the edge's band), with its parameter.
@@ -2271,11 +2600,13 @@ pub(super) fn vertices_on_other_leaves(
             lap(&format!("leaf {leaf}"));
         }
         for (vertex, &point) in solid.boundary().vertices().iter().enumerate() {
-            let band = SAME_POINT * scale_of(&[point]);
-            if roi_mask
-                .as_ref()
-                .is_some_and(|m| m.point_outside_kept(point, band + 1.0e-4))
-            {
+            let band = band_at(point);
+            if roi_mask.as_ref().is_some_and(|m| {
+                m.point_outside_kept(
+                    point,
+                    band + InputUncertainty::from_tau_in(1.0e-4).capped_by_feature(1.0e-4, 1.0e-4), // H-3: feature-capped ROI pad
+                )
+            }) {
                 continue;
             }
             let inside_foreign = grid.on_foreign_edge_interior(&incidence.curves, point, leaf);
@@ -2728,6 +3059,7 @@ fn edge_samples(
             runs
         }
         fn bad(&mut self, a: f64, b: f64) -> bool {
+            let sag_tol = SAMPLE_SAG.max(2.0 * self.curve.band());
             if !self.curve.is_straight() {
                 let (pa, pb) = (self.curve.eval(a), self.curve.eval(b));
                 let lerp = |f: f64| {
@@ -2741,7 +3073,7 @@ fn edge_samples(
                 let sag = dist(self.curve.eval(m), lerp(0.5))
                     .max(dist(self.curve.eval(0.5 * (a + m)), lerp(0.25)))
                     .max(dist(self.curve.eval(0.5 * (m + b)), lerp(0.75)));
-                if sag > SAMPLE_SAG {
+                if sag > sag_tol {
                     return true;
                 }
             }
@@ -2765,7 +3097,7 @@ fn edge_samples(
                     let image = arr(self.hosts[host]
                         .surface()
                         .subs(0.5 * (uc[0] + ud[0]), 0.5 * (uc[1] + ud[1])));
-                    if dist(image, self.curve.eval(0.5 * (c + d))) > SAMPLE_SAG {
+                    if dist(image, self.curve.eval(0.5 * (c + d))) > sag_tol {
                         if d - c < 1.0e-4 && super::diag::on("LOOK_SAMPLE_TRACE") {
                             eprintln!(
                                 "SAMPLECAP edge={:?} host={:?} c={c:.6} d={d:.6} uc={uc:?} ud={ud:?} miss={:.3e} runs={:?}",
@@ -2848,15 +3180,11 @@ fn edge_samples(
                     if (da > m && db > m) || (da < -m && db < -m) {
                         return false;
                     }
-                    // An affine-planar host has zero UV chart bow: for a straight
-                    // edge lying within 0.25 * SAMPLE_SAG of the plane, the UV
-                    // midpoint maps to the exact 3D chord midpoint (within
-                    // 0.25 * SAMPLE_SAG << SAMPLE_SAG), so this host can never
-                    // trigger a bisection in `bad()`.
-                    if surface.is_planar_fast()
-                        && da.abs() <= 0.25 * SAMPLE_SAG
-                        && db.abs() <= 0.25 * SAMPLE_SAG
-                    {
+                    // An affine-planar host has zero UV chart bow: bisecting
+                    // `[a, b]` cannot reduce the perpendicular distance of a
+                    // straight edge to the plane, so this host never causes
+                    // chart-to-edge sag in `bad()`.
+                    if surface.is_planar_fast() {
                         return false;
                     }
                 }
@@ -3148,9 +3476,14 @@ impl EdgeLists {
                     // trace arc ending at the node finds it listed on every edge there.
                     for (index, t) in grid.on_edges(curves, point) {
                         let other = &curves[index];
+                        let other_end_guard = if other.is_straight() {
+                            other.exact()
+                        } else {
+                            other.band()
+                        };
                         if other.key == key
-                            || dist(point, other.lo_point) <= other.band()
-                            || dist(point, other.hi_point) <= other.band()
+                            || dist(point, other.lo_point) <= other_end_guard
+                            || dist(point, other.hi_point) <= other_end_guard
                         {
                             continue;
                         }
@@ -3176,9 +3509,14 @@ impl EdgeLists {
                             .push((overlay_rank, EdgePoint { t, id, point }));
                     }
                     let projection = curve.project(point);
+                    let end_guard = if curve.is_straight() {
+                        curve.exact()
+                    } else {
+                        band
+                    };
                     if projection.gap > band
-                        || dist(point, curve.lo_point) <= band
-                        || dist(point, curve.hi_point) <= band
+                        || dist(point, curve.lo_point) <= end_guard
+                        || dist(point, curve.hi_point) <= end_guard
                     {
                         continue;
                     }
@@ -3338,7 +3676,13 @@ impl EdgeLists {
                                     .iter()
                                     .any(|v| *v == curve.key.lo || *v == curve.key.hi))
                                 && incidence.edge(own).is_some_and(|own_curve| {
-                                    edges_cross_near(own_curve, curve, point, curve.band())
+                                    let cross_band =
+                                        if own_curve.is_straight() && curve.is_straight() {
+                                            own_curve.exact().max(curve.exact())
+                                        } else {
+                                            curve.band()
+                                        };
+                                    edges_cross_near(own_curve, curve, point, cross_band)
                                 }) =>
                         {
                             super::dlog::record("lists", "seed_by_edge_crossing")
@@ -3368,7 +3712,8 @@ impl EdgeLists {
                 continue;
             };
             if let Some(mask) = roi_mask.as_ref() {
-                let pad = SAME_POINT * scale_of(&[point]) + 1.0e-4;
+                let pad = band_at(point)
+                    + InputUncertainty::from_tau_in(1.0e-4).capped_by_feature(1.0e-4, 1.0e-4); // H-3: feature-capped ROI pad
                 if mask.point_outside_kept(point, pad) {
                     continue;
                 }
@@ -3541,11 +3886,12 @@ impl EdgeLists {
                     .then(a.1.t.total_cmp(&b.1.t))
             });
             // Two NAMED points within the band of each other are one point
-            // only when they coincide exactly (1e-9 of scale); otherwise both
-            // stay, two points of the edge at their own parameters (the
-            // near-band policy: Snapped geometry is kept). A sample is shape,
-            // not identity: within the band of a named point it is dropped.
-            let exact = band * 1.0e-3;
+            // only when they coincide within ExactBand (edge scale with
+            // ArithmeticBound floor); otherwise both stay, two points of the
+            // edge at their own parameters (the near-band policy: Snapped
+            // geometry is kept). A sample is shape, not identity: within the
+            // band of a named point it is dropped.
+            let exact = incidence.edge(key).map_or(0.0, EdgeCurve::exact);
             let merges = |gap: f64| gap <= exact;
             let mut merged: Vec<EdgePoint> = Vec::new();
             // Every merged point within the band, found through a grid of
@@ -3561,7 +3907,20 @@ impl EdgeLists {
                 std::collections::HashMap::new()
             };
             let mut candidates: Vec<usize> = Vec::new();
+            let mut seen_ids: rustc_hash::FxHashSet<u64> = if points.len() > 16 {
+                rustc_hash::FxHashSet::with_capacity_and_hasher(points.len(), Default::default())
+            } else {
+                rustc_hash::FxHashSet::default()
+            };
             for (rank, point) in points {
+                let already_seen = if use_grid || !seen_ids.is_empty() {
+                    seen_ids.contains(&point.id)
+                } else {
+                    merged.iter().any(|q| q.id == point.id)
+                };
+                if already_seen {
+                    continue;
+                }
                 candidates.clear();
                 if use_grid {
                     let home = cell_of(point.point);
@@ -3587,13 +3946,18 @@ impl EdgeLists {
                     );
                 }
                 let near = band_match(&merged, &candidates, point, &merges);
-                let push = |merged: &mut Vec<EdgePoint>,
-                            grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
-                            point: EdgePoint| {
+                let mut push = |merged: &mut Vec<EdgePoint>,
+                                grid: &mut std::collections::HashMap<[i64; 3], Vec<usize>>,
+                                point: EdgePoint| {
                     if use_grid {
+                        if !seen_ids.insert(point.id) {
+                            return;
+                        }
                         grid.entry(cell_of(point.point))
                             .or_default()
                             .push(merged.len());
+                    } else if merged.iter().any(|q| q.id == point.id) {
+                        return;
                     }
                     merged.push(point);
                 };
@@ -3669,7 +4033,7 @@ impl EdgeLists {
         // bound.
         if !crate::boolean::diag::on("LOOK_RENAME_CHAIN") {
             if let Some(origin) = self.origins.get(&id) {
-                if dist(*origin, resolved.1) > SAME_POINT * scale_of(&[*origin]) {
+                if dist(*origin, resolved.1) > band_between(*origin, resolved.1) {
                     super::witness::event("incidence", "rename_chain_refused"); // @witness(incidence.rename_chain_refused)
                     return None;
                 }
@@ -3739,7 +4103,25 @@ impl EdgeLists {
         &mut self,
         vertex_ids: &BTreeMap<(usize, usize), u64>,
     ) -> usize {
-        if self.renames.is_empty() {
+        let has_dup_ids = |list: &Vec<EdgePoint>| -> bool {
+            if list.len() < 2 {
+                return false;
+            }
+            if list.len() <= 16 {
+                for i in 0..list.len() {
+                    for j in (i + 1)..list.len() {
+                        if list[i].id == list[j].id {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            }
+            let mut seen =
+                rustc_hash::FxHashSet::with_capacity_and_hasher(list.len(), Default::default());
+            list.iter().any(|p| !seen.insert(p.id))
+        };
+        if self.renames.is_empty() && !self.lists.values().any(has_dup_ids) {
             return 0;
         }
         let keys: Vec<EdgeKey> = self.lists.keys().copied().collect();
@@ -3750,14 +4132,16 @@ impl EdgeLists {
             let Some(old_list) = self.lists.get(&key) else {
                 continue;
             };
-            if !old_list.iter().any(|p| self.renamed(p.id).is_some()) {
+            if !old_list.iter().any(|p| self.renamed(p.id).is_some()) && !has_dup_ids(old_list) {
                 continue;
             }
             let mut new_list: Vec<EdgePoint> = Vec::with_capacity(old_list.len());
+            let mut slot_by_id: rustc_hash::FxHashMap<u64, (usize, bool)> =
+                rustc_hash::FxHashMap::with_capacity_and_hasher(old_list.len(), Default::default());
             let mut evidence_moves: Vec<(u64, u64)> = Vec::new();
             for &(mut pt) in old_list {
                 let orig_id = pt.id;
-                if let Some((winner_id, winner_pt)) = self.renamed(orig_id) {
+                let native = if let Some((winner_id, winner_pt)) = self.renamed(orig_id) {
                     updated += 1;
                     if lo_id == Some(winner_id) || hi_id == Some(winner_id) {
                         continue;
@@ -3765,11 +4149,27 @@ impl EdgeLists {
                     pt.id = winner_id;
                     pt.point = winner_pt;
                     evidence_moves.push((orig_id, winner_id));
-                }
-                if !new_list.iter().any(|q| q.id == pt.id) {
-                    new_list.push(pt);
+                    false
+                } else {
+                    true
+                };
+                match slot_by_id.get_mut(&pt.id) {
+                    Some((slot, was_native)) => {
+                        if native && !*was_native {
+                            if let Some(existing) = new_list.get_mut(*slot) {
+                                *existing = pt;
+                            }
+                            *was_native = true;
+                        }
+                    }
+                    None => {
+                        let idx = new_list.len();
+                        new_list.push(pt);
+                        slot_by_id.insert(pt.id, (idx, native));
+                    }
                 }
             }
+            new_list.sort_by(|a, b| a.t.total_cmp(&b.t));
             for (from_id, to_id) in evidence_moves {
                 if let Some(ev) = self.evidence.get(&(key, from_id)).copied() {
                     self.evidence.entry((key, to_id)).or_insert(ev);
@@ -3841,6 +4241,11 @@ impl EdgeLists {
         band: f64,
         evidence: Evidence,
     ) -> bool {
+        let mut point = point;
+        if let Some((winner_id, winner_pt)) = self.renamed(point.id) {
+            point.id = winner_id;
+            point.point = winner_pt;
+        }
         let same = band * 1.0e-3;
         let list = self.lists.entry(key).or_default();
         if list
@@ -4640,7 +5045,7 @@ pub(super) fn check_class_diameters(
                 diameter = diameter.max(dist(*p, *q));
             }
         }
-        let band = SAME_POINT * scale_of(points);
+        let band = same_point(points);
         if diameter > band {
             over += 1;
             super::witness::event("check", "i1_class_over_band"); // @witness(check.i1_class_over_band)
@@ -4781,7 +5186,7 @@ pub(super) fn check_one_place(
                 .iter()
                 .map(|(uv, p)| dist(arr(region.surface().subs(uv[0], uv[1])), *p))
                 .fold(0.0f64, f64::max);
-            if worst <= SAME_POINT {
+            if worst <= band_at(list[0].1) {
                 continue;
             }
             breaches += 1;
@@ -4877,7 +5282,7 @@ pub(super) fn complete_foreign_runs(
                     let exact = (k0..=k1).all(|k| {
                         arc.canonical
                             .get(k)
-                            .is_some_and(|p| curve.project(*p).gap <= 1.0e-9 * scale_of(&[*p]))
+                            .is_some_and(|p| curve.project(*p).gap <= exact_at(&[*p]))
                     });
                     // The marched points are noisy along a coincident edge: the run IS the
                     // edge when the edge lies on this copy's face (exact geometry).
@@ -5024,7 +5429,7 @@ pub(super) fn complete_foreign_runs(
         }
     }
     lap("runs");
-    let band_of = |p: [f64; 3]| SAME_POINT * scale_of(&[p]);
+    let band_of = |p: [f64; 3]| band_at(p);
     // per copy (face, arc index): the runs to apply, each with its uvs
     let mut plans: BTreeMap<
         ((usize, u32), usize),
@@ -5216,7 +5621,11 @@ pub(super) fn table_point_rules(
                     continue;
                 }
                 rule_a_considered += 1;
-                let band = SAME_POINT * scale_of(&[*p]);
+                let band = if region.plane().is_some() {
+                    exact_at(&[*p])
+                } else {
+                    band_at(*p)
+                };
                 let mut hit: Option<(u64, [f64; 3])> = None;
                 let mut multi = false;
                 for &(c_id, q, _) in &corners {
@@ -5402,9 +5811,10 @@ pub(super) fn table_point_rules(
                             }
                         };
                         let same = curve.exact();
+                        let end_guard = if curve.is_straight() { same } else { band };
                         if projection.gap > band
-                            || dist(p, curve.lo_point) <= band
-                            || dist(p, curve.hi_point) <= band
+                            || dist(p, curve.lo_point) <= end_guard
+                            || dist(p, curve.hi_point) <= end_guard
                             || lists
                                 .points(*key)
                                 .iter()
@@ -5508,10 +5918,15 @@ pub(super) fn table_point_rules(
                 super::witness::event("considered", "table_rule_c"); // @witness(considered.table_rule_c)
                 let named_off = curve.project(old_pt).gap > band;
                 let exit_on = curve.project(at);
+                let end_guard = if curve.is_straight() {
+                    curve.exact()
+                } else {
+                    band
+                };
                 if !named_off
                     || exit_on.gap > band
-                    || dist(at, curve.lo_point) <= band
-                    || dist(at, curve.hi_point) <= band
+                    || dist(at, curve.lo_point) <= end_guard
+                    || dist(at, curve.hi_point) <= end_guard
                 {
                     continue;
                 }
@@ -5690,7 +6105,7 @@ pub(super) fn join_arc_ends_to_lists_only(
                     // boundary meets it (exact, or uv on a side): renaming a graze
                     // would move it onto the edge (as rule B's interior case).
                     if k != 0 && k + 1 != n {
-                        let exact = gap <= 1.0e-9 * scale_of(&[at]);
+                        let exact = gap <= exact_at(&[at]);
                         let on_side = arc.points.get(k).is_some_and(|uv| {
                             let corners = region.corners_uv();
                             let m = corners.len();
@@ -5856,7 +6271,8 @@ pub(super) fn split_own_faces(
         let Some(curve) = incidence.edge(*key) else {
             continue;
         };
-        let band = curve.band();
+        let curve_band = curve.band();
+        let curve_exact = curve.exact();
         for q in points.iter().filter(|q| used.contains(&q.id)) {
             for side in curve.sides() {
                 let face = (key.leaf, side.face);
@@ -5867,6 +6283,11 @@ pub(super) fn split_own_faces(
                 // edge 56-57, an arc end on face 26, a spike on face 27)
                 // would leave one face split at q and its partner not.
                 if let (Some(arcs), Some(region)) = (out.get_mut(&face), incidence.region(face)) {
+                    let band = if curve.is_straight() && region.plane().is_some() {
+                        curve_exact
+                    } else {
+                        curve_band
+                    };
                     placed += place_on_edge(arcs, face, q.id, side.uv(q.t), q.point, region, band);
                 }
             }
@@ -7221,5 +7642,502 @@ mod tests {
         };
         assert_eq!(curve.uv_on_side(0, 1, 0.5), Some([0.0, 0.5]));
         assert_eq!(curve.uv_on_side(0, 3, 0.5), Some([1.0, 0.5]));
+    }
+
+    #[test]
+    fn curve_grid_c2_overflow_routes_large_edges_to_always_list() {
+        let mut tilted = stacked_box(0, [0.0, 0.0, 0.0], [100.0, 100.0, 100.0]);
+        let mut verts = tilted.boundary().vertices().to_vec();
+        let angle = 0.6_f64;
+        let (s, c) = angle.sin_cos();
+        for p in &mut verts {
+            let [x, y, z] = *p;
+            let x1 = c * x - s * y;
+            let y1 = s * x + c * y;
+            let y2 = c * y1 - s * z;
+            let z2 = s * y1 + c * z;
+            *p = [x1, y2, z2];
+        }
+        let faces: Vec<_> = tilted
+            .boundary()
+            .faces()
+            .iter()
+            .map(|f| (f.loop_().to_vec(), f.carriers().to_vec()))
+            .collect();
+        tilted = LeafSolid::from_boundary(
+            0,
+            super::super::nary::LeafBoundary::from_parts(verts.clone(), faces).expect("tilted box"),
+        );
+        let edge_mid = [
+            0.5 * (verts[0][0] + verts[1][0]),
+            0.5 * (verts[0][1] + verts[1][1]),
+            0.5 * (verts[0][2] + verts[1][2]),
+        ];
+        let probe_box = stacked_box(
+            1,
+            [edge_mid[0] - 1.0, edge_mid[1] - 1.0, edge_mid[2] - 1.0],
+            [edge_mid[0] + 1.0, edge_mid[1] + 1.0, edge_mid[2] + 1.0],
+        );
+        let leaves = vec![tilted, probe_box];
+        let incidence = Incidence::build(&leaves);
+        let grid = incidence.curve_grid(&leaves);
+        assert!(
+            !grid.always.is_empty(),
+            "diagonal edges of rotated 100mm box must overflow 4096 cells into `always`"
+        );
+        let hits = grid.on_edges(&incidence.curves, edge_mid);
+        assert!(
+            !hits.is_empty(),
+            "CurveGrid::on_edges must still locate overflowing edges via `always`"
+        );
+        assert!(grid.on_foreign_edge_interior(&incidence.curves, edge_mid, 1));
+    }
+
+    #[test]
+    fn c3_edge_lists_dedup_full_class_across_band_and_renames() {
+        use super::super::float_trace::{EdgeFaceSeed, SeedId};
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+        let incidence = Incidence::build(&leaves);
+        let key = EdgeKey::new(0, 4, 5);
+        let curve = incidence.edge(key).expect("edge 4-5 exists");
+        let p_mid = curve.eval(0.5);
+        let p_far = curve.eval(0.52);
+        assert!(dist(p_mid, p_far) > curve.band());
+
+        let s1 = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 4,
+                edge_hi: 5,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            tau: 0.5,
+            model: p_mid,
+            uv_incident: Vec::new(),
+            uv_other: [0.5, 0.5],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let s2 = EdgeFaceSeed {
+            id: SeedId {
+                edge_leaf: 0,
+                edge_lo: 4,
+                edge_hi: 5,
+                other_leaf: 1,
+                other_face: 0,
+                root: 1,
+            },
+            tau: 0.52,
+            model: p_far,
+            uv_incident: Vec::new(),
+            uv_other: [0.52, 0.5],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        };
+        let mut seed_ids = BTreeMap::new();
+        seed_ids.insert(s1.id, 0x4000_0000_0000_0010);
+        seed_ids.insert(s2.id, 0x4000_0000_0000_0010);
+        let mut seed_models = BTreeMap::new();
+        seed_models.insert(s1.id, p_mid);
+        seed_models.insert(s2.id, p_far);
+
+        let mut lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &[s1, s2],
+            &seed_ids,
+            &seed_models,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+        );
+        let pts = lists.points(key);
+        assert_eq!(
+            pts.len(),
+            1,
+            "same class id must never appear twice on one edge list: {pts:?}"
+        );
+
+        let loser = 0x4000_0000_0000_0099;
+        let winner = 0x4000_0000_0000_0020;
+        let q_loser = EdgePoint {
+            t: 0.25,
+            id: loser,
+            point: curve.eval(0.25),
+        };
+        let q_winner = EdgePoint {
+            t: 0.75,
+            id: winner,
+            point: curve.eval(0.75),
+        };
+        assert!(lists.add_point(key, q_loser, curve.band(), Evidence::Construction));
+        assert!(lists.add_point(key, q_winner, curve.band(), Evidence::Construction));
+        let mut origins = BTreeMap::new();
+        origins.insert(loser, q_winner.point);
+        lists.add_renames_with_origins(vec![(loser, (winner, q_winner.point))], &origins);
+        lists.sync_lists_with_renames(&BTreeMap::new());
+        let after = lists.points(key);
+        let winner_entries: Vec<_> = after.iter().filter(|p| p.id == winner).collect();
+        assert_eq!(
+            winner_entries.len(),
+            1,
+            "renamed class collapses to one entry"
+        );
+        assert!(
+            (winner_entries[0].t - 0.75).abs() < 1.0e-12, // H-3: dimensionless parameter check
+            "native winner parameter is preserved over earlier renamed loser"
+        );
+        assert!(
+            !lists.add_point(key, q_loser, curve.band(), Evidence::Construction),
+            "add_point must reject a renamed id whose canonical winner is already listed"
+        );
+    }
+
+    #[test]
+    fn t15_typed_bands_separate_arithmetic_from_translation_invariant_extent() {
+        let far = [1234.5678, -2345.6789, 3456.7891];
+        let shift = |p: [f64; 3], off: [f64; 3]| [p[0] + off[0], p[1] + off[1], p[2] + off[2]];
+        let box_pts =
+            |off: [f64; 3], size: f64| -> [[f64; 3]; 2] { [off, shift([size, size, size], off)] };
+
+        let (e_origin, s_origin, c_origin) = with_optional_model_extent(Some(10.0), || {
+            let pts = box_pts([0.0; 3], 10.0);
+            (
+                exact_at(&pts),
+                same_point(&pts),
+                same_point_cell(pts.iter()),
+            )
+        });
+        let (e_far, s_far, c_far) = with_optional_model_extent(Some(10.0), || {
+            let pts = box_pts(far, 10.0);
+            (
+                exact_at(&pts),
+                same_point(&pts),
+                same_point_cell(pts.iter()),
+            )
+        });
+        assert_eq!(e_origin, e_far);
+        assert_eq!(s_origin, s_far);
+        assert_eq!(c_origin, c_far);
+        assert!(
+            e_far < 1.0e-7,                                      // H-3: test exact_at bound
+            "10mm exact_at at FAR must stay << 1e-6: {e_far:e}"  // H-3: test assert
+        );
+        assert!(
+            s_far < 2.0e-5,                                      // H-3: test same_point bound
+            "10mm same_point at FAR must stay ~1e-5: {s_far:e}"  // H-3: test assert
+        );
+
+        let a_zero = ArithmeticBound::of_coords(&[[0.0, 0.0, 0.0]]);
+        let a_1e3 = ArithmeticBound::of_coords(&[[1.0e3, 0.0, 0.0]]);
+        let a_1e6 = ArithmeticBound::of_coords(&[[1.0e6, 0.0, 0.0]]);
+        assert_eq!(a_zero.as_f64(), 0.0);
+        assert!(a_1e3.as_f64() > 1.0e-12 && a_1e3.as_f64() < 1.0e-9); // H-3: test arith bound
+        assert!(a_1e6.as_f64() > 1.0e-9 && a_1e6.as_f64() < 1.0e-6); // H-3: test arith bound
+
+        let extent_micro = 1.0e-3; // H-3: test scale
+        let (e_micro0, s_micro0) = with_optional_model_extent(Some(extent_micro), || {
+            let pts = box_pts([0.0; 3], extent_micro);
+            (exact_at(&pts), same_point(&pts))
+        });
+        let (e_micro1e3, s_micro1e3) = with_optional_model_extent(Some(extent_micro), || {
+            let pts = box_pts([1.0e3, 0.0, 0.0], extent_micro);
+            (exact_at(&pts), same_point(&pts))
+        });
+        let (e_micro1e6, s_micro1e6) = with_optional_model_extent(Some(extent_micro), || {
+            let pts = box_pts([1.0e6, 0.0, 0.0], extent_micro);
+            (exact_at(&pts), same_point(&pts))
+        });
+        assert!((e_micro0 - 1.0e-12).abs() < 1.0e-24); // H-3: test exact bound
+        assert!((s_micro0 - 1.0e-9).abs() < 1.0e-21); // H-3: test same_point bound
+        assert!(e_micro1e3 < 1.0e-10 && s_micro1e3 < 1.0e-8); // H-3: test micro bound
+        assert!(e_micro1e6 < 1.0e-7 && s_micro1e6 < 1.0e-6); // H-3: test micro bound
+
+        let iu = InputUncertainty::from_tau_in(1.0e-2); // H-3: test tau_in
+        assert_eq!(
+            with_optional_model_extent(Some(10.0), || iu.capped_by_feature(1.0e-2, 1.0e-2)), // H-3: test cap
+            1.0e-2 // H-3: test cap
+        );
+        assert_eq!(
+            with_optional_model_extent(Some(1.0e-3), || iu.capped_by_feature(1.0e-2, 1.0e-2)), // H-3: test cap
+            1.0e-5 // H-3: test cap
+        );
+    }
+
+    #[test]
+    fn t15_far_and_far_rot_allen_1e6_1e9_invariance() {
+        use super::super::boolfn::{BoolFn, Expr};
+        use super::super::nary::{realize_nary, CarrierClass, LeafBoundary};
+
+        let make_transformed_box =
+            |id: u64, lo: [f64; 3], hi: [f64; 3], rot: bool, far: [f64; 3]| {
+                let mut pts = vec![
+                    [lo[0], lo[1], lo[2]],
+                    [hi[0], lo[1], lo[2]],
+                    [hi[0], hi[1], lo[2]],
+                    [lo[0], hi[1], lo[2]],
+                    [lo[0], lo[1], hi[2]],
+                    [hi[0], lo[1], hi[2]],
+                    [hi[0], hi[1], hi[2]],
+                    [lo[0], hi[1], hi[2]],
+                ];
+                let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
+                let norm = (ax * ax + ay * ay + az * az).sqrt();
+                let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
+                let (s, c) = 0.7371_f64.sin_cos();
+                let t = 1.0 - c;
+                let r = [
+                    [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
+                    [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
+                    [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
+                ];
+                for p in &mut pts {
+                    if rot {
+                        let v = *p;
+                        *p = [
+                            r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+                            r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+                            r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+                        ];
+                    }
+                    p[0] += far[0];
+                    p[1] += far[1];
+                    p[2] += far[2];
+                }
+                let quads = [
+                    [0, 3, 2, 1],
+                    [4, 5, 6, 7],
+                    [0, 1, 5, 4],
+                    [1, 2, 6, 5],
+                    [2, 3, 7, 6],
+                    [3, 0, 4, 7],
+                ];
+                let boundary = LeafBoundary::from_parts(
+                    pts,
+                    quads
+                        .iter()
+                        .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                        .collect(),
+                )
+                .expect("box boundary");
+                LeafSolid::from_boundary(id, boundary)
+            };
+        let union_fn = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
+        let inter_fn = BoolFn::new(Expr::And(vec![Expr::Var(0), Expr::Var(1)]));
+        let diff_fn = BoolFn::new(Expr::And(vec![
+            Expr::Var(0),
+            Expr::Not(Box::new(Expr::Var(1))),
+        ]));
+        let far_vec = [1234.5678, -2345.6789, 3456.7891];
+        let mut next_witness = 900_000_000_u64;
+        let mut alloc_witness = || {
+            let w = next_witness;
+            next_witness += 1;
+            w
+        };
+
+        let deltas = [1.0e-6_f64, -1.0e-6_f64, 1.0e-9_f64, -1.0e-9_f64]; // H-3: test slab deltas
+        for delta in deltas {
+            let b_lo = [6.0, 6.0, delta];
+            let b_hi = [14.0, 14.0, 14.0];
+            let expected_va = 1000.0;
+            let expected_vb = 8.0 * 8.0 * (14.0 - delta);
+            let expected_vi = 4.0 * 4.0 * (10.0 - delta.max(0.0));
+            let expected_union = expected_va + expected_vb - expected_vi;
+            let expected_diff = expected_va - expected_vi;
+
+            for (label, rot, far) in [
+                ("id", false, [0.0; 3]),
+                ("far", false, far_vec),
+                ("far_rot", true, far_vec),
+            ] {
+                let leaves = [
+                    make_transformed_box(alloc_witness(), [0.0; 3], [10.0; 3], rot, far),
+                    make_transformed_box(alloc_witness(), b_lo, b_hi, rot, far),
+                ];
+                for (op_name, expr, want) in [
+                    ("union", &union_fn, expected_union),
+                    ("intersect", &inter_fn, expected_vi),
+                    ("subtract", &diff_fn, expected_diff),
+                ] {
+                    let realized = realize_nary(expr, &leaves)
+                        .unwrap_or_else(|e| panic!("{label} {op_name} d={delta:e} failed: {e:?}"));
+                    let (vol, _) = super::super::result_table::ResultTable::from_assembly(
+                        None,
+                        realized.assembled().expect("assembled"),
+                        &[],
+                    )
+                    .exact_volume_and_area();
+                    assert!(
+                        (vol - want).abs() <= 1.0e-6 * want, // H-3: relative test tol
+                        "{label} {op_name} d={delta:e}: got {vol}, want {want}"
+                    );
+                }
+            }
+        }
+
+        for (far_x, size) in [(0.0, 10.0), (1.0e3, 10.0), (1.0e6, 100.0)] {
+            let cut = 1.0e-3; // H-3: test cut thickness
+            let leaves = [
+                make_transformed_box(
+                    alloc_witness(),
+                    [0.0; 3],
+                    [size; 3],
+                    false,
+                    [far_x, 0.0, 0.0],
+                ),
+                make_transformed_box(
+                    alloc_witness(),
+                    [0.6 * size, 0.6 * size, size - cut],
+                    [1.4 * size, 1.4 * size, 1.4 * size],
+                    false,
+                    [far_x, 0.0, 0.0],
+                ),
+            ];
+            let realized = realize_nary(&inter_fn, &leaves)
+                .unwrap_or_else(|e| panic!("thin feature intersect at {far_x:e} failed: {e:?}"));
+            let (vol, _) = super::super::result_table::ResultTable::from_assembly(
+                None,
+                realized.assembled().expect("assembled"),
+                &[],
+            )
+            .exact_volume_and_area();
+            let want = (0.4 * size) * (0.4 * size) * cut;
+            assert!(
+                (vol - want).abs() <= 1.0e-6 * want, // H-3: relative test tol
+                "thin feature intersect at {far_x:e}: got {vol:e}, want {want:e}"
+            );
+        }
+    }
+
+    #[test]
+    fn t15_leaves_scale_homogeneity_and_rotation_invariance() {
+        let far = [8765.4321, -9876.5432, 7654.3210];
+        let unit = [stacked_box(998_000, [-0.5; 3], [0.5; 3])];
+        let unit_fs = leaves_feature_scale(&unit);
+        let unit_ex = leaves_extent(&unit);
+        assert!(
+            (unit_fs - 0.5).abs() < 1.0e-12, // H-3: dimensionless unit-cube half-span check
+            "unit cube feature scale should be 0.5, got {unit_fs}"
+        );
+        assert!(
+            (unit_ex - 1.0).abs() < 1.0e-12, // H-3: dimensionless unit-cube extent check
+            "unit cube extent should be 1.0, got {unit_ex}"
+        );
+
+        let rot_box = |id: u64, lo: [f64; 3], hi: [f64; 3], far_off: [f64; 3]| {
+            use super::super::nary::{CarrierClass, LeafBoundary};
+            let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
+            let norm = (ax * ax + ay * ay + az * az).sqrt();
+            let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
+            let (s, c) = 0.7371_f64.sin_cos();
+            let t = 1.0 - c;
+            let r = [
+                [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
+                [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
+                [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
+            ];
+            let pts: Vec<[f64; 3]> = [
+                [lo[0], lo[1], lo[2]],
+                [hi[0], lo[1], lo[2]],
+                [hi[0], hi[1], lo[2]],
+                [lo[0], hi[1], lo[2]],
+                [lo[0], lo[1], hi[2]],
+                [hi[0], lo[1], hi[2]],
+                [hi[0], hi[1], hi[2]],
+                [lo[0], hi[1], hi[2]],
+            ]
+            .into_iter()
+            .map(|p| {
+                [
+                    r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + far_off[0],
+                    r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] + far_off[1],
+                    r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + far_off[2],
+                ]
+            })
+            .collect();
+            let quads = [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ];
+            let boundary = LeafBoundary::from_parts(
+                pts,
+                quads
+                    .iter()
+                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .expect("box boundary");
+            LeafSolid::from_boundary(id, boundary)
+        };
+
+        let test_scales = [1.0e-3_f64, 1.0, 1.0e3]; // H-3: dimensionless test scale ladder
+        for s in test_scales {
+            let id_box = [stacked_box(998_010, [-0.5 * s; 3], [0.5 * s; 3])];
+            let rot_far_box = [rot_box(998_020, [-0.5 * s; 3], [0.5 * s; 3], far)];
+            let fs_id = leaves_feature_scale(&id_box);
+            let ex_id = leaves_extent(&id_box);
+            let fs_far = leaves_feature_scale(&rot_far_box);
+            let ex_far = leaves_extent(&rot_far_box);
+            assert!(
+                (fs_id - s * unit_fs).abs() <= 1.0e-12 * s, // H-3: dimensionless homogeneity check
+                "leaves_feature_scale not homogeneous at s={s:e}: {fs_id} vs {}",
+                s * unit_fs
+            );
+            assert!(
+                (ex_id - s * unit_ex).abs() <= 1.0e-12 * s, // H-3: dimensionless homogeneity check
+                "leaves_extent not homogeneous at s={s:e}: {ex_id} vs {}",
+                s * unit_ex
+            );
+            let tol = 1.0e-8 * s; // H-3: dimensionless rigid-invariance check at FAR_1E4
+            assert!(
+                (fs_far - fs_id).abs() <= tol,
+                "leaves_feature_scale not rigid-invariant at s={s:e}: {fs_far} vs {fs_id}"
+            );
+            assert!(
+                (ex_far - ex_id).abs() <= tol,
+                "leaves_extent not rigid-invariant at s={s:e}: {ex_far} vs {ex_id}"
+            );
+        }
+
+        let pair_id = [
+            stacked_box(998_030, [-0.5; 3], [0.5; 3]),
+            stacked_box(998_031, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5]),
+        ];
+        let pair_far_rot = [
+            rot_box(998_032, [-0.5; 3], [0.5; 3], far),
+            rot_box(998_033, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5], far),
+        ];
+        assert!(
+            (leaves_extent(&pair_id) - leaves_extent(&pair_far_rot)).abs() <= 1.0e-8, // H-3: dimensionless rotation-invariance check
+            "two-leaf leaves_extent changed under rigid transform: {} vs {}",
+            leaves_extent(&pair_id),
+            leaves_extent(&pair_far_rot)
+        );
+    }
+
+    #[test]
+    fn exact_uv_for_span_and_range_scale_proportionally() {
+        assert!((exact_uv_for_span(1.0) - 1.0e-9).abs() <= 1.0e-21); // H-3: test UV span check
+        assert!((exact_uv_for_span(1000.0) - 1.0e-6).abs() <= 1.0e-18); // H-3: test UV span check
+        assert!((exact_uv_for_span(1.0e-3) - 1.0e-12).abs() <= 1.0e-24); // H-3: test UV span check
+        let far_range = exact_uv_for_range(1000.0, 1001.0);
+        assert!(far_range >= exact_uv_for_span(1.0));
+        assert!(far_range < 1.0e-7); // H-3: test UV range bound
+        let micro_extent = 1.0e-3; // H-3: dimensionless test scale
+        let weld_micro =
+            with_optional_model_extent(Some(micro_extent), || arc_point_weld_gap(micro_extent));
+        assert!((weld_micro - 1.0e-9).abs() <= 1.0e-21); // H-3: test weld bound
     }
 }

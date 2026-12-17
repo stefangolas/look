@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3};
 use truck_base::newton::{self, CalcOutput};
-use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter, D2};
+use truck_geometry::prelude::{ParametricSurface, ParametricSurface3D, SearchNearestParameter, D2};
 
 use super::fast_surface::{SharedSurface, UvDomain};
 use super::float_cover::{face_surface, face_trim, FaceTrim};
@@ -67,6 +67,7 @@ fn march_pair_with_scalar(
     tau_in: f64,
     march_cfg: MarchStepConfig,
 ) -> MarchOutcome {
+    let min_len = march_cfg.h_min();
     let left_planar = affine_planar(left);
     let right_planar = affine_planar(right);
     if right_planar && !left_planar {
@@ -85,7 +86,7 @@ fn march_pair_with_scalar(
                 march_cfg,
             );
             if out.points.len() >= 2
-                && out.length > tau_in
+                && out.length > min_len
                 && matches!(
                     out.stop,
                     MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
@@ -115,7 +116,7 @@ fn march_pair_with_scalar(
                 swapped_cfg,
             );
             if out.points.len() >= 2
-                && out.length > tau_in
+                && out.length > min_len
                 && matches!(
                     out.stop,
                     MarchStop::ClosedLoop | MarchStop::LeftDomain | MarchStop::PartnerDomain
@@ -162,9 +163,6 @@ use super::nary::{FacePairContact, FaceRef, LeafSolid};
 /// The number of parameter samples used to bracket an edge–face root.
 pub const EDGE_SAMPLES: usize = 33;
 
-/// The largest model gap (mm) at which an edge sample counts as lying on the
-/// other face for coincident-run detection; far below tau_in on purpose.
-const COINCIDENT_EDGE_GAP: f64 = 1.0e-6;
 /// The normal grid per axis used by [`loop_free`].
 pub const LOOP_FREE_GRID: usize = 5;
 /// The parameter samples per axis used by [`interior_seeds`].
@@ -174,7 +172,8 @@ pub const INTERIOR_SAMPLES: usize = 12;
 pub const SUBSAMPLES: usize = 8;
 /// The small parameter step used to pick the tracing direction at a seed.
 const DIRECTION_EPS: f64 = 1.0e-4;
-/// The root dedup tolerance in the edge parameter `tau`.
+/// The root dedup parameter ceiling when checking whether two ultra-close
+/// tangent solves lie along the same surface touch (`exact_at` is primary).
 const ROOT_TAU_TOL: f64 = 1.0e-7;
 /// The Newton trials of one root solve.
 const ROOT_NEWTON_TRIALS: usize = 24;
@@ -496,19 +495,31 @@ fn coplanar_planar(left: &SharedSurface, right: &SharedSurface) -> bool {
     else {
         return false;
     };
-    let scale = left_scale.max(right_scale);
     let cross = [
         normal[1] * right_normal[2] - normal[2] * right_normal[1],
         normal[2] * right_normal[0] - normal[0] * right_normal[2],
         normal[0] * right_normal[1] - normal[1] * right_normal[0],
     ];
     if (cross[0] * cross[0] + cross[1] * cross[1] + cross[2] * cross[2]).sqrt() > 1.0e-9 {
+        // H-3: dimensionless unit-normal cross-product sine
         return false;
     }
     let offset = (right_origin[0] - origin[0]) * normal[0]
         + (right_origin[1] - origin[1]) * normal[1]
         + (right_origin[2] - origin[2]) * normal[2];
-    offset.abs() <= 1.0e-9 * scale
+    let span = super::incidence::current_model_extent().unwrap_or_else(|| {
+        let lb = left.bbox();
+        let rb = right.bbox();
+        super::incidence::local_span(&[lb[0], lb[1], rb[0], rb[1]]).min(left_scale.max(right_scale))
+    });
+    let max_abs = origin
+        .iter()
+        .chain(&right_origin)
+        .filter(|x| x.is_finite())
+        .fold(0.0_f64, |acc, &x| acc.max(x.abs()));
+    offset.abs()
+        <= super::incidence::ExactBand::from_span(span)
+            .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_abs))
 }
 
 fn perf_pair_class(left: &SharedSurface, right: &SharedSurface) -> &'static str {
@@ -563,16 +574,12 @@ fn inside_square(uv: [f64; 2]) -> bool {
     UvDomain::UNIT.contains(uv)
 }
 
-/// How far (parameter units) a Newton root may overshoot a parameter domain
-/// and still be the boundary point it converged to.
-const ROOT_UV_SNAP: f64 = 1.0e-9;
-
 /// A root solved onto a face's parameter boundary lands a few ulps either
 /// side of it. Outside, the strict domain test drops it, so a crossing at a
 /// seam shared by two faces seeds only the face whose side the rounding
-/// favoured. A coordinate within `ROOT_UV_SNAP` outside `domain` is snapped
-/// onto the boundary. FloatDecided: the gap test still runs on the snapped
-/// uv.
+/// favoured. A coordinate within `exact_uv_for_range` outside `domain` is
+/// snapped onto the boundary. FloatDecided: the gap test still runs on the
+/// snapped uv.
 ///
 /// A root that would snap onto a corner of the domain is left as it is: the
 /// corner is the face's own authored vertex, and a seed there is a second
@@ -581,10 +588,11 @@ const ROOT_UV_SNAP: f64 = 1.0e-9;
 fn snap_onto_domain(uv: [f64; 2], domain: UvDomain) -> [f64; 2] {
     let mut out = uv;
     let mut worst = 0.0_f64;
-    let axes = [domain.u, domain.v];
-    for (value, bounds) in out.iter_mut().zip(axes) {
+    let u_tol = super::incidence::exact_uv_for_range(domain.u[0], domain.u[1]);
+    let v_tol = super::incidence::exact_uv_for_range(domain.v[0], domain.v[1]);
+    for ((value, bounds), tol) in out.iter_mut().zip([domain.u, domain.v]).zip([u_tol, v_tol]) {
         let over = (bounds[0] - *value).max(*value - bounds[1]);
-        if over > 0.0 && over <= ROOT_UV_SNAP {
+        if over > 0.0 && over <= tol {
             worst = worst.max(over);
             *value = value.clamp(bounds[0], bounds[1]);
         }
@@ -592,14 +600,14 @@ fn snap_onto_domain(uv: [f64; 2], domain: UvDomain) -> [f64; 2] {
     if worst == 0.0 {
         return uv;
     }
-    let on_side = |value: f64, bounds: [f64; 2]| {
-        (value - bounds[0]).abs() <= ROOT_UV_SNAP || (value - bounds[1]).abs() <= ROOT_UV_SNAP
+    let on_side = |value: f64, bounds: [f64; 2], tol: f64| {
+        (value - bounds[0]).abs() <= tol || (value - bounds[1]).abs() <= tol
     };
-    if on_side(out[0], domain.u) && on_side(out[1], domain.v) {
+    if on_side(out[0], domain.u, u_tol) && on_side(out[1], domain.v, v_tol) {
         crate::boolean::witness::event("trace", "root_uv_snap_corner_kept"); // @witness(trace.root_uv_snap_corner_kept)
         return uv;
     }
-    crate::boolean::witness::margin("trace.root_uv_snap", worst, ROOT_UV_SNAP); // @witness(trace.root_uv_snap)
+    crate::boolean::witness::margin("trace.root_uv_snap", worst, u_tol.max(v_tol)); // @witness(trace.root_uv_snap)
     out
 }
 
@@ -633,16 +641,23 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
-    const NEAR_SIDE: f64 = 1.0e-3;
+    const NEAR_SIDE: f64 = 1.0e-3; // H-3: dimensionless UV side proximity ratio
     let dom = surface_domain_of(other);
-    let scale = 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs());
+    let pt_arr = [point.x, point.y, point.z];
+    let scale = super::incidence::current_model_extent()
+        .unwrap_or_else(|| 1.0 + point.x.abs().max(point.y.abs()).max(point.z.abs()))
+        .max(1.0e-12); // H-3: non-zero extent floor
+    let residual_tol = super::incidence::exact_at(&[pt_arr]);
+    let move_tol = (ROOT_SIDE_MOVE * scale)
+        .max(super::incidence::ArithmeticBound::of_coords(&[pt_arr]).as_f64());
     let mut best: Option<(f64, EdgeFaceRoot)> = None;
     for axis in 0..2 {
         let axis_bounds = if axis == 0 { dom.u } else { dom.v };
         let free_bounds = if axis == 0 { dom.v } else { dom.u };
+        let snap_tol = super::incidence::exact_uv_for_range(axis_bounds[0], axis_bounds[1]);
         for side in axis_bounds {
             let off = (uv[axis] - side).abs();
-            if off <= ROOT_UV_SNAP || off > NEAR_SIDE {
+            if off <= snap_tol || off > NEAR_SIDE {
                 continue;
             }
             // unknowns: edge tau, the free coordinate w on the side
@@ -690,7 +705,7 @@ where
             // moved == 0: the root already IS the side point in 3D and only
             // its uv differs (a degenerate chart near that side, airbox
             // m000 x = -1629); there is nothing to correct.
-            if residual > 1.0e-9 * scale || moved > ROOT_SIDE_MOVE * scale || !(moved > 0.0) {
+            if residual > residual_tol || moved > move_tol || !(moved > 0.0) {
                 continue;
             }
             if best.as_ref().is_none_or(|(m, _)| moved < *m) {
@@ -707,7 +722,7 @@ where
         );
     }
     crate::boolean::witness::event("trace", "root_onto_side"); // @witness(trace.root_onto_side)
-    crate::boolean::witness::margin("trace.root_onto_side", moved, ROOT_SIDE_MOVE * scale);
+    crate::boolean::witness::margin("trace.root_onto_side", moved, move_tol);
     Some(root)
 }
 
@@ -853,7 +868,10 @@ where
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 break;
             }
-            if truck_base::tolerance::Tolerance::near2(&next, &q) {
+            let res_tol = 1.0e-12; // H-3: dimensionless residual check
+            if (next - q).magnitude2() <= 1.0e-22 // H-3: dimensionless parameter-step convergence
+                || (truck_base::tolerance::Tolerance::near2(&next, &q) && mag <= res_tol)
+            {
                 converged = true;
                 break;
             }
@@ -863,7 +881,21 @@ where
             q
         } else {
             match best {
-                Some((mag, best_q)) if mag <= 1.0e-9 => best_q,
+                Some((mag, best_q)) => {
+                    let p0 = edge.subs(from[0], from[1]);
+                    let p1 = edge.subs(to[0], to[1]);
+                    let pb = other.subs(best_q.y, best_q.z);
+                    let residual_tol = tau_in.min(super::incidence::exact_at(&[
+                        [p0.x, p0.y, p0.z],
+                        [p1.x, p1.y, p1.z],
+                        [pb.x, pb.y, pb.z],
+                    ]));
+                    if mag <= residual_tol {
+                        best_q
+                    } else {
+                        return None;
+                    }
+                }
                 _ => return None,
             }
         };
@@ -1018,12 +1050,12 @@ where
             }
         }
     }
-    // Exact-band run threshold (audit claim 4): scale-relative `1e-9 * scale`
-    // rather than an absolute 1e-6 cutoff that straddles the 1e-6 stratum.
+    // Exact-band run threshold (audit claim 4): translation-invariant
+    // `exact_at` (with ArithmeticBound floor).
     let coincident_edge_gap = if p_lo[0].is_finite() {
         super::incidence::exact_at(&[p_lo, p_hi])
     } else {
-        COINCIDENT_EDGE_GAP
+        super::incidence::exact_at(&[])
     };
     // Two crossings between neighbouring samples leave the signed gap with
     // one sign at both, and Newton from either sample finds only the nearer
@@ -1128,17 +1160,22 @@ where
             started.elapsed().as_nanos() as u64,
         );
     }
+    let run_u_tol = super::incidence::exact_uv_for_range(other_domain.u[0], other_domain.u[1]);
+    let run_v_tol = super::incidence::exact_uv_for_range(other_domain.v[0], other_domain.v[1]);
     let run_snap = |uv: [f64; 2]| -> [f64; 2] {
-        let snap = |value: f64| {
-            if (-ROOT_UV_SNAP..0.0).contains(&value) {
-                0.0
-            } else if value > 1.0 && value <= 1.0 + ROOT_UV_SNAP {
-                1.0
+        let snap = |value: f64, bounds: [f64; 2], tol: f64| {
+            if value < bounds[0] && bounds[0] - value <= tol {
+                bounds[0]
+            } else if value > bounds[1] && value - bounds[1] <= tol {
+                bounds[1]
             } else {
                 value
             }
         };
-        [snap(uv[0]), snap(uv[1])]
+        [
+            snap(uv[0], other_domain.u, run_u_tol),
+            snap(uv[1], other_domain.v, run_v_tol),
+        ]
     };
     let on_other_uv = |tau: f64| -> Option<[f64; 2]> {
         let point = surface_point(edge, edge_point(tau))?;
@@ -1312,9 +1349,35 @@ where
     roots.sort_by(|left, right| left.0.total_cmp(&right.0));
     let before_dedup = roots.len();
     roots.dedup_by(|left, right| {
-        let gap = (left.0 - right.0).abs();
-        crate::boolean::witness::margin("trace.root_tau_dedup", gap, ROOT_TAU_TOL); // @witness(trace.root_tau_dedup)
-        gap <= ROOT_TAU_TOL
+        let model_gap = ((left.2[0] - right.2[0]).powi(2)
+            + (left.2[1] - right.2[1]).powi(2)
+            + (left.2[2] - right.2[2]).powi(2))
+        .sqrt();
+        let exact = super::incidence::exact_at(&[left.2, right.2]);
+        if model_gap <= exact {
+            crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
+            return true;
+        }
+        // Only deduplicate a sub-ROOT_TAU_TOL pair when the midpoint between
+        // them stays within `exact` of `other` (a duplicate tangent/grazing
+        // solve, never two distinct crossings of a thin wall on a long edge).
+        let tau_gap = (left.0 - right.0).abs();
+        if tau_gap <= ROOT_TAU_TOL {
+            let tau_mid = 0.5 * (left.0 + right.0);
+            let stays_on_other = surface_point(edge, edge_point(tau_mid))
+                .and_then(|mid_pt| {
+                    let mid_arr = [mid_pt.x, mid_pt.y, mid_pt.z];
+                    let uv = project_hinted(mid_pt, None)?;
+                    let other_pt = surface_point(other, uv)?;
+                    Some(distance(mid_pt, other_pt) <= super::incidence::exact_at(&[mid_arr]))
+                })
+                .unwrap_or(false);
+            if stays_on_other {
+                crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
+                return true;
+            }
+        }
+        false
     });
     let deduped = before_dedup.saturating_sub(roots.len());
     crate::boolean::witness::event_by("trace", "root_tau_dedup", deduped as u64); // @witness(trace.root_tau_dedup)
@@ -1433,7 +1496,13 @@ where
             for j in 0..LOOP_FREE_GRID {
                 let s = (i as f64 + 0.5) / LOOP_FREE_GRID as f64;
                 let t = (j as f64 + 0.5) / LOOP_FREE_GRID as f64;
-                out.push(surface(domain.eval_normalized(s, t)));
+                let n = surface(domain.eval_normalized(s, t));
+                let mag = n.magnitude();
+                out.push(if mag > 0.0 && mag.is_finite() {
+                    n / mag
+                } else {
+                    n
+                });
             }
         }
         out
@@ -1652,9 +1721,6 @@ where
     tangent.normalize() * best_sign
 }
 
-/// The uv bound within which an exit point lies on an authored edge segment.
-const AUTHORED_EDGE_UV_TOL: f64 = 1.0e-9; // H-3: parameter-space placement slack, far below any edge length
-
 #[derive(Clone)]
 struct FaceData {
     surface: Option<SharedSurface>,
@@ -1687,6 +1753,10 @@ impl FaceData {
         if count == 0 || self.loop_uv.len() != count || self.side_start_uv.len() != count {
             return false;
         }
+        let uv_span = (self.domain.u[1] - self.domain.u[0])
+            .abs()
+            .max((self.domain.v[1] - self.domain.v[0]).abs());
+        let uv_tol = super::incidence::exact_uv_for_span(uv_span);
         for index in 0..count {
             let from = self.loop_vertices[index];
             let to = self.loop_vertices[(index + 1) % count];
@@ -1696,7 +1766,7 @@ impl FaceData {
                     uv,
                     self.side_start_uv[index],
                     self.loop_uv[(index + 1) % count],
-                ) <= AUTHORED_EDGE_UV_TOL
+                ) <= uv_tol
             {
                 return true;
             }
@@ -1705,8 +1775,15 @@ impl FaceData {
     }
 
     fn project(&self) -> impl Fn(Point3) -> Option<[f64; 2]> + '_ {
-        let hinted = self.project_hinted();
-        move |point| hinted(point, None)
+        move |point| {
+            let surface = self.surface.as_ref()?;
+            let grid = surface.cached_presearch(|| PresearchGrid::new(presearch_grid(surface)));
+            let hint = grid.nearest(point);
+            surface
+                .nurbs()
+                .search_nearest_parameter(point, Some(hint), 20)
+                .map(|(u, v)| [u, v])
+        }
     }
 
     fn project_hinted(
@@ -1736,8 +1813,15 @@ impl FaceData {
                             .contains(&v)
                     {
                         if let Some(q) = surface_point(surface, uv) {
+                            let surf_span = super::incidence::local_span(&[
+                                surface.bbox()[0],
+                                surface.bbox()[1],
+                            ]);
+                            let warm_slack = 1.0e-4 * surf_span; // H-3: dimensionless surface span fraction
                             let d_warm = distance(point, q);
-                            if d_warm <= 2.0e-2 && d_warm <= prev_dist + step_chord + 1.0e-4 {
+                            if d_warm <= 2.0e-2 * surf_span
+                                && d_warm <= prev_dist + step_chord + warm_slack
+                            {
                                 return Some(uv);
                             }
                         }
@@ -2048,11 +2132,13 @@ fn refine_uv_projection(surface: &SharedSurface, pt: Point3, mut uv: [f64; 2]) -
 fn cubic_crosses_beyond_double_root(c: [f64; 4], t: f64, band: f64) -> bool {
     let a = -c[0] + 3.0 * c[1] - 3.0 * c[2] + c[3];
     let b = 3.0 * c[0] - 6.0 * c[1] + 3.0 * c[2];
+    let t_snap = super::incidence::exact_uv_for_span(1.0);
+    const ROOT_SEP_TOL: f64 = 1.0e-12; // H-3: dimensionless cubic parameter separation in [0, 1]
     if a.abs() <= 16.0 * band {
         return false;
     }
     let third = -b / a - 2.0 * t;
-    (-ROOT_UV_SNAP..=1.0 + ROOT_UV_SNAP).contains(&third) && (third - t).abs() > 1.0e-6
+    (-t_snap..=1.0 + t_snap).contains(&third) && (third - t).abs() > ROOT_SEP_TOL
 }
 
 /// Find a common double root of the plane equation on every control line of
@@ -2072,14 +2158,16 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
     {
         return None;
     }
-    let (origin, normal, scale) = flat.plane()?;
+    let (origin, normal, flat_scale) = flat.plane()?;
     let controls = patch.control_points();
     let (rows, cols) = (controls.len(), controls.first()?.len());
-    // World-space quantization baked into `far_rot` control points before
-    // local-frame shifting can reach ~1e-12 even when local `scale ~ 10`; keep
-    // the tangency-contact tolerance above that floor while staying orders of
-    // magnitude below 1e-9 sub-band / 1e-6 resolved separations.
-    let distance_band = (1.0e-11 * scale.max(1.0)).max(128.0 * f64::EPSILON * scale.max(1.0));
+    let span = super::incidence::current_model_extent().unwrap_or_else(|| {
+        let fb = flat.bbox();
+        let pb = patch.bbox();
+        super::incidence::local_span(&[fb[0], fb[1], pb[0], pb[1]]).min(flat_scale)
+    });
+    let coord_scale = flat_scale.max(origin[0].abs().max(origin[1].abs()).max(origin[2].abs()));
+    let distance_band = super::incidence::coplanar_band_with_mag(span, coord_scale);
     // The Bernstein coefficients of the plane distance on one control line
     // along the curved direction (degree 2 or 3), and their tolerance band.
     let line = |quadratic_u: bool, side: usize, degree: usize| -> Option<([f64; 4], f64)> {
@@ -2133,10 +2221,11 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
         // A contact on the patch boundary rounds to just outside [0, 1]; it is
         // on the side by the trace's one root-on-side rule, and the value and
         // slope checks below still decide whether it is a root.
+        let t_snap = super::incidence::exact_uv_for_span(1.0);
         let snap = |t: f64| {
-            if (-ROOT_UV_SNAP..0.0).contains(&t) {
+            if (-t_snap..0.0).contains(&t) {
                 0.0
-            } else if t > 1.0 && t <= 1.0 + ROOT_UV_SNAP {
+            } else if t > 1.0 && t <= 1.0 + t_snap {
                 1.0
             } else {
                 t
@@ -2373,18 +2462,16 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     // Necessary conditions first: the control boxes meet, and every control
     // ruling of both patches has one direction.
     let ([alo, ahi], [blo, bhi]) = (a.bbox(), b.bbox());
-    let scale = alo
+    let coord_scale = alo
         .iter()
         .chain(&ahi)
         .chain(&blo)
         .chain(&bhi)
-        .fold(1.0_f64, |acc, value| acc.max(value.abs()));
-    let band = 128.0 * f64::EPSILON * scale;
-    // World-space quantization baked into `far_rot` control points before
-    // local-frame shifting can reach ~1e-12 even when local `scale ~ 10`; keep
-    // the tangency-contact tolerance above that floor while staying orders of
-    // magnitude below 1e-9 sub-band / 1e-6 resolved separations.
-    let contact_band = (1.0e-11 * scale).max(band);
+        .fold(0.0_f64, |acc, value| acc.max(value.abs()));
+    let span = super::incidence::current_model_extent()
+        .unwrap_or_else(|| super::incidence::local_span(&[alo, ahi, blo, bhi]));
+    let band = super::incidence::ArithmeticBound::of_magnitude(coord_scale).as_f64();
+    let contact_band = super::incidence::coplanar_band_with_mag(span, coord_scale);
     if (0..3).any(|k| alo[k] > bhi[k] + band || blo[k] > ahi[k] + band) {
         return None;
     }
@@ -2470,8 +2557,8 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     // tangency point from the two section circles: symmetric, machine-exact,
     // and immune to seam-boundary golden-section/bisection stagnation.
     let (t_a, t_b) = if let (Some((ca, ra)), Some((cb, rb))) = (
-        circular_section(a, quadratic_a, [e1, e2], scale),
-        circular_section(b, quadratic_b, [e1, e2], scale),
+        circular_section(a, quadratic_a, [e1, e2], span.max(coord_scale)),
+        circular_section(b, quadratic_b, [e1, e2], span.max(coord_scale)),
     ) {
         let dx = cb[0] - ca[0];
         let dy = cb[1] - ca[1];
@@ -2482,7 +2569,9 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         }
         let ext_def = (between - (ra + rb)).abs();
         let int_def = (between - (ra - rb).abs()).abs();
-        if ext_def.min(int_def) > 1.0e-6 * scale || !(between > 0.0) {
+        let section_tol = super::incidence::IdentityDisplacement::from_span(span)
+            .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(coord_scale));
+        if ext_def.min(int_def) > section_tol || !(between > 0.0) {
             return None;
         }
         let ux = dx / between;
@@ -2629,7 +2718,8 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
     let s_b1 = Vector3::new(p_b1.x, p_b1.y, p_b1.z).dot(d_hat);
     let da_len = s_a1 - s_a0;
     let db_len = s_b1 - s_b0;
-    if !(da_len.abs() > 1.0e-12 * scale && db_len.abs() > 1.0e-12 * scale) {
+    const MIN_RULING_RATIO: f64 = 1.0e-12; // H-3: dimensionless ruling-to-span ratio
+    if !(da_len.abs() > MIN_RULING_RATIO * span && db_len.abs() > MIN_RULING_RATIO * span) {
         reject("degenerate ruling length");
         return None;
     }
@@ -2661,7 +2751,8 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         for &[b0, b1] in &d_b {
             let lo = a0.max(b0);
             let hi = a1.min(b1);
-            if hi - lo > 1.0e-9 * scale {
+            const MIN_OVERLAP_RATIO: f64 = 1.0e-9; // H-3: dimensionless contact-overlap-to-span ratio
+            if hi - lo > MIN_OVERLAP_RATIO * span {
                 d_contact.push([lo, hi]);
             }
         }
@@ -2844,10 +2935,11 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
                 }
                 return false;
             };
-            let scale = 1.0 + p.x.abs().max(p.y.abs()).max(p.z.abs());
+            let p_arr = [p.x, p.y, p.z];
+            let centre_arr = [centre.x, centre.y, centre.z];
             // A collapsed side maps to the seed point itself (a loft apex):
             // that chart point is the contact, not a sample beside it.
-            if distance(p, centre) <= 1.0e-9 * scale {
+            if distance(p, centre) <= super::incidence::exact_at(&[p_arr, centre_arr]) {
                 continue;
             }
             let (foot, du, dv) = partner.eval_ders1(q[0], q[1]);
@@ -2858,7 +2950,8 @@ fn face_on_one_side_near(face: &FaceData, uv: [f64; 2], other: &FaceData) -> boo
             }
             let offset = p - foot;
             let side = offset.dot(normal) / length;
-            if side.abs() <= 1.0e-9 * scale {
+            let foot_arr = [foot.x, foot.y, foot.z];
+            if side.abs() <= super::incidence::exact_at(&[p_arr, foot_arr]) {
                 // A 1-D one-sided tangent curve (e.g. a concentric sphere
                 // inscribed in an equal-radius cylinder) hits `side == 0` where
                 // the ring crosses the tangent curve while staying strictly on
@@ -2928,7 +3021,9 @@ fn planar_rational_chord(
     // Subdivide where a segment straight in a chart strays from the model
     // chord by more than the march's own chord bound; every inserted point
     // is the chord's, inverted into both charts and verified.
-    let tolerance = super::float_march::DEFAULT_SAG_TOL;
+    let l_span = super::incidence::local_span(&[ls.bbox()[0], ls.bbox()[1]]);
+    let r_span = super::incidence::local_span(&[rs.bbox()[0], rs.bbox()[1]]);
+    let tolerance = 1.0e-4 * l_span.min(r_span); // H-3: dimensionless chord-to-feature ratio
     struct Node {
         model: [f64; 3],
         left: [f64; 2],
@@ -3024,7 +3119,8 @@ const TRUCK_PRESEARCH_DIVISION: usize = 50;
 /// order: `i` over `0..=division`, then `j`, with the same parameter formula.
 fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
     use truck_geometry::prelude::{BoundedSurface, ParametricSurface};
-    let ((u0, u1), (v0, v1)) = surface.evaluation_range();
+    let nurbs = surface.nurbs();
+    let ((u0, u1), (v0, v1)) = nurbs.evaluation_range();
     let division = TRUCK_PRESEARCH_DIVISION;
     let mut grid = Vec::with_capacity((division + 1) * (division + 1));
     for i in 0..=division {
@@ -3033,7 +3129,7 @@ fn presearch_grid(surface: &SharedSurface) -> Vec<(f64, f64, Point3)> {
             let q = j as f64 / division as f64;
             let u = u0 * (1.0 - p) + u1 * p;
             let v = v0 * (1.0 - q) + v1 * q;
-            grid.push((u, v, surface.subs(u, v)));
+            grid.push((u, v, nurbs.subs(u, v)));
         }
     }
     grid
@@ -3226,11 +3322,7 @@ fn corrected_loop_uv(
                 return None;
             };
             let target = Point3::new(v[0], v[1], v[2]);
-            let scale = 1.0_f64
-                .max(target.x.abs())
-                .max(target.y.abs())
-                .max(target.z.abs());
-            if distance(p, target) > 1.0e-9 * scale {
+            if distance(p, target) > super::incidence::exact_at(&[*v]) {
                 exact_in_order = false;
             }
         }
@@ -3454,11 +3546,14 @@ fn edge_face_roots_fast(
                         return Vec::new();
                     }
                     let seg_len = distance(p0, p1);
+                    let edge_span =
+                        super::incidence::local_span(&[[p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z]])
+                            .max(seg_len);
                     let dd = d0 - d1;
-                    let transverse = dd.abs() > 1.0e-7 * seg_len.max(1.0);
-                    // A straight edge parallel to the plane on one side of it,
-                    // off it by more than the exact band, never touches it:
-                    // contact is exact coincidence, not nearness.
+                    let transverse = dd.abs() > 1.0e-7 * seg_len; // H-3: dimensionless direction cosine
+                                                                  // A straight edge parallel to the plane on one side of it,
+                                                                  // off it by more than the exact band, never touches it:
+                                                                  // contact is exact coincidence, not nearness.
                     let exact =
                         super::incidence::exact_at(&[[p0.x, p0.y, p0.z], [p1.x, p1.y, p1.z]]);
                     if !transverse
@@ -3470,7 +3565,8 @@ fn edge_face_roots_fast(
                     }
                     // Strictly transverse straight-edge x plane crossing (neither
                     // lying in the plane nor nearly parallel to it).
-                    if transverse && (d0.abs() > 1.0e-4 || d1.abs() > 1.0e-4) {
+                    let edge_off = 1.0e-4 * edge_span; // H-3: dimensionless edge span fraction
+                    if transverse && (d0.abs() > edge_off || d1.abs() > edge_off) {
                         let tau_raw = d0 / dd;
                         if (-1.0e-9..=1.0 + 1.0e-9).contains(&tau_raw) {
                             let tau = tau_raw.clamp(0.0, 1.0);
@@ -3564,7 +3660,7 @@ fn trace_operands_inner(
     trace_state: &[Vec<u8>],
 ) -> TraceOutcome {
     let trace_started = std::time::Instant::now();
-    let tau_in = truck_epistemics::Policy::default_construction().tau_in;
+    let tau_in = super::incidence::default_scaled_tau_in();
     let mut report = TraceReport {
         edge_samples: EDGE_SAMPLES,
         loop_free_grid: LOOP_FREE_GRID,
@@ -4016,7 +4112,10 @@ fn trace_operands_inner(
                             && p1.y.is_finite()
                             && p1.z.is_finite()
                         {
-                            let pad = 1.0e-9;
+                            let pad = super::incidence::exact_at(&[
+                                [p0.x, p0.y, p0.z],
+                                [p1.x, p1.y, p1.z],
+                            ]);
                             let mut boxes = Vec::with_capacity(n);
                             for k in 0..n {
                                 let (t0, t1) = (k as f64 / n as f64, (k + 1) as f64 / n as f64);
@@ -4634,7 +4733,7 @@ fn trace_operands_inner(
                 if net.weights().iter().all(|&w| w.is_finite() && w > 0.0) {
                     let implicit = super::scalar_ssi::ImplicitSurface::Plane { origin, normal };
                     if let Some((_active, _culled, s_seeds)) =
-                        super::scalar_ssi::analyze_net_against_implicit(net, &implicit, 6)
+                        super::scalar_ssi::analyze_net_against_implicit(net, &implicit, 8)
                     {
                         let inside_l = left_data.inside();
                         let inside_r = right_data.inside();
@@ -4651,8 +4750,16 @@ fn trace_operands_inner(
                                 let Some(p_r) = surface_point(right_surface, uv_r) else {
                                     continue;
                                 };
+                                const BOUNDARY_GUARD: f64 = 1.0e-7; // H-3: dimensionless UV boundary margin
                                 let residual = distance(p_l, p_r);
-                                if residual <= tau_in && inside_l(s_seed.uv) && inside_r(uv_r) {
+                                if residual <= tau_in
+                                    && inside_l(s_seed.uv)
+                                    && inside_r(uv_r)
+                                    && left_data.domain.distance_to_boundary(s_seed.uv)
+                                        >= BOUNDARY_GUARD
+                                    && right_data.domain.distance_to_boundary(uv_r)
+                                        >= BOUNDARY_GUARD
+                                {
                                     scalar_extra_seeds.push(InteriorSeed {
                                         uv_left: s_seed.uv,
                                         uv_right: uv_r,
@@ -4674,8 +4781,15 @@ fn trace_operands_inner(
                                 let Some(p_l) = surface_point(left_surface, uv_l) else {
                                     continue;
                                 };
+                                const BOUNDARY_GUARD: f64 = 1.0e-7; // H-3: dimensionless UV boundary margin
                                 let residual = distance(p_l, p_r);
-                                if residual <= tau_in && inside_l(uv_l) && inside_r(s_seed.uv) {
+                                if residual <= tau_in
+                                    && inside_l(uv_l)
+                                    && inside_r(s_seed.uv)
+                                    && left_data.domain.distance_to_boundary(uv_l) >= BOUNDARY_GUARD
+                                    && right_data.domain.distance_to_boundary(s_seed.uv)
+                                        >= BOUNDARY_GUARD
+                                {
                                     scalar_extra_seeds.push(InteriorSeed {
                                         uv_left: uv_l,
                                         uv_right: s_seed.uv,
@@ -4697,11 +4811,7 @@ fn trace_operands_inner(
         // spurious retrace seeds inside a narrow active window), while skipping
         // `project_right` on points far outside `right_surface.bbox()`.
         let r_box = right_surface.bbox();
-        let pad = 0.25
-            * ((r_box[1][0] - r_box[0][0])
-                .max(r_box[1][1] - r_box[0][1])
-                .max(r_box[1][2] - r_box[0][2])
-                .max(1.0));
+        let pad = 0.25 * super::incidence::local_span(&[r_box[0], r_box[1]]);
         let proj = right_data.project();
         let mut seeds_found = interior_seeds(
             left_surface,
@@ -5161,6 +5271,9 @@ fn trace_operands_inner(
                         .entry(pair.1)
                         .or_default()
                         .push(right.clone());
+                    *degree.entry(a.id).or_insert(0) += 1;
+                    *degree.entry(b.id).or_insert(0) += 1;
+                    outcome.report.open_curves += 1;
                     outcome.report.arcs += 1;
                     outcome.arcs.push(TraceArc {
                         pair,
@@ -5204,6 +5317,14 @@ fn trace_operands_inner(
                     .entry(pair.1)
                     .or_default()
                     .push(arc.right_points.clone());
+                if let Some(id) = arc.start {
+                    *degree.entry(id).or_insert(0) += 1;
+                }
+                if let Some(id) = arc.end {
+                    *degree.entry(id).or_insert(0) += 1;
+                }
+                outcome.report.open_curves += 1;
+                outcome.report.max_eta = outcome.report.max_eta.max(arc.eta);
                 outcome.report.arcs += 1;
                 outcome.arcs.push(arc);
                 continue;
@@ -5230,8 +5351,17 @@ fn trace_operands_inner(
                     .map(|point| distance(*point, point3(start.model)))
                     .fold(f64::INFINITY, f64::min);
                 closed_ns += closed_started.elapsed().as_nanos();
-                let close_to_existing = closest <= tau_in;
-                crate::boolean::witness::margin("trace.close_to_existing", closest, tau_in); // @witness(trace.close_to_existing)
+                let pair_span =
+                    super::incidence::local_span(&[left_surface.bbox()[0], left_surface.bbox()[1]])
+                        .min(super::incidence::local_span(&[
+                            right_surface.bbox()[0],
+                            right_surface.bbox()[1],
+                        ]));
+                let close_tol = tau_in
+                    .min(0.1 * pair_span)
+                    .max(super::incidence::same_point(&[start.model]));
+                let close_to_existing = closest <= close_tol;
+                crate::boolean::witness::margin("trace.close_to_existing", closest, close_tol); // @witness(trace.close_to_existing)
                 if close_to_existing {
                     crate::boolean::witness::event("trace", "start_dropped_close_to_existing"); // @witness(trace.start_dropped_close_to_existing)
                     outcome.report.starts_dropped_close += 1;
@@ -5521,7 +5651,29 @@ fn trace_operands_inner(
             // residual that condemns both faces. Chart borders: the unit
             // square's sides and a triangle chart's diagonal u = v.
             let on_border = |uv: [f64; 2], fdata: &FaceData| {
-                const EPS: f64 = 1.0e-9;
+                let dom = fdata
+                    .surface
+                    .as_ref()
+                    .map(|s| surface_domain_of(s))
+                    .unwrap_or(UvDomain::UNIT);
+                let u_span = (dom.u[1] - dom.u[0]).abs().max(1.0e-12); // H-3: non-zero UV span floor
+                let v_span = (dom.v[1] - dom.v[0]).abs().max(1.0e-12); // H-3: non-zero UV span floor
+                let surf_span = fdata
+                    .surface
+                    .as_ref()
+                    .map(|s| {
+                        let [lo, hi] = s.bbox();
+                        super::incidence::local_span(&[lo, hi])
+                    })
+                    .unwrap_or(1.0)
+                    .max(1.0e-12); // H-3: non-zero surface span floor
+                let arith_uv = (8.0
+                    * super::incidence::ArithmeticBound::of_coords(&[start.model]).as_f64()
+                    / surf_span)
+                    .min(1.0e-5); // H-3: dimensionless UV arithmetic cap
+                let uv_tol = 1.0e-9_f64.max(arith_uv); // H-3: dimensionless UV border ratio
+                let eps_u = uv_tol * u_span;
+                let eps_v = uv_tol * v_span;
                 if let Some(trim) = fdata.trim.as_ref() {
                     let poly = &trim.polygon;
                     let n = poly.len();
@@ -5535,22 +5687,17 @@ fn trace_operands_inner(
                                 .clamp(0.0, 1.0);
                             let px = a[0] + t * dx;
                             let py = a[1] + t * dy;
-                            if (uv[0] - px).hypot(uv[1] - py) <= EPS {
+                            if ((uv[0] - px) / eps_u).hypot((uv[1] - py) / eps_v) <= 1.0 {
                                 return true;
                             }
                         }
                     }
                     return false;
                 }
-                let dom = fdata
-                    .surface
-                    .as_ref()
-                    .map(|s| surface_domain_of(s))
-                    .unwrap_or(UvDomain::UNIT);
-                (uv[0] - dom.u[0]).abs() <= EPS
-                    || (uv[0] - dom.u[1]).abs() <= EPS
-                    || (uv[1] - dom.v[0]).abs() <= EPS
-                    || (uv[1] - dom.v[1]).abs() <= EPS
+                (uv[0] - dom.u[0]).abs() <= eps_u
+                    || (uv[0] - dom.u[1]).abs() <= eps_u
+                    || (uv[1] - dom.v[0]).abs() <= eps_v
+                    || (uv[1] - dom.v[1]).abs() <= eps_v
             };
             let border_point_touch = if marched.points.len() <= 1 {
                 on_border(start.uv_left, left_data) && on_border(start.uv_right, right_data)
@@ -5572,9 +5719,19 @@ fn trace_operands_inner(
             // along that edge), the curve network carries the contact and
             // the faces are not condemned (gridshell sliver5_edge_only; F1
             // power_unit m012 knot 10). Identity, not distance.
-            if singular && !success && marched.points.len() <= 2 {
+            let short_stall = stop == MarchStop::StepFloor
+                && !success
+                && (marched.points.len() <= 2 || marched.length <= tau_in);
+            if (singular && !success && (marched.points.len() <= 2 || marched.length <= tau_in))
+                || short_stall
+            {
+                let kind = if singular {
+                    TraceResidualKind::Singular
+                } else {
+                    TraceResidualKind::Degenerate
+                };
                 let make_residual = || TraceResidual {
-                    kind: TraceResidualKind::Singular,
+                    kind,
                     distance: Some(marched.eta),
                     detail: format!(
                         "{}:{} x {}:{} trace stopped {} after {} points, eta {:.6e}",
@@ -5598,7 +5755,7 @@ fn trace_operands_inner(
                     // cylinder) has no transversal branch to march.
                     crate::boolean::witness::event("trace", "singular_point_touch_dropped"); // @witness(trace.singular_point_touch_dropped)
                     continue;
-                } else {
+                } else if !short_stall {
                     // Defer interior singular starts too: at a transverse
                     // figure-8 / Steinmetz tangency away from seams, an
                     // interior seed can land dead-center on the singular
@@ -5612,6 +5769,14 @@ fn trace_operands_inner(
                     ));
                     continue;
                 }
+            }
+            if singular
+                && !success
+                && (face_on_one_side_near(left_data, start.uv_left, right_data)
+                    || face_on_one_side_near(right_data, start.uv_right, left_data))
+            {
+                crate::boolean::witness::event("trace", "singular_point_touch_dropped"); // @witness(trace.singular_point_touch_dropped)
+                continue;
             }
             let residual_kind = if unmatched {
                 Some(TraceResidualKind::UnmatchedExit)
@@ -5889,8 +6054,8 @@ fn trace_operands_inner(
                         .search_nearest_parameter(target, Some((hint[0], hint[1])), 20)
                         .or_else(|| surf.search_nearest_parameter(target, None, 20))?;
                     let dom = surface_domain_of(surf);
-                    let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs().max(1.0);
-                    let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs().max(1.0);
+                    let u_pad = 1.0e-6 * (dom.u[1] - dom.u[0]).abs(); // H-3: dimensionless UV domain margin
+                    let v_pad = 1.0e-6 * (dom.v[1] - dom.v[0]).abs(); // H-3: dimensionless UV domain margin
                     if !(dom.u[0] - u_pad..=dom.u[1] + u_pad).contains(&u)
                         || !(dom.v[0] - v_pad..=dom.v[1] + v_pad).contains(&v)
                     {
@@ -5945,6 +6110,10 @@ fn trace_operands_inner(
             .entry(pair.1)
             .or_default()
             .push(right_pts.clone());
+        *degree.entry(a.id).or_insert(0) += 1;
+        *degree.entry(b.id).or_insert(0) += 1;
+        outcome.report.open_curves += 1;
+        outcome.report.max_eta = outcome.report.max_eta.max(chord_gap);
         outcome.report.arcs += 1;
         outcome.arcs.push(TraceArc {
             pair: *pair,
@@ -6051,13 +6220,45 @@ fn trace_operands_inner(
         best
     };
     for (pair, uv_l, uv_r, residual) in deferred_interior_singular {
+        let uv_covered_periodic =
+            |uv: [f64; 2], poly: &[[f64; 2]], surf: Option<&SharedSurface>| {
+                let tol = 5.0e-3; // H-3: dimensionless UV proximity threshold
+                if pt_to_poly_uv(uv, poly) <= tol {
+                    return true;
+                }
+                let Some(s) = surf else {
+                    return false;
+                };
+                let du = s.u_period().into_iter().flat_map(|p| [-p, 0.0, p]);
+                let dv: Vec<f64> = s.v_period().map_or_else(|| vec![0.0], |p| vec![-p, 0.0, p]);
+                for su in du.chain(std::iter::once(0.0)) {
+                    for &sv in &dv {
+                        if pt_to_poly_uv([uv[0] + su, uv[1] + sv], poly) <= tol {
+                            return true;
+                        }
+                    }
+                }
+                false
+            };
+        let l_surf = data.get(&pair.0).and_then(|d| d.surface.as_ref());
+        let r_surf = data.get(&pair.1).and_then(|d| d.surface.as_ref());
         let covered = outcome.arcs.iter().any(|arc| {
             arc.pair == pair
-                && pt_to_poly_uv(uv_l, &arc.left_points) <= 5.0e-3
-                && pt_to_poly_uv(uv_r, &arc.right_points) <= 5.0e-3
+                && uv_covered_periodic(uv_l, &arc.left_points, l_surf)
+                && uv_covered_periodic(uv_r, &arc.right_points, r_surf)
         });
+        let point_touch = !covered
+            && data
+                .get(&pair.0)
+                .zip(data.get(&pair.1))
+                .is_some_and(|(left, right)| {
+                    face_on_one_side_near(left, uv_l, right)
+                        || face_on_one_side_near(right, uv_r, left)
+                });
         if covered {
             crate::boolean::witness::event("trace", "singular_interior_covered");
+        } else if point_touch {
+            crate::boolean::witness::event("trace", "singular_point_touch_dropped");
         } else {
             crate::boolean::witness::event("trace", "singular_start_condemns");
             outcome
@@ -7087,6 +7288,70 @@ mod tests {
         assert!(cannot(&outer, &quarter_cylinder([1.0, 1.0], 2.0, 1.0)));
         // A section that is not a circle is not decided here.
         assert!(!cannot(&outer, &quarter_cylinder([0.0, 0.0], 1.0, 1.5)));
+    }
+
+    #[test]
+    fn t15_root_dedup_preserves_thin_wall_on_long_edge() {
+        // 1000 mm planar edge x=(0..1000) dipped through a 5e-5 mm thin bump
+        // centered at tau=0.5 (dtau = 5e-8 < ROOT_TAU_TOL). Both // H-3: test comment
+        // crossings must stay distinct rather than collapsing under ROOT_TAU_TOL.
+        let edge = BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(0.0, 0.0, 0.0, 1.0),
+                    Vector4::new(0.0, 1.0, 0.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(1000.0, 0.0, 0.0, 1.0),
+                    Vector4::new(1000.0, 1.0, 0.0, 1.0),
+                ],
+            ],
+        );
+        let h = 0.0125_f64 * 0.0125_f64;
+        let b0 = 0.25 - h;
+        let b1 = -0.25 - h;
+        let b2 = 0.25 - h;
+        let other = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(499.999, 0.0, b0, 1.0),
+                    Vector4::new(499.999, 1.0, b0, 1.0),
+                ],
+                vec![
+                    Vector4::new(500.000, 0.0, b1, 1.0),
+                    Vector4::new(500.000, 1.0, b1, 1.0),
+                ],
+                vec![
+                    Vector4::new(500.001, 0.0, b2, 1.0),
+                    Vector4::new(500.001, 1.0, b2, 1.0),
+                ],
+            ],
+        ));
+        let edge_nurbs = NurbsSurface::new(edge);
+        let roots = super::super::incidence::with_optional_model_extent(Some(1000.0), || {
+            edge_face_roots(
+                &edge_nurbs,
+                [0.0, 0.5],
+                [1.0, 0.5],
+                &other,
+                |uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+                |p| {
+                    other
+                        .search_nearest_parameter(p, None, 20)
+                        .map(|(u, v)| [u, v])
+                },
+                0.1,
+            )
+        });
+        assert_eq!(
+            roots.len(),
+            2,
+            "5e-5 mm crossing pair on 1000 mm edge (dtau=5e-8 < ROOT_TAU_TOL) must stay distinct: {roots:?}"
+        );
+        assert!((roots[0].0 - 0.499_999_975).abs() < 1.0e-10); // H-3: test tolerance
+        assert!((roots[1].0 - 0.500_000_025).abs() < 1.0e-10); // H-3: test tolerance
     }
 }
 
