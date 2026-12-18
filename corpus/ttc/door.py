@@ -1136,7 +1136,8 @@ class Plane(_Frame):
             _refuse("Plane algebra is recorded client-layer data; no kernel row")
         o = (0.0, 0.0, 0.0) if origin is None else _point3(origin)
         if z_dir is None:
-            _refuse("Plane algebra is recorded client-layer data; no kernel row")
+            # build123d's default normal; its x axis is then +X, as below.
+            z_dir = (0.0, 0.0, 1.0)
         # Fixed-order orthonormalization of the recorded x/z frame:
         #   y = normalize(z x x), then x = normalize(y x z).
         z_axis = _vnormalize(_point3(z_dir))
@@ -8816,6 +8817,22 @@ class Solid:
         if plane is not None and isinstance(plane, Plane):
             return plane * Sphere(radius)
         return Sphere(radius)
+
+    @classmethod
+    def make_box(cls, length, width, height, plane=None, **kwargs):
+        """build123d ``Solid.make_box``: one corner on the plane origin."""
+        box = Box(length, width, height, align=(Align.MIN, Align.MIN, Align.MIN))
+        if plane is not None and isinstance(plane, Plane):
+            return plane * box
+        return box
+
+    @classmethod
+    def make_torus(cls, major_radius, minor_radius, plane=None, **kwargs):
+        """build123d ``Solid.make_torus``: centred on the plane origin."""
+        torus = Torus(major_radius, minor_radius)
+        if plane is not None and isinstance(plane, Plane):
+            return plane * torus
+        return torus
 
 
 # ---------------------------------------------------------------------------
