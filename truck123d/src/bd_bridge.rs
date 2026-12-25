@@ -7412,12 +7412,31 @@ mod tests {
     /// positional argument and returns stdout. The corpus door's authoring
     /// rows are pure client-side data, so no native-module staging is needed.
     fn run_door_python(script: &str) -> String {
-        let output = std::process::Command::new("python")
-            .arg("-c")
-            .arg(script)
-            .arg(corpus_ttc_dir())
-            .output()
-            .expect("spawn python for the door row");
+        let mut candidates: Vec<std::ffi::OsString> = Vec::with_capacity(3);
+        if let Some(py) = std::env::var_os("PYO3_PYTHON").filter(|v| !v.is_empty()) {
+            candidates.push(py);
+        }
+        candidates.push(std::ffi::OsString::from("python3"));
+        candidates.push(std::ffi::OsString::from("python"));
+        let door_dir = corpus_ttc_dir();
+        let output = candidates
+            .into_iter()
+            .find_map(|exe| {
+                match std::process::Command::new(&exe)
+                    .arg("-c")
+                    .arg(script)
+                    .arg(&door_dir)
+                    .output()
+                {
+                    Ok(out) => Some(Ok(out)),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+                    Err(e) => Some(Err(e)),
+                }
+            })
+            .unwrap_or_else(|| {
+                panic!("spawn python interpreter (PYO3_PYTHON/python3/python) for the door row")
+            })
+            .unwrap_or_else(|e| panic!("run python for the door row: {e}"));
         assert!(
             output.status.success(),
             "python failed:\nstdout:{}\nstderr:{}",
