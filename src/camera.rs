@@ -131,4 +131,45 @@ mod tests {
         assert!((ndc.x - 1.0 / 1.1).abs() < 1.0e-4);
         assert!((ndc.y - 1.0 / 1.1).abs() < 1.0e-4);
     }
+
+    #[test]
+    fn named_views_are_deterministic_and_finite() {
+        let bounds = Bounds {
+            min: [-2.0, -1.0, -0.5],
+            max: [2.0, 1.0, 0.5],
+        };
+        for kind in [CameraKind::Perspective, CameraKind::Orthographic] {
+            for view in [
+                NamedView::Front,
+                NamedView::Rear,
+                NamedView::Left,
+                NamedView::Right,
+                NamedView::Top,
+                NamedView::Bottom,
+                NamedView::Iso,
+            ] {
+                let cfg = ViewConfig::named(view, kind);
+                let first = prepare_camera(&cfg, &bounds, [800, 600]);
+                let second = prepare_camera(&cfg, &bounds, [800, 600]);
+                assert_eq!(first.id, view.id());
+                assert_eq!(first.view_projection, second.view_projection);
+                assert_eq!(first.position, second.position);
+                assert_eq!(first.target, second.target);
+                assert_eq!(first.up, second.up);
+                assert!(first.view_projection.is_finite());
+            }
+        }
+    }
+
+    #[test]
+    fn degenerate_bounds_and_zero_direction_remain_finite() {
+        let bounds = Bounds {
+            min: [1.0, 2.0, 3.0],
+            max: [1.0, 2.0, 3.0],
+        };
+        let mut view = ViewConfig::named(NamedView::Iso, CameraKind::Perspective);
+        view.direction = [0.0, 0.0, 0.0];
+        let camera = prepare_camera(&view, &bounds, [512, 512]);
+        assert!(camera.view_projection.is_finite());
+    }
 }
