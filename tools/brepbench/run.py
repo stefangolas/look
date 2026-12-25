@@ -26,21 +26,25 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+import concurrent.futures
 import gzip
 import importlib.util
 import json
 import math
 import os
 from pathlib import Path
+import re
+import resource
 import struct
 import subprocess
 import sys
 import tempfile
+import time
 from typing import Any, Mapping, Sequence
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
-    sys.path.append(str(REPO_ROOT))
+    sys.path.insert(0, str(REPO_ROOT))
 
 from tools.brepbench.cases import (  # noqa: E402
     ALL_BREPBENCH_STRATA,
@@ -64,22 +68,50 @@ CHUNK_JSON = 0x4E4F534A
 CHUNK_BIN = 0x004E4942
 MESH_VOLUME_REL_TOL = 2.0e-2
 STEP_SCALAR_REL_TOL = 1.0e-12
+_TIMING_LINE_RE = re.compile(
+    r"^TIMING\s+(\S+)\s+([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)s(?:\s|$)"
+)
 _STEP_READER_ATTRS = (
     "bd_inspect_step",
     "bd_read_step",
     "bd_verify_step",
     "bd_step_facts",
 )
+_CANONICAL_GRADES: dict[str, str] = {
+    "certified": "Certified",
+    "snapped": "Snapped",
+    "floatdecided": "FloatDecided",
+    "float_decided": "FloatDecided",
+}
 
 
-def _load_module_from_file(so_path: Path) -> Any:
-    spec = importlib.util.spec_from_file_location("truck123d", so_path)
-    if spec is None or spec.loader is None:
-        raise ImportError(f"Cannot build import spec for {so_path}")
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules["truck123d"] = mod
-    spec.loader.exec_module(mod)
-    return mod
+def normalize_grade(grade: Any) -> str | None:
+    if not isinstance(grade, str):
+        return None
+    stripped = grade.strip()
+    if not stripped:
+        return None
+    return _CANONICAL_GRADES.get(stripped.lower(), stripped)
+
+
+def _percentile(values: Sequence[float], q: float) -> float:
+    if not values:
+        return 0.0
+    xs = sorted(float(v) for v in values)
+    if len(xs) == 1:
+        return xs[0]
+    pos = (q / 100.0) * (len(xs) - 1)
+    lo = int(math.floor(pos))
+    hi = int(math.ceil(pos))
+    if lo == hi:
+        return xs[lo]
+    frac = pos - lo
+    return xs[lo] * (1.0 - frac) + xs[hi] * frac
+
+
+def _peak_rss_bytes_from_ru(ru: resource.struct_rusage) -> int:
+    rss_mult = 1 if sys.platform == "darwin" else 1024
+    return int(ru.ru_maxrss * rss_mult)
 
 
 def _load_truck123d(ext_path: Path | str | None = None) -> Any:
@@ -87,32 +119,14 @@ def _load_truck123d(ext_path: Path | str | None = None) -> Any:
         so_path = Path(ext_path).resolve()
         if not so_path.is_file():
             raise FileNotFoundError(f"truck123d extension not found at {so_path}")
-        return _load_module_from_file(so_path)
-    for env_key in ("TRUCK123D_PYEXT", "TRUCK123D_EXT"):
-        env_val = os.environ.get(env_key, "").strip()
-        if not env_val:
-            continue
-        cand = Path(env_val).resolve()
-        if cand.is_file():
-            return _load_module_from_file(cand)
-        if cand.is_dir():
-            cand_str = str(cand)
-            if cand_str in sys.path:
-                sys.path.remove(cand_str)
-            sys.path.insert(0, cand_str)
-            existing = sys.modules.get("truck123d")
-            if existing is not None and not hasattr(existing, "bd_realize_facts"):
-                sys.modules.pop("truck123d", None)
-            break
+        spec = importlib.util.spec_from_file_location("truck123d", so_path)
+        if spec is None or spec.loader is None:
+            raise ImportError(f"Cannot build import spec for {so_path}")
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["truck123d"] = mod
+        spec.loader.exec_module(mod)
+        return mod
     import truck123d  # type: ignore[import-not-found]
-
-    if not hasattr(truck123d, "bd_realize_facts") and getattr(truck123d, "__file__", None) is None:
-        repo_str = str(REPO_ROOT)
-        sys.path[:] = [p for p in sys.path if p not in ("", repo_str)] + [
-            p for p in sys.path if p in ("", repo_str)
-        ]
-        sys.modules.pop("truck123d", None)
-        import truck123d  # type: ignore[import-not-found]
 
     return truck123d
 
@@ -598,6 +612,7 @@ def _run_step_fixture_case(
         "volume": volume,
         "area": area,
         "exact_available": True,
+        "grade": rep.get("grade"),
         "step_fixture": str(fixture_path),
         "step_import": rep,
         "topology": {
@@ -830,6 +845,7 @@ def _run_case_impl(
             "bbox_diag": bbox_diag,
             "deflection": deflection,
             "exact_available": True,
+            "grade": facts.get("grade"),
             "mesh_volume_rel_err": mesh_vol_rel_err,
             "topology": {
                 "valid": bool(facts["valid"]),
@@ -867,6 +883,19 @@ def _run_case_impl(
         }
 
 
+def _parse_stage_timings_ms(stderr: str) -> dict[str, float]:
+    totals_ms: dict[str, float] = {}
+    for line in stderr.splitlines():
+        match = _TIMING_LINE_RE.match(line.strip())
+        if match is None:
+            continue
+        label = match.group(1)
+        secs = float(match.group(2))
+        if math.isfinite(secs):
+            totals_ms[label] = totals_ms.get(label, 0.0) + secs * 1000.0
+    return {label: round(ms, 3) for label, ms in totals_ms.items()}
+
+
 def run_case(
     case_id: str,
     out_stl: Path,
@@ -881,6 +910,8 @@ def run_case(
 ) -> dict[str, Any]:
     out_stl_path = Path(out_stl)
     out_step_path = Path(out_step) if out_step is not None else None
+    ru_before = resource.getrusage(resource.RUSAGE_SELF)
+    t0 = time.perf_counter()
     result = _run_case_impl(
         case_id,
         out_stl_path,
@@ -892,9 +923,194 @@ def run_case(
         verify_step=verify_step,
         look_bin=look_bin,
     )
+    elapsed_s = time.perf_counter() - t0
+    ru_after = resource.getrusage(resource.RUSAGE_SELF)
+    result["elapsed_s"] = elapsed_s
+    result["cpu_user_ms"] = max(0.0, (ru_after.ru_utime - ru_before.ru_utime) * 1000.0)
+    result["cpu_sys_ms"] = max(0.0, (ru_after.ru_stime - ru_before.ru_stime) * 1000.0)
+    result["peak_rss_bytes"] = _peak_rss_bytes_from_ru(ru_after)
     if result.get("status") != "ok":
         _cleanup_outputs(out_stl_path, out_step_path)
     return result
+
+
+def _run_case_subprocess(
+    case_id: str,
+    stratum: str,
+    out_stl: Path,
+    *,
+    out_step: Path | None = None,
+    ext_path: Path | str | None = None,
+    verify_step: bool = False,
+    look_bin: Path | str | None = None,
+    case_timeout: float | None = None,
+    stage_timing: bool | None = None,
+) -> dict[str, Any]:
+    cmd = [
+        sys.executable,
+        str(Path(__file__).resolve()),
+        "run",
+        case_id,
+        str(out_stl),
+    ]
+    if out_step is not None:
+        cmd.append(str(out_step))
+    if ext_path is not None:
+        cmd.extend(["--ext", str(ext_path)])
+    if verify_step:
+        cmd.append("--verify-step")
+    if look_bin is not None:
+        cmd.extend(["--look-bin", str(look_bin)])
+    collect_stages = (os.environ.get("LOOK_STAGE_TIMING") == "1") if stage_timing is None else bool(stage_timing)
+    run_kwargs: dict[str, Any] = {
+        "capture_output": True,
+        "text": True,
+        "check": False,
+        "timeout": case_timeout,
+    }
+    if stage_timing is True:
+        run_kwargs["env"] = {**os.environ, "LOOK_STAGE_TIMING": "1"}
+    elif stage_timing is False and "LOOK_STAGE_TIMING" in os.environ:
+        child_env = dict(os.environ)
+        child_env.pop("LOOK_STAGE_TIMING", None)
+        run_kwargs["env"] = child_env
+    t0 = time.perf_counter()
+    try:
+        proc = subprocess.run(cmd, **run_kwargs)
+    except subprocess.TimeoutExpired as exc:
+        elapsed_s = time.perf_counter() - t0
+        _cleanup_outputs(out_stl, out_step)
+        payload: dict[str, Any] = {
+            "status": "error",
+            "case": case_id,
+            "stratum": stratum,
+            "refusal_class": "TimeoutExpired",
+            "reason": f"timed out after {case_timeout}s",
+            "elapsed_s": elapsed_s,
+            "cpu_user_ms": 0.0,
+            "cpu_sys_ms": 0.0,
+            "peak_rss_bytes": 0,
+        }
+        if collect_stages:
+            raw_err = exc.stderr or ""
+            err_text = (
+                raw_err.decode("utf-8", errors="replace")
+                if isinstance(raw_err, bytes)
+                else str(raw_err)
+            )
+            payload["stages_ms"] = _parse_stage_timings_ms(err_text)
+        return payload
+    elapsed_s = time.perf_counter() - t0
+    lines = [ln.strip() for ln in (proc.stdout or "").splitlines() if ln.strip()]
+    if lines:
+        try:
+            payload = json.loads(lines[-1])
+            if isinstance(payload, dict):
+                payload.setdefault("elapsed_s", elapsed_s)
+                payload.setdefault("cpu_user_ms", 0.0)
+                payload.setdefault("cpu_sys_ms", 0.0)
+                payload.setdefault("peak_rss_bytes", 0)
+                if collect_stages:
+                    payload["stages_ms"] = _parse_stage_timings_ms(proc.stderr or "")
+                return payload
+        except json.JSONDecodeError:
+            pass
+    _cleanup_outputs(out_stl, out_step)
+    detail = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()
+    payload = {
+        "status": "error",
+        "case": case_id,
+        "stratum": stratum,
+        "refusal_class": "SubprocessError",
+        "reason": f"exit={proc.returncode}: {detail[-400:]}",
+        "elapsed_s": elapsed_s,
+        "cpu_user_ms": 0.0,
+        "cpu_sys_ms": 0.0,
+        "peak_rss_bytes": 0,
+    }
+    if collect_stages:
+        payload["stages_ms"] = _parse_stage_timings_ms(proc.stderr or "")
+    return payload
+
+
+def summarize_batch_results(rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """Summarize status, epistemic grades, wall/CPU time, peak RSS, and stage timings."""
+    status_counts = {"ok": 0, "refused": 0, "error": 0}
+    by_grade: dict[str, int] = {"Certified": 0, "Snapped": 0, "FloatDecided": 0, "ungraded": 0}
+    elapsed_vals: list[float] = []
+    rss_vals: list[float] = []
+    cpu_user_total = 0.0
+    cpu_sys_total = 0.0
+    stage_buckets: dict[str, list[float]] = {}
+    stage_timing_cases = 0
+
+    for row in rows:
+        st = str(row.get("status") or "error")
+        status_counts[st] = status_counts.get(st, 0) + 1
+
+        grade = normalize_grade(row.get("grade"))
+        if grade is None:
+            by_grade["ungraded"] += 1
+        else:
+            by_grade[grade] = by_grade.get(grade, 0) + 1
+
+        raw_elapsed = row.get("elapsed_s")
+        if isinstance(raw_elapsed, (int, float)) and not isinstance(raw_elapsed, bool) and math.isfinite(float(raw_elapsed)):
+            elapsed_vals.append(max(0.0, float(raw_elapsed)))
+
+        raw_rss = row.get("peak_rss_bytes")
+        if isinstance(raw_rss, (int, float)) and not isinstance(raw_rss, bool) and int(raw_rss) > 0:
+            rss_vals.append(float(int(raw_rss)))
+
+        raw_cu = row.get("cpu_user_ms")
+        if isinstance(raw_cu, (int, float)) and not isinstance(raw_cu, bool) and math.isfinite(float(raw_cu)):
+            cpu_user_total += max(0.0, float(raw_cu))
+        raw_cs = row.get("cpu_sys_ms")
+        if isinstance(raw_cs, (int, float)) and not isinstance(raw_cs, bool) and math.isfinite(float(raw_cs)):
+            cpu_sys_total += max(0.0, float(raw_cs))
+
+        stages = row.get("stages_ms")
+        if isinstance(stages, Mapping) and stages:
+            stage_timing_cases += 1
+            for label, val in stages.items():
+                if isinstance(val, (int, float)) and not isinstance(val, bool) and math.isfinite(float(val)):
+                    stage_buckets.setdefault(str(label), []).append(max(0.0, float(val)))
+
+    stages_summary: dict[str, dict[str, Any]] = {}
+    for label, vals in sorted(
+        stage_buckets.items(),
+        key=lambda kv: (-sum(kv[1]), kv[0]),
+    ):
+        stages_summary[label] = {
+            "count": len(vals),
+            "total_ms": round(sum(vals), 3),
+            "p50_ms": round(_percentile(vals, 50.0), 3),
+            "p95_ms": round(_percentile(vals, 95.0), 3),
+            "max_ms": round(max(vals), 3),
+        }
+
+    return {
+        "total": len(rows),
+        "status_counts": status_counts,
+        "by_grade": by_grade,
+        "elapsed_s": {
+            "total_s": round(sum(elapsed_vals), 6),
+            "p50_s": round(_percentile(elapsed_vals, 50.0), 6),
+            "p95_s": round(_percentile(elapsed_vals, 95.0), 6),
+            "max_s": round(max(elapsed_vals) if elapsed_vals else 0.0, 6),
+        },
+        "memory": {
+            "max_peak_rss_bytes": int(max(rss_vals)) if rss_vals else 0,
+            "p50_peak_rss_bytes": int(round(_percentile(rss_vals, 50.0))) if rss_vals else 0,
+            "p95_peak_rss_bytes": int(round(_percentile(rss_vals, 95.0))) if rss_vals else 0,
+        },
+        "cpu": {
+            "total_user_ms": round(cpu_user_total, 3),
+            "total_sys_ms": round(cpu_sys_total, 3),
+        },
+        "stage_timing_cases": stage_timing_cases,
+        "stages_ms": stages_summary,
+    }
 
 
 def run_batch(
@@ -902,13 +1118,27 @@ def run_batch(
     ext_path: Path | str | None = None,
     strata: Sequence[str] | None = None,
     prefix: str | None = None,
+    catalog: bool = False,
     dump_dir: Path | None = None,
     verify_step: bool = False,
     look_bin: Path | str | None = None,
+    jobs: int = 1,
+    case_timeout: float | None = None,
+    stage_timing: bool = False,
 ) -> dict[str, Any]:
-    ctx = _install_door(ext_path)
+    max_workers = max(1, int(jobs))
+    use_subproc = max_workers > 1 or case_timeout is not None or stage_timing
+    ctx = None if use_subproc else _install_door(ext_path)
     selected: list[BRepBenchCase]
-    if strata:
+    if catalog:
+        cids = sorted(CATALOG_612)
+        if prefix:
+            cids = [cid for cid in cids if cid.startswith(prefix)]
+        selected = [get_catalog_case(cid) for cid in cids]
+        if strata:
+            wanted = set(strata)
+            selected = [c for c in selected if c.stratum in wanted]
+    elif strata:
         wanted = set(strata)
         selected = [c for c in BREPBENCH_CASES if c.stratum in wanted]
     elif prefix:
@@ -937,17 +1167,39 @@ def run_batch(
     by_stratum: dict[str, dict[str, int]] = {}
     with tempfile.TemporaryDirectory(prefix="brepbench_batch_") as td:
         td_path = Path(td)
-        for idx, case in enumerate(selected):
-            step_path = (td_path / f"case_{idx}.step") if verify_step else None
-            res = run_case(
-                case.case_id,
-                td_path / f"case_{idx}.stl",
-                out_step=step_path,
-                ext_path=ext_path,
-                door_ctx=ctx,
-                verify_step=verify_step,
-                look_bin=look_bin,
-            )
+        if use_subproc:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+                futures = [
+                    pool.submit(
+                        _run_case_subprocess,
+                        case.case_id,
+                        case.stratum,
+                        td_path / f"case_{idx}.stl",
+                        out_step=(td_path / f"case_{idx}.step") if verify_step else None,
+                        ext_path=ext_path,
+                        verify_step=verify_step,
+                        look_bin=look_bin,
+                        case_timeout=case_timeout,
+                        stage_timing=True if stage_timing else None,
+                    )
+                    for idx, case in enumerate(selected)
+                ]
+                raw_results = [fut.result() for fut in futures]
+        else:
+            raw_results = [
+                run_case(
+                    case.case_id,
+                    td_path / f"case_{idx}.stl",
+                    out_step=(td_path / f"case_{idx}.step") if verify_step else None,
+                    ext_path=ext_path,
+                    door_ctx=ctx,
+                    verify_step=verify_step,
+                    look_bin=look_bin,
+                )
+                for idx, case in enumerate(selected)
+            ]
+
+        for case, res in zip(selected, raw_results):
             res["expected_outcome"] = case.expected_outcome
             if dump_arrays is not None and res["status"] == "ok":
                 ref_key = f"{case.case_id.replace('/', '__')}/facts_continuous"
@@ -969,6 +1221,7 @@ def run_batch(
     return {
         "total": len(rows),
         "by_stratum": by_stratum,
+        "summary": summarize_batch_results(rows),
         "results": rows,
     }
 
@@ -995,9 +1248,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     p_batch.add_argument("--ext", type=Path, default=None)
     p_batch.add_argument("--stratum", action="append", default=None)
     p_batch.add_argument("--prefix", default=None)
+    p_batch.add_argument(
+        "--catalog",
+        action="store_true",
+        help="Sweep the full 612-case CATALOG_612 corpus instead of legacy BREPBENCH_CASES",
+    )
     p_batch.add_argument("--dump-dir", type=Path, default=None)
     p_batch.add_argument("--verify-step", action="store_true", help="Export and verify STEP for every batch case")
     p_batch.add_argument("--look-bin", type=Path, default=None, help="Optional look binary for `look inspect` STEP verification")
+    p_batch.add_argument("--jobs", type=int, default=1, help="Parallel worker processes for batch cases")
+    p_batch.add_argument(
+        "--case-timeout",
+        type=float,
+        default=None,
+        help="Per-case wall-clock timeout in seconds (runs each case in an isolated subprocess)",
+    )
+    p_batch.add_argument(
+        "--timing",
+        action="store_true",
+        help="Enable LOOK_STAGE_TIMING=1 subprocess capture for per-stage timing breakdown",
+    )
 
     args = ap.parse_args(raw_argv)
     if args.cmd == "run":
@@ -1015,9 +1285,13 @@ def main(argv: Sequence[str] | None = None) -> int:
         ext_path=args.ext,
         strata=args.stratum,
         prefix=args.prefix,
+        catalog=args.catalog,
         dump_dir=args.dump_dir,
         verify_step=args.verify_step,
         look_bin=args.look_bin,
+        jobs=args.jobs,
+        case_timeout=args.case_timeout,
+        stage_timing=args.timing,
     )
     print(json.dumps(out, indent=2, sort_keys=True))
     has_errors = any(r["status"] == "error" for r in out["results"])
