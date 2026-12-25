@@ -107,9 +107,11 @@ macro_rules! prelude {
 
 #[doc(hidden)]
 pub mod empty_geometries {
-    #![allow(missing_debug_implementations)]
+    #[derive(Debug)]
     pub struct Point;
+    #[derive(Debug)]
     pub struct Curve;
+    #[derive(Debug)]
     pub struct Surface;
 }
 #[doc(hidden)]
