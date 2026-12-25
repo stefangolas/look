@@ -108,7 +108,7 @@ pub struct RenderArgs {
     #[arg(long, value_parser = parse_resolution, default_value = "1024x1024")]
     pub resolution: [u32; 2],
 
-    /// Use look defaults or the F3D 3.5/VTK compatibility profile.
+    /// Lighting profile: technical defaults, F3D 3.5/VTK match, studio, gallery, or cad-art.
     #[arg(long, value_enum, default_value = "technical")]
     pub preset: LightingPreset,
 
@@ -121,8 +121,8 @@ pub struct RenderArgs {
     #[arg(long, value_enum)]
     pub material_mode: Option<MaterialMode>,
 
-    #[arg(long, default_value_t = 0.35)]
-    pub ambient: f32,
+    #[arg(long)]
+    pub ambient: Option<f32>,
 
     #[arg(long, value_parser = parse_vec3, default_value = "-1,-2,-3", allow_hyphen_values = true)]
     pub light_direction: [f32; 3],
@@ -291,12 +291,11 @@ struct OutputResult {
 }
 
 pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
-    let f3d_match = args.preset == LightingPreset::F3dMatch;
-    let material_mode = args.material_mode.unwrap_or(if f3d_match {
-        MaterialMode::Source
-    } else {
-        MaterialMode::Technical
-    });
+    let preset = args.preset;
+    let f3d_match = preset == LightingPreset::F3dMatch;
+    let material_mode = args
+        .material_mode
+        .unwrap_or_else(|| preset.default_material_mode());
     let output = OutputConfig {
         directory: args.output_dir,
         naming: "{view}.png".to_owned(),
@@ -304,13 +303,9 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
     };
     let render = RenderConfig {
         resolution: args.resolution,
-        background: args.background.unwrap_or_else(|| {
-            if f3d_match {
-                "#333333".to_owned()
-            } else {
-                "#252525".to_owned()
-            }
-        }),
+        background: args
+            .background
+            .unwrap_or_else(|| preset.default_background().to_owned()),
         base_color: args.base_color,
         material_mode,
         antialias: args.antialias,
@@ -323,12 +318,12 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         }),
     };
     let lighting = LightingConfig {
-        preset: args.preset,
-        ambient: args.ambient,
+        preset,
+        ambient: args.ambient.unwrap_or_else(|| preset.default_ambient()),
         direction: args.light_direction,
         intensity: args
             .light_intensity
-            .unwrap_or(if f3d_match { 1.0 } else { 0.85 }),
+            .unwrap_or_else(|| preset.default_intensity()),
         color: args.light_color,
     };
     let views = args

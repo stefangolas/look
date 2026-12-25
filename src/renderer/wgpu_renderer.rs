@@ -1108,6 +1108,27 @@ fn globals_raw(
             (directions, colors, lighting.ambient)
         }
         LightingPreset::F3dMatch => f3d_35_light_kit(camera, lighting.intensity),
+        LightingPreset::Studio => rig_from_specs(
+            camera,
+            &STUDIO_LIGHTS,
+            light_color,
+            lighting.intensity,
+            lighting.ambient,
+        ),
+        LightingPreset::Gallery => rig_from_specs(
+            camera,
+            &GALLERY_LIGHTS,
+            light_color,
+            lighting.intensity,
+            lighting.ambient,
+        ),
+        LightingPreset::CadArt => rig_from_specs(
+            camera,
+            &CAD_ART_LIGHTS,
+            light_color,
+            lighting.intensity,
+            lighting.ambient,
+        ),
     };
     GlobalsRaw {
         view_projection: camera.view_projection.to_cols_array_2d(),
@@ -1124,13 +1145,116 @@ fn globals_raw(
     }
 }
 
-/// Reproduces vtkLightKit's defaults as used by F3D 3.5. Camera-light angles
-/// are elevation/azimuth pairs and all five directions are stored as rays
-/// traveling from the light toward the model.
-fn f3d_35_light_kit(
-    camera: &PreparedCamera,
-    intensity_scale: f32,
-) -> ([[f32; 4]; 5], [[f32; 4]; 5], f32) {
+struct RigLight {
+    elevation_deg: f32,
+    azimuth_deg: f32,
+    rgb: [f32; 3],
+    intensity: f32,
+}
+
+const STUDIO_LIGHTS: [RigLight; 5] = [
+    // Warm key, cool broad fill, crisp rim, subtle contour kicker, gentle bounce.
+    RigLight {
+        elevation_deg: 38.0,
+        azimuth_deg: -32.0,
+        rgb: [1.0, 0.96, 0.90],
+        intensity: 1.15,
+    },
+    RigLight {
+        elevation_deg: 18.0,
+        azimuth_deg: 48.0,
+        rgb: [0.84, 0.91, 1.0],
+        intensity: 0.50,
+    },
+    RigLight {
+        elevation_deg: 28.0,
+        azimuth_deg: 148.0,
+        rgb: [0.95, 0.97, 1.0],
+        intensity: 0.72,
+    },
+    RigLight {
+        elevation_deg: 12.0,
+        azimuth_deg: -135.0,
+        rgb: [0.98, 0.95, 0.92],
+        intensity: 0.42,
+    },
+    RigLight {
+        elevation_deg: -45.0,
+        azimuth_deg: 0.0,
+        rgb: [0.88, 0.90, 0.94],
+        intensity: 0.22,
+    },
+];
+
+const GALLERY_LIGHTS: [RigLight; 5] = [
+    // High warm spot, restrained cool fill, grazing rear/side rims, soft floor lift.
+    RigLight {
+        elevation_deg: 62.0,
+        azimuth_deg: -22.0,
+        rgb: [1.0, 0.93, 0.84],
+        intensity: 1.45,
+    },
+    RigLight {
+        elevation_deg: 8.0,
+        azimuth_deg: 55.0,
+        rgb: [0.78, 0.86, 1.0],
+        intensity: 0.30,
+    },
+    RigLight {
+        elevation_deg: 35.0,
+        azimuth_deg: 165.0,
+        rgb: [0.96, 0.96, 1.0],
+        intensity: 0.65,
+    },
+    RigLight {
+        elevation_deg: 22.0,
+        azimuth_deg: -155.0,
+        rgb: [0.98, 0.93, 0.88],
+        intensity: 0.38,
+    },
+    RigLight {
+        elevation_deg: -65.0,
+        azimuth_deg: 0.0,
+        rgb: [0.80, 0.82, 0.88],
+        intensity: 0.14,
+    },
+];
+
+const CAD_ART_LIGHTS: [RigLight; 5] = [
+    // Clean neutral-warm key, bright sky fill, dual edge rims, underface bounce.
+    RigLight {
+        elevation_deg: 45.0,
+        azimuth_deg: 35.0,
+        rgb: [1.0, 0.98, 0.95],
+        intensity: 1.05,
+    },
+    RigLight {
+        elevation_deg: 25.0,
+        azimuth_deg: -50.0,
+        rgb: [0.86, 0.92, 1.0],
+        intensity: 0.58,
+    },
+    RigLight {
+        elevation_deg: 18.0,
+        azimuth_deg: 130.0,
+        rgb: [0.92, 0.95, 1.0],
+        intensity: 0.52,
+    },
+    RigLight {
+        elevation_deg: 18.0,
+        azimuth_deg: -130.0,
+        rgb: [0.95, 0.96, 1.0],
+        intensity: 0.46,
+    },
+    RigLight {
+        elevation_deg: -55.0,
+        azimuth_deg: 15.0,
+        rgb: [0.92, 0.94, 0.96],
+        intensity: 0.28,
+    },
+];
+
+fn camera_basis(camera: &PreparedCamera) -> (Vec3, Vec3, Vec3) {
     let position = Vec3::from_array(camera.position);
     let target = Vec3::from_array(camera.target);
     let back = (position - target).normalize_or_zero();
@@ -1138,14 +1262,55 @@ fn f3d_35_light_kit(
     let forward = -back;
     let right = forward.cross(configured_up).normalize_or_zero();
     let up = right.cross(forward).normalize_or_zero();
-    let ray = |elevation: f32, azimuth: f32| {
-        let elevation = elevation.to_radians();
-        let azimuth = azimuth.to_radians();
-        let toward_light = back * elevation.cos() * azimuth.cos()
-            + right * elevation.cos() * azimuth.sin()
-            + up * elevation.sin();
-        (-toward_light.normalize_or_zero()).extend(0.0).to_array()
-    };
+    (back, right, up)
+}
+
+fn camera_light_ray(
+    back: Vec3,
+    right: Vec3,
+    up: Vec3,
+    elevation_deg: f32,
+    azimuth_deg: f32,
+) -> [f32; 4] {
+    let elevation = elevation_deg.to_radians();
+    let azimuth = azimuth_deg.to_radians();
+    let toward_light = back * elevation.cos() * azimuth.cos()
+        + right * elevation.cos() * azimuth.sin()
+        + up * elevation.sin();
+    (-toward_light.normalize_or_zero()).extend(0.0).to_array()
+}
+
+fn rig_from_specs(
+    camera: &PreparedCamera,
+    specs: &[RigLight; 5],
+    tint: [f32; 4],
+    intensity_scale: f32,
+    ambient: f32,
+) -> ([[f32; 4]; 5], [[f32; 4]; 5], f32) {
+    let (back, right, up) = camera_basis(camera);
+    let mut directions = [[0.0; 4]; 5];
+    let mut colors = [[0.0; 4]; 5];
+    for (index, spec) in specs.iter().enumerate() {
+        directions[index] = camera_light_ray(back, right, up, spec.elevation_deg, spec.azimuth_deg);
+        colors[index] = [
+            spec.rgb[0] * tint[0],
+            spec.rgb[1] * tint[1],
+            spec.rgb[2] * tint[2],
+            spec.intensity * intensity_scale,
+        ];
+    }
+    (directions, colors, ambient)
+}
+
+/// Reproduces vtkLightKit's defaults as used by F3D 3.5. Camera-light angles
+/// are elevation/azimuth pairs and all five directions are stored as rays
+/// traveling from the light toward the model.
+fn f3d_35_light_kit(
+    camera: &PreparedCamera,
+    intensity_scale: f32,
+) -> ([[f32; 4]; 5], [[f32; 4]; 5], f32) {
+    let (back, right, up) = camera_basis(camera);
+    let ray = |elevation: f32, azimuth: f32| camera_light_ray(back, right, up, elevation, azimuth);
     let directions = [
         // vtkLightKit adds the headlight first, followed by key, fill, backs.
         (-back).extend(0.0).to_array(),
@@ -2031,4 +2196,150 @@ fn create_depth_texture(
 
 fn align_to(value: u32, alignment: u32) -> u32 {
     value.div_ceil(alignment) * alignment
+}
+
+#[cfg(test)]
+mod tests {
+    use glam::Mat4;
+
+    use super::*;
+
+    fn test_camera() -> PreparedCamera {
+        PreparedCamera {
+            id: "iso".to_owned(),
+            view_projection: Mat4::IDENTITY,
+            position: [3.0, 3.0, 3.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+        }
+    }
+
+    #[test]
+    fn light_rigs_are_deterministic() {
+        let camera = test_camera();
+        let base_color = [0.7, 0.75, 0.8, 1.0];
+        let light_color = [1.0, 1.0, 1.0, 1.0];
+        for preset in [
+            LightingPreset::Technical,
+            LightingPreset::F3dMatch,
+            LightingPreset::Studio,
+            LightingPreset::Gallery,
+            LightingPreset::CadArt,
+        ] {
+            let lighting = LightingConfig {
+                preset,
+                ambient: preset.default_ambient(),
+                intensity: preset.default_intensity(),
+                ..LightingConfig::default()
+            };
+            let first = globals_raw(&camera, &lighting, base_color, light_color);
+            let second = globals_raw(&camera, &lighting, base_color, light_color);
+            assert_eq!(first.light_directions, second.light_directions);
+            assert_eq!(first.light_colors, second.light_colors);
+            assert_eq!(first.ambient, second.ambient);
+        }
+    }
+
+    #[test]
+    fn art_presets_populate_five_normalized_lights() {
+        let camera = test_camera();
+        let base_color = [0.7, 0.75, 0.8, 1.0];
+        let light_color = [1.0, 1.0, 1.0, 1.0];
+        for preset in [
+            LightingPreset::Studio,
+            LightingPreset::Gallery,
+            LightingPreset::CadArt,
+        ] {
+            let lighting = LightingConfig {
+                preset,
+                ambient: preset.default_ambient(),
+                intensity: preset.default_intensity(),
+                ..LightingConfig::default()
+            };
+            let globals = globals_raw(&camera, &lighting, base_color, light_color);
+            for index in 0..5 {
+                let d = Vec3::new(
+                    globals.light_directions[index][0],
+                    globals.light_directions[index][1],
+                    globals.light_directions[index][2],
+                );
+                assert!(d.is_finite());
+                assert!((d.length() - 1.0).abs() < 1.0e-4);
+                let c = globals.light_colors[index];
+                assert!(c[0].is_finite() && c[0] >= 0.0);
+                assert!(c[1].is_finite() && c[1] >= 0.0);
+                assert!(c[2].is_finite() && c[2] >= 0.0);
+                assert!(c[3].is_finite() && c[3] > 0.0);
+            }
+            assert_eq!(globals.ambient[0], preset.default_ambient());
+        }
+    }
+
+    #[test]
+    fn art_presets_respect_tint_intensity_and_ambient() {
+        let camera = test_camera();
+        let base_color = [1.0, 1.0, 1.0, 1.0];
+        let neutral = [1.0, 1.0, 1.0, 1.0];
+        let tinted = [0.5, 0.8, 0.9, 1.0];
+        let base_cfg = LightingConfig {
+            preset: LightingPreset::Studio,
+            ambient: 0.11,
+            intensity: 1.0,
+            ..LightingConfig::default()
+        };
+        let scaled_cfg = LightingConfig {
+            intensity: 2.0,
+            ..base_cfg.clone()
+        };
+        let g_base = globals_raw(&camera, &base_cfg, base_color, neutral);
+        let g_tinted = globals_raw(&camera, &base_cfg, base_color, tinted);
+        let g_scaled = globals_raw(&camera, &scaled_cfg, base_color, neutral);
+        assert_eq!(g_base.ambient[0], 0.11);
+        for index in 0..5 {
+            assert!(
+                (g_scaled.light_colors[index][3] - 2.0 * g_base.light_colors[index][3]).abs()
+                    < 1.0e-6
+            );
+            for channel in 0..3 {
+                assert!(
+                    (g_tinted.light_colors[index][channel]
+                        - g_base.light_colors[index][channel] * tinted[channel])
+                        .abs()
+                        < 1.0e-6
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn technical_and_f3d_match_preserve_layouts() {
+        let camera = test_camera();
+        let base_color = [0.7, 0.75, 0.8, 1.0];
+        let light_color = [0.2, 0.4, 0.6, 1.0];
+
+        let tech_cfg = LightingConfig {
+            preset: LightingPreset::Technical,
+            ambient: 0.35,
+            intensity: 0.85,
+            ..LightingConfig::default()
+        };
+        let tech = globals_raw(&camera, &tech_cfg, base_color, light_color);
+        assert_eq!(tech.ambient[0], 0.35);
+        assert_eq!(tech.light_colors[0][3], 0.85);
+        for index in 1..5 {
+            assert_eq!(tech.light_colors[index][3], 0.0);
+        }
+
+        let f3d_cfg = LightingConfig {
+            preset: LightingPreset::F3dMatch,
+            ambient: 0.99,
+            intensity: 1.0,
+            ..LightingConfig::default()
+        };
+        let f3d = globals_raw(&camera, &f3d_cfg, base_color, light_color);
+        assert_eq!(f3d.ambient[0], 0.0);
+        for index in 0..5 {
+            assert!(f3d.light_colors[index][3] > 0.0);
+        }
+    }
 }
