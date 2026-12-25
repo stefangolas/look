@@ -1,0 +1,12 @@
+[project]
+slug = "look"
+root = "."
+
+[obligations]
+outcome_failed = true
+adversarial_check_fired = true
+near_bound = true
+enforce = true
+
+[lock]
+ignore_outputs = true

@@ -1,0 +1,14 @@
+[
+  "boolean/reuleaux-tetrahedron",
+  "boolean/chain-of-three-balls-halved",
+  "fillet/elliptic-hole-rim",
+  "fillet/elliptic-boss-root",
+  "shell/sphere-pinhole-opening",
+  "shell/capsule-open-base",
+  "offset/box-with-a-spheroidal-cavity-grown",
+  "offset/wide-hole-plate-grown-by-its-hole",
+  "tangent/half-balls-overlapping",
+  "tangent/cylinder-bored-to-a-ten-thousandth-wall",
+  "integration/benchy",
+  "integration/nist-ctc-02"
+]

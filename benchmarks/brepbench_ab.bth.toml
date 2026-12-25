@@ -1,0 +1,154 @@
+# Pre-registration sidecar for benchmarks/brepbench_ab.py (bth 0.23.1 verified schema)
+
+[experiment]
+stage_name = "validation"
+hypothesis = "Candidate B achieves a correctness-preserving, generalization-gated speedup over baseline A under uncontended interleaved release execution."
+
+[status]
+stale = false
+
+[provenance]
+# bth 0.23.1 track_packages hashes Python wheels only; Rust/PyO3 binary_sha256,
+# rustc_version, RUSTFLAGS, and Cargo.lock sha256 are recorded by brepbench_ab.py.
+track_packages = ["numpy"]
+
+[budget]
+per_unit_s = 30.0
+n_units = 20
+est_wall_s = 600.0
+probe_record = "outputs/bench/tier0_probe/result.json"
+record_per_unit_key = "median_case_s"
+tolerance = 0.50
+
+[result_schema]
+tier                              = "str"
+run_mode                          = "str"
+jobs                              = "int"
+subprocess_per_case               = "bool"
+cargo_profile                     = "str"
+git_sha                           = "str"
+git_dirty                         = "bool"
+realize_cache                     = "bool"
+stage_timing                      = "bool"
+hw_fingerprint                    = "str"
+binary_sha256_a                   = "str"
+binary_sha256_b                   = "str"
+rustc_version                     = "str"
+rustflags                         = "str"
+cargo_lock_sha256                 = "str"
+pyo3_python                       = "str"
+catalog_sha256                    = "str"
+samples_jsonl_path                = "str"
+geomean_speedup                   = "float"
+geomean_ci_lo                     = "float"
+geomean_ci_hi                     = "float"
+geomean_case_ci_lo                = "float"
+geomean_case_ci_hi                = "float"
+median_case_speedup               = "float"
+drop_top2_geomean_speedup         = "float"
+amdahl_wall_speedup               = "float"
+wilcoxon_applicable               = "bool"
+wilcoxon_p                        = "float"
+p50_wall_ms_a                     = "float"
+p50_wall_ms_b                     = "float"
+p95_wall_ms_a                     = "float"
+p95_wall_ms_b                     = "float"
+max_wall_ms_a                     = "float"
+max_wall_ms_b                     = "float"
+p95_ratio                         = "float"
+wrong_va_count                    = "int"
+mesh_bad_count                    = "int"
+grade_downgrades                  = "int"
+ok_to_refused_count               = "int"
+max_norm_rel_va                   = "float"
+max_norm_rel_va__worst_unit       = "str"
+max_norm_rel_va__second           = "float"
+max_norm_rel_va__median           = "float"
+max_norm_rel_va__n_units          = "int"
+max_norm_rel_va__n_over           = "int"
+free_mem_floor_gb                 = "float"
+max_loadavg_1m                    = "float"
+median_loadavg_1m                 = "float"
+median_case_s                     = "float"
+estimand_match                    = "bool"
+ab_samples_n                      = "int"
+gen_gates_passed                  = "bool"
+
+[breakdown]
+unit = "case_id"
+artifact = "samples_jsonl_path"
+
+[breakdown.aggregates.max_norm_rel_va]
+direction = "max"
+bound = 1.0
+margin = 0.1
+
+[outcomes]
+[outcomes.pass_pr]
+condition = """
+  cargo_profile = 'release'
+  AND git_dirty = false
+  AND run_mode = 'uncontended'
+  AND subprocess_per_case = true
+  AND realize_cache = true
+  AND estimand_match = true
+  AND gen_gates_passed = true
+  AND wrong_va_count = 0
+  AND mesh_bad_count = 0
+  AND grade_downgrades = 0
+  AND ok_to_refused_count = 0
+  AND max_norm_rel_va <= 1.0
+  AND geomean_ci_lo > 1.00
+  AND geomean_speedup >= 1.10
+  AND amdahl_wall_speedup > 1.00
+  AND p95_ratio <= 1.05
+  AND free_mem_floor_gb >= 8.0
+  AND (NOT wilcoxon_applicable OR wilcoxon_p < 0.05)
+"""
+decision = "Accept candidate B as a PR-grade optimization meeting >=1.10x geomean speedup with zero parity, grade, or generalization regressions."
+reasoning = "All regime, correctness, generalization, tail-latency, and >=1.10x paired speedup gates passed."
+
+[outcomes.pass]
+condition = """
+  cargo_profile = 'release'
+  AND git_dirty = false
+  AND run_mode = 'uncontended'
+  AND subprocess_per_case = true
+  AND realize_cache = true
+  AND estimand_match = true
+  AND gen_gates_passed = true
+  AND wrong_va_count = 0
+  AND mesh_bad_count = 0
+  AND grade_downgrades = 0
+  AND ok_to_refused_count = 0
+  AND max_norm_rel_va <= 1.0
+  AND geomean_ci_lo > 1.00
+  AND amdahl_wall_speedup > 1.00
+  AND p95_ratio <= 1.05
+  AND free_mem_floor_gb >= 8.0
+  AND (NOT wilcoxon_applicable OR wilcoxon_p < 0.05)
+"""
+decision = "Record a statistically significant measurable speedup below the 1.10x PR promotion threshold."
+reasoning = "All regime, correctness, generalization, and tail-latency gates passed with geomean CI strictly above 1.00x."
+
+[outcomes.no_speedup]
+condition = """
+  cargo_profile = 'release'
+  AND git_dirty = false
+  AND run_mode = 'uncontended'
+  AND estimand_match = true
+  AND wrong_va_count = 0
+  AND mesh_bad_count = 0
+  AND grade_downgrades = 0
+  AND ok_to_refused_count = 0
+  AND max_norm_rel_va <= 1.0
+  AND geomean_ci_lo <= 1.00
+"""
+decision = "Reject optimization claim; no statistically significant speedup established over baseline A."
+reasoning = "Correctness and regime invariants held, but the 95% paired bootstrap CI includes or falls below 1.00x."
+
+[outcomes.invalid_correctness_or_regime]
+is_residual = true
+condition = "true"
+decision = "Invalidate benchmark claim and block promotion until correctness, grade, generalization, or regime failure is resolved."
+reasoning = "One or more parity, mesh, grade, generalization, or execution-regime invariants failed."

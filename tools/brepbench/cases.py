@@ -12,9 +12,11 @@ CAD kernel internals.
 
 from __future__ import annotations
 
+import ast
 from dataclasses import dataclass, field
 import json
 import math
+import operator
 import os
 from pathlib import Path
 import random
@@ -62,6 +64,9 @@ class ParamSpec:
     default: float
     min_val: float
     max_val: float
+    min_expr: str | float | int | None = None
+    max_expr: str | float | int | None = None
+    closed: str = ""
 
 
 @dataclass(frozen=True)
@@ -71,9 +76,108 @@ class BRepBenchCase:
     builder: Callable[[Any, Mapping[str, float]], Any]
     description: str
     param_specs: Mapping[str, ParamSpec] = field(default_factory=dict)
+    param_order: tuple[str, ...] = ()
     expected_outcome: str = "ok"  # "ok" | "refused_r6" | "refused_by_design"
     topology_exact: bool = False
     is_solid_grow_shrink: bool = False
+
+
+_ALLOWED_BINOPS: Mapping[type[ast.operator], Callable[[float, float], float]] = {
+    ast.Add: operator.add,
+    ast.Sub: operator.sub,
+    ast.Mult: operator.mul,
+    ast.Div: operator.truediv,
+    ast.Pow: operator.pow,
+}
+
+_ALLOWED_UNARYOPS: Mapping[type[ast.unaryop], Callable[[float], float]] = {
+    ast.UAdd: operator.pos,
+    ast.USub: operator.neg,
+}
+
+_ALLOWED_FUNCS: Mapping[str, Callable[..., float]] = {
+    "min": min,
+    "max": max,
+    "abs": abs,
+    "sqrt": math.sqrt,
+    "degrees": math.degrees,
+    "radians": math.radians,
+    "sin": math.sin,
+    "cos": math.cos,
+    "tan": math.tan,
+    "asin": math.asin,
+    "acos": math.acos,
+    "atan2": math.atan2,
+    "sind": lambda deg: math.sin(math.radians(deg)),
+    "cosd": lambda deg: math.cos(math.radians(deg)),
+    "tand": lambda deg: math.tan(math.radians(deg)),
+}
+
+_ALLOWED_CONSTANTS: Mapping[str, float] = {
+    "pi": math.pi,
+    "tau": math.tau,
+    "e": math.e,
+}
+
+
+def _eval_ast_node(node: ast.AST, env: Mapping[str, float]) -> float:
+    if isinstance(node, ast.Expression):
+        return _eval_ast_node(node.body, env)
+    if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)) and not isinstance(node.value, bool):
+        return float(node.value)
+    if isinstance(node, ast.Name):
+        if node.id in env:
+            return float(env[node.id])
+        if node.id in _ALLOWED_CONSTANTS:
+            return _ALLOWED_CONSTANTS[node.id]
+        raise ValueError(f"Unknown parameter/constant in param_spec expr: {node.id!r}")
+    if isinstance(node, ast.UnaryOp):
+        op_fn = _ALLOWED_UNARYOPS.get(type(node.op))
+        if op_fn is None:
+            raise ValueError(f"Unsupported unary op in param_spec expr: {type(node.op).__name__}")
+        return float(op_fn(_eval_ast_node(node.operand, env)))
+    if isinstance(node, ast.BinOp):
+        op_fn = _ALLOWED_BINOPS.get(type(node.op))
+        if op_fn is None:
+            raise ValueError(f"Unsupported binary op in param_spec expr: {type(node.op).__name__}")
+        return float(op_fn(_eval_ast_node(node.left, env), _eval_ast_node(node.right, env)))
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords:
+        fn = _ALLOWED_FUNCS.get(node.func.id)
+        if fn is None:
+            raise ValueError(f"Unsupported function in param_spec expr: {node.func.id!r}")
+        args = [_eval_ast_node(arg, env) for arg in node.args]
+        return float(fn(*args))
+    raise ValueError(f"Unsupported AST node in param_spec expr: {type(node).__name__}")
+
+
+def eval_param_expr(expr: str | float | int, env: Mapping[str, float]) -> float:
+    """Safely evaluate a numeric/AST ``param_specs`` bound expression."""
+    if isinstance(expr, (int, float)) and not isinstance(expr, bool):
+        return float(expr)
+    tree = ast.parse(str(expr), mode="eval")
+    val = _eval_ast_node(tree, env)
+    if not math.isfinite(val):
+        raise ValueError(f"Non-finite param_spec bound {expr!r} -> {val!r}")
+    return val
+
+
+def _seed_draw_bounds(spec: ParamSpec, env: Mapping[str, float]) -> tuple[float, float]:
+    lo = eval_param_expr(spec.min_expr, env) if spec.min_expr is not None else float(spec.min_val)
+    hi = eval_param_expr(spec.max_expr, env) if spec.max_expr is not None else float(spec.max_val)
+    if hi < lo:
+        raise ValueError(f"Inverted dependent param bounds: [{lo}, {hi}]")
+    span = hi - lo
+    if span > 0.0:
+        margin = 1.0e-4 * span
+        closed = spec.closed.lower()
+        if closed not in ("low", "both") and "low" not in closed:
+            lo += margin
+        if closed not in ("high", "both") and "high" not in closed:
+            hi -= margin
+        if hi < lo:
+            mid = 0.5 * (lo + hi)
+            return mid, mid
+    return lo, hi
 
 
 def resolve_params(
@@ -95,8 +199,17 @@ def resolve_params(
     seed_raw = source_env.get("BREP_BENCH_SEED")
     if seed_raw is not None and seed_raw.strip() and case.param_specs:
         rng = random.Random(f"{case.case_id}:{seed_raw.strip()}")
-        for name, spec in sorted(case.param_specs.items()):
-            resolved[name] = rng.uniform(spec.min_val, spec.max_val)
+        if case.param_order:
+            draw_order = [k for k in case.param_order if k in case.param_specs]
+            for k in sorted(case.param_specs):
+                if k not in draw_order:
+                    draw_order.append(k)
+        else:
+            draw_order = sorted(case.param_specs)
+        for name in draw_order:
+            spec = case.param_specs[name]
+            lo, hi = _seed_draw_bounds(spec, resolved)
+            resolved[name] = rng.uniform(lo, hi)
 
     raw_env = source_env.get("BREP_BENCH_PARAMS")
     if raw_env is not None and raw_env.strip():
