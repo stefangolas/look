@@ -40,3 +40,23 @@ jobs:
         run: cargo check --locked --all-targets
       - name: Unit tests
         run: cargo test --all-targets
+
+  docs-and-wasm:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install Rust (with wasm32 target)
+        shell: bash
+        run: |
+          # Keep pinned version synchronized with the core job above.
+          rustup toolchain install 1.97.1 --profile minimal --target wasm32-unknown-unknown
+          rustup override set 1.97.1
+      - name: Build docs (no-deps)
+        run: cargo doc --locked --no-deps --workspace
+      - name: WASM32 smoke check (scoped inari-free crates)
+        shell: bash
+        run: |
+          # Note: truck-topology currently declares an unconditional (unused)
+          # `inari` dependency with default-features = false.
+          cargo check --locked --target wasm32-unknown-unknown -p truck-geometry -p truck-geotrait
+          cargo check --locked --target wasm32-unknown-unknown -p truck-meshalgo --no-default-features --features analyzers,filters

@@ -30,6 +30,10 @@ edition = "2024"
 description = "An ultrafast, agent-oriented renderer for GLB, STL, and STEP scenes"
 license = "MIT OR Apache-2.0"
 
+[features]
+default = []
+alloc-prof = []
+
 [dependencies]
 anyhow = "1.0"
 blake3 = "1.8"
@@ -47,6 +51,13 @@ serde_yaml = "0.9"
 thiserror = "2.0"
 wgpu = "30.0"
 
+# STEP support. truck is vendored in-tree at vendor/truck (pinned rev
+# c5f4b6e9778e0721a1d446f10568eb5e5594e8ed) so agents can edit it and the
+# build is reproducible from a clean clone. ruststep remains a pinned git
+# fork: upstream publishes to crates.io roughly every two years, and the
+# released versions cannot read AP242 at all. Bump the ruststep rev
+# deliberately, never track a branch. truck-assembly is the graph resolver
+# `Table::step_assy` builds; it must move with the rest.
 ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
 truck-assembly = { path = "vendor/truck/truck-assembly" }
 truck-meshalgo = { path = "vendor/truck/truck-meshalgo" }
@@ -61,19 +72,38 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 
-# STEP support. truck is vendored in-tree at vendor/truck (pinned rev
-# c5f4b6e9778e0721a1d446f10568eb5e5594e8ed) so agents can edit it and the
-# build is reproducible from a clean clone. ruststep remains a pinned git
-# fork: upstream publishes to crates.io roughly every two years, and the
-# released versions cannot read AP242 at all. Bump the ruststep rev
-# deliberately, never track a branch. truck-assembly is the graph resolver
-# `Table::step_assy` builds; it must move with the rest.
-ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
-truck-assembly = { path = "vendor/truck/truck-assembly" }
-truck-meshalgo = { path = "vendor/truck/truck-meshalgo" }
-truck-polymesh = { path = "vendor/truck/truck-polymesh" }
-truck-stepio = { path = "vendor/truck/truck-stepio" }
-truck-topology = { path = "vendor/truck/truck-topology" }
+[workspace.lints.clippy]
+# Unified Clippy baseline shared by workspace crates that inherit
+# `[lints] workspace = true` (eliminates per-crate allow drift).
+assign_op_pattern = "allow"
+clone_on_copy = "allow"
+collapsible_if = "allow"
+excessive_precision = "allow"
+field_reassign_with_default = "allow"
+for_kv_map = "allow"
+get_first = "allow"
+indexing_slicing = "allow"
+large_enum_variant = "allow"
+manual_clamp = "allow"
+manual_contains = "allow"
+manual_range_contains = "allow"
+map_flatten = "allow"
+needless_borrow = "allow"
+needless_borrows_for_generic_args = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+new_without_default = "allow"
+ptr_arg = "allow"
+redundant_field_names = "allow"
+result_large_err = "allow"
+should_implement_trait = "allow"
+single_match = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unnecessary_filter_map = "allow"
+unnecessary_lazy_evaluations = "allow"
+unnecessary_map_or = "allow"
+useless_conversion = "allow"
 
 [patch.crates-io]
 ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
@@ -104,6 +134,17 @@ strip = "symbols"
 # work. A contained face failure is strictly safer than a process abort.
 panic = "unwind"
 
+[profile.dev]
+incremental = false # Required for sccache to cache workspace crates across worktrees
+debug = "line-tables-only"
+
+[profile.dev.build-override]
+opt-level = 3
+
+# Strip third-party dependency debug symbols to curb target/ size and link RAM.
+[profile.dev.package."*"]
+debug = false
+
 # Quick: the development loop profile. Optimized for edit-rebuild-run wall
 # time, not authoritative runtime. `target/quick/look.exe` is a
 # development/debugging/focused-validation artifact and must never be used for
@@ -113,13 +154,13 @@ panic = "unwind"
 # behavior PLANAR-C relies on. `opt-level = 2` keeps per-model runtime within
 # ~2.5x of release so focused validation stays usable. `lto = "off"` and
 # `codegen-units = 256` trade final-binary speed for high codegen parallelism;
-# `incremental = true` caches per-file codegen between edits.
+# `incremental = false` enables cross-worktree sccache caching.
 [profile.quick]
 inherits = "dev"
 opt-level = 2
 debug = false
 lto = "off"
-incremental = true
+incremental = false
 codegen-units = 256
 
 # Test profile: line-tables-only debug info. The full test battery compiles
@@ -132,6 +173,9 @@ codegen-units = 256
 # debug_assertions are UNTOUCHED (they remain on for dev/test semantics).
 [profile.test]
 debug = "line-tables-only"
+
+[profile.test.package."*"]
+debug = false
 
 # TEMPORARY diagnostic profile (LP-NETSHAPE-1 follow-up / section 11 profiling):
 # release semantics + line tables + unstripped, for native RIP symbolization.
