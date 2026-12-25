@@ -661,7 +661,11 @@ fn execute_config(config: NormalizedConfig, json: bool) -> anyhow::Result<()> {
                 .map(|(image, path)| scope.spawn(move || encode_output(image, path)))
                 .collect::<Vec<_>>()
                 .into_iter()
-                .map(|handle| handle.join().expect("PNG encoder thread panicked"))
+                .map(|handle| {
+                    handle
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("PNG encoder thread panicked"))?
+                })
                 .collect::<anyhow::Result<Vec<_>>>()
         })?
     };

@@ -2342,4 +2342,65 @@ mod tests {
             assert!(f3d.light_colors[index][3] > 0.0);
         }
     }
+
+    #[test]
+    fn degenerate_camera_basis_remains_finite_for_all_presets() {
+        let camera = PreparedCamera {
+            id: "degenerate".to_owned(),
+            view_projection: Mat4::IDENTITY,
+            position: [0.0, 0.0, 0.0],
+            target: [0.0, 0.0, 0.0],
+            up: [0.0, 1.0, 0.0],
+        };
+        let base_color = [0.7, 0.75, 0.8, 1.0];
+        let light_color = [1.0, 1.0, 1.0, 1.0];
+        for preset in [
+            LightingPreset::Technical,
+            LightingPreset::F3dMatch,
+            LightingPreset::Studio,
+            LightingPreset::Gallery,
+            LightingPreset::CadArt,
+        ] {
+            let lighting = LightingConfig {
+                preset,
+                ambient: preset.default_ambient(),
+                intensity: preset.default_intensity(),
+                ..LightingConfig::default()
+            };
+            let globals = globals_raw(&camera, &lighting, base_color, light_color);
+            for index in 0..5 {
+                for component in globals.light_directions[index] {
+                    assert!(component.is_finite());
+                }
+                for component in globals.light_colors[index] {
+                    assert!(component.is_finite());
+                }
+            }
+            assert!(globals.ambient[0].is_finite());
+        }
+    }
+
+    #[test]
+    fn zero_intensity_mutes_all_lights_on_art_presets() {
+        let camera = test_camera();
+        let base_color = [1.0, 1.0, 1.0, 1.0];
+        let light_color = [1.0, 1.0, 1.0, 1.0];
+        for preset in [
+            LightingPreset::Studio,
+            LightingPreset::Gallery,
+            LightingPreset::CadArt,
+        ] {
+            let lighting = LightingConfig {
+                preset,
+                ambient: preset.default_ambient(),
+                intensity: 0.0,
+                ..LightingConfig::default()
+            };
+            let globals = globals_raw(&camera, &lighting, base_color, light_color);
+            assert_eq!(globals.ambient[0], preset.default_ambient());
+            for index in 0..5 {
+                assert_eq!(globals.light_colors[index][3], 0.0);
+            }
+        }
+    }
 }

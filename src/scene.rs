@@ -165,7 +165,11 @@ pub fn prepare_source_textures(
         }
         handles
             .into_iter()
-            .map(|handle| handle.join().expect("texture decoder thread panicked"))
+            .map(|handle| {
+                handle
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("texture decoder thread panicked"))?
+            })
             .collect::<anyhow::Result<Vec<_>>>()
     })?;
     for batch in batches {

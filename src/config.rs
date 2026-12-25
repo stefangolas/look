@@ -539,4 +539,63 @@ mod tests {
             assert!(preset.default_intensity().is_finite() && preset.default_intensity() >= 0.0);
         }
     }
+
+    #[test]
+    fn parse_helpers_handle_edge_cases() {
+        assert_eq!(parse_resolution("320X240").unwrap(), [320, 240]);
+        assert!(parse_resolution("0x240").is_err());
+        assert!(parse_resolution("320x0").is_err());
+
+        assert_eq!(parse_vec3(" -1, 2.5 , -3 ").unwrap(), [-1.0, 2.5, -3.0]);
+        assert!(parse_vec3("1,2").is_err());
+        assert!(parse_vec3("1,2,3,4").is_err());
+        assert!(parse_vec3("1,bad,3").is_err());
+
+        assert!(parse_hex_color("abcdef").is_ok());
+        assert!(parse_hex_color("#fff").is_err());
+        assert!(parse_hex_color("#zzzzzz").is_err());
+
+        assert_eq!("isometric".parse::<NamedView>().unwrap(), NamedView::Iso);
+        assert_eq!("rear".parse::<NamedView>().unwrap(), NamedView::Rear);
+        assert!("diagonal".parse::<NamedView>().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_render_and_view_settings() {
+        let valid = || NormalizedConfig {
+            scene: SceneConfig {
+                source: PathBuf::from("part.glb"),
+                up_axis: UpAxis::Y,
+                units: None,
+            },
+            render: RenderConfig::default(),
+            lighting: LightingConfig::default(),
+            views: vec![ViewConfig::named(NamedView::Iso, CameraKind::Perspective)],
+            output: OutputConfig::default(),
+        };
+
+        let mut cfg = valid();
+        cfg.views.clear();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.resolution = [0, 512];
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.resolution = [16_385, 512];
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.atlas_columns = Some(0);
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.views[0].fov_degrees = 180.0;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.views[0].padding = 0.0;
+        assert!(cfg.validate().is_err());
+    }
 }
