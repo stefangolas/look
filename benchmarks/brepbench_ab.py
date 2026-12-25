@@ -135,6 +135,14 @@ FAULT_CHOICES: tuple[str, ...] = (
     "ok_to_refused",
 )
 
+REQUIRED_GEN_GATES: tuple[str, ...] = (
+    "gate1_recognizer_perturb",
+    "gate2_rigid_scale",
+    "gate3_fresh_seed",
+    "gate4_step_external",
+    "gate5_parity_partition",
+)
+
 CaseRunnerFn = Callable[[str, str, Path | None, dict[str, str], float], dict[str, Any]]
 
 
@@ -1272,6 +1280,168 @@ def _resolve_summarize_git_provenance(
     return sample_sha, True
 
 
+def _gate_entry_passed(entry: Any) -> bool:
+    if entry is True:
+        return True
+    if isinstance(entry, Mapping):
+        for key in ("passed", "gate3_passed", "gate5_passed", "ok"):
+            if key in entry:
+                return entry[key] is True
+    return False
+
+
+def _validate_gate_artifact(
+    base_dir: Path,
+    gate_name: str,
+    rel_artifact: str,
+) -> list[str]:
+    reasons: list[str] = []
+    art_path = (base_dir / rel_artifact).resolve()
+    if base_dir not in art_path.parents:
+        return [f"{gate_name}: artifact path escapes gen_gates_dir: {rel_artifact!r}"]
+    if not art_path.is_file():
+        return [f"{gate_name}: missing artifact file {rel_artifact!r}"]
+    try:
+        art = json.loads(art_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return [f"{gate_name}: unreadable artifact {rel_artifact!r}: {exc}"]
+    if not isinstance(art, Mapping):
+        return [f"{gate_name}: artifact {rel_artifact!r} must be a JSON object"]
+    if not _gate_entry_passed(art):
+        reasons.append(f"{gate_name}: artifact {rel_artifact!r} did not pass")
+    if gate_name == "gate3_fresh_seed":
+        if art.get("failed_probes", 0) != 0 or art.get("passed_probes", 1) <= 0:
+            reasons.append(f"{gate_name}: artifact {rel_artifact!r} has failed or zero probes")
+    elif gate_name == "gate4_step_external":
+        if "is_external" in art and art.get("is_external") is not True:
+            reasons.append(f"{gate_name}: artifact {rel_artifact!r} lacks external reader verification")
+        if "external_readers_passed" in art and art.get("external_readers_passed") is not True:
+            reasons.append(f"{gate_name}: external_readers_passed != true")
+    elif gate_name == "gate5_parity_partition":
+        if art.get("expect_cells_ok") is not True:
+            reasons.append(f"{gate_name}: expect_cells_ok != true")
+        settled = art.get("settled")
+        if isinstance(settled, Mapping) and settled.get("wrong_va_count", 0) != 0:
+            reasons.append(f"{gate_name}: settled wrong_va_count != 0")
+    return reasons
+
+
+def verify_gen_gates_dir(
+    gen_gates_dir: Path,
+    *,
+    expected_git_sha: str | None = None,
+    expected_hw_fingerprint: str | None = None,
+    expected_binary_sha256_a: str | None = None,
+    expected_binary_sha256_b: str | None = None,
+    max_loadavg: float = DEFAULT_MAX_LOADAVG,
+) -> tuple[bool, list[str]]:
+    """Strictly verify §6 generalization gate artifacts from clean commit + low loadavg."""
+    reasons: list[str] = []
+    if not gen_gates_dir.is_dir():
+        return False, [f"gen_gates_dir does not exist: {gen_gates_dir}"]
+    base_dir = gen_gates_dir.resolve()
+    summary_path = base_dir / "summary.json"
+    if not summary_path.is_file():
+        return False, [f"missing required summary manifest: {summary_path}"]
+    try:
+        summary = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return False, [f"invalid summary.json: {exc}"]
+    if not isinstance(summary, Mapping):
+        return False, ["summary.json must be a JSON object"]
+
+    if summary.get("git_dirty") is not False:
+        reasons.append(f"summary git_dirty={summary.get('git_dirty')!r} (must be false)")
+    summary_sha = summary.get("git_sha")
+    if not isinstance(summary_sha, str) or not summary_sha.strip() or summary_sha == "unknown":
+        reasons.append(f"summary git_sha invalid: {summary_sha!r}")
+    elif expected_git_sha and expected_git_sha != "unknown" and summary_sha != expected_git_sha:
+        reasons.append(f"summary git_sha {summary_sha!r} != run git_sha {expected_git_sha!r}")
+
+    if summary.get("run_mode") != "uncontended":
+        reasons.append(f"summary run_mode={summary.get('run_mode')!r} (must be 'uncontended')")
+
+    load_raw = summary.get("max_loadavg_1m", summary.get("loadavg_1m"))
+    if (
+        not isinstance(load_raw, (int, float))
+        or isinstance(load_raw, bool)
+        or not math.isfinite(float(load_raw))
+    ):
+        reasons.append(f"summary missing finite max_loadavg_1m/loadavg_1m: {load_raw!r}")
+    elif float(load_raw) > float(max_loadavg):
+        reasons.append(f"summary loadavg {float(load_raw):.2f} > max_loadavg {float(max_loadavg):.2f}")
+
+    if expected_hw_fingerprint and summary.get("hw_fingerprint"):
+        if summary.get("hw_fingerprint") != expected_hw_fingerprint:
+            reasons.append("summary hw_fingerprint mismatch")
+    if expected_binary_sha256_a and summary.get("binary_sha256_a"):
+        if summary.get("binary_sha256_a") != expected_binary_sha256_a:
+            reasons.append("summary binary_sha256_a mismatch")
+    if expected_binary_sha256_b and summary.get("binary_sha256_b"):
+        if summary.get("binary_sha256_b") != expected_binary_sha256_b:
+            reasons.append("summary binary_sha256_b mismatch")
+
+    if not (summary.get("passed") is True or summary.get("gen_gates_passed") is True):
+        reasons.append("summary passed/gen_gates_passed != true")
+
+    gates = summary.get("gates")
+    if not isinstance(gates, Mapping):
+        reasons.append("summary missing 'gates' table")
+    else:
+        for gname in REQUIRED_GEN_GATES:
+            if gname not in gates:
+                reasons.append(f"summary missing required gate {gname!r}")
+                continue
+            entry = gates[gname]
+            if not _gate_entry_passed(entry):
+                reasons.append(f"gate {gname!r} failed")
+            if isinstance(entry, Mapping) and entry.get("artifact") is not None:
+                reasons.extend(_validate_gate_artifact(base_dir, gname, str(entry["artifact"])))
+
+    for fname, gname in (("gate3.json", "gate3_fresh_seed"), ("gate5.json", "gate5_parity_partition")):
+        cand = base_dir / fname
+        if cand.is_file():
+            reasons.extend(_validate_gate_artifact(base_dir, gname, fname))
+
+    return len(reasons) == 0, reasons
+
+
+def _resolve_artifact_backed_gen_gates(
+    result: dict[str, Any],
+    *,
+    gen_gates_dir: Path | None,
+    prov: ProvenanceInfo,
+    binary_sha256_a: str,
+    binary_sha256_b: str,
+    max_loadavg: float,
+) -> None:
+    if gen_gates_dir is None:
+        return
+    ok, reasons = verify_gen_gates_dir(
+        gen_gates_dir,
+        expected_git_sha=prov.git_sha,
+        expected_hw_fingerprint=prov.hw_fingerprint,
+        expected_binary_sha256_a=binary_sha256_a,
+        expected_binary_sha256_b=binary_sha256_b,
+        max_loadavg=max_loadavg,
+    )
+    run_clean = not prov.git_dirty and prov.git_sha != "unknown"
+    run_low_load = (
+        result.get("run_mode") == "uncontended"
+        and float(result.get("max_loadavg_1m", 0.0)) <= float(max_loadavg)
+    )
+    if not run_clean:
+        reasons.append("A/B run git tree is dirty or git_sha unknown")
+    if not run_low_load:
+        reasons.append("A/B run is contended or max_loadavg_1m exceeds threshold")
+    if ok and run_clean and run_low_load:
+        result["gen_gates_passed"] = True
+    else:
+        result["gen_gates_passed"] = False
+        for msg in reasons:
+            print(f"gen-gates-dir check failed: {msg}", file=sys.stderr)
+
+
 def summarize_only_ab(
     samples_jsonl: Path,
     *,
@@ -1280,6 +1450,7 @@ def summarize_only_ab(
     tier: str | None = None,
     jobs: int | None = None,
     gen_gates_passed: bool = False,
+    gen_gates_dir: Path | None = None,
     seed: int = DEFAULT_SEED,
     verify_clean_commit: str | None = None,
     n_boot: int = DEFAULT_BOOTSTRAP_RESAMPLES,
@@ -1348,6 +1519,8 @@ def summarize_only_ab(
     if samples_jsonl.resolve() != out_samples.resolve():
         shutil.copyfile(samples_jsonl, out_samples)
 
+    bin_sha_a = str(ref_a.get("binary_sha256") or "")
+    bin_sha_b = str(ref_b.get("binary_sha256") or "")
     result = summarize_samples(
         all_rows,
         tier=resolved_tier,
@@ -1357,13 +1530,21 @@ def summarize_only_ab(
         cargo_profile=suite_profile,
         realize_cache=resolved_rcache,
         stage_timing=resolved_timing,
-        binary_sha256_a=str(ref_a.get("binary_sha256") or ""),
-        binary_sha256_b=str(ref_b.get("binary_sha256") or ""),
+        binary_sha256_a=bin_sha_a,
+        binary_sha256_b=bin_sha_b,
         samples_jsonl_path=format_samples_jsonl_path(out_samples),
         prov=prov,
-        gen_gates_passed=gen_gates_passed,
+        gen_gates_passed=False if gen_gates_dir is not None else gen_gates_passed,
         seed=seed,
         n_boot=n_boot,
+        max_loadavg=max_loadavg,
+    )
+    _resolve_artifact_backed_gen_gates(
+        result,
+        gen_gates_dir=gen_gates_dir,
+        prov=prov,
+        binary_sha256_a=bin_sha_a,
+        binary_sha256_b=bin_sha_b,
         max_loadavg=max_loadavg,
     )
     _write_result_json(result, out_dir)
@@ -1387,6 +1568,7 @@ def run_ab(
     manifest: Path | None = None,
     requested_cargo_profile: str | None = None,
     gen_gates_passed: bool = False,
+    gen_gates_dir: Path | None = None,
     case_timeout: float = 900.0,
     seed: int = DEFAULT_SEED,
     fault_inject: str = "none",
@@ -1519,11 +1701,19 @@ def run_ab(
         binary_sha256_b=bin_sha_b,
         samples_jsonl_path=format_samples_jsonl_path(samples_path),
         prov=prov,
-        gen_gates_passed=gen_gates_passed,
+        gen_gates_passed=False if gen_gates_dir is not None else gen_gates_passed,
         seed=seed,
         n_boot=n_boot,
         max_loadavg=max_loadavg,
         estimand_match_override=profile_consistent,
+    )
+    _resolve_artifact_backed_gen_gates(
+        result,
+        gen_gates_dir=gen_gates_dir,
+        prov=prov,
+        binary_sha256_a=bin_sha_a,
+        binary_sha256_b=bin_sha_b,
+        max_loadavg=max_loadavg,
     )
 
     _write_result_json(result, out_dir)
@@ -1576,8 +1766,14 @@ def build_arg_parser() -> argparse.ArgumentParser:
     ap.add_argument(
         "--gen-gates-passed",
         action=argparse.BooleanOptionalAction,
-        default=False,
-        help="Whether §6 generalization gates passed on both A and B (default: False)",
+        default=None,
+        help="Require --gen-gates-dir; explicitly enable or disable artifact-backed gate flag",
+    )
+    ap.add_argument(
+        "--gen-gates-dir",
+        type=Path,
+        default=None,
+        help="Directory with §6 generalization gate artifacts (summary.json + gate3/gate5 JSONs)",
     )
     ap.add_argument("--case-timeout", type=float, default=900.0)
     ap.add_argument("--seed", type=int, default=DEFAULT_SEED)
@@ -1613,6 +1809,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     ap = build_arg_parser()
     args = ap.parse_args(argv)
     try:
+        if args.gen_gates_passed is True and args.gen_gates_dir is None:
+            raise ValueError(
+                "--gen-gates-passed requires --gen-gates-dir so gen_gates_passed=true is strictly artifact-backed"
+            )
+        effective_gen_dir = None if args.gen_gates_passed is False else args.gen_gates_dir
+        effective_gen_flag = False if args.gen_gates_passed is False else bool(args.gen_gates_dir)
         if args.summarize_only is not None:
             result, _ = summarize_only_ab(
                 args.summarize_only,
@@ -1620,7 +1822,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 allow_tmp_out=args.allow_tmp_out,
                 tier=args.tier,
                 jobs=args.jobs,
-                gen_gates_passed=args.gen_gates_passed,
+                gen_gates_passed=effective_gen_flag,
+                gen_gates_dir=effective_gen_dir,
                 seed=args.seed,
                 verify_clean_commit=args.verify_clean_commit,
                 max_loadavg=args.max_loadavg,
@@ -1641,7 +1844,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 cases=args.cases,
                 manifest=args.manifest,
                 requested_cargo_profile=args.cargo_profile,
-                gen_gates_passed=args.gen_gates_passed,
+                gen_gates_passed=effective_gen_flag,
+                gen_gates_dir=effective_gen_dir,
                 case_timeout=args.case_timeout,
                 seed=args.seed,
                 fault_inject=args.fault_inject,

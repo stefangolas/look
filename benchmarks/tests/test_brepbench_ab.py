@@ -815,6 +815,57 @@ def test_wilcoxon_aggregation_per_case_vs_per_pair(tmp_path: Path) -> None:
     assert res_6x3["wilcoxon_p"] == -1.0
 
 
+def _write_valid_gen_gates_dir(
+    gen_dir: Path,
+    *,
+    git_sha: str,
+    git_dirty: bool = False,
+    run_mode: str = "uncontended",
+    max_loadavg_1m: float = 0.5,
+    hw_fingerprint: str = "fp-remote-titanix",
+    binary_sha256_a: str = "",
+    binary_sha256_b: str = "",
+) -> Path:
+    gen_dir.mkdir(parents=True, exist_ok=True)
+    (gen_dir / "gate3.json").write_text(
+        json.dumps({"gate3_passed": True, "passed_probes": 4, "failed_probes": 0}),
+        encoding="utf-8",
+    )
+    (gen_dir / "gate4.json").write_text(
+        json.dumps({"passed": True, "is_external": True, "external_readers_passed": True}),
+        encoding="utf-8",
+    )
+    (gen_dir / "gate5.json").write_text(
+        json.dumps(
+            {
+                "gate5_passed": True,
+                "expect_cells_ok": True,
+                "settled": {"wrong_va_count": 0},
+            }
+        ),
+        encoding="utf-8",
+    )
+    summary = {
+        "git_sha": git_sha,
+        "git_dirty": git_dirty,
+        "run_mode": run_mode,
+        "max_loadavg_1m": max_loadavg_1m,
+        "hw_fingerprint": hw_fingerprint,
+        "binary_sha256_a": binary_sha256_a,
+        "binary_sha256_b": binary_sha256_b,
+        "passed": True,
+        "gates": {
+            "gate1_recognizer_perturb": {"passed": True},
+            "gate2_rigid_scale": {"passed": True},
+            "gate3_fresh_seed": {"passed": True, "artifact": "gate3.json"},
+            "gate4_step_external": {"passed": True, "artifact": "gate4.json"},
+            "gate5_parity_partition": {"passed": True, "artifact": "gate5.json"},
+        },
+    }
+    (gen_dir / "summary.json").write_text(json.dumps(summary, indent=2), encoding="utf-8")
+    return gen_dir
+
+
 def test_summarize_only_roundtrip_and_verify_clean_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -877,6 +928,29 @@ def test_summarize_only_roundtrip_and_verify_clean_commit(
         return None
 
     monkeypatch.setattr(ab, "_git_output", _git_clean)
+    gen_dir = _write_valid_gen_gates_dir(
+        tmp_path / "gen_gates_ok",
+        git_sha=clean_sha,
+        hw_fingerprint="fp-remote-titanix",
+        binary_sha256_a=orig_res["binary_sha256_a"],
+        binary_sha256_b=orig_res["binary_sha256_b"],
+    )
+
+    # Bare --gen-gates-passed without --gen-gates-dir must be rejected on CLI
+    rc_bare = ab.main(
+        [
+            "--summarize-only",
+            str(src_samples),
+            "--verify-clean-commit",
+            clean_sha,
+            "--gen-gates-passed",
+            "--out-dir",
+            str(tmp_path / "resum_bare"),
+            "--allow-tmp-out",
+        ]
+    )
+    assert rc_bare == 2
+
     verified_dir = tmp_path / "resum_verified"
     rc_ok = ab.main(
         [
@@ -884,6 +958,8 @@ def test_summarize_only_roundtrip_and_verify_clean_commit(
             str(src_samples),
             "--verify-clean-commit",
             clean_sha,
+            "--gen-gates-dir",
+            str(gen_dir),
             "--gen-gates-passed",
             "--out-dir",
             str(verified_dir),
@@ -1084,3 +1160,116 @@ def test_rustc_version_fallback_and_explicit_bin(
 
     with pytest.raises(FileNotFoundError, match="--rustc-bin"):
         ab._rustc_version(rustc_bin=tmp_path / "missing_rustc")
+
+
+def test_gen_gates_dir_strict_verification(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    prov = _clean_prov(git_dirty=False, hw_fingerprint="hw-fp-test")
+    good_dir = _write_valid_gen_gates_dir(
+        tmp_path / "good",
+        git_sha=prov.git_sha,
+        hw_fingerprint=prov.hw_fingerprint,
+        binary_sha256_a="",
+        binary_sha256_b="",
+    )
+    ok, reasons = ab.verify_gen_gates_dir(
+        good_dir,
+        expected_git_sha=prov.git_sha,
+        expected_hw_fingerprint=prov.hw_fingerprint,
+        max_loadavg=4.0,
+    )
+    assert ok is True, reasons
+
+    # Dirty git_dirty or wrong git_sha or high loadavg or failed gate5.json must fail closed
+    dirty_dir = _write_valid_gen_gates_dir(
+        tmp_path / "dirty",
+        git_sha=prov.git_sha,
+        git_dirty=True,
+        hw_fingerprint=prov.hw_fingerprint,
+    )
+    ok_dirty, _ = ab.verify_gen_gates_dir(dirty_dir, expected_git_sha=prov.git_sha)
+    assert ok_dirty is False
+
+    bad_sha_dir = _write_valid_gen_gates_dir(
+        tmp_path / "bad_sha",
+        git_sha="0" * 40,
+        hw_fingerprint=prov.hw_fingerprint,
+    )
+    ok_sha, _ = ab.verify_gen_gates_dir(bad_sha_dir, expected_git_sha=prov.git_sha)
+    assert ok_sha is False
+
+    high_load_dir = _write_valid_gen_gates_dir(
+        tmp_path / "high_load",
+        git_sha=prov.git_sha,
+        max_loadavg_1m=5.2,
+        hw_fingerprint=prov.hw_fingerprint,
+    )
+    ok_load, _ = ab.verify_gen_gates_dir(high_load_dir, expected_git_sha=prov.git_sha, max_loadavg=4.0)
+    assert ok_load is False
+
+    bad_gate5_dir = _write_valid_gen_gates_dir(
+        tmp_path / "bad_gate5",
+        git_sha=prov.git_sha,
+        hw_fingerprint=prov.hw_fingerprint,
+    )
+    (bad_gate5_dir / "gate5.json").write_text(
+        json.dumps({"gate5_passed": False, "expect_cells_ok": True, "settled": {"wrong_va_count": 1}}),
+        encoding="utf-8",
+    )
+    res_bad, _ = ab.run_ab(
+        tier="0",
+        cases=["primitives/box"],
+        pairs=1,
+        out_dir=tmp_path / "ab_bad_gate5",
+        allow_tmp_out=True,
+        provenance=prov,
+        gen_gates_dir=bad_gate5_dir,
+        case_runner=_make_mock_runner(),
+        n_boot=100,
+    )
+    assert res_bad["gen_gates_passed"] is False
+
+    # Also verify run_ab fails closed if A/B run itself has high loadavg even with good gen_gates_dir
+    monkeypatch.setattr(ab, "sample_host_metrics", lambda: (6.0, 32.0))
+    res_contended, _ = ab.run_ab(
+        tier="0",
+        cases=["primitives/box"],
+        pairs=1,
+        max_loadavg=4.0,
+        out_dir=tmp_path / "ab_high_load",
+        allow_tmp_out=True,
+        provenance=prov,
+        gen_gates_dir=good_dir,
+        case_runner=_make_mock_runner(),
+        n_boot=100,
+    )
+    assert res_contended["run_mode"] == "contended"
+    assert res_contended["gen_gates_passed"] is False
+
+
+def test_run_clean_ab_titanix_script_syntax_and_guards(tmp_path: Path) -> None:
+    script = REPO_ROOT / "scripts" / "run_clean_ab_titanix.sh"
+    assert script.is_file()
+    syntax = subprocess.run(["bash", "-n", str(script)], capture_output=True, text=True, check=False)
+    assert syntax.returncode == 0, syntax.stderr
+
+    # Rejects /tmp --out-dir and target/quick binaries fail-closed
+    bad_out = subprocess.run(
+        [
+            "bash",
+            str(script),
+            "--so-a",
+            str(tmp_path / "a.so"),
+            "--so-b",
+            str(tmp_path / "b.so"),
+            "--out-dir",
+            "/tmp/illegal_out",
+            "--dry-run",
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_out.returncode == 2
