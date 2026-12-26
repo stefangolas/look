@@ -108,7 +108,7 @@ pub struct RenderArgs {
     #[arg(long, value_parser = parse_resolution, default_value = "1024x1024")]
     pub resolution: [u32; 2],
 
-    /// Lighting profile: technical defaults, F3D 3.5/VTK match, studio, gallery, or cad-art.
+    /// Lighting profile: technical, f3d-match, studio, gallery, cad-art, blueprint, or clay.
     #[arg(long, value_enum, default_value = "technical")]
     pub preset: LightingPreset,
 
