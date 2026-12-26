@@ -12,7 +12,17 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+CALLER_PWD="$PWD"
 cd "$REPO_ROOT"
+
+REPO_ROOT_REAL="$(cd "$REPO_ROOT" && pwd -P)"
+WT_BATHOS_REAL="$(realpath -m /tmp/wt-bathos 2>/dev/null || readlink -f /tmp/wt-bathos 2>/dev/null || printf '%s' /tmp/wt-bathos)"
+case "$REPO_ROOT_REAL" in
+    /tmp/wt-bathos|/tmp/wt-bathos/*|"$WT_BATHOS_REAL"|"$WT_BATHOS_REAL"/*)
+        echo "error: refusing to run clean A/B inside reserved /tmp/wt-bathos worktree ($REPO_ROOT_REAL)" >&2
+        exit 2
+        ;;
+esac
 
 DEFAULT_PY="/home/solab/.local/share/uv/python/cpython-3.12.13-linux-x86_64-gnu/bin/python3.12"
 if [ -n "${PYO3_PYTHON:-}" ]; then
@@ -45,6 +55,10 @@ BASELINE_612=""
 MAX_LOADAVG="4.0"
 MIN_FREE_MEM_GB="8.0"
 CASE_TIMEOUT="900"
+EXPECTED_SHA=""
+BUNDLE_PATH=""
+CLEAN_CLONE_DIR="/tmp/look-clean-ab"
+RECREATE_CLONE=0
 USE_TIMING=1
 RUN_BTH=0
 DRY_RUN=0
@@ -68,6 +82,10 @@ Options:
   --report-612 PATH        Precomputed 612-case batch JSON for Gate 5
   --baseline-612 PATH      Baseline 612-case batch JSON for Gate 5 diff
   --skip-gate-cmds         Verify existing artifacts in --gen-gates-dir without re-running Gate 3/5
+  --expected-sha SHA       Verify exact 40-char git HEAD == SHA
+  --bundle PATH            Prepare clean clone from local git bundle before running (requires --expected-sha)
+  --clean-clone-dir DIR    Destination for --bundle clean clone (default: /tmp/look-clean-ab)
+  --recreate-clone         Recreate --clean-clone-dir when --bundle is set (never /tmp/wt-bathos)
   --max-loadavg FLOAT      Max allowed 1m loadavg before refusing as contended (default: 4.0)
   --min-free-mem-gb FLOAT  Minimum free memory floor in GiB (default: 8.0)
   --case-timeout SEC       Per-case subprocess timeout in seconds (default: 900)
@@ -97,6 +115,10 @@ while [ "$#" -gt 0 ]; do
         --report-612) REPORT_612="$2"; shift 2 ;;
         --baseline-612) BASELINE_612="$2"; shift 2 ;;
         --skip-gate-cmds) SKIP_GATE_CMDS=1; shift ;;
+        --expected-sha) [ "$#" -ge 2 ] || { echo "error: $1 requires a value" >&2; exit 2; }; EXPECTED_SHA="$2"; shift 2 ;;
+        --bundle) [ "$#" -ge 2 ] || { echo "error: $1 requires a value" >&2; exit 2; }; BUNDLE_PATH="$2"; shift 2 ;;
+        --clean-clone-dir) [ "$#" -ge 2 ] || { echo "error: $1 requires a value" >&2; exit 2; }; CLEAN_CLONE_DIR="$2"; shift 2 ;;
+        --recreate-clone) RECREATE_CLONE=1; shift ;;
         --max-loadavg) MAX_LOADAVG="$2"; shift 2 ;;
         --min-free-mem-gb) MIN_FREE_MEM_GB="$2"; shift 2 ;;
         --case-timeout) CASE_TIMEOUT="$2"; shift 2 ;;
@@ -107,6 +129,14 @@ while [ "$#" -gt 0 ]; do
         *) echo "Unknown option: $1" >&2; usage >&2; exit 2 ;;
     esac
 done
+
+if [ -n "$EXPECTED_SHA" ]; then
+    if ! printf '%s\n' "$EXPECTED_SHA" | grep -Eq '^[0-9a-fA-F]{40}$'; then
+        echo "error: --expected-sha must be a 40-char hexadecimal commit SHA (got: $EXPECTED_SHA)" >&2
+        exit 2
+    fi
+    EXPECTED_SHA="$(printf '%s' "$EXPECTED_SHA" | tr 'A-F' 'a-f')"
+fi
 
 if [ -z "$SO_A" ] || [ -z "$SO_B" ] || [ -z "$OUT_DIR" ]; then
     echo "error: --so-a, --so-b, and --out-dir are required" >&2
@@ -123,6 +153,54 @@ case "$OUT_DIR" in
         ;;
 esac
 
+if [ -n "$BUNDLE_PATH" ]; then
+    if [ -z "$EXPECTED_SHA" ]; then
+        echo "error: --expected-sha is required when --bundle is set" >&2
+        exit 2
+    fi
+    abs_from_caller() {
+        local p="$1"
+        if [ -z "$p" ]; then
+            printf '%s' ""
+            return
+        fi
+        case "$p" in
+            /*) printf '%s' "$p" ;;
+            *) realpath -m "$CALLER_PWD/$p" 2>/dev/null || readlink -f "$CALLER_PWD/$p" 2>/dev/null || printf '%s' "$CALLER_PWD/$p" ;;
+        esac
+    }
+    BUNDLE_ABS="$(abs_from_caller "$BUNDLE_PATH")"
+    PREP_ARGS=(
+        "$SCRIPT_DIR/prepare_clean_ab_clone.sh"
+        "--bundle" "$BUNDLE_ABS"
+        "--sha" "$EXPECTED_SHA"
+        "--dest" "$CLEAN_CLONE_DIR"
+    )
+    if [ "$RECREATE_CLONE" -eq 1 ]; then
+        PREP_ARGS+=("--recreate")
+    fi
+    bash "${PREP_ARGS[@]}"
+
+    FWD_ARGS=("--expected-sha" "$EXPECTED_SHA" "--tier" "$TIER" "--max-loadavg" "$MAX_LOADAVG" "--min-free-mem-gb" "$MIN_FREE_MEM_GB" "--case-timeout" "$CASE_TIMEOUT")
+    [ -n "$SO_A" ] && FWD_ARGS+=("--so-a" "$(abs_from_caller "$SO_A")")
+    [ -n "$SO_B" ] && FWD_ARGS+=("--so-b" "$(abs_from_caller "$SO_B")")
+    [ -n "$OUT_DIR" ] && FWD_ARGS+=("--out-dir" "$OUT_DIR")
+    [ -n "$PAIRS" ] && FWD_ARGS+=("--pairs" "$PAIRS")
+    [ -n "$MANIFEST" ] && FWD_ARGS+=("--manifest" "$(abs_from_caller "$MANIFEST")")
+    if [ "${#CASES[@]}" -gt 0 ]; then
+        FWD_ARGS+=("--cases" "${CASES[@]}")
+    fi
+    [ -n "$GEN_GATES_DIR" ] && FWD_ARGS+=("--gen-gates-dir" "$GEN_GATES_DIR")
+    [ -n "$REPORT_612" ] && FWD_ARGS+=("--report-612" "$(abs_from_caller "$REPORT_612")")
+    [ -n "$BASELINE_612" ] && FWD_ARGS+=("--baseline-612" "$(abs_from_caller "$BASELINE_612")")
+    [ "$SKIP_GATE_CMDS" -eq 1 ] && FWD_ARGS+=("--skip-gate-cmds")
+    [ "$USE_TIMING" -eq 0 ] && FWD_ARGS+=("--no-timing")
+    [ "$RUN_BTH" -eq 1 ] && FWD_ARGS+=("--bth-run")
+    [ "$DRY_RUN" -eq 1 ] && FWD_ARGS+=("--dry-run")
+
+    exec bash "$CLEAN_CLONE_DIR/scripts/run_clean_ab_titanix.sh" "${FWD_ARGS[@]}"
+fi
+
 if [ -z "$GEN_GATES_DIR" ]; then
     GEN_GATES_DIR="${OUT_DIR%/}/gen_gates"
 fi
@@ -130,6 +208,10 @@ fi
 # Preflight 1: clean git commit required
 if ! GIT_SHA="$(git rev-parse HEAD 2>/dev/null)"; then
     echo "error: cannot resolve git HEAD" >&2
+    exit 2
+fi
+if [ -n "$EXPECTED_SHA" ] && [ "$GIT_SHA" != "$EXPECTED_SHA" ]; then
+    echo "error: git HEAD ($GIT_SHA) does not match --expected-sha ($EXPECTED_SHA)" >&2
     exit 2
 fi
 if [ -n "$(git status --porcelain)" ]; then
