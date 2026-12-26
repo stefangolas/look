@@ -2850,27 +2850,49 @@ fn bridge_holes_and_triangulate(
     }
     hole_list.sort_by(|a, b| b.0.total_cmp(&a.0));
 
-    let scale = merged
-        .iter()
-        .filter_map(|&vi| vertices.get(vi))
-        .flat_map(|p| p.iter())
-        .fold(1.0_f64, |m, v| m.max(v.abs()));
-    let touch_tol = 1.0e-9 * scale;
+    let (mut min_x, mut max_x, mut min_y, mut max_y) = (
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+    );
+    for &vi in &merged {
+        if let Some(&p) = vertices.get(vi) {
+            let q = proj(p);
+            min_x = min_x.min(q[0]);
+            max_x = max_x.max(q[0]);
+            min_y = min_y.min(q[1]);
+            max_y = max_y.max(q[1]);
+        }
+    }
+    let span_x = if max_x >= min_x { max_x - min_x } else { 0.0 };
+    let span_y = if max_y >= min_y { max_y - min_y } else { 0.0 };
+    let scale = 1.0_f64.max(span_x.max(span_y));
+    let touch_tol = 1.0e-9 * scale; // H-3: collinear/coincident touch band
+
+    // Insert a returning twin bridge `(merged[mi], hole[hk])` /
+    // `(hole[hk], merged[mi])` after `merged[mi]` without deleting
+    // `merged[mi]` or splitting `(merged[mi], merged[mi+1])`, so every outer
+    // and hole half-edge stays paired 1:1 with adjacent faces.
+    let splice_bridge = |merged: &mut Vec<usize>, mi: usize, hole: &[usize], hk: usize| {
+        let hn = hole.len();
+        let mut insert = Vec::with_capacity(hn + 2);
+        for step in 0..hn {
+            insert.push(hole[(hk + step) % hn]);
+        }
+        insert.push(hole[hk]);
+        insert.push(merged[mi]);
+        merged.splice((mi + 1)..(mi + 1), insert);
+    };
 
     for (_, hole) in hole_list {
         let hn = hole.len();
         let mn = merged.len();
-        // 1. Direct shared/coincident vertex with outer loop.
+        // 1a. Exact shared vertex index with outer loop.
         let mut spliced = false;
-        'shared: for hk in 0..hn {
-            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
-                continue;
-            };
+        'shared_idx: for hk in 0..hn {
             for mi in 0..mn {
-                let Some(mp) = vertices.get(merged[mi]).map(|&p| proj(p)) else {
-                    continue;
-                };
-                if merged[mi] == hole[hk] || ((hp[0] - mp[0]).hypot(hp[1] - mp[1]) <= touch_tol) {
+                if merged[mi] == hole[hk] {
                     let mut insert = Vec::with_capacity(hn + 1);
                     for step in 0..hn {
                         insert.push(hole[(hk + step) % hn]);
@@ -2878,7 +2900,27 @@ fn bridge_holes_and_triangulate(
                     insert.push(merged[mi]);
                     merged.splice(mi..=mi, insert);
                     spliced = true;
-                    break 'shared;
+                    break 'shared_idx;
+                }
+            }
+        }
+        if spliced {
+            continue;
+        }
+
+        // 1b. Near-coincident distinct vertex (`merged[mi] != hole[hk]`).
+        'near_vertex: for hk in 0..hn {
+            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
+                continue;
+            };
+            for mi in 0..mn {
+                let Some(mp) = vertices.get(merged[mi]).map(|&p| proj(p)) else {
+                    continue;
+                };
+                if (hp[0] - mp[0]).hypot(hp[1] - mp[1]) <= touch_tol {
+                    splice_bridge(&mut merged, mi, &hole, hk);
+                    spliced = true;
+                    break 'near_vertex;
                 }
             }
         }
@@ -2908,12 +2950,7 @@ fn bridge_holes_and_triangulate(
                     let px = a[0] + t * dx;
                     let py = a[1] + t * dy;
                     if (hp[0] - px).hypot(hp[1] - py) <= touch_tol {
-                        let mut insert = Vec::with_capacity(hn + 1);
-                        for step in 0..hn {
-                            insert.push(hole[(hk + step) % hn]);
-                        }
-                        insert.push(hole[hk]);
-                        merged.splice((mi + 1)..(mi + 1), insert);
+                        splice_bridge(&mut merged, mi, &hole, hk);
                         spliced = true;
                         break 'edge_touch;
                     }
@@ -3009,26 +3046,20 @@ fn bridge_holes_and_triangulate(
             }
         }
         let _ = bridge_pt;
-        let mut insert = Vec::with_capacity(hn + 2);
-        for step in 0..hn {
-            insert.push(hole[(best_hk + step) % hn]);
-        }
-        insert.push(hole[best_hk]);
-        insert.push(merged[bridge_mi]);
-        merged.splice((bridge_mi + 1)..(bridge_mi + 1), insert);
+        splice_bridge(&mut merged, bridge_mi, &hole, best_hk);
     }
 
     if outer_reversed {
         merged.reverse();
     }
-    let pts: Vec<[f64; 3]> = merged
-        .iter()
-        .filter_map(|&vi| vertices.get(vi).copied())
-        .collect();
-    if pts.len() != merged.len() {
-        return Vec::new();
+    let mut pts2d = Vec::with_capacity(merged.len());
+    for &vi in &merged {
+        let Some(&p) = vertices.get(vi) else {
+            return Vec::new();
+        };
+        pts2d.push(proj(p));
     }
-    triangulate_loop(&pts)
+    ear_clip_2d(&pts2d)
         .into_iter()
         .map(|[a, b, c]| [merged[a], merged[b], merged[c]])
         .collect()
@@ -3043,24 +3074,39 @@ fn bridge_holes_and_triangulate(
 /// cannot be triangulated returns the triangles clipped so far (callers report
 /// the shortfall rather than substituting a fan).
 pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
-    let count = points.len();
-    if count < 3 {
+    let Some(&origin) = points.first() else {
+        return Vec::new();
+    };
+    if points.len() < 3 {
         return Vec::new();
     }
-    let normal = newell(points);
+    let shifted: Vec<[f64; 3]> = points
+        .iter()
+        .map(|&p| [p[0] - origin[0], p[1] - origin[1], p[2] - origin[2]])
+        .collect();
+    let normal = newell(&shifted);
     let components = [normal[0].abs(), normal[1].abs(), normal[2].abs()];
     let drop_axis = (0..3)
         .max_by(|left, right| components[*left].total_cmp(&components[*right]))
         .unwrap_or(2);
-    let project = |point: [f64; 3]| -> [f64; 2] {
-        match drop_axis {
+    let pts2d: Vec<[f64; 2]> = shifted
+        .into_iter()
+        .map(|point| match drop_axis {
             0 => [point[1], point[2]],
             1 => [point[0], point[2]],
             _ => [point[0], point[1]],
-        }
-    };
+        })
+        .collect();
+    ear_clip_2d(&pts2d)
+}
+
+fn ear_clip_2d(pts: &[[f64; 2]]) -> Vec<[usize; 3]> {
+    let count = pts.len();
+    if count < 3 {
+        return Vec::new();
+    }
     let mut indices: Vec<usize> = (0..count).collect();
-    let reversed = signed_area(points, &indices, project) < 0.0;
+    let reversed = signed_area_2d(pts, &indices) < 0.0;
     if reversed {
         indices.reverse();
     }
@@ -3074,14 +3120,9 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
             let i0 = indices[(position + length - 1) % length];
             let i1 = indices[position];
             let i2 = indices[(position + 1) % length];
-            let (Some(&p0), Some(&p1), Some(&p2)) =
-                (points.get(i0), points.get(i1), points.get(i2))
-            else {
+            let (Some(&a), Some(&b), Some(&c)) = (pts.get(i0), pts.get(i1), pts.get(i2)) else {
                 continue;
             };
-            let a = project(p0);
-            let b = project(p1);
-            let c = project(p2);
             if cross2(a, b, c) < 0.0 {
                 continue;
             }
@@ -3090,7 +3131,7 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
                 if other == i0 || other == i1 || other == i2 {
                     continue;
                 }
-                let Some(point) = points.get(other).map(|value| project(*value)) else {
+                let Some(&point) = pts.get(other) else {
                     continue;
                 };
                 if point == a || point == b || point == c {
@@ -3123,11 +3164,7 @@ pub fn triangulate_loop(points: &[[f64; 3]]) -> Vec<[usize; 3]> {
     triangles
 }
 
-fn signed_area(
-    points: &[[f64; 3]],
-    indices: &[usize],
-    project: impl Fn([f64; 3]) -> [f64; 2],
-) -> f64 {
+fn signed_area_2d(points: &[[f64; 2]], indices: &[usize]) -> f64 {
     let mut area = 0.0;
     for position in 0..indices.len() {
         let current = indices[position];
@@ -3135,8 +3172,6 @@ fn signed_area(
         let (Some(&a), Some(&b)) = (points.get(current), points.get(next)) else {
             continue;
         };
-        let a = project(a);
-        let b = project(b);
         area += a[0] * b[1] - b[0] * a[1];
     }
     0.5 * area
@@ -3712,6 +3747,93 @@ mod tests {
             "triangulated area {} vs expected {}",
             area,
             expected
+        );
+    }
+
+    #[test]
+    fn triangulate_face_thin_annulus_preserves_manifold_half_edges_under_far_rotation() {
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
+
+        let d = 1.0e-9_f64; // H-3: synthetic thin-wall annulus gap
+        let base_pts = vec![
+            [0.0, 0.0, 0.0],
+            [20.0, 0.0, 0.0],
+            [20.0, 16.0, 0.0],
+            [0.0, 16.0, 0.0],
+            [0.0, 0.0, 10.0],
+            [20.0, 0.0, 10.0],
+            [20.0, 16.0, 10.0],
+            [0.0, 16.0, 10.0],
+            [d, d, d],
+            [20.0 - d, d, d],
+            [20.0 - d, 16.0 - d, d],
+            [d, 16.0 - d, d],
+            [d, d, 10.0],
+            [20.0 - d, d, 10.0],
+            [20.0 - d, 16.0 - d, 10.0],
+            [d, 16.0 - d, 10.0],
+        ];
+        let rot_axis = [0.3_f64, -0.7_f64, 0.6_f64];
+        let norm =
+            (rot_axis[0] * rot_axis[0] + rot_axis[1] * rot_axis[1] + rot_axis[2] * rot_axis[2])
+                .sqrt();
+        let u = [rot_axis[0] / norm, rot_axis[1] / norm, rot_axis[2] / norm];
+        let (s, c) = (1.1_f64).sin_cos();
+        let t = [1234.5_f64, -987.25_f64, 456.75_f64];
+        let pts: Vec<[f64; 3]> = base_pts
+            .into_iter()
+            .map(|p| {
+                let dot_up = u[0] * p[0] + u[1] * p[1] + u[2] * p[2];
+                let cross_up = [
+                    u[1] * p[2] - u[2] * p[1],
+                    u[2] * p[0] - u[0] * p[2],
+                    u[0] * p[1] - u[1] * p[0],
+                ];
+                [
+                    p[0] * c + cross_up[0] * s + u[0] * dot_up * (1.0 - c) + t[0],
+                    p[1] * c + cross_up[1] * s + u[1] * dot_up * (1.0 - c) + t[1],
+                    p[2] * c + cross_up[2] * s + u[2] * dot_up * (1.0 - c) + t[2],
+                ]
+            })
+            .collect();
+
+        let outer = vec![4, 5, 6, 7];
+        let holes = vec![vec![12, 15, 14, 13]];
+        let rim_tris = super::triangulate_face(&pts, &outer, &holes);
+        assert!(
+            !rim_tris.is_empty(),
+            "thin sub-band annulus rim must triangulate under far + rotation"
+        );
+
+        let face_in = |loop_: Vec<usize>| LeafFaceInput {
+            carriers: vec![CarrierClass::Line; loop_.len()],
+            loop_,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let mut inputs: Vec<LeafFaceInput> = vec![
+            face_in(vec![0, 3, 2, 1]),
+            face_in(vec![0, 1, 5, 4]),
+            face_in(vec![1, 2, 6, 5]),
+            face_in(vec![2, 3, 7, 6]),
+            face_in(vec![3, 0, 4, 7]),
+            face_in(vec![8, 9, 10, 11]),
+            face_in(vec![8, 12, 13, 9]),
+            face_in(vec![9, 13, 14, 10]),
+            face_in(vec![10, 14, 15, 11]),
+            face_in(vec![11, 15, 12, 8]),
+        ];
+        for [a, b, c] in rim_tris {
+            inputs.push(face_in(vec![a, b, c]));
+        }
+        assert!(
+            LeafBoundary::from_face_inputs(pts, inputs).is_some(),
+            "triangulated thin-wall rim must preserve manifold half-edges for LeafBoundary::audit"
         );
     }
 }
