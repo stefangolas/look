@@ -905,9 +905,34 @@ fn constrained_domain_recovery<S: PreMeshableSurface>(
     constrained_domain_inverse(surface, point, tol)
 }
 
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
 #[cfg(test)]
 mod constrained_domain_inverse_tests {
-    use super::constrained_domain_inverse;
+    use super::{constrained_domain_inverse, TestExpect};
     use truck_geometry::prelude::{Plane, Point3};
 
     fn plane() -> Plane {
@@ -926,7 +951,7 @@ mod constrained_domain_inverse_tests {
         let s = plane();
         let p = Point3::new(0.25, 0.75, 0.0);
         let got = constrained_domain_inverse(&s, p, 1.0e-6);
-        let ((u, v), residual) = got.expect("an on-plane point is found in range");
+        let ((u, v), residual) = got.must("an on-plane point is found in range");
         assert!((u - 0.25).abs() < 1.0e-6);
         assert!((v - 0.75).abs() < 1.0e-6);
         assert!(residual <= 1.0e-6);
@@ -939,7 +964,7 @@ mod constrained_domain_inverse_tests {
         let s = plane();
         let p = Point3::new(1.0, 0.5, 0.0);
         let got = constrained_domain_inverse(&s, p, 1.0e-6);
-        let ((u, v), residual) = got.expect("a boundary-edge point is found");
+        let ((u, v), residual) = got.must("a boundary-edge point is found");
         assert!(u >= 0.0 && u <= 1.0, "u must stay in D_accept, got {u}");
         assert!(v >= 0.0 && v <= 1.0, "v must stay in D_accept, got {v}");
         assert!(residual <= 1.0e-6);
@@ -6060,6 +6085,7 @@ mod closed_loop_relift {
 
     #[cfg(test)]
     mod tests {
+        use super::super::TestExpect;
         use super::*;
         use truck_geometry::prelude::Plane;
 
@@ -6117,7 +6143,7 @@ mod closed_loop_relift {
                 &sp,
                 tol(),
             );
-            let (a, b) = interval.expect("a closed on-surface square is certifiable");
+            let (a, b) = interval.must("a closed on-surface square is certifiable");
             assert!(b > a);
             assert!((a - 0.0).abs() < 1.0e-6);
             assert!((b - 4.0).abs() < 1.0e-6);
@@ -6144,7 +6170,7 @@ mod closed_loop_relift {
             let slit = vec![corner(0.0, 0.0), corner(1.0, 0.0), corner(0.0, 0.0)];
             let certificate =
                 detect_degenerate_trim(&[PolyBoundaryPiece::untagged(slit)], &plane());
-            let certificate = certificate.expect("an out-and-back slit is degenerate");
+            let certificate = certificate.must("an out-and-back slit is degenerate");
             assert_eq!(
                 certificate.reason,
                 DegenerateFaceReason::LineLikeTrim,
@@ -12205,7 +12231,7 @@ mod cone_topology_tests {
             TwoLoopJoinPolicy::Legacy,
         );
         let legacy_mesh = trimming_tessellation_result(&cylinder, &legacy, 0.01, &lattice)
-            .expect("PLANAR-C planarizes the crossing bridges instead of refusing");
+            .must("PLANAR-C planarizes the crossing bridges instead of refusing");
         let (corrected, _) = PolyBoundary::new_with_join(
             pieces,
             &cylinder,
@@ -12214,7 +12240,7 @@ mod cone_topology_tests {
             TwoLoopJoinPolicy::DeckConsistent,
         );
         let mesh = trimming_tessellation_result(&cylinder, &corrected, 0.01, &lattice)
-            .expect("the deck-consistent boundary tessellates");
+            .must("the deck-consistent boundary tessellates");
         assert!(!mesh.tri_faces().is_empty(), "and produces triangles");
         assert_eq!(
             legacy_mesh.tri_faces().len(),
@@ -12310,7 +12336,7 @@ mod cone_topology_tests {
                     .iter()
                     .any(|o| *o == SegmentOrigin::SyntheticClosure)
             })
-            .expect("the open piece's closure is synthetic");
+            .must("the open piece's closure is synthetic");
         assert!(
             merged.origins.iter().any(|o| *o == SegmentOrigin::Source),
             "the open piece's own segments keep their Source role",
@@ -12798,7 +12824,7 @@ mod cone_topology_tests {
             TwoLoopJoinOutcome::ForwardResolves { applied: true }
         );
         let mesh = trimming_tessellation_result(&cylinder, &boundary, 0.01, &lattice)
-            .expect("the joined non-degenerate band tessellates");
+            .must("the joined non-degenerate band tessellates");
         assert!(
             !mesh.faces().tri_faces().is_empty(),
             "and produces triangles",
@@ -12879,7 +12905,7 @@ mod cone_topology_tests {
         assert_eq!(boundary.0.len(), 1, "the join yields one closed loop");
         assert_seam_bridges_do_not_cross(&boundary);
         let mesh = trimming_tessellation_result(&cylinder, &boundary, 0.01, &lattice)
-            .expect("the deck-consistent primary boundary tessellates");
+            .must("the deck-consistent primary boundary tessellates");
         assert!(!mesh.tri_faces().is_empty(), "and produces triangles");
     }
 
@@ -12910,7 +12936,7 @@ mod cone_topology_tests {
         assert_eq!(boundary.0.len(), 1, "the join yields one closed loop");
         assert_seam_bridges_do_not_cross(&boundary);
         let mesh = trimming_tessellation_result(&cylinder, &boundary, 0.01, &lattice)
-            .expect("the same-displacement band tessellates");
+            .must("the same-displacement band tessellates");
         assert!(!mesh.tri_faces().is_empty(), "and produces triangles");
     }
 
@@ -12926,7 +12952,7 @@ mod cone_topology_tests {
         assert_eq!(boundary.0.len(), 1, "the join yields one closed loop");
         assert_seam_bridges_do_not_cross(&boundary);
         let mesh = trimming_tessellation_result(&cylinder, &boundary, 0.01, &lattice)
-            .expect("the non-degenerate deck pair tessellates");
+            .must("the non-degenerate deck pair tessellates");
         assert!(!mesh.tri_faces().is_empty(), "and produces triangles");
     }
 
@@ -13110,7 +13136,7 @@ mod cone_topology_tests {
                 &mut roles,
                 &mut vertex_sources,
             )
-            .expect("duplicates are admitted, not rejected");
+            .must("duplicates are admitted, not rejected");
         assert_eq!(
             triangulation.num_constraints(),
             3,
@@ -13119,16 +13145,16 @@ mod cone_topology_tests {
         let v0 = triangulation
             .vertices()
             .find(|v| v.as_ref() == &SPoint2::new(0.0, 0.0))
-            .expect("vertex (0,0) exists")
+            .must("vertex (0,0) exists")
             .fix();
         let v1 = triangulation
             .vertices()
             .find(|v| v.as_ref() == &SPoint2::new(10.0, 0.0))
-            .expect("vertex (10,0) exists")
+            .must("vertex (10,0) exists")
             .fix();
         let e_bottom = triangulation
             .get_edge_from_neighbors(v0, v1)
-            .expect("edge (0,0)-(10,0) exists")
+            .must("edge (0,0)-(10,0) exists")
             .as_undirected()
             .fix();
         assert_eq!(
@@ -13212,20 +13238,20 @@ mod cone_topology_tests {
                 &mut roles,
                 &mut vertex_sources,
             )
-            .expect("the duplicate is admitted");
+            .must("the duplicate is admitted");
         let v0 = triangulation
             .vertices()
             .find(|v| v.as_ref() == &SPoint2::new(0.0, 0.0))
-            .expect("vertex (0,0) exists")
+            .must("vertex (0,0) exists")
             .fix();
         let v1 = triangulation
             .vertices()
             .find(|v| v.as_ref() == &SPoint2::new(10.0, 0.0))
-            .expect("vertex (10,0) exists")
+            .must("vertex (10,0) exists")
             .fix();
         let e = triangulation
             .get_edge_from_neighbors(v0, v1)
-            .expect("edge (0,0)-(10,0) exists")
+            .must("edge (0,0)-(10,0) exists")
             .as_undirected()
             .fix();
         assert_eq!(
@@ -13464,7 +13490,7 @@ mod phase_alignment_tests {
         let boundary = PolyBoundary::new(pieces, &cyl, 0.01, &ltt);
         assert_eq!(boundary.0.len(), 1, "the join yields one closed loop");
         let mesh = trimming_tessellation_result(&cyl, &boundary, 0.01, &ltt)
-            .expect("the phase-aligned band tessellates");
+            .must("the phase-aligned band tessellates");
         assert!(!mesh.tri_faces().is_empty(), "and produces triangles");
     }
 
@@ -14406,7 +14432,7 @@ mod provenance_tests {
             tol,
             &lattice,
         )
-        .expect("the wire flattens");
+        .must("the wire flattens");
         let mut seen: Vec<SourceEdgeUse> = Vec::new();
         for sources in &piece.1 {
             for &u in sources {
@@ -14505,13 +14531,13 @@ mod planar_b_split_repair_tests {
     }
 
     fn insert_vertex(cdt: &mut Cdt, p: SPoint2) -> FixedVertexHandle {
-        cdt.insert(p).expect("vertex insertion succeeds")
+        cdt.insert(p).must("vertex insertion succeeds")
     }
 
     fn find_vertex(cdt: &Cdt, p: SPoint2) -> FixedVertexHandle {
         cdt.vertices()
             .find(|v| v.as_ref() == &p)
-            .expect("vertex exists")
+            .must("vertex exists")
             .fix()
     }
 
@@ -14519,7 +14545,7 @@ mod planar_b_split_repair_tests {
         let va = find_vertex(cdt, a);
         let vb = find_vertex(cdt, b);
         cdt.get_edge_from_neighbors(va, vb)
-            .expect("edge exists")
+            .must("edge exists")
             .as_undirected()
             .fix()
     }
@@ -14552,7 +14578,7 @@ mod planar_b_split_repair_tests {
         );
         let parent = cdt
             .get_edge_from_neighbors(p, q)
-            .expect("blocking edge exists")
+            .must("blocking edge exists")
             .as_undirected()
             .fix();
         let chain = cdt.add_constraint_and_split(a, b, |pt: spade::Point2<f64>| pt);
@@ -14639,7 +14665,7 @@ mod planar_b_split_repair_tests {
         let child1 = cdt
             .get_edge_from_neighbors(split_v, q)
             .filter(|e| e.is_constraint_edge())
-            .expect("child edge exists")
+            .must("child edge exists")
             .as_undirected()
             .fix();
         let child0 = parent;
@@ -14691,7 +14717,7 @@ mod planar_b_split_repair_tests {
             let child1 = cdt
                 .get_edge_from_neighbors(split_v, q)
                 .filter(|e| e.is_constraint_edge())
-                .expect("child edge exists")
+                .must("child edge exists")
                 .as_undirected()
                 .fix();
             roles.repair_split(&mut cdt, parent, parent, child1);
@@ -14731,7 +14757,7 @@ mod planar_b_split_repair_tests {
         let child1 = cdt
             .get_edge_from_neighbors(split_v, q)
             .filter(|e| e.is_constraint_edge())
-            .expect("child edge exists")
+            .must("child edge exists")
             .as_undirected()
             .fix();
         let child0 = parent;
@@ -14855,13 +14881,13 @@ mod planar_c_crossing_tests {
     }
 
     fn insert_vertex(cdt: &mut Cdt, p: SPoint2) -> FixedVertexHandle {
-        cdt.insert(p).expect("vertex insertion succeeds")
+        cdt.insert(p).must("vertex insertion succeeds")
     }
 
     fn find_vertex(cdt: &Cdt, p: SPoint2) -> FixedVertexHandle {
         cdt.vertices()
             .find(|v| v.as_ref() == &p)
-            .expect("vertex exists")
+            .must("vertex exists")
             .fix()
     }
 
@@ -14869,7 +14895,7 @@ mod planar_c_crossing_tests {
         let va = find_vertex(cdt, a);
         let vb = find_vertex(cdt, b);
         cdt.get_edge_from_neighbors(va, vb)
-            .expect("edge exists")
+            .must("edge exists")
             .as_undirected()
             .fix()
     }
@@ -14944,7 +14970,7 @@ mod planar_c_crossing_tests {
                 &[source_use(0)],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         (cdt, roles, blocker, report, incoming_id)
     }
 
@@ -15062,7 +15088,7 @@ mod planar_c_crossing_tests {
                     &[],
                     Some(SegmentOrigin::Source),
                 )
-                .expect("planar split succeeds");
+                .must("planar split succeeds");
 
             let child0 = find_edge(&cdt, point(0.0, 0.0), point(2.0, 0.0));
             let child1 = find_edge(&cdt, point(2.0, 0.0), point(10.0, 0.0));
@@ -15131,7 +15157,7 @@ mod planar_c_crossing_tests {
                 &[],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
 
         let child0 = find_edge(&cdt, point(0.0, 0.0), point(2.0, 0.0));
         let child1 = find_edge(&cdt, point(2.0, 0.0), point(10.0, 0.0));
@@ -15169,7 +15195,7 @@ mod planar_c_crossing_tests {
                 &[source_use(3)],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
 
         assert_eq!(report.blockers_crossed, 2);
         assert_eq!(report.blockers_split, 2);
@@ -15262,7 +15288,7 @@ mod planar_c_crossing_tests {
                 &[],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         assert_eq!(report.blockers_crossed, 1);
         assert_eq!(report.blockers_split, 1);
         assert_eq!(report.chain.len(), 2, "the second diagonal is subdivided");
@@ -15298,7 +15324,7 @@ mod planar_c_crossing_tests {
         }
 
         let parity = flood_parity(&cdt, &roles, ParityReading::TraversalParity)
-            .expect("the subdivided arrangement floods consistently");
+            .must("the subdivided arrangement floods consistently");
         let mut material_area = 0.0f64;
         for face in cdt.inner_faces() {
             if parity.get(&face.index()) != Some(&1) {
@@ -15333,7 +15359,7 @@ mod planar_c_crossing_tests {
                 &[source_use(1)],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         assert_eq!(report.blockers_crossed, 0);
         assert_eq!(report.blockers_split, 0);
         assert_eq!(report.blockers_relocated, 0);
@@ -15385,7 +15411,7 @@ mod planar_c_crossing_tests {
                 &[source_use(9)],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         assert_eq!(
             cdt.num_constraints(),
             before,
@@ -15467,7 +15493,7 @@ mod planar_c_crossing_tests {
                 &[],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         assert_eq!(report.blockers_split, 3);
 
         for e in cdt.undirected_edges() {
@@ -15521,7 +15547,7 @@ mod planar_c_crossing_tests {
                 &[source_use(2)],
                 Some(SegmentOrigin::Source),
             )
-            .expect("planar split succeeds");
+            .must("planar split succeeds");
         assert_eq!(report.blockers_crossed, 0, "no blocker is crossed");
         assert_eq!(report.blockers_split, 0);
         assert_eq!(report.chain.len(), 1);
@@ -15627,7 +15653,7 @@ mod proj003_stage_a_tests {
         let point = Point3::new(0.5, 0.5, 0.0);
         let attempt = attempt_with(outcome((0.5, 0.5), 0.0, true, false));
         let admitted = residual_certified_admission(&surface, point, 1.0e-3, attempt)
-            .expect("a finite, in-domain, within-tol iterate must be admitted");
+            .must("a finite, in-domain, within-tol iterate must be admitted");
         assert_eq!(
             admitted.0,
             (0.5, 0.5),
@@ -15775,7 +15801,7 @@ mod proj003_stage_a_tests {
         let point = Point3::new(0.5, 0.5, 0.0);
         let attempt = attempt_with_seed(outcome((0.5, 0.5), 0.0, true, false));
         let admitted = residual_certified_seed_admission(&surface, point, 1.0e-3, attempt)
-            .expect("a finite, in-domain, within-tol seed iterate must be admitted");
+            .must("a finite, in-domain, within-tol seed iterate must be admitted");
         assert_eq!(
             admitted.0,
             (0.5, 0.5),
@@ -15876,7 +15902,7 @@ mod proj003_stage_a_tests {
             attempt,
             &cylinder_lattice(),
         )
-        .expect("a certified-periodic out-of-range candidate must be recoverable");
+        .must("a certified-periodic out-of-range candidate must be recoverable");
         assert_eq!(
             admitted.0,
             (0.5, std::f64::consts::PI),
@@ -15949,7 +15975,7 @@ mod proj003_stage_a_tests {
             attempt,
             &CertifiedLattice::NON_PERIODIC,
         )
-        .expect("a microscopically-outside candidate clamps and re-certifies");
+        .must("a microscopically-outside candidate clamps and re-certifies");
         assert_eq!(
             admitted.0,
             (1.0, 0.5),
@@ -16114,7 +16140,7 @@ mod sphere_pole_recovery_tests {
             1.0e-6,
             &lattice,
         )
-        .expect("the sphere-pole triangle must lift through the branch recovery")
+        .must("the sphere-pole triangle must lift through the branch recovery")
     }
 
     fn assert_lift_is_closed_and_finite(piece: &PolyBoundaryPiece) {
@@ -16282,7 +16308,7 @@ mod sphere_pole_recovery_tests {
         let boundary = PolyBoundary::new(vec![piece], &s, tol, &lattice);
         assert!(boundary.0.len() >= 1);
         let mesh = trimming_tessellation_result(&s, &boundary, tol, &lattice)
-            .expect("the cap cell tessellates");
+            .must("the cap cell tessellates");
         assert!(!mesh.tri_faces().is_empty());
     }
 }
@@ -16377,7 +16403,7 @@ mod periodic_cap_closure_tests {
             "a periodic cap must close into exactly one contractible cell",
         );
         let mesh = trimming_tessellation_result(surface, &boundary, tol, &lattice)
-            .expect("the cap cell must tessellate");
+            .must("the cap cell must tessellate");
         assert!(
             !mesh.tri_faces().is_empty(),
             "the cap must produce triangles"
@@ -16553,7 +16579,7 @@ mod periodic_cap_closure_tests {
         let closed = BoundaryLoop::periodic_source_walk(piece.0, sources);
         let displacement = [0, 1];
         let built = PeriodicCapClosure::try_build(&s, &closed, displacement, 0.05, &lattice)
-            .expect("a north sphere cap activates");
+            .must("a north sphere cap activates");
         // The cap's pole line is at the north pole (colatitude 0): the
         // chart-closure segments include the meridian runs (which walk from the
         // loop latitude down to the pole and back) *and* the degenerate pole
@@ -16637,7 +16663,7 @@ mod periodic_cap_closure_tests {
             "an ordinary closed loop must keep every segment as Source",
         );
         let mesh = trimming_tessellation_result(&s, &boundary, 0.05, &lattice)
-            .expect("the ordinary triangle tessellates");
+            .must("the ordinary triangle tessellates");
         assert!(!mesh.tri_faces().is_empty());
     }
 
@@ -16735,7 +16761,7 @@ mod periodic_cap_closure_tests {
             }
         }
         let mesh = trimming_tessellation_result(&s, &boundary, 0.05, &lattice)
-            .expect("the tagged cap cell tessellates");
+            .must("the tagged cap cell tessellates");
         assert!(!mesh.tri_faces().is_empty());
     }
 }
@@ -16754,13 +16780,13 @@ mod grid_constraint_wiring_tests {
     }
 
     fn insert_vertex(cdt: &mut Cdt, p: SPoint2) -> FixedVertexHandle {
-        cdt.insert(p).expect("vertex insertion succeeds")
+        cdt.insert(p).must("vertex insertion succeeds")
     }
 
     fn find_vertex(cdt: &Cdt, p: SPoint2) -> FixedVertexHandle {
         cdt.vertices()
             .find(|v| v.as_ref().distance_2(p) < 1e-9)
-            .expect("vertex exists")
+            .must("vertex exists")
             .fix()
     }
 
@@ -16866,7 +16892,7 @@ mod grid_constraint_wiring_tests {
         let mut roles = ConstraintRoles::default();
         boundary
             .insert_to(&mut cdt, &mut boundary_map, &mut roles, &mut vertex_sources)
-            .expect("insert_to succeeds");
+            .must("insert_to succeeds");
         let grid = present_grid_into(&mut cdt, &[-1.0, 0.0, 1.0], &[-1.0, 0.0, 1.0]);
         wire_with_boundary(
             &boundary,
@@ -16911,7 +16937,7 @@ mod grid_constraint_wiring_tests {
         let mut roles = ConstraintRoles::default();
         boundary
             .insert_to(&mut cdt, &mut boundary_map, &mut roles, &mut vertex_sources)
-            .expect("insert_to succeeds");
+            .must("insert_to succeeds");
         // Grid over [-1, 1]²; only the center is material.
         let inside = |u: f64, v: f64| u.abs() < 0.49 && v.abs() < 0.49;
         let grid = classified_grid_into(&mut cdt, &[-1.0, 0.0, 1.0], &[-1.0, 0.0, 1.0], &inside);
@@ -17387,7 +17413,7 @@ mod diag002_contract_tests {
         trimming_tessellation_result(&plane, &boundary, tol, &lattice)
             .err()
             .map(|failure| failure.reason)
-            .expect("the doubled boundary must fail")
+            .must("the doubled boundary must fail")
     }
 
     fn plane_surface() -> truck_geometry::prelude::Plane {
@@ -17502,7 +17528,7 @@ mod diag002_contract_tests {
             &lattice,
         );
         let mesh = trimming_tessellation_result(&plane, &boundary, tol, &lattice)
-            .expect("the single square tessellates");
+            .must("the single square tessellates");
         assert!(!mesh.faces().is_empty());
 
         let rows = read_jsonl(&path);
