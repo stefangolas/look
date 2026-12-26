@@ -12,9 +12,10 @@ use crate::{
     cache::MetadataCache,
     camera::{PreparedCamera, prepare_camera},
     config::{
-        CameraKind, LightingConfig, LightingPreset, MaterialMode, NamedView, NormalizedConfig,
-        OutputConfig, RenderConfig, SceneConfig, UpAxis, ViewConfig, ViewSheet, parse_resolution,
-        parse_vec3, resolve_view_sheet,
+        CameraKind, DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset,
+        MaterialMode, NamedView, NormalizedConfig, OutputConfig, RenderConfig, SceneConfig,
+        TurntableConfig, UpAxis, ViewConfig, ViewSheet, parse_resolution, parse_vec3,
+        resolve_turntable_or_sheet,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -99,13 +100,21 @@ pub struct RenderArgs {
         long = "views",
         alias = "view",
         value_delimiter = ',',
-        conflicts_with = "sheet"
+        conflicts_with_all = ["sheet", "turntable"]
     )]
     pub views: Vec<NamedView>,
 
     /// Named multi-view contact sheet (contact, hero-quad, ortho6, turnaround).
-    #[arg(long, value_enum, conflicts_with = "views")]
+    #[arg(long, value_enum, conflicts_with_all = ["views", "turntable"])]
     pub sheet: Option<ViewSheet>,
+
+    /// Generate N evenly spaced turntable sweep views around the Y axis.
+    #[arg(long, conflicts_with_all = ["views", "sheet"])]
+    pub turntable: Option<u32>,
+
+    /// Elevation angle in degrees for `--turntable` views (default: 20).
+    #[arg(long, allow_hyphen_values = true, requires = "turntable")]
+    pub turntable_elevation: Option<f32>,
 
     #[arg(long, value_enum, default_value = "perspective")]
     pub camera: CameraKind,
@@ -306,7 +315,13 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         naming: "{view}.png".to_owned(),
         single_file: args.output,
     };
-    let named_views = if args.sheet.is_some() || !args.views.is_empty() {
+    let turntable = args.turntable.map(|count| TurntableConfig {
+        count,
+        elevation_degrees: args
+            .turntable_elevation
+            .unwrap_or(DEFAULT_TURNTABLE_ELEVATION_DEGREES),
+    });
+    let named_views = if args.sheet.is_some() || turntable.is_some() || !args.views.is_empty() {
         args.views
     } else {
         vec![NamedView::Iso]
@@ -320,14 +335,20 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
             let count = args
                 .sheet
                 .map(|sheet| sheet.views().len())
+                .or_else(|| turntable.map(|cfg| cfg.count as usize))
                 .unwrap_or(raw_views.len());
             (count as f32).sqrt().ceil() as u32
         } else {
             columns
         }
     });
-    let (mut views, atlas_columns) =
-        resolve_view_sheet(args.sheet, raw_views, requested_atlas, args.camera)?;
+    let (mut views, atlas_columns) = resolve_turntable_or_sheet(
+        args.sheet,
+        turntable,
+        raw_views,
+        requested_atlas,
+        args.camera,
+    )?;
     if f3d_match {
         for view in &mut views {
             // F3D 3.5's application default is a 0.9 camera zoom.
@@ -828,6 +849,58 @@ mod tests {
                 "look", "render", "part.glb", "--sheet", "contact", "--views", "front"
             ])
             .is_err()
+        );
+    }
+
+    #[test]
+    fn turntable_flags_parse_and_conflict() {
+        let ok = Cli::try_parse_from([
+            "look",
+            "render",
+            "part.glb",
+            "--turntable",
+            "8",
+            "--turntable-elevation",
+            "-15.5",
+            "--atlas",
+            "4",
+        ])
+        .unwrap();
+        match ok.command {
+            Command::Render(args) => {
+                assert_eq!(args.turntable, Some(8));
+                assert_eq!(args.turntable_elevation, Some(-15.5));
+                assert_eq!(args.atlas, Some(4));
+            }
+            _ => panic!("expected render command"),
+        }
+        assert!(
+            Cli::try_parse_from([
+                "look",
+                "render",
+                "part.glb",
+                "--turntable",
+                "8",
+                "--sheet",
+                "contact"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "look",
+                "render",
+                "part.glb",
+                "--turntable",
+                "8",
+                "--views",
+                "front"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from(["look", "render", "part.glb", "--turntable-elevation", "15"])
+                .is_err()
         );
     }
 }

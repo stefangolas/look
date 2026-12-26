@@ -202,4 +202,34 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn turntable_views_frame_deterministically_with_stable_order() {
+        use crate::config::TurntableConfig;
+
+        let bounds = Bounds {
+            min: [-1.0, -0.5, -1.0],
+            max: [1.0, 0.5, 1.0],
+        };
+        let cfg = TurntableConfig {
+            count: 6,
+            elevation_degrees: 25.0,
+        };
+        let views = cfg.expand(CameraKind::Perspective).unwrap();
+        let first: Vec<_> = views
+            .iter()
+            .map(|view| prepare_camera(view, &bounds, [512, 512]))
+            .collect();
+        let second: Vec<_> = views
+            .iter()
+            .map(|view| prepare_camera(view, &bounds, [512, 512]))
+            .collect();
+        assert_eq!(first.len(), 6);
+        for (index, (a, b)) in first.iter().zip(second.iter()).enumerate() {
+            assert_eq!(a.id, format!("turntable_{index:02}"));
+            assert!(a.view_projection.is_finite());
+            assert_eq!(a.view_projection, b.view_projection);
+            assert_eq!(a.position, b.position);
+        }
+    }
 }

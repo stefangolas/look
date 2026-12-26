@@ -165,6 +165,66 @@ impl ViewSheet {
     }
 }
 
+/// Default elevation angle (degrees above the XZ plane) for turntable sweeps.
+pub const DEFAULT_TURNTABLE_ELEVATION_DEGREES: f32 = 20.0;
+
+/// Safety upper bound on generated turntable views in a single job.
+pub const MAX_TURNTABLE_COUNT: u32 = 360;
+
+/// Deterministic full-orbit turntable sweep around the Y axis, expanded into
+/// `views` before camera fitting and rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TurntableConfig {
+    pub count: u32,
+    #[serde(default = "default_turntable_elevation")]
+    pub elevation_degrees: f32,
+}
+
+impl TurntableConfig {
+    /// Validates turntable sweep count and elevation angle.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if self.count == 0 {
+            bail!("turntable count must be at least 1");
+        }
+        if self.count > MAX_TURNTABLE_COUNT {
+            bail!("turntable count exceeds the {MAX_TURNTABLE_COUNT} view safety limit");
+        }
+        if !self.elevation_degrees.is_finite() || !(-89.0..=89.0).contains(&self.elevation_degrees)
+        {
+            bail!("turntable elevation must be finite and between -89 and 89 degrees");
+        }
+        Ok(())
+    }
+
+    /// Generates `count` deterministic Y-up `ViewConfig` entries evenly spaced
+    /// around 360 degrees starting at azimuth 0 (+Z).
+    pub fn expand(&self, camera: CameraKind) -> anyhow::Result<Vec<ViewConfig>> {
+        self.validate()?;
+        let width = ((self.count.saturating_sub(1)).max(1).ilog10() as usize)
+            .saturating_add(1)
+            .max(2);
+        let elevation = self.elevation_degrees.to_radians();
+        let cos_e = elevation.cos();
+        let sin_e = elevation.sin();
+        let step = std::f32::consts::TAU / self.count as f32;
+        let mut views = Vec::with_capacity(self.count as usize);
+        for index in 0..self.count {
+            let azimuth = step * index as f32;
+            let direction = [cos_e * azimuth.sin(), sin_e, cos_e * azimuth.cos()];
+            views.push(ViewConfig {
+                id: format!("turntable_{index:0width$}"),
+                kind: camera,
+                direction,
+                up: None,
+                fov_degrees: default_fov(),
+                padding: default_padding(),
+            });
+        }
+        Ok(views)
+    }
+}
+
 /// Resolves an optional `ViewSheet` and explicit `views` list into the final
 /// `(views, atlas_columns)` pair shared by CLI and YAML configuration paths.
 /// Rejects specifying both `sheet` and non-empty `views`.
@@ -191,6 +251,29 @@ pub fn resolve_view_sheet(
             Ok((expanded, atlas_columns.or(Some(sheet.atlas_columns()))))
         }
         None => Ok((views, atlas_columns)),
+    }
+}
+
+/// Resolves optional `sheet`, optional `turntable`, and explicit `views` into
+/// the final `(views, atlas_columns)` pair shared by CLI and YAML paths.
+/// Rejects combining more than one view source.
+pub fn resolve_turntable_or_sheet(
+    sheet: Option<ViewSheet>,
+    turntable: Option<TurntableConfig>,
+    views: Vec<ViewConfig>,
+    atlas_columns: Option<u32>,
+    camera: CameraKind,
+) -> anyhow::Result<(Vec<ViewConfig>, Option<u32>)> {
+    match (sheet, turntable) {
+        (Some(sheet), Some(_)) => bail!("cannot specify both sheet '{}' and turntable", sheet.id()),
+        (None, Some(turntable)) => {
+            if !views.is_empty() {
+                bail!("cannot specify both turntable and explicit views");
+            }
+            let expanded = turntable.expand(camera)?;
+            Ok((expanded, atlas_columns))
+        }
+        (sheet, None) => resolve_view_sheet(sheet, views, atlas_columns, camera),
     }
 }
 
@@ -413,6 +496,8 @@ struct JobFile {
     #[serde(default)]
     sheet: Option<ViewSheet>,
     #[serde(default)]
+    turntable: Option<TurntableConfig>,
+    #[serde(default)]
     views: Vec<ViewConfig>,
     #[serde(default)]
     output: OutputConfig,
@@ -430,8 +515,9 @@ impl JobFile {
         if self.scene.source.is_relative() {
             self.scene.source = base.join(&self.scene.source);
         }
-        let (views, atlas_columns) = resolve_view_sheet(
+        let (views, atlas_columns) = resolve_turntable_or_sheet(
             self.sheet,
+            self.turntable,
             self.views,
             self.render.atlas_columns,
             default_camera_kind(),
@@ -581,6 +667,9 @@ fn default_fov() -> f32 {
 }
 fn default_padding() -> f32 {
     1.1
+}
+fn default_turntable_elevation() -> f32 {
+    DEFAULT_TURNTABLE_ELEVATION_DEGREES
 }
 fn default_output_directory() -> PathBuf {
     PathBuf::from("renders")
@@ -837,5 +926,122 @@ mod tests {
         let mut cfg = valid();
         cfg.views[0].padding = 0.0;
         assert!(cfg.validate().is_err());
+    }
+
+    #[test]
+    fn turntable_angles_are_deterministic_and_normalized() {
+        let cfg = TurntableConfig {
+            count: 4,
+            elevation_degrees: 0.0,
+        };
+        let first = cfg.expand(CameraKind::Perspective).unwrap();
+        let second = cfg.expand(CameraKind::Perspective).unwrap();
+        assert_eq!(first.len(), 4);
+        let ids: Vec<&str> = first.iter().map(|v| v.id.as_str()).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "turntable_00",
+                "turntable_01",
+                "turntable_02",
+                "turntable_03"
+            ]
+        );
+        for (a, b) in first.iter().zip(second.iter()) {
+            assert_eq!(a.id, b.id);
+            assert_eq!(a.direction, b.direction);
+            let len = (a.direction[0] * a.direction[0]
+                + a.direction[1] * a.direction[1]
+                + a.direction[2] * a.direction[2])
+                .sqrt();
+            assert!((len - 1.0).abs() < 1.0e-6);
+        }
+        // Starts at +Z (front), then +X (right), -Z (rear), -X (left).
+        assert!((first[0].direction[2] - 1.0).abs() < 1.0e-6);
+        assert!((first[1].direction[0] - 1.0).abs() < 1.0e-6);
+        assert!((first[2].direction[2] + 1.0).abs() < 1.0e-6);
+        assert!((first[3].direction[0] + 1.0).abs() < 1.0e-6);
+    }
+
+    #[test]
+    fn turntable_validation_rejects_bad_count_and_elevation() {
+        let bad_cases = [
+            TurntableConfig {
+                count: 0,
+                elevation_degrees: 20.0,
+            },
+            TurntableConfig {
+                count: MAX_TURNTABLE_COUNT + 1,
+                elevation_degrees: 20.0,
+            },
+            TurntableConfig {
+                count: 8,
+                elevation_degrees: -90.0,
+            },
+            TurntableConfig {
+                count: 8,
+                elevation_degrees: 90.0,
+            },
+            TurntableConfig {
+                count: 8,
+                elevation_degrees: f32::NAN,
+            },
+            TurntableConfig {
+                count: 8,
+                elevation_degrees: f32::INFINITY,
+            },
+        ];
+        for cfg in bad_cases {
+            assert!(cfg.validate().is_err());
+            assert!(cfg.expand(CameraKind::Perspective).is_err());
+        }
+    }
+
+    #[test]
+    fn turntable_yaml_round_trip_unknown_field_and_conflicts() {
+        let yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  atlas_columns: 4\nturntable:\n  count: 8\n  elevation_degrees: 15.0\n";
+        let job: JobFile = serde_yaml::from_str(yaml).unwrap();
+        let serialized = serde_yaml::to_string(&job.turntable.unwrap()).unwrap();
+        let round_tripped: TurntableConfig = serde_yaml::from_str(&serialized).unwrap();
+        assert_eq!(round_tripped, job.turntable.unwrap());
+        let config = job.into_normalized(Path::new(".")).unwrap();
+        assert_eq!(config.views.len(), 8);
+        assert_eq!(config.render.atlas_columns, Some(4));
+        let ids: Vec<&str> = config.views.iter().map(|v| v.id.as_str()).collect();
+        let mut sorted = ids.clone();
+        sorted.sort_unstable();
+        assert_eq!(ids, sorted);
+
+        // Unknown field inside turntable must fail validation.
+        let unknown =
+            "version: 1\nscene:\n  source: part.glb\nturntable:\n  count: 4\n  speed: 2.0\n";
+        assert!(serde_yaml::from_str::<JobFile>(unknown).is_err());
+
+        // Conflicts with sheet and explicit views must fail.
+        let vs_sheet =
+            "version: 1\nscene:\n  source: part.glb\nsheet: contact\nturntable:\n  count: 4\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(vs_sheet)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
+        let vs_views = "version: 1\nscene:\n  source: part.glb\nturntable:\n  count: 4\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(vs_views)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
+
+        // Padding scales deterministically to 3 digits for > 100 views.
+        let wide = TurntableConfig {
+            count: 101,
+            elevation_degrees: 10.0,
+        }
+        .expand(CameraKind::Orthographic)
+        .unwrap();
+        assert_eq!(wide[0].id, "turntable_000");
+        assert_eq!(wide[100].id, "turntable_100");
     }
 }
