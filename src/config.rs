@@ -24,8 +24,8 @@ pub enum MaterialMode {
 
 /// Named lighting/camera profiles. `F3dMatch` is pinned to the default
 /// vtkLightKit values used by F3D 3.5 rather than tracking an unspecified
-/// future F3D release. `Studio`, `Gallery`, and `CadArt` are deterministic
-/// camera-relative five-light rigs.
+/// future F3D release. `Studio`, `Gallery`, `CadArt`, `Blueprint`, and `Clay`
+/// are deterministic camera-relative five-light rigs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum LightingPreset {
@@ -34,6 +34,8 @@ pub enum LightingPreset {
     Studio,
     Gallery,
     CadArt,
+    Blueprint,
+    Clay,
 }
 
 impl LightingPreset {
@@ -45,6 +47,8 @@ impl LightingPreset {
             Self::Studio => "#1f2329",
             Self::Gallery => "#141416",
             Self::CadArt => "#e8ecf0",
+            Self::Blueprint => "#0c2340",
+            Self::Clay => "#dcd8d0",
         }
     }
 
@@ -56,6 +60,8 @@ impl LightingPreset {
             Self::Studio => 0.08,
             Self::Gallery => 0.04,
             Self::CadArt => 0.12,
+            Self::Blueprint => 0.10,
+            Self::Clay => 0.18,
         }
     }
 
@@ -63,7 +69,12 @@ impl LightingPreset {
     pub const fn default_intensity(self) -> f32 {
         match self {
             Self::Technical => 0.85,
-            Self::F3dMatch | Self::Studio | Self::Gallery | Self::CadArt => 1.0,
+            Self::F3dMatch
+            | Self::Studio
+            | Self::Gallery
+            | Self::CadArt
+            | Self::Blueprint
+            | Self::Clay => 1.0,
         }
     }
 
@@ -71,7 +82,12 @@ impl LightingPreset {
     pub const fn default_material_mode(self) -> MaterialMode {
         match self {
             Self::Technical => MaterialMode::Technical,
-            Self::F3dMatch | Self::Studio | Self::Gallery | Self::CadArt => MaterialMode::Source,
+            Self::F3dMatch
+            | Self::Studio
+            | Self::Gallery
+            | Self::CadArt
+            | Self::Blueprint
+            | Self::Clay => MaterialMode::Source,
         }
     }
 }
@@ -86,6 +102,10 @@ pub enum NamedView {
     Top,
     Bottom,
     Iso,
+    Hero,
+    HeroLeft,
+    LowAngle,
+    QuarterTop,
 }
 
 impl NamedView {
@@ -98,6 +118,10 @@ impl NamedView {
             Self::Top => "top",
             Self::Bottom => "bottom",
             Self::Iso => "iso",
+            Self::Hero => "hero",
+            Self::HeroLeft => "hero_left",
+            Self::LowAngle => "low_angle",
+            Self::QuarterTop => "quarter_top",
         }
     }
 
@@ -111,6 +135,10 @@ impl NamedView {
             Self::Top => [0.0, 1.0, 0.0],
             Self::Bottom => [0.0, -1.0, 0.0],
             Self::Iso => [1.0, 1.0, 1.0],
+            Self::Hero => [0.5677421, 0.3406453, 0.7494196],
+            Self::HeroLeft => [-0.5677421, 0.3406453, 0.7494196],
+            Self::LowAngle => [0.5629269, 0.1125854, 0.8188027],
+            Self::QuarterTop => [0.5277951, 0.6654808, 0.5277951],
         }
     }
 }
@@ -127,6 +155,10 @@ impl std::str::FromStr for NamedView {
             "top" => Ok(Self::Top),
             "bottom" => Ok(Self::Bottom),
             "iso" | "isometric" => Ok(Self::Iso),
+            "hero" => Ok(Self::Hero),
+            "hero_left" | "hero-left" => Ok(Self::HeroLeft),
+            "low_angle" | "low-angle" => Ok(Self::LowAngle),
+            "quarter_top" | "quarter-top" => Ok(Self::QuarterTop),
             _ => Err(format!("unknown view '{value}'")),
         }
     }
@@ -471,6 +503,8 @@ mod tests {
             ("studio", LightingPreset::Studio),
             ("gallery", LightingPreset::Gallery),
             ("cad_art", LightingPreset::CadArt),
+            ("blueprint", LightingPreset::Blueprint),
+            ("clay", LightingPreset::Clay),
         ];
         for (name, expected) in cases {
             let yaml = format!(
@@ -533,10 +567,32 @@ mod tests {
             LightingPreset::Studio,
             LightingPreset::Gallery,
             LightingPreset::CadArt,
+            LightingPreset::Blueprint,
+            LightingPreset::Clay,
         ] {
             assert!(parse_hex_color(preset.default_background()).is_ok());
             assert!(preset.default_ambient().is_finite() && preset.default_ambient() >= 0.0);
             assert!(preset.default_intensity().is_finite() && preset.default_intensity() >= 0.0);
+        }
+        assert_eq!(LightingPreset::Blueprint.default_background(), "#0c2340");
+        assert_eq!(LightingPreset::Clay.default_background(), "#dcd8d0");
+    }
+
+    #[test]
+    fn hero_views_parse_and_have_normalized_directions() {
+        let cases = [
+            ("hero", "hero", NamedView::Hero),
+            ("hero_left", "hero-left", NamedView::HeroLeft),
+            ("low_angle", "low-angle", NamedView::LowAngle),
+            ("quarter_top", "quarter-top", NamedView::QuarterTop),
+        ];
+        for (snake, kebab, expected) in cases {
+            assert_eq!(expected.id(), snake);
+            assert_eq!(snake.parse::<NamedView>().unwrap(), expected);
+            assert_eq!(kebab.parse::<NamedView>().unwrap(), expected);
+            let dir = expected.direction();
+            let len = (dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]).sqrt();
+            assert!((len - 1.0).abs() < 1.0e-6);
         }
     }
 

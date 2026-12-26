@@ -147,6 +147,10 @@ mod tests {
                 NamedView::Top,
                 NamedView::Bottom,
                 NamedView::Iso,
+                NamedView::Hero,
+                NamedView::HeroLeft,
+                NamedView::LowAngle,
+                NamedView::QuarterTop,
             ] {
                 let cfg = ViewConfig::named(view, kind);
                 let first = prepare_camera(&cfg, &bounds, [800, 600]);
