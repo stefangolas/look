@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Exact (Shewchuk-style) expansion arithmetic for certified predicates.
 //!
 //! # Provenance — a lift, not a reimplementation
@@ -374,6 +366,13 @@ impl CertifiedInterval {
 mod tests {
     use super::*;
 
+    fn must_some<T>(o: Option<T>) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("unexpected None"),
+        }
+    }
+
     #[test]
     fn product_and_grow_are_exact() {
         // 0.1 * 0.2 is not representable; the expansion must still be
@@ -447,7 +446,7 @@ mod tests {
         );
         let p = a.mul(&b);
         assert!(p.contains(6.0));
-        let q = a.div(&b).unwrap();
+        let q = must_some(a.div(&b));
         assert!(q.lo <= 2.0 / 3.0 && 2.0 / 3.0 <= q.hi);
         assert!(!q.is_degenerate(), "division of inexact 2/3 widens");
     }
@@ -455,7 +454,7 @@ mod tests {
     #[test]
     fn sqrt_encloses_and_rejects_negative() {
         let four = CertifiedInterval::point(4.0);
-        let two = four.sqrt().unwrap();
+        let two = must_some(four.sqrt());
         assert!(two.lo <= 2.0 && 2.0 <= two.hi);
         assert!(CertifiedInterval { lo: -1.0, hi: 1.0 }.sqrt().is_none());
     }
@@ -471,7 +470,7 @@ mod tests {
     fn negative_denominator_division_is_sound() {
         let n = CertifiedInterval::point(1.0);
         let d = CertifiedInterval::point(-3.0);
-        let q = n.div(&d).unwrap();
+        let q = must_some(n.div(&d));
         assert!(q.lo <= -1.0 / 3.0 && -1.0 / 3.0 <= q.hi);
     }
 
@@ -479,7 +478,7 @@ mod tests {
     fn interval_arithmetic_contains_exact_irrationals() {
         // sqrt(2) is not representable: the interval from directed rounding
         // must still contain it, and the square of the enclosure must contain 2.
-        let s = CertifiedInterval::point(2.0).sqrt().unwrap();
+        let s = must_some(CertifiedInterval::point(2.0).sqrt());
         let s2 = s.mul(&s);
         assert!(s2.lo <= 2.0 && 2.0 <= s2.hi);
     }

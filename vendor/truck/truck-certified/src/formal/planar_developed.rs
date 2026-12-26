@@ -268,12 +268,14 @@ pub fn develop_planar_curves(
         if let Some(placement) = occurrence.curve.circular_arc() {
             saw_developable = true;
             developed.push(DevelopedCurve2D::CircularArc(develop_arc(
-                placement,
-                occurrence.forward,
-                occurrence.start_vertex == occurrence.end_vertex,
-                provenance,
-                start,
-                end,
+                &ArcChartCtx {
+                    placement,
+                    forward: occurrence.forward,
+                    closed_occurrence: occurrence.start_vertex == occurrence.end_vertex,
+                    provenance,
+                    start,
+                    end,
+                },
                 &project_point,
                 &project_vector,
                 &off_plane,
@@ -292,26 +294,37 @@ pub fn develop_planar_curves(
     }
 }
 
+struct ArcChartCtx<'a> {
+    placement: &'a CircularArcPlacement3,
+    forward: bool,
+    closed_occurrence: bool,
+    provenance: CurveOccurrenceProvenance,
+    start: Point3,
+    end: Point3,
+}
+
 /// Develop one certified circular occurrence into the plane's chart.
 ///
 /// The three on-plane obligations are discharged here and nowhere else, and
 /// they are the *whole* complete-interval obligation for this family — see the
 /// module docs for why three vector tests suffice where a spline would need a
 /// bound.
-#[allow(clippy::too_many_arguments)]
 fn develop_arc(
-    placement: &CircularArcPlacement3,
-    forward: bool,
-    closed_occurrence: bool,
-    provenance: CurveOccurrenceProvenance,
-    start: Point3,
-    end: Point3,
+    ctx: &ArcChartCtx<'_>,
     project_point: &impl Fn(Point3) -> DevelopedResult<Point2>,
     project_vector: &impl Fn(Vector3) -> DevelopedResult<Vector2>,
     off_plane: &impl Fn(Vector3) -> f64,
     plane: &PlaneSchema,
     tolerance: f64,
 ) -> DevelopedResult<DirectedCircularArc2> {
+    let ArcChartCtx {
+        placement,
+        forward,
+        closed_occurrence,
+        provenance,
+        start,
+        end,
+    } = *ctx;
     let (t0, t1) = placement.parameter_interval;
     if !t0.is_finite() || !t1.is_finite() {
         return Err(DevelopedExit::ProjectionNotFinite);
