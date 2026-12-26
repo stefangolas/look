@@ -5513,7 +5513,11 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         arc_tick("edge_side_arc");
-        if let Some(side) = edge_side {
+        let degenerate_point_contact = left_points.len() <= 2
+            && right_points.len() <= 2
+            && ids.first().is_some()
+            && ids.first() == ids.last();
+        if let Some(side) = edge_side.filter(|_| !degenerate_point_contact) {
             let ends = |points: &mut Vec<[f64; 2]>| {
                 if points.len() > 2 {
                     let (first, last) = (points[0], points[points.len() - 1]);
@@ -6438,6 +6442,7 @@ pub(super) fn trace_face_arcs(
                 (
                     *key,
                     arcs.iter()
+                        .filter(|arc| !is_degenerate_point_contact(arc))
                         .flat_map(|arc| arc.ids.iter().copied())
                         .collect(),
                 )
@@ -7158,125 +7163,7 @@ pub(super) fn trace_face_arcs(
     // own segments: the neighbour across such a segment splits it at the
     // point too.
     main_lap("edge_points");
-    for (key, arcs) in out.iter_mut() {
-        let loop_uv = leaves
-            .get(key.0)
-            .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)));
-        // Ends of the arcs with real extent (more than 1e-6 in uv; a
-        // two-seed sliver at one point is dropped downstream): a border
-        // point one of them ends at is already split there by that arc.
-        let arc_ends: Vec<[f64; 2]> = arcs
-            .iter()
-            .filter(|arc| {
-                let Some(first) = arc.points.first() else {
-                    return false;
-                };
-                arc.points.iter().any(|point| {
-                    (point[0] - first[0]).abs() > 1.0e-6 || (point[1] - first[1]).abs() > 1.0e-6
-                })
-            })
-            .flat_map(|arc| arc.points.first().into_iter().chain(arc.points.last()))
-            .copied()
-            .collect();
-        let existing_splits: Vec<(u64, [f64; 2])> = arcs
-            .iter()
-            .filter(|arc| arc.is_border_split())
-            .map(|arc| (arc.ids[0], arc.points[0]))
-            .collect();
-        let mut border_splits: Vec<FaceArc> = Vec::new();
-        arcs.retain(|arc| {
-            if arc.is_border_split() {
-                return true;
-            }
-            let degenerate = arc.points.len() <= 2
-                && arc.ids.first().is_some()
-                && arc.ids.first() == arc.ids.last();
-            if !degenerate {
-                return true;
-            }
-            crate::boolean::witness::event("cover", "point_contact_arc_dropped"); // @witness(cover.point_contact_arc_dropped)
-            let (Some(&uv), Some(&id), Some(&model)) =
-                (arc.points.first(), arc.ids.first(), arc.canonical.first())
-            else {
-                return false;
-            };
-            let on_square = uv[0].abs() <= 1.0e-9
-                || (uv[0] - 1.0).abs() <= 1.0e-9
-                || uv[1].abs() <= 1.0e-9
-                || (uv[1] - 1.0).abs() <= 1.0e-9;
-            let split_already = arc_ends
-                .iter()
-                .any(|end| (end[0] - uv[0]).abs() <= 1.0e-9 && (end[1] - uv[1]).abs() <= 1.0e-9);
-            super::witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
-            let segment_foot = if !on_square && !split_already {
-                loop_uv.as_ref().and_then(|loop_uv| {
-                    let count = loop_uv.len();
-                    if count < 3 {
-                        return None;
-                    }
-                    let mut best: Option<(f64, [f64; 2])> = None;
-                    for index in 0..count {
-                        let a = loop_uv[index];
-                        let b = loop_uv[(index + 1) % count];
-                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
-                        let len2 = dx * dx + dy * dy;
-                        let t = if len2 > 0.0 {
-                            (((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
-                        } else {
-                            0.0
-                        };
-                        let foot = [a[0] + t * dx, a[1] + t * dy];
-                        let gap = (uv[0] - foot[0]).hypot(uv[1] - foot[1]);
-                        if gap <= 1.0e-9 && best.is_none_or(|(d, _)| gap < d) {
-                            best = Some((gap, foot));
-                        }
-                    }
-                    best.map(|(_, foot)| foot)
-                })
-            } else {
-                None
-            };
-            super::witness::event_if(
-                "cover",
-                "point_contact_on_loop_segment",
-                segment_foot.is_some(),
-            ); // @witness(cover.point_contact_on_loop_segment)
-            let snapped = if on_square && !split_already {
-                let mut p = uv;
-                if p[0].abs() <= 1.0e-9 {
-                    p[0] = 0.0;
-                } else if (p[0] - 1.0).abs() <= 1.0e-9 {
-                    p[0] = 1.0;
-                }
-                if p[1].abs() <= 1.0e-9 {
-                    p[1] = 0.0;
-                } else if (p[1] - 1.0).abs() <= 1.0e-9 {
-                    p[1] = 1.0;
-                }
-                Some(p)
-            } else {
-                segment_foot
-            };
-            if let Some(on_edge) = snapped {
-                let same_split = |sid: u64, suv: [f64; 2]| {
-                    sid == id
-                        && (suv[0] - on_edge[0]).abs() <= 1.0e-9
-                        && (suv[1] - on_edge[1]).abs() <= 1.0e-9
-                };
-                if !existing_splits
-                    .iter()
-                    .any(|&(sid, suv)| same_split(sid, suv))
-                    && !border_splits
-                        .iter()
-                        .any(|s| same_split(s.ids[0], s.points[0]))
-                {
-                    border_splits.push(FaceArc::border_split(on_edge, id, model));
-                }
-            }
-            false
-        });
-        arcs.extend(border_splits);
-    }
+    drop_point_contact_arcs(leaves, &mut out);
     coplanar_imprint(
         leaves,
         Some(&mut out),
@@ -8041,6 +7928,147 @@ pub(super) fn trace_face_arcs(
     out
 }
 
+/// Whether `arc` is a 0D degenerate point contact (at most two points closing
+/// directly on a single shared identity) rather than a 1D curve or border split.
+#[inline]
+fn is_degenerate_point_contact(arc: &FaceArc) -> bool {
+    !arc.is_border_split()
+        && arc.points.len() <= 2
+        && arc.ids.first().is_some()
+        && arc.ids.first() == arc.ids.last()
+}
+
+/// Drops 0D degenerate `[id, id]` point contacts from `out`, emitting a
+/// boundary `border_split` only when `id` is already carried by a real arc on
+/// another face so an isolated 0D tangent contact never pinches two shells.
+fn drop_point_contact_arcs(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
+    const UV_BORDER_TOL: f64 = 1.0e-9; // H-3: dimensionless UV boundary match tolerance
+    const UV_EXTENT_TOL: f64 = 1.0e-6; // H-3: dimensionless UV extent separating point contacts from real arcs
+    let real_arc_ids: BTreeSet<u64> = out
+        .values()
+        .flatten()
+        .filter(|arc| !is_degenerate_point_contact(arc))
+        .flat_map(|arc| arc.ids.iter().copied())
+        .collect();
+    for (key, arcs) in out.iter_mut() {
+        let loop_uv = leaves
+            .get(key.0)
+            .and_then(|leaf| authored_loop_uv(leaf, FaceRef::new(key.0, key.1)));
+        // Ends of the arcs with real extent (beyond `UV_EXTENT_TOL`; a
+        // two-seed sliver at one point is dropped downstream): a border
+        // point one of them ends at is already split there by that arc.
+        let arc_ends: Vec<[f64; 2]> = arcs
+            .iter()
+            .filter(|arc| {
+                let Some(first) = arc.points.first() else {
+                    return false;
+                };
+                arc.points.iter().any(|point| {
+                    (point[0] - first[0]).abs() > UV_EXTENT_TOL
+                        || (point[1] - first[1]).abs() > UV_EXTENT_TOL
+                })
+            })
+            .flat_map(|arc| arc.points.first().into_iter().chain(arc.points.last()))
+            .copied()
+            .collect();
+        let existing_splits: Vec<(u64, [f64; 2])> = arcs
+            .iter()
+            .filter(|arc| arc.is_border_split())
+            .map(|arc| (arc.ids[0], arc.points[0]))
+            .collect();
+        let mut border_splits: Vec<FaceArc> = Vec::new();
+        arcs.retain(|arc| {
+            if !is_degenerate_point_contact(arc) {
+                return true;
+            }
+            crate::boolean::witness::event("cover", "point_contact_arc_dropped"); // @witness(cover.point_contact_arc_dropped)
+            let (Some(&uv), Some(&id), Some(&model)) =
+                (arc.points.first(), arc.ids.first(), arc.canonical.first())
+            else {
+                return false;
+            };
+            if !real_arc_ids.contains(&id) {
+                return false;
+            }
+            let on_square = uv[0].abs() <= UV_BORDER_TOL
+                || (uv[0] - 1.0).abs() <= UV_BORDER_TOL
+                || uv[1].abs() <= UV_BORDER_TOL
+                || (uv[1] - 1.0).abs() <= UV_BORDER_TOL;
+            let split_already = arc_ends.iter().any(|end| {
+                (end[0] - uv[0]).abs() <= UV_BORDER_TOL && (end[1] - uv[1]).abs() <= UV_BORDER_TOL
+            });
+            super::witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
+            let segment_foot = if !on_square && !split_already {
+                loop_uv.as_ref().and_then(|loop_uv| {
+                    let count = loop_uv.len();
+                    if count < 3 {
+                        return None;
+                    }
+                    let mut best: Option<(f64, [f64; 2])> = None;
+                    for index in 0..count {
+                        let a = loop_uv[index];
+                        let b = loop_uv[(index + 1) % count];
+                        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+                        let len2 = dx * dx + dy * dy;
+                        let t = if len2 > 0.0 {
+                            (((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / len2).clamp(0.0, 1.0)
+                        } else {
+                            0.0
+                        };
+                        let foot = [a[0] + t * dx, a[1] + t * dy];
+                        let gap = (uv[0] - foot[0]).hypot(uv[1] - foot[1]);
+                        if gap <= UV_BORDER_TOL && best.is_none_or(|(d, _)| gap < d) {
+                            best = Some((gap, foot));
+                        }
+                    }
+                    best.map(|(_, foot)| foot)
+                })
+            } else {
+                None
+            };
+            super::witness::event_if(
+                "cover",
+                "point_contact_on_loop_segment",
+                segment_foot.is_some(),
+            ); // @witness(cover.point_contact_on_loop_segment)
+            let snapped = if on_square && !split_already {
+                let mut p = uv;
+                if p[0].abs() <= UV_BORDER_TOL {
+                    p[0] = 0.0;
+                } else if (p[0] - 1.0).abs() <= UV_BORDER_TOL {
+                    p[0] = 1.0;
+                }
+                if p[1].abs() <= UV_BORDER_TOL {
+                    p[1] = 0.0;
+                } else if (p[1] - 1.0).abs() <= UV_BORDER_TOL {
+                    p[1] = 1.0;
+                }
+                Some(p)
+            } else {
+                segment_foot
+            };
+            if let Some(on_edge) = snapped {
+                let same_split = |sid: u64, suv: [f64; 2]| {
+                    sid == id
+                        && (suv[0] - on_edge[0]).abs() <= UV_BORDER_TOL
+                        && (suv[1] - on_edge[1]).abs() <= UV_BORDER_TOL
+                };
+                if !existing_splits
+                    .iter()
+                    .any(|&(sid, suv)| same_split(sid, suv))
+                    && !border_splits
+                        .iter()
+                        .any(|s| same_split(s.ids[0], s.points[0]))
+                {
+                    border_splits.push(FaceArc::border_split(on_edge, id, model));
+                }
+            }
+            false
+        });
+        arcs.extend(border_splits);
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::expect_used)]
 mod tests {
@@ -8133,5 +8161,88 @@ mod tests {
             cross: vec![Some(true), Some(true), Some(true)],
         };
         assert!(shared_edge_flip(&[first, wide_gap], a, b).is_empty());
+    }
+
+    #[test]
+    fn point_contact_arc_cleanup_skips_border_split_for_isolated_point_contact() {
+        use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
+        let line = vec![CarrierClass::Line; 4];
+        let verts = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let faces = vec![
+            (vec![0, 3, 2, 1], line.clone()),
+            (vec![4, 5, 6, 7], line.clone()),
+            (vec![0, 1, 5, 4], line.clone()),
+            (vec![1, 2, 6, 5], line.clone()),
+            (vec![2, 3, 7, 6], line.clone()),
+            (vec![3, 0, 4, 7], line),
+        ];
+        let leaves = [LeafSolid::from_boundary(
+            1,
+            LeafBoundary::from_parts(verts, faces).unwrap_or_else(|| panic!("box invalid")),
+        )];
+        let id_iso = shared_seed_identity(81);
+        let id_shared = shared_seed_identity(82);
+        let id_other = shared_seed_identity(83);
+
+        // Isolated 0D point contact: neither face carries `id_iso` on a real arc.
+        let mut isolated_out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        isolated_out.insert(
+            (0, 2),
+            vec![FaceArc {
+                points: vec![[0.5, 1.0], [0.5, 1.0]],
+                ids: vec![id_iso, id_iso],
+                canonical: vec![[0.5, 0.0, 1.0], [0.5, 0.0, 1.0]],
+                partner: Some(1),
+                origin: None,
+                also: Vec::new(),
+            }],
+        );
+        drop_point_contact_arcs(&leaves, &mut isolated_out);
+        assert!(
+            isolated_out.get(&(0, 2)).is_some_and(Vec::is_empty),
+            "isolated 0D point contact must not emit a border_split: {:?}",
+            isolated_out.get(&(0, 2))
+        );
+
+        // Shared 0D point contact: neighbour face `(0, 1)` carries `id_shared` on a real arc.
+        let mut shared_out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        shared_out.insert(
+            (0, 2),
+            vec![FaceArc {
+                points: vec![[0.5, 1.0], [0.5, 1.0]],
+                ids: vec![id_shared, id_shared],
+                canonical: vec![[0.5, 0.0, 1.0], [0.5, 0.0, 1.0]],
+                partner: Some(1),
+                origin: None,
+                also: Vec::new(),
+            }],
+        );
+        shared_out.insert(
+            (0, 1),
+            vec![FaceArc {
+                points: vec![[0.5, 0.0], [0.5, 0.5]],
+                ids: vec![id_shared, id_other],
+                canonical: vec![[0.5, 0.0, 1.0], [0.5, 0.5, 1.0]],
+                partner: Some(1),
+                origin: None,
+                also: Vec::new(),
+            }],
+        );
+        drop_point_contact_arcs(&leaves, &mut shared_out);
+        let kept = shared_out
+            .get(&(0, 2))
+            .unwrap_or_else(|| panic!("shared face missing"));
+        assert_eq!(kept.len(), 1);
+        assert!(kept[0].is_border_split());
+        assert_eq!(kept[0].ids, vec![id_shared]);
     }
 }
