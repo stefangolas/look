@@ -24,8 +24,8 @@ pub enum MaterialMode {
 
 /// Named lighting/camera profiles. `F3dMatch` is pinned to the default
 /// vtkLightKit values used by F3D 3.5 rather than tracking an unspecified
-/// future F3D release. `Studio`, `Gallery`, `CadArt`, `Blueprint`, and `Clay`
-/// are deterministic camera-relative five-light rigs.
+/// future F3D release. `Studio`, `Gallery`, `CadArt`, `Blueprint`, `Clay`,
+/// `Anodized`, and `Paper` are deterministic camera-relative five-light rigs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum LightingPreset {
@@ -36,6 +36,8 @@ pub enum LightingPreset {
     CadArt,
     Blueprint,
     Clay,
+    Anodized,
+    Paper,
 }
 
 impl LightingPreset {
@@ -49,6 +51,8 @@ impl LightingPreset {
             Self::CadArt => "#e8ecf0",
             Self::Blueprint => "#0c2340",
             Self::Clay => "#dcd8d0",
+            Self::Anodized => "#12161c",
+            Self::Paper => "#f7f5f0",
         }
     }
 
@@ -62,6 +66,8 @@ impl LightingPreset {
             Self::CadArt => 0.12,
             Self::Blueprint => 0.10,
             Self::Clay => 0.18,
+            Self::Anodized => 0.06,
+            Self::Paper => 0.14,
         }
     }
 
@@ -74,7 +80,9 @@ impl LightingPreset {
             | Self::Gallery
             | Self::CadArt
             | Self::Blueprint
-            | Self::Clay => 1.0,
+            | Self::Clay
+            | Self::Anodized
+            | Self::Paper => 1.0,
         }
     }
 
@@ -87,8 +95,102 @@ impl LightingPreset {
             | Self::Gallery
             | Self::CadArt
             | Self::Blueprint
-            | Self::Clay => MaterialMode::Source,
+            | Self::Clay
+            | Self::Anodized
+            | Self::Paper => MaterialMode::Source,
         }
+    }
+}
+
+/// Named multi-view contact sheet layouts expanded into `views` and
+/// `render.atlas_columns` before rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum ViewSheet {
+    Contact,
+    HeroQuad,
+    Ortho6,
+    Turnaround,
+}
+
+impl ViewSheet {
+    /// Stable snake_case identifier for this contact sheet.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Contact => "contact",
+            Self::HeroQuad => "hero_quad",
+            Self::Ortho6 => "ortho6",
+            Self::Turnaround => "turnaround",
+        }
+    }
+
+    /// Ordered named views in deterministic atlas tile order.
+    pub const fn views(self) -> &'static [NamedView] {
+        match self {
+            Self::Contact => &[
+                NamedView::Front,
+                NamedView::Right,
+                NamedView::Top,
+                NamedView::Iso,
+            ],
+            Self::HeroQuad => &[
+                NamedView::Hero,
+                NamedView::HeroLeft,
+                NamedView::QuarterTop,
+                NamedView::LowAngle,
+            ],
+            Self::Ortho6 => &[
+                NamedView::Front,
+                NamedView::Rear,
+                NamedView::Left,
+                NamedView::Right,
+                NamedView::Top,
+                NamedView::Bottom,
+            ],
+            Self::Turnaround => &[
+                NamedView::Front,
+                NamedView::Right,
+                NamedView::Rear,
+                NamedView::Left,
+            ],
+        }
+    }
+
+    /// Default atlas column count for this contact sheet.
+    pub const fn atlas_columns(self) -> u32 {
+        match self {
+            Self::Contact | Self::HeroQuad | Self::Turnaround => 2,
+            Self::Ortho6 => 3,
+        }
+    }
+}
+
+/// Resolves an optional `ViewSheet` and explicit `views` list into the final
+/// `(views, atlas_columns)` pair shared by CLI and YAML configuration paths.
+/// Rejects specifying both `sheet` and non-empty `views`.
+pub fn resolve_view_sheet(
+    sheet: Option<ViewSheet>,
+    views: Vec<ViewConfig>,
+    atlas_columns: Option<u32>,
+    camera: CameraKind,
+) -> anyhow::Result<(Vec<ViewConfig>, Option<u32>)> {
+    match sheet {
+        Some(sheet) => {
+            if !views.is_empty() {
+                bail!(
+                    "cannot specify both sheet '{}' and explicit views",
+                    sheet.id()
+                );
+            }
+            let expanded = sheet
+                .views()
+                .iter()
+                .copied()
+                .map(|view| ViewConfig::named(view, camera))
+                .collect();
+            Ok((expanded, atlas_columns.or(Some(sheet.atlas_columns()))))
+        }
+        None => Ok((views, atlas_columns)),
     }
 }
 
@@ -308,37 +410,53 @@ struct JobFile {
     render: RenderConfig,
     #[serde(default)]
     lighting: LightingConfig,
+    #[serde(default)]
+    sheet: Option<ViewSheet>,
+    #[serde(default)]
     views: Vec<ViewConfig>,
     #[serde(default)]
     output: OutputConfig,
+}
+
+impl JobFile {
+    fn into_normalized(mut self, base: &Path) -> anyhow::Result<NormalizedConfig> {
+        if self.version != CONFIG_VERSION {
+            bail!(
+                "unsupported configuration version {}; expected {}",
+                self.version,
+                CONFIG_VERSION
+            );
+        }
+        if self.scene.source.is_relative() {
+            self.scene.source = base.join(&self.scene.source);
+        }
+        let (views, atlas_columns) = resolve_view_sheet(
+            self.sheet,
+            self.views,
+            self.render.atlas_columns,
+            default_camera_kind(),
+        )?;
+        self.render.atlas_columns = atlas_columns;
+        let config = NormalizedConfig {
+            scene: self.scene,
+            render: self.render,
+            lighting: self.lighting,
+            views,
+            output: self.output,
+        };
+        config.validate()?;
+        Ok(config)
+    }
 }
 
 impl NormalizedConfig {
     pub fn from_yaml(path: &Path) -> anyhow::Result<Self> {
         let bytes = fs::read(path)
             .with_context(|| format!("failed to read configuration '{}'", path.display()))?;
-        let mut job: JobFile = serde_yaml::from_slice(&bytes)
+        let job: JobFile = serde_yaml::from_slice(&bytes)
             .with_context(|| format!("invalid YAML configuration '{}'", path.display()))?;
-        if job.version != CONFIG_VERSION {
-            bail!(
-                "unsupported configuration version {}; expected {}",
-                job.version,
-                CONFIG_VERSION
-            );
-        }
-        if job.scene.source.is_relative() {
-            let base = path.parent().unwrap_or_else(|| Path::new("."));
-            job.scene.source = base.join(&job.scene.source);
-        }
-        let config = Self {
-            scene: job.scene,
-            render: job.render,
-            lighting: job.lighting,
-            views: job.views,
-            output: job.output,
-        };
-        config.validate()?;
-        Ok(config)
+        let base = path.parent().unwrap_or_else(|| Path::new("."));
+        job.into_normalized(base)
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {
@@ -505,6 +623,8 @@ mod tests {
             ("cad_art", LightingPreset::CadArt),
             ("blueprint", LightingPreset::Blueprint),
             ("clay", LightingPreset::Clay),
+            ("anodized", LightingPreset::Anodized),
+            ("paper", LightingPreset::Paper),
         ];
         for (name, expected) in cases {
             let yaml = format!(
@@ -569,6 +689,8 @@ mod tests {
             LightingPreset::CadArt,
             LightingPreset::Blueprint,
             LightingPreset::Clay,
+            LightingPreset::Anodized,
+            LightingPreset::Paper,
         ] {
             assert!(parse_hex_color(preset.default_background()).is_ok());
             assert!(preset.default_ambient().is_finite() && preset.default_ambient() >= 0.0);
@@ -576,6 +698,68 @@ mod tests {
         }
         assert_eq!(LightingPreset::Blueprint.default_background(), "#0c2340");
         assert_eq!(LightingPreset::Clay.default_background(), "#dcd8d0");
+        assert_eq!(LightingPreset::Anodized.default_background(), "#12161c");
+        assert_eq!(LightingPreset::Anodized.default_ambient(), 0.06);
+        assert_eq!(LightingPreset::Paper.default_background(), "#f7f5f0");
+        assert_eq!(LightingPreset::Paper.default_ambient(), 0.14);
+    }
+
+    #[test]
+    fn view_sheet_yaml_round_trip_and_expansion() {
+        let cases = [
+            (
+                "contact",
+                ViewSheet::Contact,
+                &["front", "right", "top", "iso"][..],
+                2,
+            ),
+            (
+                "hero_quad",
+                ViewSheet::HeroQuad,
+                &["hero", "hero_left", "quarter_top", "low_angle"][..],
+                2,
+            ),
+            (
+                "ortho6",
+                ViewSheet::Ortho6,
+                &["front", "rear", "left", "right", "top", "bottom"][..],
+                3,
+            ),
+            (
+                "turnaround",
+                ViewSheet::Turnaround,
+                &["front", "right", "rear", "left"][..],
+                2,
+            ),
+        ];
+        for (name, expected, view_ids, cols) in cases {
+            let yaml = format!("version: 1\nscene:\n  source: part.glb\nsheet: {name}\n");
+            let job: JobFile = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(job.sheet, Some(expected));
+            let serialized = serde_yaml::to_string(&expected).unwrap();
+            assert_eq!(serialized.trim(), name);
+            let config = job.into_normalized(Path::new(".")).unwrap();
+            let got_ids: Vec<&str> = config.views.iter().map(|v| v.id.as_str()).collect();
+            assert_eq!(got_ids, view_ids);
+            assert_eq!(config.render.atlas_columns, Some(cols));
+        }
+
+        let override_yaml =
+            "version: 1\nscene:\n  source: part.glb\nsheet: contact\nrender:\n  atlas_columns: 4\n";
+        let job: JobFile = serde_yaml::from_str(override_yaml).unwrap();
+        let config = job.into_normalized(Path::new(".")).unwrap();
+        assert_eq!(config.render.atlas_columns, Some(4));
+    }
+
+    #[test]
+    fn view_sheet_conflicts_with_explicit_views_and_empty_fails() {
+        let conflict = "version: 1\nscene:\n  source: part.glb\nsheet: contact\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        let job: JobFile = serde_yaml::from_str(conflict).unwrap();
+        assert!(job.into_normalized(Path::new(".")).is_err());
+
+        let neither = "version: 1\nscene:\n  source: part.glb\n";
+        let job: JobFile = serde_yaml::from_str(neither).unwrap();
+        assert!(job.into_normalized(Path::new(".")).is_err());
     }
 
     #[test]

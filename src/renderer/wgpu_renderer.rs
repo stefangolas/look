@@ -1143,6 +1143,20 @@ fn globals_raw(
             lighting.intensity,
             lighting.ambient,
         ),
+        LightingPreset::Anodized => rig_from_specs(
+            camera,
+            &ANODIZED_LIGHTS,
+            light_color,
+            lighting.intensity,
+            lighting.ambient,
+        ),
+        LightingPreset::Paper => rig_from_specs(
+            camera,
+            &PAPER_LIGHTS,
+            light_color,
+            lighting.intensity,
+            lighting.ambient,
+        ),
     };
     GlobalsRaw {
         view_projection: camera.view_projection.to_cols_array_2d(),
@@ -1333,6 +1347,74 @@ const CLAY_LIGHTS: [RigLight; 5] = [
         azimuth_deg: 0.0,
         rgb: [0.95, 0.91, 0.86],
         intensity: 0.30,
+    },
+];
+
+const ANODIZED_LIGHTS: [RigLight; 5] = [
+    // Cool machined-metal key, steel-blue fill, sharp dual grazing rims, cool bounce.
+    RigLight {
+        elevation_deg: 36.0,
+        azimuth_deg: -28.0,
+        rgb: [0.92, 0.96, 1.0],
+        intensity: 1.20,
+    },
+    RigLight {
+        elevation_deg: 16.0,
+        azimuth_deg: 56.0,
+        rgb: [0.68, 0.78, 0.94],
+        intensity: 0.42,
+    },
+    RigLight {
+        elevation_deg: 32.0,
+        azimuth_deg: 145.0,
+        rgb: [0.88, 0.94, 1.0],
+        intensity: 0.88,
+    },
+    RigLight {
+        elevation_deg: 14.0,
+        azimuth_deg: -148.0,
+        rgb: [0.76, 0.86, 1.0],
+        intensity: 0.62,
+    },
+    RigLight {
+        elevation_deg: -52.0,
+        azimuth_deg: 0.0,
+        rgb: [0.60, 0.68, 0.80],
+        intensity: 0.18,
+    },
+];
+
+const PAPER_LIGHTS: [RigLight; 5] = [
+    // Warm archival drafting key, broad neutral fill, gentle edge rims, paper bounce.
+    RigLight {
+        elevation_deg: 48.0,
+        azimuth_deg: 32.0,
+        rgb: [1.0, 0.97, 0.92],
+        intensity: 0.92,
+    },
+    RigLight {
+        elevation_deg: 28.0,
+        azimuth_deg: -48.0,
+        rgb: [0.94, 0.95, 0.97],
+        intensity: 0.64,
+    },
+    RigLight {
+        elevation_deg: 22.0,
+        azimuth_deg: 138.0,
+        rgb: [0.98, 0.97, 0.94],
+        intensity: 0.42,
+    },
+    RigLight {
+        elevation_deg: 16.0,
+        azimuth_deg: -132.0,
+        rgb: [0.97, 0.95, 0.91],
+        intensity: 0.36,
+    },
+    RigLight {
+        elevation_deg: -60.0,
+        azimuth_deg: 10.0,
+        rgb: [0.98, 0.96, 0.92],
+        intensity: 0.32,
     },
 ];
 
@@ -2309,6 +2391,8 @@ mod tests {
             LightingPreset::CadArt,
             LightingPreset::Blueprint,
             LightingPreset::Clay,
+            LightingPreset::Anodized,
+            LightingPreset::Paper,
         ] {
             let lighting = LightingConfig {
                 preset,
@@ -2335,6 +2419,8 @@ mod tests {
             LightingPreset::CadArt,
             LightingPreset::Blueprint,
             LightingPreset::Clay,
+            LightingPreset::Anodized,
+            LightingPreset::Paper,
         ] {
             let lighting = LightingConfig {
                 preset,
@@ -2448,6 +2534,8 @@ mod tests {
             LightingPreset::CadArt,
             LightingPreset::Blueprint,
             LightingPreset::Clay,
+            LightingPreset::Anodized,
+            LightingPreset::Paper,
         ] {
             let lighting = LightingConfig {
                 preset,
@@ -2479,6 +2567,8 @@ mod tests {
             LightingPreset::CadArt,
             LightingPreset::Blueprint,
             LightingPreset::Clay,
+            LightingPreset::Anodized,
+            LightingPreset::Paper,
         ] {
             let lighting = LightingConfig {
                 preset,

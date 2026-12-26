@@ -176,4 +176,30 @@ mod tests {
         let camera = prepare_camera(&view, &bounds, [512, 512]);
         assert!(camera.view_projection.is_finite());
     }
+
+    #[test]
+    fn view_sheets_frame_deterministically_for_both_camera_kinds() {
+        use crate::config::ViewSheet;
+
+        let bounds = Bounds {
+            min: [-1.5, -1.0, -0.75],
+            max: [1.5, 1.0, 0.75],
+        };
+        for sheet in [
+            ViewSheet::Contact,
+            ViewSheet::HeroQuad,
+            ViewSheet::Ortho6,
+            ViewSheet::Turnaround,
+        ] {
+            for kind in [CameraKind::Perspective, CameraKind::Orthographic] {
+                for &view in sheet.views() {
+                    let cfg = ViewConfig::named(view, kind);
+                    let a = prepare_camera(&cfg, &bounds, [512, 512]);
+                    let b = prepare_camera(&cfg, &bounds, [512, 512]);
+                    assert!(a.view_projection.is_finite());
+                    assert_eq!(a.view_projection, b.view_projection);
+                }
+            }
+        }
+    }
 }

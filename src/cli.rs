@@ -13,7 +13,8 @@ use crate::{
     camera::{PreparedCamera, prepare_camera},
     config::{
         CameraKind, LightingConfig, LightingPreset, MaterialMode, NamedView, NormalizedConfig,
-        OutputConfig, RenderConfig, SceneConfig, UpAxis, ViewConfig, parse_resolution, parse_vec3,
+        OutputConfig, RenderConfig, SceneConfig, UpAxis, ViewConfig, ViewSheet, parse_resolution,
+        parse_vec3, resolve_view_sheet,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -98,9 +99,13 @@ pub struct RenderArgs {
         long = "views",
         alias = "view",
         value_delimiter = ',',
-        default_value = "iso"
+        conflicts_with = "sheet"
     )]
     pub views: Vec<NamedView>,
+
+    /// Named multi-view contact sheet (contact, hero-quad, ortho6, turnaround).
+    #[arg(long, value_enum, conflicts_with = "views")]
+    pub sheet: Option<ViewSheet>,
 
     #[arg(long, value_enum, default_value = "perspective")]
     pub camera: CameraKind,
@@ -108,7 +113,7 @@ pub struct RenderArgs {
     #[arg(long, value_parser = parse_resolution, default_value = "1024x1024")]
     pub resolution: [u32; 2],
 
-    /// Lighting profile: technical, f3d-match, studio, gallery, cad-art, blueprint, or clay.
+    /// Lighting profile: technical, f3d-match, studio, gallery, cad-art, blueprint, clay, anodized, or paper.
     #[arg(long, value_enum, default_value = "technical")]
     pub preset: LightingPreset,
 
@@ -301,6 +306,34 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         naming: "{view}.png".to_owned(),
         single_file: args.output,
     };
+    let named_views = if args.sheet.is_some() || !args.views.is_empty() {
+        args.views
+    } else {
+        vec![NamedView::Iso]
+    };
+    let raw_views = named_views
+        .into_iter()
+        .map(|view| ViewConfig::named(view, args.camera))
+        .collect::<Vec<_>>();
+    let requested_atlas = args.atlas.map(|columns| {
+        if columns == 0 {
+            let count = args
+                .sheet
+                .map(|sheet| sheet.views().len())
+                .unwrap_or(raw_views.len());
+            (count as f32).sqrt().ceil() as u32
+        } else {
+            columns
+        }
+    });
+    let (mut views, atlas_columns) =
+        resolve_view_sheet(args.sheet, raw_views, requested_atlas, args.camera)?;
+    if f3d_match {
+        for view in &mut views {
+            // F3D 3.5's application default is a 0.9 camera zoom.
+            view.padding = 1.0 / 0.9;
+        }
+    }
     let render = RenderConfig {
         resolution: args.resolution,
         background: args
@@ -309,13 +342,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         base_color: args.base_color,
         material_mode,
         antialias: args.antialias,
-        atlas_columns: args.atlas.map(|columns| {
-            if columns == 0 {
-                (args.views.len() as f32).sqrt().ceil() as u32
-            } else {
-                columns
-            }
-        }),
+        atlas_columns,
     };
     let lighting = LightingConfig {
         preset,
@@ -326,18 +353,6 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
             .unwrap_or_else(|| preset.default_intensity()),
         color: args.light_color,
     };
-    let views = args
-        .views
-        .into_iter()
-        .map(|view| {
-            let mut view = ViewConfig::named(view, args.camera);
-            if f3d_match {
-                // F3D 3.5's application default is a 0.9 camera zoom.
-                view.padding = 1.0 / 0.9;
-            }
-            view
-        })
-        .collect::<Vec<_>>();
 
     if let Some(session_id) = args.session {
         let result = server::render_session(session_id, render, lighting, views, output)?;
@@ -795,5 +810,24 @@ mod tests {
     fn explicit_commands_are_not_rewritten() {
         let args = vec![OsString::from("look"), OsString::from("inspect")];
         assert!(!should_imply_render(&args));
+    }
+
+    #[test]
+    fn sheet_flag_parses_and_conflicts_with_views() {
+        let ok =
+            Cli::try_parse_from(["look", "render", "part.glb", "--sheet", "hero-quad"]).unwrap();
+        match ok.command {
+            Command::Render(args) => {
+                assert_eq!(args.sheet, Some(ViewSheet::HeroQuad));
+                assert!(args.views.is_empty());
+            }
+            _ => panic!("expected render command"),
+        }
+        assert!(
+            Cli::try_parse_from([
+                "look", "render", "part.glb", "--sheet", "contact", "--views", "front"
+            ])
+            .is_err()
+        );
     }
 }
