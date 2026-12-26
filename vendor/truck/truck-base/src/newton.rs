@@ -75,7 +75,7 @@ where
         };
         let next = hint - inv * value;
         if next.near2(&hint) {
-            return Ok(hint);
+            return Ok(next);
         }
         hint = next;
     }
@@ -143,3 +143,30 @@ mod newtonlog {
     }
 }
 pub use newtonlog::NewtonLog;
+
+#[cfg(test)]
+mod tests {
+    use super::{solve, CalcOutput};
+
+    #[test]
+    fn solve_returns_converged_next_not_stale_hint() {
+        let hint = std::f64::consts::SQRT_2 + 5.0e-13; // H-3: near-root Newton initial hint
+        let sol = match solve(
+            |x: f64| CalcOutput {
+                value: x * x - 2.0,
+                derivation: 2.0 * x,
+            },
+            hint,
+            10,
+        ) {
+            Ok(v) => v,
+            Err(err) => panic!("expected Newton convergence from near-root hint: {err}"),
+        };
+        let err = (sol - std::f64::consts::SQRT_2).abs();
+        assert!(
+            err <= 4.0 * f64::EPSILON,
+            "expected converged `next` within 4 ulps of sqrt(2), got err={err:.3e} (stale hint err={:.3e})",
+            (hint - std::f64::consts::SQRT_2).abs()
+        );
+    }
+}

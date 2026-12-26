@@ -826,6 +826,8 @@ where
     S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
     let other_domain = surface_domain_of(other);
+    let other_u_span = (other_domain.u[1] - other_domain.u[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
+    let other_v_span = (other_domain.v[1] - other_domain.v[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
     let delta = [to[0] - from[0], to[1] - from[1]];
     let edge_point = |tau: f64| [from[0] + tau * delta[0], from[1] + tau * delta[1]];
 
@@ -868,10 +870,23 @@ where
             if !(next.x.is_finite() && next.y.is_finite() && next.z.is_finite()) {
                 break;
             }
-            let res_tol = 1.0e-12; // H-3: dimensionless residual check
-            if (next - q).magnitude2() <= 1.0e-22 // H-3: dimensionless parameter-step convergence
-                || (truck_base::tolerance::Tolerance::near2(&next, &q) && mag <= res_tol)
-            {
+            const ROOT_STEP_TOL: f64 = 1.0e-14; // H-3: dimensionless domain-scaled parameter convergence tolerance
+            let scaled_step = (next.x - q.x)
+                .abs()
+                .max((next.y - q.y).abs() / other_u_span)
+                .max((next.z - q.z).abs() / other_v_span);
+            if scaled_step <= ROOT_STEP_TOL {
+                q = next;
+                let next_mag = function(q).value.magnitude();
+                if next_mag.is_finite() {
+                    if let Some((b, best_q)) = best {
+                        if b < next_mag {
+                            q = best_q;
+                        }
+                    }
+                } else if let Some((_, best_q)) = best {
+                    q = best_q;
+                }
                 converged = true;
                 break;
             }
@@ -1346,24 +1361,31 @@ where
     }
     crate::boolean::witness::event_by("trace", "coincident_run_end_refined", refined);
     // @witness(trace.coincident_run_end_refined)
-    roots.sort_by(|left, right| left.0.total_cmp(&right.0));
+    roots.sort_by(|left, right| {
+        left.0
+            .total_cmp(&right.0)
+            .then_with(|| left.3.total_cmp(&right.3))
+    });
     let before_dedup = roots.len();
-    roots.dedup_by(|left, right| {
-        let model_gap = ((left.2[0] - right.2[0]).powi(2)
-            + (left.2[1] - right.2[1]).powi(2)
-            + (left.2[2] - right.2[2]).powi(2))
+    roots.dedup_by(|cand, kept| {
+        let model_gap = ((cand.2[0] - kept.2[0]).powi(2)
+            + (cand.2[1] - kept.2[1]).powi(2)
+            + (cand.2[2] - kept.2[2]).powi(2))
         .sqrt();
-        let exact = super::incidence::exact_at(&[left.2, right.2]);
+        let exact = super::incidence::exact_at(&[cand.2, kept.2]);
         if model_gap <= exact {
+            if cand.3 < kept.3 {
+                *kept = *cand;
+            }
             crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
             return true;
         }
         // Only deduplicate a sub-ROOT_TAU_TOL pair when the midpoint between
         // them stays within `exact` of `other` (a duplicate tangent/grazing
         // solve, never two distinct crossings of a thin wall on a long edge).
-        let tau_gap = (left.0 - right.0).abs();
+        let tau_gap = (cand.0 - kept.0).abs();
         if tau_gap <= ROOT_TAU_TOL {
-            let tau_mid = 0.5 * (left.0 + right.0);
+            let tau_mid = 0.5 * (cand.0 + kept.0);
             let stays_on_other = surface_point(edge, edge_point(tau_mid))
                 .and_then(|mid_pt| {
                     let mid_arr = [mid_pt.x, mid_pt.y, mid_pt.z];
@@ -1373,6 +1395,9 @@ where
                 })
                 .unwrap_or(false);
             if stays_on_other {
+                if cand.3 < kept.3 {
+                    *kept = *cand;
+                }
                 crate::boolean::witness::margin("trace.root_tau_dedup", model_gap, exact); // @witness(trace.root_tau_dedup)
                 return true;
             }
@@ -7352,6 +7377,77 @@ mod tests {
         );
         assert!((roots[0].0 - 0.499_999_975).abs() < 1.0e-10); // H-3: test tolerance
         assert!((roots[1].0 - 0.500_000_025).abs() < 1.0e-10); // H-3: test tolerance
+    }
+
+    #[test]
+    fn edge_face_roots_corner_tangent_converges_without_premature_near2() {
+        let r = 3.0_f64;
+        let d = 1.0e-6_f64; // H-3: corner-tangent penetration depth
+        let s2 = std::f64::consts::SQRT_2;
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let cx = 5.0 + (r - d) / s2;
+        let cy = 5.0 + (r - d) / s2;
+        let cyl_patch = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(cx - r, cy, -8.0, 1.0),
+                    Vector4::new(cx - r, cy, 8.0, 1.0),
+                ],
+                vec![
+                    Vector4::new((cx - r) * w, (cy - r) * w, -8.0 * w, w),
+                    Vector4::new((cx - r) * w, (cy - r) * w, 8.0 * w, w),
+                ],
+                vec![
+                    Vector4::new(cx, cy - r, -8.0, 1.0),
+                    Vector4::new(cx, cy - r, 8.0, 1.0),
+                ],
+            ],
+        ));
+        let box_top = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(-5.0, -5.0, 5.0, 1.0),
+                    Vector4::new(-5.0, 5.0, 5.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(5.0, -5.0, 5.0, 1.0),
+                    Vector4::new(5.0, 5.0, 5.0, 1.0),
+                ],
+            ],
+        ));
+        let roots = super::super::incidence::with_optional_model_extent(Some(10.0), || {
+            edge_face_roots(
+                &box_top,
+                [0.0, 1.0],
+                [1.0, 1.0],
+                &cyl_patch,
+                |uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+                |p| {
+                    cyl_patch
+                        .search_nearest_parameter(p, None, 20)
+                        .map(|(u, v)| [u, v])
+                },
+                0.1,
+            )
+        });
+        let x_exact = cx - (r * r - (5.0 - cy) * (5.0 - cy)).sqrt();
+        let tau_exact = (x_exact + 5.0) / 10.0;
+        assert_eq!(roots.len(), 1, "expected 1 root, got {roots:?}");
+        let root_tol = 1.0e-13; // H-3: dimensionless machine-precision root convergence check
+        assert!(
+            (roots[0].0 - tau_exact).abs() <= root_tol,
+            "tau={} vs exact={} (err={:e})",
+            roots[0].0,
+            tau_exact,
+            (roots[0].0 - tau_exact).abs()
+        );
+        assert!(
+            roots[0].3 <= root_tol,
+            "residual gap {:e} exceeds {root_tol:e}",
+            roots[0].3
+        );
     }
 }
 
