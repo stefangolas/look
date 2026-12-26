@@ -107,12 +107,11 @@ fn test_split_closed_face_simple_cylinder_case() {
     enum Curve {
         Line(Line<Point3>),
         Arc(TrimmedCurve<Processor<UnitCircle<Point3>, Matrix4>>),
-        #[allow(clippy::enum_variant_names)]
-        PCurve(PCurve<Line<Point2>, Surface>),
+        Parametric(PCurve<Line<Point2>, Surface>),
     }
     impl From<PCurve<Line<Point2>, Surface>> for Curve {
         fn from(value: PCurve<Line<Point2>, Surface>) -> Self {
-            Self::PCurve(value)
+            Self::Parametric(value)
         }
     }
 
@@ -338,13 +337,12 @@ fn test_split_closed_face_cylinder_with_hole() {
     enum Curve {
         Line(Line<Point3>),
         Arc(TrimmedCurve<Processor<UnitCircle<Point3>, Matrix4>>),
-        #[allow(clippy::enum_variant_names)]
-        PCurve(PCurve<ParameterCurve, Surface>),
+        Parametric(PCurve<ParameterCurve, Surface>),
     }
     impl From<PCurve<Line<Point2>, Surface>> for Curve {
         fn from(value: PCurve<Line<Point2>, Surface>) -> Self {
             let (line, surface) = value.decompose();
-            Self::PCurve(PCurve::new(ParameterCurve::Line(line), surface))
+            Self::Parametric(PCurve::new(ParameterCurve::Line(line), surface))
         }
     }
 
@@ -400,7 +398,7 @@ fn test_split_closed_face_cylinder_with_hole() {
         },
         CompressedEdge {
             vertices: (4, 5),
-            curve: Curve::PCurve(PCurve::new(
+            curve: Curve::Parametric(PCurve::new(
                 ParameterCurve::Arc(TrimmedCurve::new(
                     Processor::new(UnitCircle::new()).transformed(transform),
                     (0.0, PI),
@@ -410,7 +408,7 @@ fn test_split_closed_face_cylinder_with_hole() {
         },
         CompressedEdge {
             vertices: (5, 4),
-            curve: Curve::PCurve(PCurve::new(
+            curve: Curve::Parametric(PCurve::new(
                 ParameterCurve::Arc(TrimmedCurve::new(
                     Processor::new(UnitCircle::new()).transformed(transform),
                     (PI, 2.0 * PI),
@@ -1110,13 +1108,12 @@ fn double_closed_boundary_cylinder() {
     enum Curve {
         Line(Line<Point3>),
         Arc(TrimmedCurve<Processor<UnitCircle<Point3>, Matrix4>>),
-        #[allow(clippy::enum_variant_names)]
-        PCurve(PCurve<ParameterCurve, Surface>),
+        Parametric(PCurve<ParameterCurve, Surface>),
     }
     impl From<PCurve<Line<Point2>, Surface>> for Curve {
         fn from(value: PCurve<Line<Point2>, Surface>) -> Self {
             let (line, surface) = value.decompose();
-            Self::PCurve(PCurve::new(ParameterCurve::Line(line), surface))
+            Self::Parametric(PCurve::new(ParameterCurve::Line(line), surface))
         }
     }
     type Surface = RevolutedCurve<Line<Point3>>;
@@ -1150,7 +1147,7 @@ fn double_closed_boundary_cylinder() {
         },
         CompressedEdge {
             vertices: (2, 2),
-            curve: Curve::PCurve(PCurve::new(
+            curve: Curve::Parametric(PCurve::new(
                 ParameterCurve::Arc(TrimmedCurve::new(
                     Processor::new(UnitCircle::new()).transformed(
                         Matrix3::from_translation(Vector2::new(0.5, 0.0))
@@ -1163,7 +1160,7 @@ fn double_closed_boundary_cylinder() {
         },
         CompressedEdge {
             vertices: (3, 3),
-            curve: Curve::PCurve(PCurve::new(
+            curve: Curve::Parametric(PCurve::new(
                 ParameterCurve::Arc(TrimmedCurve::new(
                     Processor::new(UnitCircle::new()).transformed(
                         Matrix3::from_translation(Vector2::new(0.5, PI))

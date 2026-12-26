@@ -458,7 +458,7 @@ fn compress_extract() {
     assert!(same_topology(shell0, &shell1));
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn vmap_subroutin<P, Q>(
     v0: &Vertex<P>,
     v1: &Vertex<Q>,
@@ -473,7 +473,7 @@ fn vmap_subroutin<P, Q>(
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn emap_subroutin<P, Q, C, D>(
     edge0: &Edge<P, C>,
     edge1: &Edge<Q, D>,
@@ -490,7 +490,7 @@ fn emap_subroutin<P, Q, C, D>(
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn same_topology<P, C, S, Q, D, T>(one: &Shell<P, C, S>, other: &Shell<Q, D, T>) -> bool {
     let mut vmap = HashMap::<VertexID<P>, VertexID<Q>>::default();
     let mut emap = HashMap::<EdgeID<C>, EdgeID<D>>::default();
