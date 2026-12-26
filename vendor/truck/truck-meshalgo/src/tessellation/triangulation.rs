@@ -905,11 +905,13 @@ fn constrained_domain_recovery<S: PreMeshableSurface>(
     constrained_domain_inverse(surface, point, tol)
 }
 
+#[cfg(test)]
 trait TestExpect<T> {
     #[track_caller]
     fn must(self, msg: &str) -> T;
 }
 
+#[cfg(test)]
 impl<T> TestExpect<T> for Option<T> {
     #[track_caller]
     fn must(self, msg: &str) -> T {
@@ -920,7 +922,8 @@ impl<T> TestExpect<T> for Option<T> {
     }
 }
 
-impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+#[cfg(test)]
+impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
     #[track_caller]
     fn must(self, msg: &str) -> T {
         match self {
@@ -16320,6 +16323,7 @@ mod sphere_pole_recovery_tests {
 /// cap. The material side is derived from the source-loop orientation times the
 /// effective surface normal; north/south and small/large are decisions, never
 /// constants.
+#[cfg(test)]
 mod periodic_cap_closure_tests {
     use super::*;
     use std::f64::consts::{FRAC_PI_3, FRAC_PI_4, FRAC_PI_6, PI, TAU};
