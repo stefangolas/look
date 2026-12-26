@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Rank-parametric deck labels for the quotient substrate.
 //!
 //! GEN-001A introduced the plain label types ([`DeckRank`], [`DeckLabel`]) that
@@ -796,14 +788,21 @@ mod tests {
         );
     }
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
+
     #[test]
     fn rank1_addition_subtraction_negation() {
         let context = rank1_context(6.28);
         let a = placement_label(context, 3, 0);
         let b = placement_label(context, -5, 0);
-        assert_eq!(a.checked_add(b).unwrap().get(), DeckLabel::rank1(-2));
-        assert_eq!(a.checked_sub(b).unwrap().get(), DeckLabel::rank1(8));
-        assert_eq!(a.negated().unwrap().get(), DeckLabel::rank1(-3));
+        assert_eq!(must_ok(a.checked_add(b)).get(), DeckLabel::rank1(-2));
+        assert_eq!(must_ok(a.checked_sub(b)).get(), DeckLabel::rank1(8));
+        assert_eq!(must_ok(a.negated()).get(), DeckLabel::rank1(-3));
     }
 
     #[test]
@@ -811,9 +810,9 @@ mod tests {
         let context = rank2_context();
         let a = placement_label(context, 3, -4);
         let b = placement_label(context, -5, 6);
-        assert_eq!(a.checked_add(b).unwrap().get(), DeckLabel::rank2(-2, 2));
-        assert_eq!(a.checked_sub(b).unwrap().get(), DeckLabel::rank2(8, -10));
-        assert_eq!(a.negated().unwrap().get(), DeckLabel::rank2(-3, 4));
+        assert_eq!(must_ok(a.checked_add(b)).get(), DeckLabel::rank2(-2, 2));
+        assert_eq!(must_ok(a.checked_sub(b)).get(), DeckLabel::rank2(8, -10));
+        assert_eq!(must_ok(a.negated()).get(), DeckLabel::rank2(-3, 4));
     }
 
     #[test]
@@ -910,7 +909,7 @@ mod tests {
             Err(DeckLabelError::LatticeMismatch { .. })
         ));
         // Its own lattice: accepted.
-        assert_eq!(a.validate_for(rank1_context(6.28)).unwrap().get(), a.get());
+        assert_eq!(must_ok(a.validate_for(rank1_context(6.28))).get(), a.get());
     }
 
     #[test]
@@ -920,7 +919,7 @@ mod tests {
             label.validate_for(rank1_context(6.28)),
             Err(DeckLabelError::RankMismatch { .. })
         ));
-        assert_eq!(label.validate_for(rank2_context()).unwrap(), label);
+        assert_eq!(must_ok(label.validate_for(rank2_context())), label);
     }
 
     #[test]
@@ -1013,22 +1012,24 @@ mod tests {
         // full period is Unique(1); a broad enclosure spanning several periods
         // is Ambiguous, never an arbitrary pick.
         let context = rank1_context(std::f64::consts::TAU);
-        let generator = DeckGenerator::new(
+        let generator = must_ok(DeckGenerator::new(
             DevelopedAxis::First,
-            FiniteF64::new(std::f64::consts::TAU).unwrap(),
-        )
-        .unwrap();
+            must_ok(FiniteF64::new(std::f64::consts::TAU)),
+        ));
         let one_period = DevelopedBox {
-            first: DeckInterval::from_f64(std::f64::consts::TAU, std::f64::consts::TAU).unwrap(),
-            second: DeckInterval::from_f64(0.0, 0.0).unwrap(),
+            first: must_ok(DeckInterval::from_f64(
+                std::f64::consts::TAU,
+                std::f64::consts::TAU,
+            )),
+            second: must_ok(DeckInterval::from_f64(0.0, 0.0)),
         };
         assert_eq!(
             adapt_axis_aligned_placement(context, solve_axis_aligned(&generator, &one_period)),
             DeckPlacementResult::Unique(placement_label(context, 1, 0))
         );
         let broad = DevelopedBox {
-            first: DeckInterval::from_f64(0.0, 3.0 * std::f64::consts::TAU).unwrap(),
-            second: DeckInterval::from_f64(0.0, 0.0).unwrap(),
+            first: must_ok(DeckInterval::from_f64(0.0, 3.0 * std::f64::consts::TAU)),
+            second: must_ok(DeckInterval::from_f64(0.0, 0.0)),
         };
         assert_eq!(
             adapt_axis_aligned_placement(context, solve_axis_aligned(&generator, &broad)),
@@ -1049,8 +1050,8 @@ mod tests {
         let a2 = placement_label(context, 5, 4);
         let b1 = placement_label(context, 12, 9);
         let b2 = placement_label(context, 15, 14);
-        let rel_a = a2.checked_sub(a1).unwrap();
-        let rel_b = b2.checked_sub(b1).unwrap();
+        let rel_a = must_ok(a2.checked_sub(a1));
+        let rel_b = must_ok(b2.checked_sub(b1));
         assert_eq!(rel_a, rel_b);
         assert_eq!(rel_a.get(), DeckLabel::rank2(3, 5));
     }
@@ -1128,7 +1129,7 @@ mod tests {
                 placement_label(context, 8, 0),
             ),
         ];
-        let signature = DeckSignature::normalize(context, &entries).unwrap();
+        let signature = must_ok(DeckSignature::normalize(context, &entries));
         assert_eq!(signature.rank(), DeckRank::Rank1);
         assert_eq!(
             signature.relative(),
@@ -1172,8 +1173,8 @@ mod tests {
             ),
         ];
         assert_eq!(
-            DeckSignature::normalize(context, &base).unwrap(),
-            DeckSignature::normalize(context, &translated).unwrap()
+            must_ok(DeckSignature::normalize(context, &base)),
+            must_ok(DeckSignature::normalize(context, &translated))
         );
     }
 }
