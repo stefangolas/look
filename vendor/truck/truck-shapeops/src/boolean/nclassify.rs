@@ -69,6 +69,27 @@ const RAY_DETERMINANT_FLOOR: f64 = 1.0e-12;
 /// Relative Tier-2 exact-surface clearance band (C2 clearance escalation).
 const TIER2_CLEARANCE_REL: f64 = 1.0e-5;
 
+/// Single-owner Tier-2 exact-surface clearance for an `(owner, other)` leaf pair.
+///
+/// Uses [`super::incidence::ExactBand`] when both leaves are all-planar so
+/// sub-clearance planar gaps are not swallowed by `TIER2_CLEARANCE_REL * extent`,
+/// and preserves `TIER2_CLEARANCE_REL * extent` on curved leaf pairs.
+fn tier2_clearance(
+    extent: f64,
+    arith: super::incidence::ArithmeticBound,
+    both_planar: bool,
+) -> f64 {
+    if both_planar {
+        super::incidence::ExactBand::from_span(extent)
+            .with_arithmetic(arith)
+            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
+    } else {
+        (TIER2_CLEARANCE_REL * extent)
+            .max(arith.as_f64())
+            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
+    }
+}
+
 /// One side signature per arrangement 2-cell (T3).
 ///
 /// Seeds every fragment from single-leaf membership over its recorded sub-loop,
@@ -874,17 +895,11 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     let extent = enclosures[other]
                         .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
                         .unwrap_or(1.0);
-                    let tier2_clearance = if planar_leaves[*owner] && planar_leaves[other] {
-                        super::incidence::ExactBand::from_span(extent)
-                            .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[
-                                sample,
-                            ]))
-                            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
-                    } else {
-                        (TIER2_CLEARANCE_REL * extent)
-                            .max(super::incidence::ArithmeticBound::of_coords(&[sample]).as_f64())
-                            .max(1.0e-12 * extent) // H-3: dimensionless relative arithmetic floor
-                    };
+                    let tier2_clearance = tier2_clearance(
+                        extent,
+                        super::incidence::ArithmeticBound::of_coords(&[sample]),
+                        planar_leaves[*owner] && planar_leaves[other],
+                    );
                     let too_thin = geometry
                         .and_then(|g| seed_float::fragment_inradius(g, sample))
                         .is_some_and(|inradius| inradius < tier2_clearance);
@@ -3342,5 +3357,22 @@ mod tests {
             coinc.is_empty(),
             "1e-6 gap at FAR must NOT be reported as coincident: {coinc:?}" // H-3: test assert
         );
+    }
+
+    #[test]
+    fn tier2_clearance_preserves_one_micron_planar_gap_and_curved_band() {
+        let extent = 10.0;
+        let arith = crate::boolean::incidence::ArithmeticBound::of_coords(&[[0.0, 0.0, 0.0]]);
+        let planar = super::tier2_clearance(extent, arith, true);
+        let curved = super::tier2_clearance(extent, arith, false);
+        assert!(
+            planar < 1.0e-6, // H-3: test threshold verifying sub-micron planar clearance
+            "all-planar tier2_clearance must stay below a one-micron gap (got {planar:e})"
+        );
+        assert!(
+            curved >= super::TIER2_CLEARANCE_REL * extent,
+            "curved tier2_clearance must preserve TIER2_CLEARANCE_REL * extent (got {curved:e})"
+        );
+        assert!(planar < curved);
     }
 }
