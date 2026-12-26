@@ -1543,7 +1543,8 @@ mod extrude_intersection_curve_tests {
             ),
         ];
         for extruded in pairs {
-            let outcome: Result<Certified<Surface>, _> = extruded.try_to_same_geometry();
+            let outcome: std::result::Result<Certified<Surface>, _> =
+                extruded.try_to_same_geometry();
             assert!(outcome.is_ok(), "non-ISC extrusion must not refuse");
             let Ok(certified) = outcome else {
                 continue;
