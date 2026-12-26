@@ -14,7 +14,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
 use super::contact_witness::ContactWitness;
-use super::incidence::{centroid_diameter, ArithmeticBound};
+use super::incidence::{
+    centroid_diameter, current_model_extent, with_optional_model_extent, ArithmeticBound, ExactBand,
+};
 use super::nary::{
     assembled_carriers, CarrierClass, CarrierProjection, FaceProvenance, LeafBoundary,
     LeafFaceInput, LeafSolid, RationalNet,
@@ -896,6 +898,18 @@ impl ResultTable {
             ));
         }
 
+        let extent = current_model_extent().unwrap_or_else(|| table_scale_ref(&new_vertices));
+        with_optional_model_extent(Some(extent), || {
+            self.replace_faces_inner(new_vertices, removed_faces, new_faces)
+        })
+    }
+
+    fn replace_faces_inner(
+        &self,
+        new_vertices: Vec<[f64; 3]>,
+        removed_faces: &BTreeSet<usize>,
+        new_faces: Vec<FacePatchSpec>,
+    ) -> Result<Self, Cause> {
         let (new_faces, weld_parent) = collapse_vanishing_faces(&new_vertices, new_faces);
 
         let scale_ref = new_vertices
@@ -1775,11 +1789,41 @@ impl AnalyticChart {
         // A cone's recognised axis may point at the other nappe: turn the
         // frame to the side the face is on.
         let mut chart = *self;
-        if let ChartKind::Cone { .. } = self.kind {
-            let first = *pts.get(*face.outer.first()?)?;
-            if dot(sub(first, self.origin), self.axis) < 0.0 {
-                chart.axis = scale(self.axis, -1.0);
-                chart.e2 = cross(chart.axis, chart.e1);
+        match self.kind {
+            ChartKind::Cone { .. } => {
+                let first = *pts.get(*face.outer.first()?)?;
+                if dot(sub(first, self.origin), self.axis) < 0.0 {
+                    chart.axis = scale(self.axis, -1.0);
+                    chart.e2 = cross(chart.axis, chart.e1);
+                }
+            }
+            ChartKind::Cylinder { .. } => {
+                // Align e1 with the mean radial direction of the outer loop so theta is
+                // centered near 0 and SO(3)-equivariant under rigid transforms.
+                let mut sum_rad = [0.0_f64; 3];
+                let mut rad_count = 0usize;
+                for &vi in &face.outer {
+                    if let Some(&p) = pts.get(vi) {
+                        let d = sub(p, chart.origin);
+                        let rad = sub(d, scale(chart.axis, dot(d, chart.axis)));
+                        if let Some(u) = normalize(rad) {
+                            sum_rad = add(sum_rad, u);
+                            rad_count += 1;
+                        }
+                    }
+                }
+                const CYL_RAD_ALIGN_MIN_RATIO: f64 = 1.0e-6; // H-3: dimensionless radial-alignment symmetry guard
+                let rad_len = norm(sum_rad);
+                if rad_count > 0 && rad_len > CYL_RAD_ALIGN_MIN_RATIO * (rad_count as f64) {
+                    let raw = scale(sum_rad, 1.0 / rad_len);
+                    let ortho = sub(raw, scale(chart.axis, dot(raw, chart.axis)));
+                    if let Some(e1) = normalize(ortho) {
+                        if let Some(e2) = normalize(cross(chart.axis, e1)) {
+                            chart.e1 = e1;
+                            chart.e2 = e2;
+                        }
+                    }
+                }
             }
         }
         chart.measure_oriented(pts, face, ref_pt)
@@ -1796,6 +1840,14 @@ impl AnalyticChart {
         let mut strips = Vec::new();
         let o = sub(self.origin, ref_pt);
         let (c1, c2, ca) = (dot(o, self.e1), dot(o, self.e2), dot(o, self.axis));
+        let cyl_r_plus_c1 = if let ChartKind::Cylinder { radius } = self.kind {
+            dot(
+                sub(add(self.origin, scale(self.e1, radius)), ref_pt),
+                self.e1,
+            )
+        } else {
+            0.0
+        };
         for (lp, coords) in std::iter::once(&face.outer)
             .chain(face.holes.iter())
             .zip(&loops)
@@ -1806,21 +1858,8 @@ impl AnalyticChart {
                 let (dt, dx) = (b[0] - a[0], b[1] - a[1]);
                 match self.kind {
                     ChartKind::Cylinder { radius } => {
-                        // r^2 * area: the loop integral of theta dx.
-                        signed_area += 0.5 * (a[0] + b[0]) * dx;
-                        // r * the loop integral of f = (c1 sin - c2 cos)(theta) dx.
-                        // Along the segment it is dx (g(b) - g(a)) / dt with g'
-                        // = f; by the sum-to-product identities that quotient
-                        // is sinc(dt / 2) f(mid), which stays exact as dt -> 0
-                        // (a ruling) where the plain difference cancels.
-                        let mid = 0.5 * (a[0] + b[0]);
-                        let half = 0.5 * dt;
-                        let sinc = if half.abs() < 1.0e-4 {
-                            1.0 - half * half / 6.0
-                        } else {
-                            half.sin() / half
-                        };
-                        flux += radius * dx * sinc * (c1 * mid.sin() - c2 * mid.cos());
+                        signed_area += -0.5 * dt * (a[1] + b[1]);
+                        flux += cyl_straight_seg_flux(a, b, radius, cyl_r_plus_c1, [c1, c2]);
                     }
                     ChartKind::Cone { half_angle } => {
                         let (sin_b, cos_b) = half_angle.sin_cos();
@@ -1849,14 +1888,52 @@ impl AnalyticChart {
             }
         }
         let (flux, area) = match self.kind {
-            ChartKind::Cylinder { radius } => (
-                radius * radius * signed_area + flux,
-                radius * signed_area.abs(),
-            ),
+            ChartKind::Cylinder { radius } => (flux, radius * signed_area.abs()),
             ChartKind::Cone { .. } => (flux, signed_area.abs()),
         };
         Some(ChartMeasure { flux, area, strips })
     }
+}
+
+/// Stabilized segment Stokes flux integral on a straight chart segment `[a, b]`
+/// of a cylinder (`(theta, x)`), factoring out `r_plus_c1 = (origin + R*e1 - ref_pt) . e1`
+/// and using Taylor expansions for small `half = 0.5 * (b[0] - a[0])`.
+fn cyl_straight_seg_flux(
+    a: [f64; 2],
+    b: [f64; 2],
+    radius: f64,
+    r_plus_c1: f64,
+    c_radial: [f64; 2],
+) -> f64 {
+    let dt = b[0] - a[0];
+    if dt == 0.0 {
+        return 0.0;
+    }
+    let dx = b[1] - a[1];
+    let mid = 0.5 * (a[0] + b[0]);
+    let half = 0.5 * dt;
+    let x_mid = 0.5 * (a[1] + b[1]);
+    let h2 = half * half;
+    const SINC_TAYLOR_LIM: f64 = 1.0e-2; // H-3: dimensionless sinc Taylor cutoff
+    let (sinc, one_m_sinc, sinc_m_cos) = if half.abs() < SINC_TAYLOR_LIM {
+        (
+            1.0 - h2 * (1.0 / 6.0 - h2 * (1.0 / 120.0 - h2 / 5040.0)),
+            h2 * (1.0 / 6.0 - h2 * (1.0 / 120.0 - h2 * (1.0 / 5040.0 - h2 / 362_880.0))),
+            h2 * (1.0 / 3.0 - h2 * (1.0 / 30.0 - h2 * (1.0 / 840.0 - h2 / 45_360.0))),
+        )
+    } else {
+        let s = half.sin() / half;
+        (s, 1.0 - s, s - half.cos())
+    };
+    let (sin_m, cos_m) = mid.sin_cos();
+    let sin_half_m = (0.5 * mid).sin();
+    let one_m_cos_m = 2.0 * sin_half_m * sin_half_m;
+    let int_1_m_cos = one_m_cos_m + cos_m * one_m_sinc;
+    let [c1, c2] = c_radial;
+    let term_rpc1 = -radius * dt * x_mid * r_plus_c1;
+    let term_c1 = radius * c1 * (dt * x_mid * int_1_m_cos + dx * sin_m * sinc_m_cos);
+    let term_c2 = -radius * c2 * (dt * x_mid * sin_m * sinc + dx * cos_m * sinc_m_cos);
+    term_rpc1 + term_c1 + term_c2
 }
 
 /// Flux of the ruled strip between `img0(t)` (forward) and `img1(1 - t)` (reversed),
@@ -5287,6 +5364,19 @@ pub(crate) fn is_vanishing_face(pool: &[[f64; 3]], face: &FacePatchSpec) -> bool
     vanishing_width(pool, face).is_some()
 }
 
+fn table_scale_ref(verts: &[[f64; 3]]) -> f64 {
+    let extent = centroid_diameter(verts.iter())
+        .filter(|e| *e > 0.0)
+        .unwrap_or(1.0);
+    let arith = ArithmeticBound::of_coords(verts).as_f64();
+    extent.max(arith)
+}
+
+fn vanishing_exact_band(pool: &[[f64; 3]]) -> f64 {
+    let span = current_model_extent().unwrap_or_else(|| table_scale_ref(pool));
+    ExactBand::from_span(span).with_arithmetic(ArithmeticBound::of_coords(pool))
+}
+
 /// The width of a vanishing face (see [`is_vanishing_face`]), `None` when the
 /// face is not planar, has holes, or is wider than the exact band.
 fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
@@ -5324,7 +5414,7 @@ fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
     } else {
         0.0
     };
-    (width <= super::incidence::exact_at(pool)).then_some(width)
+    (width <= vanishing_exact_band(pool)).then_some(width)
 }
 
 fn weld_root(parent: &HashMap<usize, usize>, v: usize) -> usize {
@@ -5400,7 +5490,7 @@ fn collapse_vanishing_faces(
     pool: &[[f64; 3]],
     faces: Vec<FacePatchSpec>,
 ) -> (Vec<FacePatchSpec>, HashMap<usize, usize>) {
-    let tau = super::incidence::exact_at(pool);
+    let tau = vanishing_exact_band(pool);
     let mut collapsed: Vec<Vec<usize>> = Vec::new();
     let mut kept: Vec<FacePatchSpec> = Vec::with_capacity(faces.len());
     for face in faces {
@@ -5949,5 +6039,461 @@ mod topology_summary_tests {
             edge_pinched.iter().map(|f| vec![f.as_slice()]).collect();
         let edge_unpinched = unpinch_vertex_umbrellas(&edge_refs);
         assert_eq!(edge_unpinched.irregular_vertex_links, 2);
+    }
+}
+
+#[cfg(test)]
+mod sliver_crescent_tests {
+    use super::*;
+
+    fn rodrigues_matrix(axis: [f64; 3], angle: f64) -> [[f64; 3]; 3] {
+        let len = (axis[0] * axis[0] + axis[1] * axis[1] + axis[2] * axis[2]).sqrt();
+        let u = [axis[0] / len, axis[1] / len, axis[2] / len];
+        let (s, c) = angle.sin_cos();
+        let omc = 1.0 - c;
+        [
+            [
+                c + u[0] * u[0] * omc,
+                u[0] * u[1] * omc - u[2] * s,
+                u[0] * u[2] * omc + u[1] * s,
+            ],
+            [
+                u[1] * u[0] * omc + u[2] * s,
+                c + u[1] * u[1] * omc,
+                u[1] * u[2] * omc - u[0] * s,
+            ],
+            [
+                u[2] * u[0] * omc - u[1] * s,
+                u[2] * u[1] * omc + u[0] * s,
+                c + u[2] * u[2] * omc,
+            ],
+        ]
+    }
+
+    fn rot_vec(v: [f64; 3], r: &[[f64; 3]; 3]) -> [f64; 3] {
+        [
+            r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+            r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+            r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+        ]
+    }
+
+    fn xform_pt(p: [f64; 3], r: &[[f64; 3]; 3], t: [f64; 3]) -> [f64; 3] {
+        add(rot_vec(p, r), t)
+    }
+
+    fn xform_net(net: &RationalNet, r: &[[f64; 3]; 3], t: [f64; 3]) -> Option<RationalNet> {
+        let (du, dv) = net.degrees();
+        let pts: Vec<[f64; 3]> = net.points().iter().map(|&p| xform_pt(p, r, t)).collect();
+        RationalNet::from_parts(
+            du,
+            dv,
+            net.knots_u().to_vec(),
+            net.knots_v().to_vec(),
+            pts,
+            net.weights().to_vec(),
+            net.loop_uv().to_vec(),
+        )
+    }
+
+    fn xform_carrier(carrier: &FaceCarrier, r: &[[f64; 3]; 3], t: [f64; 3]) -> Option<FaceCarrier> {
+        match carrier {
+            FaceCarrier::Plane { origin, normal, .. } => {
+                let n = rot_vec(*normal, r);
+                let (u_axis, v_axis) = plane_basis(n);
+                Some(FaceCarrier::Plane {
+                    origin: xform_pt(*origin, r, t),
+                    normal: n,
+                    u_axis,
+                    v_axis,
+                })
+            }
+            FaceCarrier::Cylinder {
+                origin,
+                axis,
+                radius,
+                outward_radial,
+                net,
+            } => Some(FaceCarrier::Cylinder {
+                origin: xform_pt(*origin, r, t),
+                axis: rot_vec(*axis, r),
+                radius: *radius,
+                outward_radial: *outward_radial,
+                net: match net {
+                    Some(n) => Some(xform_net(n, r, t)?),
+                    None => None,
+                },
+            }),
+            other => Some(other.clone()),
+        }
+    }
+
+    fn quarter_cyl_net(
+        p0: [f64; 2],
+        p1: [f64; 2],
+        p2: [f64; 2],
+        z_lo: f64,
+        z_hi: f64,
+        w_mid: f64,
+        loop_uv: Vec<[f64; 2]>,
+    ) -> Option<RationalNet> {
+        let ctrl_xy = [p0, p1, p2];
+        let mut points = Vec::with_capacity(6);
+        let mut weights = Vec::with_capacity(6);
+        for &z in &[z_lo, z_hi] {
+            for (iu, xy) in ctrl_xy.iter().enumerate() {
+                points.push([xy[0], xy[1], z]);
+                weights.push(if iu == 1 { w_mid } else { 1.0 });
+            }
+        }
+        RationalNet::from_parts(
+            2,
+            1,
+            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+            vec![0.0, 0.0, 1.0, 1.0],
+            points,
+            weights,
+            loop_uv,
+        )
+    }
+
+    #[test]
+    fn sliver_3quarter_crescent_replace_faces_far_rot_preserves_caps_and_volume(
+    ) -> Result<(), String> {
+        let r = 3.0_f64;
+        let sagitta = 1.0e-6_f64; // H-3: sliver chord sagitta (r=3, s=1e-6)
+        let h = 10.0_f64;
+        let z_lo = -0.5 * h;
+        let z_hi = 0.5 * h;
+        let x_wall = r - sagitta;
+        let theta_max = (x_wall / r).acos();
+        let y_half = r * theta_max.sin();
+
+        let verts = vec![
+            [x_wall, -y_half, z_lo], // 0: A
+            [r, 0.0, z_lo],          // 1: M (quarter-cylinder seam)
+            [x_wall, y_half, z_lo],  // 2: B
+            [x_wall, -y_half, z_hi], // 3: A'
+            [r, 0.0, z_hi],          // 4: M' (quarter-cylinder seam)
+            [x_wall, y_half, z_hi],  // 5: B'
+        ];
+
+        let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+        let ratio = x_wall / y_half;
+        let b_quad = w_mid * 2.0 * (1.0 - ratio);
+        let s_root = 0.5 * (-b_quad + (b_quad * b_quad + 4.0 * ratio).sqrt());
+        let u_neg = s_root / (1.0 + s_root);
+        let u_pos = 1.0 - u_neg;
+
+        let net_neg = quarter_cyl_net(
+            [0.0, -r],
+            [r, -r],
+            [r, 0.0],
+            z_lo,
+            z_hi,
+            w_mid,
+            vec![[u_neg, 0.0], [1.0, 0.0], [1.0, 1.0], [u_neg, 1.0]],
+        )
+        .ok_or_else(|| "failed to build negative quarter cylinder net".to_string())?;
+        let net_pos = quarter_cyl_net(
+            [r, 0.0],
+            [r, r],
+            [0.0, r],
+            z_lo,
+            z_hi,
+            w_mid,
+            vec![[0.0, 0.0], [u_pos, 0.0], [u_pos, 1.0], [0.0, 1.0]],
+        )
+        .ok_or_else(|| "failed to build positive quarter cylinder net".to_string())?;
+
+        let planar_input = |lp: Vec<usize>| LeafFaceInput {
+            carriers: vec![CarrierClass::Line; lp.len()],
+            loop_: lp,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: None,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let cyl_input = |lp: Vec<usize>, uv: Vec<[f64; 2]>, net: RationalNet| LeafFaceInput {
+            loop_: lp,
+            carriers: vec![
+                CarrierClass::Conic,
+                CarrierClass::Line,
+                CarrierClass::Conic,
+                CarrierClass::Line,
+            ],
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net: Some(net),
+            outer_uv: uv,
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+
+        let boundary = LeafBoundary::from_face_inputs(
+            verts,
+            vec![
+                planar_input(vec![0, 2, 1]),    // bot_cap [A, B, M]
+                planar_input(vec![3, 4, 5]),    // top_cap [A', M', B']
+                planar_input(vec![0, 3, 5, 2]), // flat_wall [A, A', B', B]
+                cyl_input(
+                    vec![0, 1, 4, 3],
+                    vec![[u_neg, 0.0], [1.0, 0.0], [1.0, 1.0], [u_neg, 1.0]],
+                    net_neg,
+                ),
+                cyl_input(
+                    vec![1, 2, 5, 4],
+                    vec![[0.0, 0.0], [u_pos, 0.0], [u_pos, 1.0], [0.0, 1.0]],
+                    net_pos,
+                ),
+            ],
+        )
+        .ok_or_else(|| "sliver crescent boundary failed".to_string())?;
+
+        let local = ResultTable::from_assembly(None, &boundary, &[]);
+        assert_eq!(local.faces().len(), 5);
+        let local_topo = local.topology_summary();
+        assert_eq!(local_topo.open_edges, 0);
+        assert_eq!(local_topo.nonmanifold_edges, 0);
+
+        let exact_ref = h * (r * r * theta_max - x_wall * y_half);
+        let (local_vol, local_area) = local.exact_volume_and_area();
+        let local_rel = (local_vol - exact_ref).abs() / exact_ref;
+        let tight_rel = 1.0e-8_f64; // H-3: dimensionless closed-form sliver volume check
+        if local_rel > tight_rel {
+            return Err(format!(
+                "local volume mismatch: got={local_vol:.16e} ref={exact_ref:.16e} rel={local_rel:.3e}"
+            ));
+        }
+
+        let rot = rodrigues_matrix([0.3, -0.7, 0.6], 0.73);
+        let far = [1234.5678, -2345.6789, 3456.7891];
+        let far_verts: Vec<[f64; 3]> = local
+            .vertices()
+            .iter()
+            .map(|v| xform_pt(v.point, &rot, far))
+            .collect();
+        let mut removed = BTreeSet::new();
+        let mut far_specs = Vec::with_capacity(local.faces().len());
+        for (fi, face) in local.faces().iter().enumerate() {
+            removed.insert(fi);
+            let carrier = xform_carrier(&face.carrier, &rot, far)
+                .ok_or_else(|| "carrier rigid transform failed".to_string())?;
+            far_specs.push(FacePatchSpec {
+                id: face.id,
+                group_id: face.group_id,
+                carrier,
+                outer: face.outer.clone(),
+                holes: face.holes.clone(),
+                provenance: face.provenance,
+            });
+        }
+
+        assert!(
+            !is_vanishing_face(&far_verts, &far_specs[0]),
+            "bottom crescent cap at far_rot must not vanish"
+        );
+        assert!(
+            !is_vanishing_face(&far_verts, &far_specs[1]),
+            "top crescent cap at far_rot must not vanish"
+        );
+
+        let (r_dir, cyl_axis) = match (&far_specs[2].carrier, &far_specs[3].carrier) {
+            (FaceCarrier::Plane { normal, .. }, FaceCarrier::Cylinder { axis, .. }) => {
+                (neg(*normal), *axis)
+            }
+            _ => return Err("unexpected carrier variants in far_specs".to_string()),
+        };
+        let mid_bot = scale(add(far_verts[0], far_verts[2]), 0.5);
+        let mid_top = scale(add(far_verts[3], far_verts[5]), 0.5);
+        let s_bot = dot(sub(far_verts[1], mid_bot), r_dir);
+        let s_top = dot(sub(far_verts[4], mid_top), r_dir);
+        let s_cap_q = 0.5 * (s_bot + s_top);
+        let h_quant = (dot(sub(far_verts[3], far_verts[0]), cyl_axis)
+            + dot(sub(far_verts[4], far_verts[1]), cyl_axis)
+            + dot(sub(far_verts[5], far_verts[2]), cyl_axis))
+            / 3.0;
+        let theta_quant = ((r - s_cap_q) / r).acos();
+        let far_exact_quant =
+            h_quant * (r * r * theta_quant - (r - s_cap_q) * r * theta_quant.sin());
+
+        let far_table = local
+            .replace_faces(far_verts, &removed, far_specs)
+            .map_err(|e| format!("far_rot replace_faces failed: {e:?}"))?;
+        assert_eq!(far_table.faces().len(), 5);
+        let far_topo = far_table.topology_summary();
+        assert_eq!(far_topo.open_edges, 0);
+        assert_eq!(far_topo.nonmanifold_edges, 0);
+
+        let (far_vol, far_area) = far_table.exact_volume_and_area();
+        let far_quant_rel = (far_vol - far_exact_quant).abs() / far_exact_quant;
+        // Independent per-vertex f64 rounding at FAR ~ 3457 creates top/bottom sagitta twist
+        // and midpoint radial offset (1.1e-8..5.1e-8 spread across chart evaluations). // H-3: test note
+        let far_quant_tol = 1.0e-7_f64; // H-3: dimensionless per-vertex ULP twist bound at FAR
+        if far_quant_rel > far_quant_tol {
+            return Err(format!(
+                "far_rot quantized volume mismatch: got={far_vol:.16e} quant={far_exact_quant:.16e} rel={far_quant_rel:.3e}"
+            ));
+        }
+        let far_vol_rel = (far_vol - exact_ref).abs() / exact_ref;
+        let far_ref_tol = 5.0e-7_f64; // H-3: dimensionless IEEE-754 input ULP bound over 1e-6 sagitta at FAR
+        if far_vol_rel > far_ref_tol {
+            return Err(format!(
+                "far_rot reference volume mismatch: got={far_vol:.16e} ref={exact_ref:.16e} rel={far_vol_rel:.3e}"
+            ));
+        }
+        let far_area_rel = (far_area - local_area).abs() / local_area;
+        if far_area_rel > tight_rel {
+            return Err(format!(
+                "far_rot area mismatch: got={far_area:.16e} local={local_area:.16e} rel={far_area_rel:.3e}"
+            ));
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod cylinder_sliver_tests {
+    use super::super::nary::{CarrierClass, LeafBoundary};
+    use super::*;
+
+    fn apply_far_rot(p: [f64; 3]) -> [f64; 3] {
+        // Orthogonal rigid transform (~3.5e3 translation) matching adversarial suite pattern.
+        let r = [[0.36, 0.48, -0.8], [-0.8, 0.60, 0.0], [0.48, 0.64, 0.6]];
+        [
+            r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + 2100.0,
+            r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] - 1750.0,
+            r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + 2200.0,
+        ]
+    }
+
+    fn wedge_volume_with_center(center_xy: f64, far_rot: bool) -> Result<(f64, f64), String> {
+        let radius = 3.0_f64;
+        let offset = center_xy - 5.0;
+        let rad_diff = ((radius - offset) * (radius + offset)).sqrt();
+        let wall_coord = center_xy - rad_diff;
+        let raw_verts = [
+            [5.0, 5.0, -5.0],
+            [5.0, wall_coord, -5.0],
+            [wall_coord, 5.0, -5.0],
+            [5.0, 5.0, 5.0],
+            [5.0, wall_coord, 5.0],
+            [wall_coord, 5.0, 5.0],
+        ];
+        let mut center_bot = [center_xy, center_xy, -5.0];
+        let mut cyl_origin = [center_xy, center_xy, 0.0];
+        let mut z_axis = [0.0, 0.0, 1.0];
+        let verts: Vec<[f64; 3]> = if far_rot {
+            let p0 = apply_far_rot([0.0, 0.0, 0.0]);
+            let p1 = apply_far_rot(z_axis);
+            z_axis = normalize(sub(p1, p0)).ok_or_else(|| "axis normalize failed".to_string())?;
+            center_bot = apply_far_rot(center_bot);
+            cyl_origin = apply_far_rot(cyl_origin);
+            raw_verts.iter().copied().map(apply_far_rot).collect()
+        } else {
+            raw_verts.to_vec()
+        };
+
+        let parts = vec![
+            (
+                vec![0, 1, 2],
+                vec![CarrierClass::Line, CarrierClass::Circle, CarrierClass::Line],
+            ),
+            (
+                vec![3, 5, 4],
+                vec![CarrierClass::Line, CarrierClass::Circle, CarrierClass::Line],
+            ),
+            (vec![0, 3, 4, 1], vec![CarrierClass::Line; 4]),
+            (vec![0, 2, 5, 3], vec![CarrierClass::Line; 4]),
+            (
+                vec![1, 4, 5, 2],
+                vec![
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                ],
+            ),
+        ];
+        let bnd = LeafBoundary::from_parts(verts.clone(), parts)
+            .ok_or_else(|| "wedge boundary failed".to_string())?;
+        let mut table = ResultTable::from_assembly(None, &bnd, &[]);
+        table
+            .faces
+            .get_mut(4)
+            .ok_or_else(|| "missing cylinder face".to_string())?
+            .carrier = FaceCarrier::Cylinder {
+            origin: cyl_origin,
+            axis: z_axis,
+            radius,
+            outward_radial: true,
+            net: None,
+        };
+        for e in &mut table.edges {
+            let (a, b) = match e.chain.as_slice() {
+                &[va, vb] => Some((va, vb)),
+                _ => None,
+            }
+            .ok_or_else(|| "unexpected edge chain len".to_string())?;
+            let is_arc = (a == 1 && b == 2)
+                || (a == 2 && b == 1)
+                || (a == 4 && b == 5)
+                || (a == 5 && b == 4);
+            if is_arc {
+                let start = verts[a];
+                let end = verts[b];
+                let along = dot(sub(start, center_bot), z_axis);
+                let c_plane = add(center_bot, scale(z_axis, along));
+                let u = sub(start, c_plane);
+                let v = sub(end, c_plane);
+                let arc_axis = if dot(cross(u, v), z_axis) >= 0.0 {
+                    z_axis
+                } else {
+                    neg(z_axis)
+                };
+                e.carrier = EdgeCarrier::Circle {
+                    center: c_plane,
+                    axis: arc_axis,
+                    radius,
+                    start,
+                    end,
+                    periodic: false,
+                };
+            }
+        }
+        let s = rad_diff - offset;
+        let chord = std::f64::consts::SQRT_2 * s;
+        let ang = 2.0 * (0.5 * chord / radius).asin();
+        let exact_tri = 0.5 * s * s;
+        let exact_seg = 0.5 * radius * radius * (ang - ang.sin());
+        let exact_vol = 10.0 * (exact_tri + exact_seg);
+        let (vol, _area) = table.exact_volume_and_area();
+        Ok((vol, exact_vol))
+    }
+
+    #[test]
+    fn corner_tangent_cylinder_sliver_accurate_and_transform_invariant() -> Result<(), String> {
+        const DELTA: f64 = 1.0e-6; // H-3: test fixture radial penetration
+        const ID_REL_TOL: f64 = 1.0e-8; // H-3: dimensionless relative volume tolerance at id
+                                        // At FAR ~ 2200, IEEE-754 coordinate rounding over DELTA yields ~4e-7 input quantization (H-3).
+        const FAR_REL_TOL: f64 = 1.0e-6; // H-3: dimensionless IEEE-754 input ULP bound at FAR
+        let c_rs = 5.0 + (3.0 - DELTA) / std::f64::consts::SQRT_2;
+        let c_py = (5.0 + 3.0 / std::f64::consts::SQRT_2) + (-DELTA) / std::f64::consts::SQRT_2;
+        for c in [c_rs, c_py] {
+            let (vol_id, exact) = wedge_volume_with_center(c, false)?;
+            let (vol_far, _) = wedge_volume_with_center(c, true)?;
+            let rel_id = (vol_id - exact).abs() / exact;
+            let rel_far = (vol_far - exact).abs() / exact;
+            let inv_rel = (vol_id - vol_far).abs() / exact;
+            assert!(
+                rel_id < ID_REL_TOL && rel_far < FAR_REL_TOL && inv_rel < FAR_REL_TOL,
+                "c={c:.16}: exact={exact:.15e} id={vol_id:.15e} ({rel_id:.2e}) far={vol_far:.15e} ({rel_far:.2e}) inv={inv_rel:.2e}"
+            );
+        }
+        Ok(())
     }
 }
