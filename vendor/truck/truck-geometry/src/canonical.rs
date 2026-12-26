@@ -1440,10 +1440,6 @@ mod include_intersection_curve_tests {
 }
 
 #[cfg(test)]
-// BG-S0-003 tests. The certificates and surfaces are inspected on hand-built
-// witnesses — not paths reachable from untrusted geometry, so the H-1 deny
-// lints on unwrap/expect do not apply to the assertions here.
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod extrude_intersection_curve_tests {
     use super::*;
 
@@ -1547,9 +1543,11 @@ mod extrude_intersection_curve_tests {
             ),
         ];
         for extruded in pairs {
-            let certified: Certified<Surface> = extruded
-                .try_to_same_geometry()
-                .expect("non-ISC extrusion must not refuse");
+            let outcome: Result<Certified<Surface>, _> = extruded.try_to_same_geometry();
+            assert!(outcome.is_ok(), "non-ISC extrusion must not refuse");
+            let Ok(certified) = outcome else {
+                continue;
+            };
             let before: Surface = extruded.to_same_geometry();
             for i in 0..=4 {
                 let u = i as f64 / 4.0;
@@ -1693,10 +1691,6 @@ mod extruded_circle_tests {
 }
 
 #[cfg(test)]
-// BG-CE-006-r2 tests. The carriers and transforms are hand-built witnesses —
-// not paths reachable from untrusted geometry — so the mandatory H-1 lints on
-// unwrap/expect/panic do not apply to the assertions here.
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod placed_analytic_transform_tests {
     use super::*;
     use std::f64::consts::{FRAC_PI_2, TAU};
@@ -1705,13 +1699,20 @@ mod placed_analytic_transform_tests {
     fn placed_analytic_transform_goes_to_processor() {
         // A translation has an exactly-identity linear part, so the bare
         // carrier survives and its center moves.
-        let cylinder = Cylinder::new(Point3::origin(), 1.5)
-            .expect("a unit-scale radius is valid")
-            .value;
+        let cylinder_res = Cylinder::new(Point3::origin(), 1.5);
+        assert!(cylinder_res.is_ok(), "a unit-scale radius is valid");
+        let Ok(cylinder) = cylinder_res else {
+            return;
+        };
+        let cylinder = cylinder.value;
         let translation = Matrix4::from_translation(Vector3::new(2.0, -3.0, 4.0));
         let moved = Surface::Cylinder(cylinder).transformed(translation);
+        assert!(
+            matches!(moved, Surface::Cylinder(_)),
+            "a translation must keep the bare cylinder"
+        );
         let Surface::Cylinder(moved) = moved else {
-            panic!("a translation must keep the bare cylinder");
+            return;
         };
         assert_near!(moved.center(), Point3::new(2.0, -3.0, 4.0));
         assert_near!(moved.radius(), 1.5);
@@ -1721,8 +1722,12 @@ mod placed_analytic_transform_tests {
         // point set is the rotated original.
         let rotation = Matrix4::from_axis_angle(Vector3::unit_z(), Rad(FRAC_PI_2));
         let rotated = Surface::Cylinder(cylinder).transformed(rotation);
+        assert!(
+            matches!(rotated, Surface::Processor(_)),
+            "a rotated cylinder must become a placed surface"
+        );
         let Surface::Processor(placed) = rotated else {
-            panic!("a rotated cylinder must become a placed surface");
+            return;
         };
         const SAMPLES: usize = 16;
         for i in 0..=SAMPLES {
@@ -1753,8 +1758,12 @@ mod placed_analytic_transform_tests {
             !matches!(placed, Surface::RevolutedCurve(_)),
             "a non-uniform scale must not come back as a bare revolved carrier"
         );
+        assert!(
+            matches!(placed, Surface::Processor(_)),
+            "a non-uniform scale of a revolved surface must be placed"
+        );
         let Surface::Processor(processor) = placed else {
-            panic!("a non-uniform scale of a revolved surface must be placed");
+            return;
         };
         const SAMPLES: usize = 16;
         for i in 0..=SAMPLES {
