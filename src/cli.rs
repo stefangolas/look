@@ -63,6 +63,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "list-views"
                 | "list-backgrounds"
                 | "list-lighting"
+                | "list-materials"
                 | "persist"
                 | "sessions"
                 | "close"
@@ -104,6 +105,8 @@ pub enum Command {
     ListBackgrounds(ListBackgroundsArgs),
     /// List all built-in lighting presets and default parameters (zero GPU).
     ListLighting(ListLightingArgs),
+    /// List all built-in material modes (zero GPU).
+    ListMaterials(ListMaterialsArgs),
     /// Load and GPU-warm a scene in the local session server.
     Persist(PersistArgs),
     /// List live persisted sessions.
@@ -373,6 +376,12 @@ pub struct ListBackgroundsArgs {
 
 #[derive(Debug, Args)]
 pub struct ListLightingArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ListMaterialsArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -1490,6 +1499,27 @@ pub fn execute_list_lighting(args: ListLightingArgs) -> anyhow::Result<()> {
         );
     } else {
         print!("{}", format_list_lighting_human(&catalog));
+    }
+    Ok(())
+}
+
+fn list_materials_json(catalog: &crate::config::PresetCatalog) -> serde_json::Value {
+    presets_section_json(catalog, PresetSection::Materials)
+}
+
+fn format_list_materials_human(catalog: &crate::config::PresetCatalog) -> String {
+    format_presets_section_human(catalog, PresetSection::Materials)
+}
+
+pub fn execute_list_materials(args: ListMaterialsArgs) -> anyhow::Result<()> {
+    let catalog = preset_catalog();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list_materials_json(&catalog))?
+        );
+    } else {
+        print!("{}", format_list_materials_human(&catalog));
     }
     Ok(())
 }
@@ -2695,5 +2725,33 @@ sheet: contact
         for preset in LightingPreset::ALL {
             assert!(human_a.contains(&format!("  {} (", preset.cli_name())));
         }
+    }
+
+    #[test]
+    fn list_materials_is_deterministic_and_matches_single_owner_tables() {
+        let args = vec![OsString::from("look"), OsString::from("list-materials")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "list-materials", "--json"]).unwrap();
+        match parsed.command {
+            Command::ListMaterials(lm) => assert!(lm.json),
+            _ => panic!("expected list-materials command"),
+        }
+
+        let catalog = preset_catalog();
+        let json_a = list_materials_json(&catalog);
+        let json_b = list_materials_json(&preset_catalog());
+        assert_eq!(json_a, json_b);
+        assert_eq!(json_a["status"], "ok");
+        assert_eq!(json_a["section"], "materials");
+        assert_eq!(
+            json_a["materials"],
+            serde_json::json!(["technical", "source"])
+        );
+
+        let human_a = format_list_materials_human(&catalog);
+        let human_b = format_list_materials_human(&catalog);
+        assert_eq!(human_a, human_b);
+        assert_eq!(human_a, "materials:\n  technical\n  source\n");
     }
 }

@@ -46,6 +46,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::ListLighting(args) => {
             look::cli::execute_list_lighting(args).map(|()| ExitCode::SUCCESS)
         }
+        Command::ListMaterials(args) => {
+            look::cli::execute_list_materials(args).map(|()| ExitCode::SUCCESS)
+        }
         Command::Persist(args) => look::cli::execute_persist(args).map(|()| ExitCode::SUCCESS),
         Command::Sessions(args) => look::cli::execute_sessions(args).map(|()| ExitCode::SUCCESS),
         Command::Close(args) => look::cli::execute_close(args).map(|()| ExitCode::SUCCESS),
