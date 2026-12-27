@@ -3676,13 +3676,7 @@ impl EdgeLists {
                                     .iter()
                                     .any(|v| *v == curve.key.lo || *v == curve.key.hi))
                                 && incidence.edge(own).is_some_and(|own_curve| {
-                                    let cross_band =
-                                        if own_curve.is_straight() && curve.is_straight() {
-                                            own_curve.exact().max(curve.exact())
-                                        } else {
-                                            curve.band()
-                                        };
-                                    edges_cross_near(own_curve, curve, point, cross_band)
+                                    edges_cross_near(own_curve, curve, point)
                                 }) =>
                         {
                             super::dlog::record("lists", "seed_by_edge_crossing")
@@ -6273,6 +6267,7 @@ pub(super) fn split_own_faces(
         };
         let curve_band = curve.band();
         let curve_exact = curve.exact();
+        let curve_agree = curve.agreement();
         for q in points.iter().filter(|q| used.contains(&q.id)) {
             for side in curve.sides() {
                 let face = (key.leaf, side.face);
@@ -6283,12 +6278,26 @@ pub(super) fn split_own_faces(
                 // edge 56-57, an arc end on face 26, a spike on face 27)
                 // would leave one face split at q and its partner not.
                 if let (Some(arcs), Some(region)) = (out.get_mut(&face), incidence.region(face)) {
-                    let band = if curve.is_straight() && region.plane().is_some() {
+                    let surface_band = if curve.is_straight() && region.plane().is_some() {
                         curve_exact
                     } else {
                         curve_band
                     };
-                    placed += place_on_edge(arcs, face, q.id, side.uv(q.t), q.point, region, band);
+                    let placed_band = if curve.is_straight() {
+                        curve_exact.max(curve_agree)
+                    } else {
+                        curve_band
+                    };
+                    placed += place_on_edge(
+                        arcs,
+                        face,
+                        q.id,
+                        side.uv(q.t),
+                        q.point,
+                        region,
+                        surface_band,
+                        placed_band,
+                    );
                 }
             }
         }
@@ -6417,13 +6426,13 @@ fn incident_elsewhere(curve: &EdgeCurve, point: [f64; 3]) -> Result<Evidence, bo
     }
 }
 
-/// Whether two edge curves cross transversally at a point within `band` of
-/// `near`, certified on the exact curves (the edge-edge predicate over a
-/// window of each curve around `near`). A computed root on one edge lies on
-/// the other only to the solver's accuracy; the crossing of the exact edges
-/// is the reason it is a point of both. Nearly parallel windows give no
-/// crossing reason.
-fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3], band: f64) -> bool {
+/// Whether two edge curves cross transversally at a point within
+/// `a.exact().max(b.exact())` of `near`, certified on the exact curves (the
+/// edge-edge predicate over a window of each curve around `near`). A computed
+/// root on one edge lies on the other only to the solver's accuracy; the
+/// crossing of the exact edges is the reason it is a point of both. Nearly
+/// parallel windows give no crossing reason.
+fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3]) -> bool {
     use super::enclosure::{curves_meet, Decision, FaceEncloser, SideCurve};
     const W: f64 = 2.0 / 256.0;
     let window = |c: &EdgeCurve| -> ([f64; 2], [f64; 2], [f64; 3]) {
@@ -6469,8 +6478,9 @@ fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3], band: f64) -> 
         a: b0,
         b: b1,
     };
-    let (decision, at) = curves_meet(&sa, &sb, a.exact().max(b.exact()));
-    matches!(decision, Decision::On { .. }) && dist(at, near) <= band
+    let exact = a.exact().max(b.exact());
+    let (decision, at) = curves_meet(&sa, &sb, exact);
+    matches!(decision, Decision::On { .. }) && dist(at, near) <= exact
 }
 
 /// Whether `p` lies in `curve`'s discovery box (cached per edge).
@@ -6738,9 +6748,10 @@ fn drop_border_arcs(
 }
 
 /// Moves every arc point named `id` on one face onto the edge position `uv`
-/// (3D `point`) when it is the same place: within `band` of the edge point in
-/// 3D and nearer than a quarter of the face's uv diagonal (so the twin of a
-/// seam vertex, the same 3D point at the other side of the chart, stays).
+/// (3D `point`) when it is the same place: within `surface_band` of the edge
+/// point in 3D, nearer than a quarter of the face's uv diagonal (so the twin of
+/// a seam vertex, the same 3D point at the other side of the chart, stays), and
+/// whose destination edge uv evaluates within `placed_band` of `point`.
 /// Returns the number of points moved.
 fn place_on_edge(
     arcs: &mut [super::float_cover::FaceArc],
@@ -6749,7 +6760,8 @@ fn place_on_edge(
     uv: [f64; 2],
     point: [f64; 3],
     region: &FaceRegion,
-    band: f64,
+    surface_band: f64,
+    placed_band: f64,
 ) -> usize {
     let corners = region.corners_uv();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
@@ -6772,18 +6784,22 @@ fn place_on_edge(
             let at = arc.points[k];
             let gap = ((at[0] - uv[0]).powi(2) + (at[1] - uv[1]).powi(2)).sqrt();
             let surface_gap = dist(arr(region.surface().subs(at[0], at[1])), point);
-            if gap > 0.25 * diag || surface_gap > band {
+            if gap > 0.25 * diag || surface_gap > surface_band {
+                continue;
+            }
+            // Also verify the destination edge uv evaluates within `placed_band`
+            // of `point` so a non-incident list point is never pulled onto an
+            // unrelated straight edge or across an exact planar cap boundary.
+            let placed_gap = dist(arr(region.surface().subs(uv[0], uv[1])), point);
+            if placed_gap > placed_band {
                 continue;
             }
             if super::dlog::on() || super::provenance::on() {
-                // the point's displacement: where the new uv puts it on this
-                // face, against its own position
-                let placed_gap = dist(arr(region.surface().subs(uv[0], uv[1])), point);
                 super::dlog::record("cover", "place_on_edge")
                     .outcome("moved")
                     .id(id)
                     .face(face)
-                    .gap(placed_gap, "band", band)
+                    .gap(placed_gap, "band", placed_band)
                     .point(point)
                     .text(|| {
                         format!(
@@ -8139,5 +8155,302 @@ mod tests {
         let weld_micro =
             with_optional_model_extent(Some(micro_extent), || arc_point_weld_gap(micro_extent));
         assert!((weld_micro - 1.0e-9).abs() <= 1.0e-21); // H-3: test weld bound
+    }
+
+    #[test]
+    fn edges_cross_near_rejects_grazing_seed_off_foreign_meridian() {
+        use super::super::float_trace::{EdgeFaceSeed, SeedId};
+        use super::super::nary::{CarrierClass, LeafBoundary, RationalNet};
+
+        let quarter_cyl = |leaf_id: u64, cx: f64, z0: f64, z1: f64| -> LeafSolid {
+            let r = 5.0_f64;
+            let verts = vec![
+                [cx + r, 0.0, z0],
+                [cx, r, z0],
+                [cx - r, 0.0, z0],
+                [cx, -r, z0],
+                [cx + r, 0.0, z1],
+                [cx, r, z1],
+                [cx - r, 0.0, z1],
+                [cx, -r, z1],
+            ];
+            let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+            let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let mut faces = Vec::with_capacity(6);
+            for k in 0..4 {
+                let a = k;
+                let b = (k + 1) % 4;
+                let c = b + 4;
+                let d = a + 4;
+                let mx = cx + mid_xy[k][0];
+                let my = mid_xy[k][1];
+                let Some(net) = RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    vec![
+                        verts[a],
+                        [mx, my, z0],
+                        verts[b],
+                        verts[d],
+                        [mx, my, z1],
+                        verts[c],
+                    ],
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                ) else {
+                    panic!("quarter cylinder rational net failed");
+                };
+                faces.push((
+                    vec![a, b, c, d],
+                    vec![
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                    ],
+                    Some(net),
+                ));
+            }
+            faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
+            faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
+            let Some(boundary) = LeafBoundary::from_parts_with_nets(verts, faces) else {
+                panic!("cylinder boundary failed");
+            };
+            LeafSolid::from_boundary(leaf_id, boundary)
+        };
+
+        let shift = 1.0e-6_f64; // H-3: test fixture radial shift matching coaxial_equal shift+1e-06
+        let leaves = vec![
+            quarter_cyl(0, 0.0, -8.0, 8.0),
+            quarter_cyl(1, shift, -12.0, 12.0),
+        ];
+        let incidence = Incidence::build(&leaves);
+        let rim_key = EdgeKey::new(0, 0, 1);
+        let mer_key = EdgeKey::new(1, 1, 5);
+        let rim_curve = incidence
+            .edge(rim_key)
+            .unwrap_or_else(|| panic!("rim curve exists"));
+        let mer_curve = incidence
+            .edge(mer_key)
+            .unwrap_or_else(|| panic!("meridian curve exists"));
+
+        let sx = 0.5 * shift;
+        let sy = (25.0_f64 - sx * sx).sqrt();
+        let seed_pt = [sx, sy, -8.0];
+        let crossing_pt = [shift, 5.0, -8.0];
+
+        assert!(
+            !edges_cross_near(rim_curve, mer_curve, seed_pt),
+            "grazing seed 5e-7 off foreign meridian must not list via edges_cross_near"
+        );
+        assert!(
+            edges_cross_near(rim_curve, mer_curve, crossing_pt),
+            "exact edge-edge crossing point on meridian must still match"
+        );
+
+        let seed_id = SeedId {
+            edge_leaf: 0,
+            edge_lo: 0,
+            edge_hi: 1,
+            other_leaf: 1,
+            other_face: 1,
+            root: 0,
+        };
+        let seed_class = 0x4000_0000_0000_0000_u64;
+        let seeds = vec![EdgeFaceSeed {
+            id: seed_id,
+            tau: rim_curve.project(seed_pt).t,
+            model: seed_pt,
+            uv_incident: vec![((0, 0), [1.0, 0.0])],
+            uv_other: [0.0, 1.0 / 6.0],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        }];
+        let seed_ids = BTreeMap::from([(seed_id, seed_class)]);
+        let seed_models = BTreeMap::from([(seed_id, seed_pt)]);
+        let (vertex_ids, vertex_points) =
+            super::super::identity_table::authored_vertex_classes(&leaves);
+        let lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &seeds,
+            &seed_ids,
+            &seed_models,
+            &vertex_ids,
+            &vertex_points,
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+        );
+        assert!(
+            lists.points(mer_key).is_empty(),
+            "foreign meridian must not carry displaced grazing seed: {:?}",
+            lists.points(mer_key)
+        );
+    }
+
+    #[test]
+    fn place_on_edge_rejects_off_edge_target_uv() {
+        use super::super::float_cover::FaceArc;
+        use super::super::nary::{CarrierClass, LeafBoundary, RationalNet};
+
+        let r = 5.0_f64;
+        let z0 = -8.0_f64;
+        let z1 = 8.0_f64;
+        let verts = vec![
+            [r, 0.0, z0],
+            [0.0, r, z0],
+            [-r, 0.0, z0],
+            [0.0, -r, z0],
+            [r, 0.0, z1],
+            [0.0, r, z1],
+            [-r, 0.0, z1],
+            [0.0, -r, z1],
+        ];
+        let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+        let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+        let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 1.0, 1.0];
+        let mut faces = Vec::with_capacity(6);
+        for k in 0..4 {
+            let a = k;
+            let b = (k + 1) % 4;
+            let c = b + 4;
+            let d = a + 4;
+            let mx = mid_xy[k][0];
+            let my = mid_xy[k][1];
+            let Some(net) = RationalNet::from_parts(
+                2,
+                1,
+                ku.clone(),
+                kv.clone(),
+                vec![
+                    verts[a],
+                    [mx, my, z0],
+                    verts[b],
+                    verts[d],
+                    [mx, my, z1],
+                    verts[c],
+                ],
+                vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            ) else {
+                panic!("quarter cylinder rational net failed");
+            };
+            faces.push((
+                vec![a, b, c, d],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+                Some(net),
+            ));
+        }
+        faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
+        faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
+        let Some(boundary) = LeafBoundary::from_parts_with_nets(verts, faces) else {
+            panic!("cylinder boundary failed");
+        };
+        let leaves = vec![LeafSolid::from_boundary(0, boundary)];
+        let incidence = Incidence::build(&leaves);
+
+        let wall_face = (0, 0);
+        let region = incidence
+            .region(wall_face)
+            .unwrap_or_else(|| panic!("wall face region exists"));
+        let mer_key = EdgeKey::new(0, 1, 5);
+        let mer_curve = incidence
+            .edge(mer_key)
+            .unwrap_or_else(|| panic!("meridian curve exists"));
+        assert!(mer_curve.is_straight());
+
+        // Point displaced one micrometre in UV along the wall (`placed_gap > exact`)
+        // while `surface(at)` matches `point` exactly (`surface_gap == 0.0`).
+        let du = 1.414_213_5e-7_f64; // H-3: micrometre UV offset on 90-degree cylinder arc
+        let at_off = [1.0 - du, 0.5];
+        let pt_off = arr(region.surface().subs(at_off[0], at_off[1]));
+        let uv_edge = [1.0, 0.5];
+        let pt_edge = arr(region.surface().subs(uv_edge[0], uv_edge[1]));
+        let shared_id = 0x7600_0000_0000_0001_u64;
+
+        let mut direct_arcs = vec![FaceArc {
+            points: vec![at_off, [0.5, 0.5]],
+            ids: vec![shared_id, 0x4000_0000_0000_0001_u64],
+            canonical: vec![pt_off, [3.5, 3.5, 0.0]],
+            partner: Some(1),
+            origin: Some((0, (1, 0))),
+            also: Vec::new(),
+        }];
+        let moved_direct = place_on_edge(
+            &mut direct_arcs,
+            wall_face,
+            shared_id,
+            uv_edge,
+            pt_off,
+            region,
+            mer_curve.band(),
+            mer_curve.exact(),
+        );
+        assert_eq!(
+            moved_direct, 0,
+            "place_on_edge must reject moves whose target edge uv has placed_gap > placed_band"
+        );
+        assert_eq!(direct_arcs[0].points[0], at_off);
+
+        // Straight seam placement via split_own_faces must not snap an
+        // off-edge point onto u=1.0 on a curved wall, while still snapping a
+        // drifted trace UV whose canonical list point actually lies on the seam.
+        let mut lists = EdgeLists::default();
+        assert!(lists.add_point(
+            mer_key,
+            EdgePoint {
+                t: 0.5,
+                id: shared_id,
+                point: pt_off,
+            },
+            mer_curve.band(),
+            Evidence::Construction,
+        ));
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        out.insert(wall_face, direct_arcs);
+        out.insert((0, 1), Vec::new());
+        let _ = split_own_faces(&incidence, &mut lists, &mut out);
+        assert_eq!(
+            out[&wall_face][0].points[0], at_off,
+            "split_own_faces must keep off-seam point off u=1.0 on curved wall"
+        );
+
+        let drifted_at = [1.0 - du, 0.5];
+        let mut drifted_arcs = vec![FaceArc {
+            points: vec![drifted_at, [0.5, 0.5]],
+            ids: vec![shared_id, 0x4000_0000_0000_0002_u64],
+            canonical: vec![pt_edge, [3.5, 3.5, 0.0]],
+            partner: Some(1),
+            origin: Some((0, (1, 0))),
+            also: Vec::new(),
+        }];
+        let moved_valid = place_on_edge(
+            &mut drifted_arcs,
+            wall_face,
+            shared_id,
+            uv_edge,
+            pt_edge,
+            region,
+            mer_curve.band(),
+            mer_curve.exact(),
+        );
+        assert_eq!(
+            moved_valid, 1,
+            "place_on_edge must still snap drifted trace uv when target edge uv matches point"
+        );
+        assert_eq!(drifted_arcs[0].points[0], uv_edge);
     }
 }
