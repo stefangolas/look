@@ -302,6 +302,101 @@ fn cmp_ids_sym(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
 /// Synchronizes private `0x5...` interior stations across coincident runs of
 /// multi-arc (`k >= 3`) bundles so partner faces always carry identical edge
 /// decompositions before per-face deduplication drops redundant copies.
+fn point_line_dist2_3d(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    let len2 = dx * dx + dy * dy + dz * dz;
+    if !(len2 > 0.0) {
+        return (p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2) + (p[2] - a[2]).powi(2);
+    }
+    let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / len2;
+    let ex = a[0] + t * dx - p[0];
+    let ey = a[1] + t * dy - p[1];
+    let ez = a[2] + t * dz - p[2];
+    ex * ex + ey * ey + ez * ez
+}
+
+fn interior_points_coincide_3d(
+    points: &[[f64; 3]],
+    other: &[[f64; 3]],
+    tol_3d: f64,
+    end_tol: f64,
+) -> bool {
+    let n = points.len();
+    let m = other.len();
+    if n < 2 || m < 2 {
+        return false;
+    }
+    let tol2 = tol_3d * tol_3d;
+    let end_tol2 = end_tol * end_tol;
+    let interior_collinear = n < 4
+        || points[1..n - 1]
+            .iter()
+            .all(|&p| point_line_dist2_3d(p, points[1], points[n - 2]) <= tol2);
+    for &p in &points[1..n - 1] {
+        let mut best_seg = 0usize;
+        let mut best_d2 = f64::INFINITY;
+        for (s, w) in other.windows(2).enumerate() {
+            let (d2, _) = point_segment_proj_3d(p, w[0], w[1]);
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_seg = s;
+            }
+        }
+        if best_d2 <= tol2 {
+            continue;
+        }
+        if best_d2 > end_tol2 {
+            return false;
+        }
+        let seg_count = m - 1;
+        let touches_start = best_seg == 0;
+        let touches_end = best_seg + 1 == seg_count;
+        if !touches_start && !touches_end {
+            return false;
+        }
+        if m >= 4 {
+            let line_ok = (touches_start && point_line_dist2_3d(p, other[1], other[2]) <= tol2)
+                || (touches_end && point_line_dist2_3d(p, other[m - 3], other[m - 2]) <= tol2);
+            if !line_ok {
+                return false;
+            }
+        } else if !interior_collinear {
+            return false;
+        }
+    }
+    true
+}
+
+/// True iff two runs between already-shared endpoints represent one 3D curve:
+/// strictly `exact_at` along interior points, permitting shared-endpoint seed
+/// cluster spread (`<= 2 * exact_at`) on endpoints and endpoint-incident chords.
+fn runs_coincide_3d(canon_a: &[[f64; 3]], canon_b: &[[f64; 3]]) -> bool {
+    let (Some(&a0), Some(&a1)) = (canon_a.first(), canon_a.last()) else {
+        return false;
+    };
+    let (Some(&b0), Some(&b1)) = (canon_b.first(), canon_b.last()) else {
+        return false;
+    };
+    let tol_3d = super::incidence::exact_at(&[a0, a1, b0, b1]);
+    if polyline_gap_3d_within(canon_b, canon_a, tol_3d)
+        && polyline_gap_3d_within(canon_a, canon_b, tol_3d)
+    {
+        return true;
+    }
+    let end_tol = 2.0 * tol_3d;
+    let end_tol2 = end_tol * end_tol;
+    let dist2 = |p: [f64; 3], q: [f64; 3]| {
+        (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)
+    };
+    let ends_match = (dist2(a0, b0) <= end_tol2 && dist2(a1, b1) <= end_tol2)
+        || (dist2(a0, b1) <= end_tol2 && dist2(a1, b0) <= end_tol2);
+    ends_match
+        && interior_points_coincide_3d(canon_a, canon_b, tol_3d, end_tol)
+        && interior_points_coincide_3d(canon_b, canon_a, tol_3d, end_tol)
+}
+
 fn synchronize_coincident_partner_runs(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
@@ -421,14 +516,9 @@ fn synchronize_coincident_partner_runs(
                     let max_gap = limit * chord;
                     let canon_b = &b.canonical[from_b..=to_b];
                     let canon_a = &a.canonical[low_a..=high_a];
-                    let tol_3d = canon_a
-                        .first()
-                        .zip(canon_a.last())
-                        .map_or(0.0, |(&p, &q)| super::incidence::exact_at(&[p, q]));
                     if polyline_gap_uv_within(run_b, run_a, max_gap)
                         && polyline_gap_uv_within(run_a, run_b, max_gap)
-                        && polyline_gap_3d_within(canon_b, canon_a, tol_3d)
-                        && polyline_gap_3d_within(canon_a, canon_b, tol_3d)
+                        && runs_coincide_3d(canon_b, canon_a)
                     {
                         candidate_pairs.insert((u.min(v), u.max(v)));
                     }
@@ -521,17 +611,12 @@ fn synchronize_coincident_partner_runs(
             if !(chord_3d > 0.0) {
                 continue;
             }
-            let tol_3d = ci
-                .first()
-                .zip(ci.last())
-                .map_or(0.0, |(&p, &q)| super::incidence::exact_at(&[p, q]));
             for j in i + 1..runs.len() {
                 if used[j] {
                     continue;
                 }
                 let cj = &runs[j].canon_uv;
-                if polyline_gap_3d_within(cj, ci, tol_3d) && polyline_gap_3d_within(ci, cj, tol_3d)
-                {
+                if runs_coincide_3d(ci, cj) {
                     used[j] = true;
                     cluster.push(j);
                 }
@@ -5218,5 +5303,210 @@ mod tests {
         assert_eq!(out[&f0][0].ids, vec![s0, a_mid, s1]);
         assert_eq!(out[&f0][1].ids, vec![s0, b_mid, s1]);
         assert_eq!(out[&f2][0].ids, vec![s0, b_mid, s1]);
+    }
+
+    #[test]
+    fn drop_coincident_runs_syncs_staggered_concurrent_arcs_within_exact_at() {
+        crate::boolean::incidence::with_optional_model_extent(Some(7.2), || {
+            let (s_bot, s_top) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
+            let lat_gap = 1.0e-15_f64; // H-3: exact coincident junction lateral residual
+            let exact = crate::boolean::incidence::exact_at(&[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]);
+            let seed_off = 1.5 * exact;
+            let build = |rev: bool| -> BTreeMap<(usize, u32), Vec<FaceArc>> {
+                let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+                let (f0, f1, f2) = if rev {
+                    ((2usize, 0u32), (1usize, 0u32), (0usize, 0u32))
+                } else {
+                    ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32))
+                };
+                let (a1, a2) = (shared_arc_identity(0x3a, 1), shared_arc_identity(0x3a, 2));
+                let (b1, b2) = (shared_arc_identity(0xd5, 1), shared_arc_identity(0xd5, 2));
+
+                let mut pts_01 = vec![[0.2, 0.0], [0.2, 0.2173 / 20.0], [0.2, 0.5], [0.2, 1.0]];
+                let mut ids_01 = vec![s_bot, a1, a2, s_top];
+                let mut canon_01 = vec![
+                    [seed_off, 0.0, 0.0],
+                    [0.0, 0.0, 0.2173],
+                    [0.0, 0.0, 10.0],
+                    [0.0, 0.0, 20.0],
+                ];
+                let mut pts_02 = vec![[0.2, 0.0], [0.2, 0.2213 / 20.0], [0.2, 0.6], [0.2, 1.0]];
+                let mut ids_02 = vec![s_bot, b1, b2, s_top];
+                let mut canon_02 = vec![
+                    [seed_off, 0.0, 0.0],
+                    [lat_gap, 0.0, 0.2213],
+                    [lat_gap, 0.0, 12.0],
+                    [0.0, 0.0, 20.0],
+                ];
+                let mut canon_20 = vec![
+                    [0.0, 0.0, 0.0],
+                    [lat_gap, 0.0, 0.2213],
+                    [lat_gap, 0.0, 12.0],
+                    [0.0, 0.0, 20.0],
+                ];
+                // 2-point seam chord partner arc with offset seed at z = 0.
+                let mut pts_seam = vec![[0.2, 0.0], [0.2, 1.0]];
+                let mut ids_seam = vec![s_bot, s_top];
+                let mut canon_seam = vec![[seed_off, 0.0, 0.0], [0.0, 0.0, 20.0]];
+
+                if rev {
+                    pts_01.reverse();
+                    ids_01.reverse();
+                    canon_01.reverse();
+                    pts_02.reverse();
+                    ids_02.reverse();
+                    canon_02.reverse();
+                    canon_20.reverse();
+                    pts_seam.reverse();
+                    ids_seam.reverse();
+                    canon_seam.reverse();
+                }
+
+                let arc_01 = FaceArc {
+                    points: pts_01.clone(),
+                    ids: ids_01.clone(),
+                    canonical: canon_01.clone(),
+                    partner: Some(f1.0),
+                    origin: Some((0x3a, f1)),
+                    also: Vec::new(),
+                };
+                let arc_10 = FaceArc {
+                    origin: Some((0x3a, f0)),
+                    partner: Some(f0.0),
+                    ..arc_01.clone()
+                };
+                let arc_02 = FaceArc {
+                    points: pts_02.clone(),
+                    ids: ids_02.clone(),
+                    canonical: canon_02,
+                    partner: Some(f2.0),
+                    origin: Some((0xd5, f2)),
+                    also: Vec::new(),
+                };
+                let arc_20 = FaceArc {
+                    points: pts_02,
+                    ids: ids_02,
+                    canonical: canon_20,
+                    origin: Some((0xd5, f0)),
+                    partner: Some(f0.0),
+                    also: Vec::new(),
+                };
+                let arc_seam = FaceArc {
+                    points: pts_seam,
+                    ids: ids_seam,
+                    canonical: canon_seam,
+                    partner: Some(f2.0),
+                    origin: Some((0x416, f2)),
+                    also: Vec::new(),
+                };
+
+                out.insert(f0, vec![arc_01, arc_02, arc_seam]);
+                out.insert(f1, vec![arc_10]);
+                out.insert(f2, vec![arc_20]);
+                out
+            };
+
+            let pair_crossing_leaves = |arc: &FaceArc, pair: (u64, u64)| -> BTreeSet<usize> {
+                let key = (pair.0.min(pair.1), pair.0.max(pair.1));
+                let mut leaves: BTreeSet<usize> = arc
+                    .also
+                    .iter()
+                    .filter_map(|&(entry_pair, leaf)| (entry_pair == key).then_some(leaf))
+                    .collect();
+                if let Some(leaf) = arc.partner {
+                    leaves.insert(leaf);
+                }
+                leaves
+            };
+
+            let mut fwd = build(false);
+            let mut rev = build(true);
+            drop_coincident_runs_with(&mut fwd, &BTreeSet::new());
+            drop_coincident_runs_with(&mut rev, &BTreeSet::new());
+
+            let expected_fwd = fwd[&(0, 0)][0].ids.clone();
+            assert_eq!(expected_fwd.len(), 4);
+            assert_eq!(fwd[&(0, 0)].len(), 1);
+            assert_eq!(fwd[&(1, 0)].len(), 1);
+            assert_eq!(fwd[&(2, 0)].len(), 1);
+            assert_eq!(fwd[&(1, 0)][0].ids, expected_fwd);
+            assert_eq!(fwd[&(2, 0)][0].ids, expected_fwd);
+            for w in expected_fwd.windows(2) {
+                let crossing = pair_crossing_leaves(&fwd[&(0, 0)][0], (w[0], w[1]));
+                assert!(crossing.contains(&1));
+                assert!(crossing.contains(&2));
+            }
+            assert_eq!(rev[&(2, 0)].len(), 1);
+            assert_eq!(rev[&(1, 0)].len(), 1);
+            assert_eq!(rev[&(0, 0)].len(), 1);
+            assert_eq!(rev[&(0, 0)][0].ids.len(), 4);
+            assert_eq!(rev[&(1, 0)][0].ids, rev[&(2, 0)][0].ids);
+            assert_eq!(rev[&(0, 0)][0].ids, rev[&(2, 0)][0].ids);
+        });
+    }
+
+    #[test]
+    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct_under_model_extent() {
+        crate::boolean::incidence::with_optional_model_extent(Some(7.2), || {
+            let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
+            let (s0, s1) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
+            let (a1, a2) = (shared_arc_identity(11, 1), shared_arc_identity(11, 2));
+            let (b1, b2) = (shared_arc_identity(12, 1), shared_arc_identity(12, 2));
+            let delta_mm = 1.0e-6_f64; // H-3: junction/split2/d1e-06 physical arc separation
+            let du = delta_mm / 9.4;
+
+            let arc_01 = FaceArc {
+                points: vec![[0.2, 0.0], [0.2, 0.2173 / 20.0], [0.2, 0.5], [0.2, 1.0]],
+                ids: vec![s0, a1, a2, s1],
+                canonical: vec![
+                    [0.0, 0.0, 0.0],
+                    [0.0, 0.0, 0.2173],
+                    [0.0, 0.0, 10.0],
+                    [0.0, 0.0, 20.0],
+                ],
+                partner: Some(1),
+                origin: Some((11, f1)),
+                also: Vec::new(),
+            };
+            let arc_10 = FaceArc {
+                origin: Some((11, f0)),
+                partner: Some(0),
+                ..arc_01.clone()
+            };
+            let arc_02 = FaceArc {
+                points: vec![
+                    [0.2, 0.0],
+                    [0.2 + du, 0.2213 / 20.0],
+                    [0.2 + du, 0.6],
+                    [0.2, 1.0],
+                ],
+                ids: vec![s0, b1, b2, s1],
+                canonical: vec![
+                    [0.0, 0.0, 0.0],
+                    [delta_mm, 0.0, 0.2213],
+                    [delta_mm, 0.0, 12.0],
+                    [0.0, 0.0, 20.0],
+                ],
+                partner: Some(2),
+                origin: Some((12, f2)),
+                also: Vec::new(),
+            };
+            let arc_20 = FaceArc {
+                origin: Some((12, f0)),
+                partner: Some(0),
+                ..arc_02.clone()
+            };
+
+            let mut out = BTreeMap::new();
+            out.insert(f0, vec![arc_01, arc_02]);
+            out.insert(f1, vec![arc_10]);
+            out.insert(f2, vec![arc_20]);
+            drop_coincident_runs_with(&mut out, &BTreeSet::new());
+
+            assert_eq!(out[&f0].len(), 2);
+            assert_eq!(out[&f0][0].ids, vec![s0, a1, a2, s1]);
+            assert_eq!(out[&f0][1].ids, vec![s0, b1, b2, s1]);
+            assert_eq!(out[&f2][0].ids, vec![s0, b1, b2, s1]);
+        });
     }
 }
