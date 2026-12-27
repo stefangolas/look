@@ -39,6 +39,7 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::Inspect(args) => look::cli::execute_inspect(args).map(|()| ExitCode::SUCCESS),
         Command::Doctor(args) => look::cli::execute_doctor(args).map(|()| ExitCode::SUCCESS),
         Command::Presets(args) => look::cli::execute_presets(args).map(|()| ExitCode::SUCCESS),
+        Command::ListViews(args) => look::cli::execute_list_views(args).map(|()| ExitCode::SUCCESS),
         Command::Persist(args) => look::cli::execute_persist(args).map(|()| ExitCode::SUCCESS),
         Command::Sessions(args) => look::cli::execute_sessions(args).map(|()| ExitCode::SUCCESS),
         Command::Close(args) => look::cli::execute_close(args).map(|()| ExitCode::SUCCESS),

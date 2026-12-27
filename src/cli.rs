@@ -60,6 +60,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "inspect"
                 | "doctor"
                 | "presets"
+                | "list-views"
                 | "persist"
                 | "sessions"
                 | "close"
@@ -95,6 +96,8 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// List built-in lighting presets, named views, sheets, and background palettes.
     Presets(PresetsArgs),
+    /// List all built-in named views and named view-group tokens (zero GPU).
+    ListViews(ListViewsArgs),
     /// Load and GPU-warm a scene in the local session server.
     Persist(PersistArgs),
     /// List live persisted sessions.
@@ -346,6 +349,12 @@ pub struct PresetsArgs {
     #[arg(long)]
     pub section: Option<String>,
 
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ListViewsArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -1392,6 +1401,37 @@ fn format_presets_section_human(
         }
     }
     out
+}
+
+fn list_views_json(catalog: &crate::config::PresetCatalog) -> serde_json::Value {
+    serde_json::json!({
+        "status": "ok",
+        "views": catalog.views,
+        "view_groups": catalog.view_groups,
+    })
+}
+
+fn format_list_views_human(catalog: &crate::config::PresetCatalog) -> String {
+    let mut out = String::new();
+    out.push_str(&format_presets_section_human(catalog, PresetSection::Views));
+    out.push_str(&format_presets_section_human(
+        catalog,
+        PresetSection::ViewGroups,
+    ));
+    out
+}
+
+pub fn execute_list_views(args: ListViewsArgs) -> anyhow::Result<()> {
+    let catalog = preset_catalog();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list_views_json(&catalog))?
+        );
+    } else {
+        print!("{}", format_list_views_human(&catalog));
+    }
+    Ok(())
 }
 
 pub fn execute_presets(args: PresetsArgs) -> anyhow::Result<()> {
@@ -2491,5 +2531,41 @@ sheet: contact
 
         let bad_yaml = b"version: 1\nscene:\n  source: part.glb\nextra: true\n";
         assert!(NormalizedConfig::from_yaml_bytes(bad_yaml, Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn list_views_is_deterministic_and_matches_single_owner_tables() {
+        let args = vec![OsString::from("look"), OsString::from("list-views")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "list-views", "--json"]).unwrap();
+        match parsed.command {
+            Command::ListViews(lv) => assert!(lv.json),
+            _ => panic!("expected list-views command"),
+        }
+
+        let catalog = preset_catalog();
+        let json_a = list_views_json(&catalog);
+        let json_b = list_views_json(&preset_catalog());
+        assert_eq!(json_a, json_b);
+        assert_eq!(json_a["status"], "ok");
+        assert_eq!(
+            json_a["views"].as_array().unwrap().len(),
+            NamedView::ALL.len()
+        );
+        assert_eq!(
+            json_a["view_groups"].as_array().unwrap().len(),
+            crate::config::VIEW_GROUP_NAMES.len()
+        );
+
+        let human_a = format_list_views_human(&catalog);
+        let human_b = format_list_views_human(&catalog);
+        assert_eq!(human_a, human_b);
+        assert!(human_a.contains("views:\n"));
+        assert!(human_a.contains("view groups:\n"));
+        for group in &catalog.view_groups {
+            let line = format!("  {} (views={})", group.id, group.views.join(","));
+            assert!(human_a.contains(&line));
+        }
     }
 }
