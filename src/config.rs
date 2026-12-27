@@ -100,6 +100,49 @@ impl LightingPreset {
             | Self::Paper => MaterialMode::Source,
         }
     }
+
+    /// All lighting presets in canonical deterministic order.
+    pub const ALL: &'static [Self] = &[
+        Self::Technical,
+        Self::F3dMatch,
+        Self::Studio,
+        Self::Gallery,
+        Self::CadArt,
+        Self::Blueprint,
+        Self::Clay,
+        Self::Anodized,
+        Self::Paper,
+    ];
+
+    /// Stable snake_case identifier matching YAML serialization.
+    pub const fn id(self) -> &'static str {
+        match self {
+            Self::Technical => "technical",
+            Self::F3dMatch => "f3d_match",
+            Self::Studio => "studio",
+            Self::Gallery => "gallery",
+            Self::CadArt => "cad_art",
+            Self::Blueprint => "blueprint",
+            Self::Clay => "clay",
+            Self::Anodized => "anodized",
+            Self::Paper => "paper",
+        }
+    }
+
+    /// Canonical kebab-case CLI name matching `clap::ValueEnum`.
+    pub const fn cli_name(self) -> &'static str {
+        match self {
+            Self::Technical => "technical",
+            Self::F3dMatch => "f3d-match",
+            Self::Studio => "studio",
+            Self::Gallery => "gallery",
+            Self::CadArt => "cad-art",
+            Self::Blueprint => "blueprint",
+            Self::Clay => "clay",
+            Self::Anodized => "anodized",
+            Self::Paper => "paper",
+        }
+    }
 }
 
 /// Named multi-view contact sheet layouts expanded into `views` and
@@ -114,6 +157,24 @@ pub enum ViewSheet {
 }
 
 impl ViewSheet {
+    /// All contact sheets in canonical deterministic order.
+    pub const ALL: &'static [Self] = &[
+        Self::Contact,
+        Self::HeroQuad,
+        Self::Ortho6,
+        Self::Turnaround,
+    ];
+
+    /// Canonical kebab-case CLI name matching `clap::ValueEnum`.
+    pub const fn cli_name(self) -> &'static str {
+        match self {
+            Self::Contact => "contact",
+            Self::HeroQuad => "hero-quad",
+            Self::Ortho6 => "ortho6",
+            Self::Turnaround => "turnaround",
+        }
+    }
+
     /// Stable snake_case identifier for this contact sheet.
     pub const fn id(self) -> &'static str {
         match self {
@@ -320,6 +381,21 @@ pub enum NamedView {
 }
 
 impl NamedView {
+    /// All named camera views in canonical deterministic order.
+    pub const ALL: &'static [Self] = &[
+        Self::Front,
+        Self::Rear,
+        Self::Left,
+        Self::Right,
+        Self::Top,
+        Self::Bottom,
+        Self::Iso,
+        Self::Hero,
+        Self::HeroLeft,
+        Self::LowAngle,
+        Self::QuarterTop,
+    ];
+
     pub fn id(self) -> &'static str {
         match self {
             Self::Front => "front",
@@ -654,15 +730,117 @@ pub fn parse_hex_color(value: &str) -> anyhow::Result<[f32; 4]> {
     Ok([channel(0..2)?, channel(2..4)?, channel(4..6)?, 1.0])
 }
 
+/// Canonical named art background palettes (`(id, #RRGGBB)`).
+pub const BACKGROUND_PALETTES: &[(&str, &str)] = &[
+    ("studio", "#1f2329"),
+    ("slate", "#334155"),
+    ("paper", "#f7f5f0"),
+    ("blueprint", "#0c2340"),
+    ("charcoal", "#252525"),
+];
+
+/// Standard named background keywords accepted alongside `BACKGROUND_PALETTES`.
+pub const NAMED_BACKGROUNDS: &[&str] = &["transparent", "white", "black"];
+
 /// Resolves a named art background palette to its canonical `#RRGGBB` hex string.
 pub fn resolve_background_palette(name: &str) -> Option<&'static str> {
-    match name.trim().to_ascii_lowercase().as_str() {
-        "studio" => Some("#1f2329"),
-        "slate" => Some("#334155"),
-        "paper" => Some("#f7f5f0"),
-        "blueprint" => Some("#0c2340"),
-        "charcoal" => Some("#252525"),
-        _ => None,
+    let key = name.trim().to_ascii_lowercase();
+    BACKGROUND_PALETTES
+        .iter()
+        .find(|(id, _)| *id == key)
+        .map(|(_, hex)| *hex)
+}
+
+/// Serializable catalog entry for a lighting preset.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct LightingPresetSpec {
+    pub id: &'static str,
+    pub cli_name: &'static str,
+    pub default_background: &'static str,
+    pub default_ambient: f32,
+    pub default_intensity: f32,
+    pub default_material_mode: MaterialMode,
+}
+
+/// Serializable catalog entry for a named camera view.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct NamedViewSpec {
+    pub id: &'static str,
+    pub direction: [f32; 3],
+}
+
+/// Serializable catalog entry for a multi-view contact sheet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ViewSheetSpec {
+    pub id: &'static str,
+    pub cli_name: &'static str,
+    pub views: Vec<&'static str>,
+    pub atlas_columns: u32,
+}
+
+/// Serializable catalog entry for a named background palette.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct BackgroundPaletteSpec {
+    pub id: &'static str,
+    pub hex: &'static str,
+}
+
+/// Deterministic machine-readable catalog of all built-in renderer presets,
+/// named views, contact sheets, and background palettes.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct PresetCatalog {
+    pub lighting_presets: Vec<LightingPresetSpec>,
+    pub views: Vec<NamedViewSpec>,
+    pub sheets: Vec<ViewSheetSpec>,
+    pub background_palettes: Vec<BackgroundPaletteSpec>,
+    pub named_backgrounds: Vec<&'static str>,
+    pub turntable_default_elevation_degrees: f32,
+    pub turntable_max_count: u32,
+    pub max_framing_padding: f32,
+}
+
+/// Builds the canonical deterministic `PresetCatalog` directly from the
+/// single-owner enum/constant definitions (no GPU initialization required).
+pub fn preset_catalog() -> PresetCatalog {
+    PresetCatalog {
+        lighting_presets: LightingPreset::ALL
+            .iter()
+            .copied()
+            .map(|preset| LightingPresetSpec {
+                id: preset.id(),
+                cli_name: preset.cli_name(),
+                default_background: preset.default_background(),
+                default_ambient: preset.default_ambient(),
+                default_intensity: preset.default_intensity(),
+                default_material_mode: preset.default_material_mode(),
+            })
+            .collect(),
+        views: NamedView::ALL
+            .iter()
+            .copied()
+            .map(|view| NamedViewSpec {
+                id: view.id(),
+                direction: view.direction(),
+            })
+            .collect(),
+        sheets: ViewSheet::ALL
+            .iter()
+            .copied()
+            .map(|sheet| ViewSheetSpec {
+                id: sheet.id(),
+                cli_name: sheet.cli_name(),
+                views: sheet.views().iter().map(|view| view.id()).collect(),
+                atlas_columns: sheet.atlas_columns(),
+            })
+            .collect(),
+        background_palettes: BACKGROUND_PALETTES
+            .iter()
+            .map(|&(id, hex)| BackgroundPaletteSpec { id, hex })
+            .collect(),
+        named_backgrounds: NAMED_BACKGROUNDS.to_vec(),
+        turntable_default_elevation_degrees: DEFAULT_TURNTABLE_ELEVATION_DEGREES,
+        turntable_max_count: MAX_TURNTABLE_COUNT,
+        max_framing_padding: MAX_FRAMING_PADDING,
     }
 }
 

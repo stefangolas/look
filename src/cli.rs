@@ -15,7 +15,7 @@ use crate::{
         CameraKind, DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset,
         MaterialMode, NamedView, NormalizedConfig, OutputConfig, RenderConfig, SceneConfig,
         TurntableConfig, UpAxis, ViewConfig, ViewSheet, apply_framing_padding, parse_resolution,
-        parse_vec3, resolve_turntable_or_sheet,
+        parse_vec3, preset_catalog, resolve_turntable_or_sheet,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -52,6 +52,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "run"
                 | "inspect"
                 | "doctor"
+                | "presets"
                 | "persist"
                 | "sessions"
                 | "close"
@@ -75,6 +76,8 @@ pub enum Command {
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
     Doctor(DoctorArgs),
+    /// List built-in lighting presets, named views, sheets, and background palettes.
+    Presets(PresetsArgs),
     /// Load and GPU-warm a scene in the local session server.
     Persist(PersistArgs),
     /// List live persisted sessions.
@@ -229,6 +232,12 @@ pub struct InspectArgs {
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct PresetsArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -643,6 +652,48 @@ pub fn execute_doctor(args: DoctorArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn execute_presets(args: PresetsArgs) -> anyhow::Result<()> {
+    let catalog = preset_catalog();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "status": "ok",
+                "catalog": catalog,
+            }))?
+        );
+    } else {
+        println!("lighting presets:");
+        for preset in &catalog.lighting_presets {
+            println!(
+                "  {} (bg={}, ambient={}, intensity={})",
+                preset.cli_name,
+                preset.default_background,
+                preset.default_ambient,
+                preset.default_intensity
+            );
+        }
+        println!("views:");
+        for view in &catalog.views {
+            println!("  {}", view.id);
+        }
+        println!("sheets:");
+        for sheet in &catalog.sheets {
+            println!(
+                "  {} (cols={}, views={})",
+                sheet.cli_name,
+                sheet.atlas_columns,
+                sheet.views.join(",")
+            );
+        }
+        println!("background palettes:");
+        for palette in &catalog.background_palettes {
+            println!("  {} ({})", palette.id, palette.hex);
+        }
+    }
+    Ok(())
+}
+
 fn execute_config(config: NormalizedConfig, json: bool) -> anyhow::Result<()> {
     require_supported_scene(&config.scene.source)?;
     let total_started = Instant::now();
@@ -924,5 +975,55 @@ mod tests {
             Command::Render(args) => assert_eq!(args.padding, 0.25),
             _ => panic!("expected render command"),
         }
+    }
+
+    #[test]
+    fn presets_command_is_not_rewritten_and_parses() {
+        let args = vec![OsString::from("look"), OsString::from("presets")];
+        assert!(!should_imply_render(&args));
+
+        let plain = Cli::try_parse_from(["look", "presets"]).unwrap();
+        match plain.command {
+            Command::Presets(parsed) => assert!(!parsed.json),
+            _ => panic!("expected presets command"),
+        }
+        let json = Cli::try_parse_from(["look", "presets", "--json"]).unwrap();
+        match json.command {
+            Command::Presets(parsed) => assert!(parsed.json),
+            _ => panic!("expected presets command"),
+        }
+    }
+
+    #[test]
+    fn preset_catalog_json_is_deterministic_and_complete() {
+        use crate::config::{BACKGROUND_PALETTES, NAMED_BACKGROUNDS};
+
+        let first = preset_catalog();
+        let second = preset_catalog();
+        let json_a = serde_json::to_string_pretty(&first).unwrap();
+        let json_b = serde_json::to_string_pretty(&second).unwrap();
+        assert_eq!(json_a, json_b);
+
+        assert_eq!(first.lighting_presets.len(), LightingPreset::ALL.len());
+        assert_eq!(first.views.len(), NamedView::ALL.len());
+        assert_eq!(first.sheets.len(), ViewSheet::ALL.len());
+        assert_eq!(first.background_palettes.len(), BACKGROUND_PALETTES.len());
+        assert_eq!(first.named_backgrounds.len(), NAMED_BACKGROUNDS.len());
+
+        let preset_ids: Vec<&str> = first.lighting_presets.iter().map(|p| p.id).collect();
+        let expected_presets: Vec<&str> = LightingPreset::ALL.iter().map(|p| p.id()).collect();
+        assert_eq!(preset_ids, expected_presets);
+
+        let view_ids: Vec<&str> = first.views.iter().map(|v| v.id).collect();
+        let expected_views: Vec<&str> = NamedView::ALL.iter().map(|v| v.id()).collect();
+        assert_eq!(view_ids, expected_views);
+
+        let sheet_ids: Vec<&str> = first.sheets.iter().map(|s| s.id).collect();
+        let expected_sheets: Vec<&str> = ViewSheet::ALL.iter().map(|s| s.id()).collect();
+        assert_eq!(sheet_ids, expected_sheets);
+
+        let palette_ids: Vec<&str> = first.background_palettes.iter().map(|p| p.id).collect();
+        let expected_palettes: Vec<&str> = BACKGROUND_PALETTES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(palette_ids, expected_palettes);
     }
 }
