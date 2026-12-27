@@ -3,7 +3,7 @@ use crate::*;
 impl<T: Copy> Attributes<usize> for Vec<T> {
     type Output = T;
     fn get(&self, idx: usize) -> Option<T> {
-        self.as_slice().get(idx).copied()
+        <[T]>::get(self, idx).copied()
     }
 }
 
