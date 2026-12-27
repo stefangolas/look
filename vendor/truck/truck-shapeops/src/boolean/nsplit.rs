@@ -819,15 +819,9 @@ mod tests {
                     })
                     .collect::<Vec<_>>();
                 RegularLeaf::certified_with_cell(
-                    leaf_index,
-                    face as u32,
-                    0,
-                    vertices,
-                    loops,
-                    ids,
-                    charts[face].clone(),
-                    CellSide::Minus,
-                    segments,
+                    (leaf_index, face as u32, 0),
+                    (vertices, loops, ids),
+                    (charts[face].clone(), CellSide::Minus, segments),
                 )
                 .expect("the authored face is a structurally audited cell")
             })
@@ -853,15 +847,9 @@ mod tests {
         let mut vertices = cell.vertices().to_vec();
         vertices[position] = [7.0, 8.0, 9.0];
         let tampered = RegularLeaf::certified_with_cell(
-            cell.leaf(),
-            cell.face(),
-            cell.param(),
-            vertices,
-            cell.loops().to_vec(),
-            cell.ids().to_vec(),
-            cell.chart().clone(),
-            cell.side(),
-            cell.segments().to_vec(),
+            (cell.leaf(), cell.face(), cell.param()),
+            (vertices, cell.loops().to_vec(), cell.ids().to_vec()),
+            (cell.chart().clone(), cell.side(), cell.segments().to_vec()),
         )
         .expect("the tampered cell is still structurally audited");
         let contacts = cover_with(vec![tampered]);

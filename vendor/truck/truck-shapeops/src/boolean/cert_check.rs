@@ -4555,15 +4555,9 @@ mod tt6_tests {
                 })
                 .collect::<Vec<_>>();
             let cell = RegularLeaf::certified_with_cell(
-                left.leaf(),
-                left.face(),
-                0,
-                vertices,
-                loops,
-                ids,
-                chart.clone(),
-                CellSide::Minus,
-                segments,
+                (left.leaf(), left.face(), 0),
+                (vertices, loops, ids),
+                (chart.clone(), CellSide::Minus, segments),
             )
             .expect("the synthetic clipped cell is well formed");
             let trim = (0..count)

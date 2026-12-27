@@ -1009,16 +1009,14 @@ pub fn lift_regular_leaves(
         // `FloatDecided` with the authored loop's measured area.
         let measure = model_loop_measure(&vertices);
         let Some(cell) = RegularLeaf::graded_with_cell(
-            // @allow(R2-silent-loss): a refused graded cell keeps its typed R2 refusal; this read-only lift does not decide the face
-            left.leaf(),
-            left.face(),
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments,
+            (
+                // @allow(R2-silent-loss): a refused graded cell keeps its typed R2 refusal; this read-only lift does not decide the face
+                left.leaf(),
+                left.face(),
+                0,
+            ),
+            (vertices, loops, ids),
+            (chart, CellSide::Minus, segments),
             P2Grade::FloatDecided,
             measure,
         ) else {
@@ -1326,15 +1324,9 @@ pub(crate) fn lift_float_leaves_with_precomputed(
                 continue;
             }
             RegularLeaf::graded_with_cell(
-                face.leaf(),
-                face.face(),
-                0,
-                vertices,
-                loops,
-                ids,
-                chart,
-                CellSide::Minus,
-                segments,
+                (face.leaf(), face.face(), 0),
+                (vertices, loops, ids),
+                (chart, CellSide::Minus, segments),
                 P2Grade::FloatDecided,
                 measure,
             )
@@ -1343,15 +1335,9 @@ pub(crate) fn lift_float_leaves_with_precomputed(
             // grade it `FloatDecided` with the clipped loop's measured area.
             let measure = model_loop_measure(&vertices);
             RegularLeaf::graded_with_cell(
-                face.leaf(),
-                face.face(),
-                0,
-                vertices,
-                loops,
-                ids,
-                chart,
-                CellSide::Minus,
-                segments,
+                (face.leaf(), face.face(), 0),
+                (vertices, loops, ids),
+                (chart, CellSide::Minus, segments),
                 P2Grade::FloatDecided,
                 measure,
             )
@@ -1459,15 +1445,9 @@ pub fn lift_graded_band(
             0.0
         };
         let Some(cell) = RegularLeaf::graded_with_cell(
-            left.leaf(),
-            left.face(),
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            side,
-            segments,
+            (left.leaf(), left.face(), 0),
+            (vertices, loops, ids),
+            (chart, side, segments),
             P2Grade::FloatDecided,
             measure,
         ) else {
