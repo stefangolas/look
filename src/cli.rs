@@ -57,6 +57,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "config-schema"
                 | "diff-config"
                 | "explain-config"
+                | "merge-config"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -93,6 +94,8 @@ pub enum Command {
     DiffConfig(DiffConfigArgs),
     /// Explain each normalized YAML config field's effective value and source (yaml vs default).
     ExplainConfig(ExplainConfigArgs),
+    /// Recursively merge a base YAML config with an override YAML config and validate the result.
+    MergeConfig(MergeConfigArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -326,6 +329,23 @@ pub struct DiffConfigArgs {
 #[derive(Debug, Args)]
 pub struct ExplainConfigArgs {
     pub config: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct MergeConfigArgs {
+    pub base: PathBuf,
+    pub override_config: PathBuf,
+
+    /// Write the merged YAML atomically to this file instead of stdout.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+
+    /// Allow `--output` to overwrite an existing file.
+    #[arg(long, requires = "output")]
+    pub force: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -1159,6 +1179,103 @@ pub fn execute_explain_config(args: ExplainConfigArgs) -> anyhow::Result<()> {
                 let payload = serde_json::json!({
                     "status": "error",
                     "config": args.config,
+                    "error": format!("{error:#}"),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn merge_yaml_mappings(base: &mut serde_yaml::Value, overlay: serde_yaml::Value) {
+    if let (serde_yaml::Value::Mapping(base_map), serde_yaml::Value::Mapping(overlay_map)) =
+        (base, overlay)
+    {
+        for (key, value) in overlay_map {
+            match base_map.get_mut(&key) {
+                Some(existing) if existing.is_mapping() && value.is_mapping() => {
+                    merge_yaml_mappings(existing, value);
+                }
+                _ => {
+                    base_map.insert(key, value);
+                }
+            }
+        }
+    }
+}
+
+fn merge_config_bytes(
+    base_bytes: &[u8],
+    override_bytes: &[u8],
+    base_dir: &Path,
+) -> anyhow::Result<(String, RenderPlan)> {
+    let mut base_val: serde_yaml::Value =
+        serde_yaml::from_slice(base_bytes).context("invalid base YAML configuration")?;
+    let override_val: serde_yaml::Value =
+        serde_yaml::from_slice(override_bytes).context("invalid override YAML configuration")?;
+    if !base_val.is_mapping() {
+        anyhow::bail!("base configuration must be a YAML mapping");
+    }
+    if !override_val.is_mapping() {
+        anyhow::bail!("override configuration must be a YAML mapping");
+    }
+    merge_yaml_mappings(&mut base_val, override_val);
+    let yaml = serde_yaml::to_string(&base_val)?;
+    let validated = NormalizedConfig::from_yaml_bytes(yaml.as_bytes(), base_dir)?;
+    let plan = build_render_plan(&validated)?;
+    Ok((yaml, plan))
+}
+
+pub fn execute_merge_config(args: MergeConfigArgs) -> anyhow::Result<()> {
+    let result = (|| -> anyhow::Result<(String, RenderPlan)> {
+        let base_bytes = std::fs::read(&args.base)
+            .with_context(|| format!("failed to read base config '{}'", args.base.display()))?;
+        let override_bytes = std::fs::read(&args.override_config).with_context(|| {
+            format!(
+                "failed to read override config '{}'",
+                args.override_config.display()
+            )
+        })?;
+        let base_dir = args.base.parent().unwrap_or_else(|| Path::new("."));
+        let (yaml, plan) = merge_config_bytes(&base_bytes, &override_bytes, base_dir)?;
+        if let Some(output_path) = &args.output {
+            write_file_atomic(output_path, yaml.as_bytes(), args.force)?;
+        }
+        Ok((yaml, plan))
+    })();
+    match result {
+        Ok((yaml, plan)) => {
+            if let Some(output_path) = &args.output {
+                if args.json {
+                    let payload = serde_json::json!({
+                        "status": "ok",
+                        "output": output_path,
+                        "bytes": yaml.len(),
+                        "plan": plan,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else {
+                    println!("wrote {} ({} bytes)", output_path.display(), yaml.len());
+                }
+            } else if args.json {
+                let payload = serde_json::json!({
+                    "status": "ok",
+                    "yaml": yaml,
+                    "plan": plan,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                print!("{yaml}");
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if args.json {
+                let payload = serde_json::json!({
+                    "status": "error",
+                    "base": args.base,
+                    "override_config": args.override_config,
                     "error": format!("{error:#}"),
                 });
                 println!("{}", serde_json::to_string_pretty(&payload)?);
@@ -2753,5 +2870,90 @@ sheet: contact
         let human_b = format_list_materials_human(&catalog);
         assert_eq!(human_a, human_b);
         assert_eq!(human_a, "materials:\n  technical\n  source\n");
+    }
+
+    #[test]
+    fn merge_config_deep_merges_validates_and_writes_atomically() {
+        let args = vec![
+            OsString::from("look"),
+            OsString::from("merge-config"),
+            OsString::from("base.yaml"),
+            OsString::from("override.yaml"),
+        ];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from([
+            "look",
+            "merge-config",
+            "base.yaml",
+            "override.yaml",
+            "-o",
+            "merged.yaml",
+            "--force",
+            "--json",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::MergeConfig(mc) => {
+                assert_eq!(mc.base, PathBuf::from("base.yaml"));
+                assert_eq!(mc.override_config, PathBuf::from("override.yaml"));
+                assert_eq!(mc.output, Some(PathBuf::from("merged.yaml")));
+                assert!(mc.force);
+                assert!(mc.json);
+            }
+            _ => panic!("expected merge-config command"),
+        }
+        assert!(
+            Cli::try_parse_from(["look", "merge-config", "a.yaml", "b.yaml", "--force"]).is_err()
+        );
+
+        let base_yaml = br#"
+version: 1
+scene:
+  source: model.glb
+render:
+  background: studio
+  atlas_columns: 2
+  atlas_gap: 4
+lighting:
+  preset: studio
+sheet: contact
+"#;
+        let override_yaml = br#"
+render:
+  atlas_gap: 12
+lighting:
+  preset: blueprint
+"#;
+        let (yaml_a, plan_a) =
+            merge_config_bytes(base_yaml, override_yaml, Path::new(".")).unwrap();
+        let (yaml_b, plan_b) =
+            merge_config_bytes(base_yaml, override_yaml, Path::new(".")).unwrap();
+        assert_eq!(yaml_a, yaml_b);
+        assert_eq!(
+            serde_json::to_string_pretty(&plan_a).unwrap(),
+            serde_json::to_string_pretty(&plan_b).unwrap()
+        );
+        // Preserves base keys while overriding nested keys.
+        assert_eq!(plan_a.background, "studio");
+        assert_eq!(plan_a.preset, LightingPreset::Blueprint);
+        assert_eq!(plan_a.atlas.as_ref().unwrap().gap, 12);
+
+        // Rejects non-mapping YAML inputs cleanly.
+        assert!(merge_config_bytes(b"- item\n", override_yaml, Path::new(".")).is_err());
+        assert!(merge_config_bytes(base_yaml, b"42\n", Path::new(".")).is_err());
+
+        // Rejects unknown fields via NormalizedConfig::from_yaml_bytes.
+        assert!(merge_config_bytes(base_yaml, b"unknown_key: true\n", Path::new(".")).is_err());
+
+        // Atomic write + overwrite refusal without --force + --force overwrite.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("merged.yaml");
+        write_file_atomic(&target, yaml_a.as_bytes(), false).unwrap();
+        assert!(NormalizedConfig::from_yaml(&target).is_ok());
+        assert!(write_file_atomic(&target, b"new", false).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_a);
+        write_file_atomic(&target, b"new", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
     }
 }
