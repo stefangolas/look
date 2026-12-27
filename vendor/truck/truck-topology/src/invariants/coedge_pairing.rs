@@ -72,7 +72,6 @@ pub fn check<P, C, S>(shell: &Shell<P, C, S>) -> Outcome<()> {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)] // H-1: test-only indexing of hand-built shell witnesses over `()`, not a kernel path
 mod tests {
     #![deny(clippy::unwrap_used)]
     use super::*;
@@ -82,31 +81,33 @@ mod tests {
     /// `shell.rs`: the 8-vertex, 12-edge, 6-wire cube construction with
     /// `shell[5].invert()`.
     fn closed_cube_shell() -> Shell<(), (), ()> {
-        let v = Vertex::news([(); 8]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[3], ()),
-            Edge::new(&v[3], &v[0], ()),
-            Edge::new(&v[0], &v[4], ()),
-            Edge::new(&v[1], &v[5], ()),
-            Edge::new(&v[2], &v[6], ()),
-            Edge::new(&v[3], &v[7], ()),
-            Edge::new(&v[4], &v[5], ()),
-            Edge::new(&v[5], &v[6], ()),
-            Edge::new(&v[6], &v[7], ()),
-            Edge::new(&v[7], &v[4], ()),
+        let [v0, v1, v2, v3, v4, v5, v6, v7] = [(); 8].map(|()| Vertex::new(()));
+        let [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v3, ()),
+            Edge::new(&v3, &v0, ()),
+            Edge::new(&v0, &v4, ()),
+            Edge::new(&v1, &v5, ()),
+            Edge::new(&v2, &v6, ()),
+            Edge::new(&v3, &v7, ()),
+            Edge::new(&v4, &v5, ()),
+            Edge::new(&v5, &v6, ()),
+            Edge::new(&v6, &v7, ()),
+            Edge::new(&v7, &v4, ()),
         ];
         let wire = vec![
-            wire![&edge[0], &edge[1], &edge[2], &edge[3]],
-            wire![&edge[0].inverse(), &edge[4], &edge[8], &edge[5].inverse()],
-            wire![&edge[1].inverse(), &edge[5], &edge[9], &edge[6].inverse()],
-            wire![&edge[2].inverse(), &edge[6], &edge[10], &edge[7].inverse()],
-            wire![&edge[3].inverse(), &edge[7], &edge[11], &edge[4].inverse()],
-            wire![&edge[8], &edge[9], &edge[10], &edge[11]],
+            wire![&e0, &e1, &e2, &e3],
+            wire![&e0.inverse(), &e4, &e8, &e5.inverse()],
+            wire![&e1.inverse(), &e5, &e9, &e6.inverse()],
+            wire![&e2.inverse(), &e6, &e10, &e7.inverse()],
+            wire![&e3.inverse(), &e7, &e11, &e4.inverse()],
+            wire![&e8, &e9, &e10, &e11],
         ];
         let mut shell: Shell<_, _, _> = wire.into_iter().map(|w| Face::new(vec![w], ())).collect();
-        shell[5].invert();
+        if let Some(face) = shell.get_mut(5) {
+            face.invert();
+        }
         assert_eq!(shell.shell_condition(), ShellCondition::Closed);
         shell
     }
@@ -123,20 +124,20 @@ mod tests {
 
     #[test]
     fn coedge_pairing_three_faces_one_edge_violates() {
-        let v = Vertex::news([(); 5]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[0], &v[2], ()),
-            Edge::new(&v[0], &v[3], ()),
-            Edge::new(&v[0], &v[4], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[1], &v[3], ()),
-            Edge::new(&v[1], &v[4], ()),
+        let [v0, v1, v2, v3, v4] = [(); 5].map(|()| Vertex::new(()));
+        let [e0, e1, e2, e3, e4, e5, e6] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v0, &v2, ()),
+            Edge::new(&v0, &v3, ()),
+            Edge::new(&v0, &v4, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v1, &v3, ()),
+            Edge::new(&v1, &v4, ()),
         ];
         let wire = vec![
-            wire![&edge[0], &edge[4], &edge[1].inverse()],
-            wire![&edge[0], &edge[5], &edge[2].inverse()],
-            wire![&edge[0], &edge[6], &edge[3].inverse()],
+            wire![&e0, &e4, &e1.inverse()],
+            wire![&e0, &e5, &e2.inverse()],
+            wire![&e0, &e6, &e3.inverse()],
         ];
         let shell: Shell<_, _, _> = wire.into_iter().map(|w| Face::new(vec![w], ())).collect();
         assert_eq!(shell.shell_condition(), ShellCondition::Irregular);
@@ -151,23 +152,23 @@ mod tests {
 
     #[test]
     fn coedge_pairing_open_boundary_violates() {
-        let v = Vertex::news([(); 6]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[0], &v[2], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[1], &v[3], ()),
-            Edge::new(&v[1], &v[4], ()),
-            Edge::new(&v[2], &v[4], ()),
-            Edge::new(&v[2], &v[5], ()),
-            Edge::new(&v[3], &v[4], ()),
-            Edge::new(&v[4], &v[5], ()),
+        let [v0, v1, v2, v3, v4, v5] = [(); 6].map(|()| Vertex::new(()));
+        let [e0, e1, e2, e3, e4, e5, e6, e7, e8] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v0, &v2, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v1, &v3, ()),
+            Edge::new(&v1, &v4, ()),
+            Edge::new(&v2, &v4, ()),
+            Edge::new(&v2, &v5, ()),
+            Edge::new(&v3, &v4, ()),
+            Edge::new(&v4, &v5, ()),
         ];
         let wire = vec![
-            wire![&edge[0], &edge[2], &edge[1].inverse()],
-            wire![&edge[3], &edge[7], &edge[4].inverse()],
-            wire![&edge[5], &edge[8], &edge[6].inverse()],
-            wire![&edge[2].inverse(), &edge[4], &edge[5].inverse()],
+            wire![&e0, &e2, &e1.inverse()],
+            wire![&e3, &e7, &e4.inverse()],
+            wire![&e5, &e8, &e6.inverse()],
+            wire![&e2.inverse(), &e4, &e5.inverse()],
         ];
         let shell: Shell<_, _, _> = wire.into_iter().map(|w| Face::new(vec![w], ())).collect();
         assert_eq!(shell.shell_condition(), ShellCondition::Oriented);
