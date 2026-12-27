@@ -34,7 +34,9 @@ def loft(x0, x1, scale, dy, dz):
                      "x": 0.0, "y": 0.0, "z": 0.0, "rz": 0.0}}
 
 def run(exe, name, t):
-    path = S / "grid" / f"{name}.tree.json"; path.write_text(json.dumps(t))
+    path = S / "grid" / f"{name}.tree.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(t))
     subprocess.run([sys.executable, str(S / "mem.py"), exe, str(path)], capture_output=True, timeout=1200)
     r = json.loads((S / "work" / f"{name}.{Path(exe).stem}.json").read_text())
     return r.get("outcome"), (r.get("result") or {}).get(__import__("os").environ.get("KNOWN_VOLUME_FIELD", "faceted_volume")), str(r.get("refusal") or "")[:0]
