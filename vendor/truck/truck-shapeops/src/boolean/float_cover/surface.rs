@@ -7,15 +7,6 @@ pub(in crate::boolean) struct FaceSurface {
     pub(in crate::boolean) surface: SharedSurface,
 }
 
-impl FaceSurface {
-    /// Parameter domain `[u_min, u_max] x [v_min, v_max]` of this face surface.
-    #[allow(dead_code)]
-    #[inline]
-    pub(super) fn domain(&self) -> UvDomain {
-        self.surface.domain()
-    }
-}
-
 /// Returns the parameter domain of `(leaf, face)`, falling back to `UvDomain::UNIT`.
 pub(super) fn face_uv_domain(leaves: &[LeafSolid], face: (usize, u32)) -> UvDomain {
     leaves
