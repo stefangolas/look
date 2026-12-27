@@ -310,6 +310,10 @@ pub struct DoctorArgs {
 
 #[derive(Debug, Args)]
 pub struct PresetsArgs {
+    /// Filter output to one section: views, view-groups, lighting, materials, backgrounds, or sheets.
+    #[arg(long)]
+    pub section: Option<String>,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -917,8 +921,176 @@ pub fn execute_doctor(args: DoctorArgs) -> anyhow::Result<()> {
     Ok(())
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PresetSection {
+    Views,
+    ViewGroups,
+    Lighting,
+    Materials,
+    Backgrounds,
+    Sheets,
+}
+
+impl PresetSection {
+    const ALL: &'static [Self] = &[
+        Self::Views,
+        Self::ViewGroups,
+        Self::Lighting,
+        Self::Materials,
+        Self::Backgrounds,
+        Self::Sheets,
+    ];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Views => "views",
+            Self::ViewGroups => "view-groups",
+            Self::Lighting => "lighting",
+            Self::Materials => "materials",
+            Self::Backgrounds => "backgrounds",
+            Self::Sheets => "sheets",
+        }
+    }
+
+    fn parse(value: &str) -> anyhow::Result<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "views" => Ok(Self::Views),
+            "view-groups" | "view_groups" => Ok(Self::ViewGroups),
+            "lighting" => Ok(Self::Lighting),
+            "materials" => Ok(Self::Materials),
+            "backgrounds" => Ok(Self::Backgrounds),
+            "sheets" => Ok(Self::Sheets),
+            other => anyhow::bail!(
+                "unknown presets section '{other}'; expected one of views, view-groups, lighting, materials, backgrounds, sheets"
+            ),
+        }
+    }
+}
+
+fn presets_section_json(
+    catalog: &crate::config::PresetCatalog,
+    section: PresetSection,
+) -> serde_json::Value {
+    match section {
+        PresetSection::Views => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "views": catalog.views,
+        }),
+        PresetSection::ViewGroups => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "view_groups": catalog.view_groups,
+        }),
+        PresetSection::Lighting => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "lighting_presets": catalog.lighting_presets,
+        }),
+        PresetSection::Materials => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "materials": ["technical", "source"],
+        }),
+        PresetSection::Backgrounds => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "background_palettes": catalog.background_palettes,
+            "named_backgrounds": catalog.named_backgrounds,
+        }),
+        PresetSection::Sheets => serde_json::json!({
+            "status": "ok",
+            "section": section.name(),
+            "sheets": catalog.sheets,
+        }),
+    }
+}
+
+fn format_presets_section_human(
+    catalog: &crate::config::PresetCatalog,
+    section: PresetSection,
+) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    match section {
+        PresetSection::Lighting => {
+            out.push_str("lighting presets:\n");
+            for preset in &catalog.lighting_presets {
+                let _ = writeln!(
+                    out,
+                    "  {} (bg={}, ambient={}, intensity={})",
+                    preset.cli_name,
+                    preset.default_background,
+                    preset.default_ambient,
+                    preset.default_intensity
+                );
+            }
+        }
+        PresetSection::Views => {
+            out.push_str("views:\n");
+            for view in &catalog.views {
+                let _ = writeln!(out, "  {}", view.id);
+            }
+        }
+        PresetSection::ViewGroups => {
+            out.push_str("view groups:\n");
+            for group in &catalog.view_groups {
+                let _ = writeln!(out, "  {} (views={})", group.id, group.views.join(","));
+            }
+        }
+        PresetSection::Materials => {
+            out.push_str("materials:\n  technical\n  source\n");
+        }
+        PresetSection::Sheets => {
+            out.push_str("sheets:\n");
+            for sheet in &catalog.sheets {
+                let _ = writeln!(
+                    out,
+                    "  {} (cols={}, views={})",
+                    sheet.cli_name,
+                    sheet.atlas_columns,
+                    sheet.views.join(",")
+                );
+            }
+        }
+        PresetSection::Backgrounds => {
+            out.push_str("background palettes:\n");
+            for palette in &catalog.background_palettes {
+                let _ = writeln!(out, "  {} ({})", palette.id, palette.hex);
+            }
+        }
+    }
+    out
+}
+
 pub fn execute_presets(args: PresetsArgs) -> anyhow::Result<()> {
     let catalog = preset_catalog();
+    if let Some(raw_section) = args.section {
+        let section = match PresetSection::parse(&raw_section) {
+            Ok(section) => section,
+            Err(error) => {
+                if args.json {
+                    let payload = serde_json::json!({
+                        "status": "error",
+                        "section": raw_section,
+                        "error": format!("{error:#}"),
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                }
+                return Err(error);
+            }
+        };
+        if args.json {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&presets_section_json(&catalog, section))?
+            );
+        } else {
+            print!("{}", format_presets_section_human(&catalog, section));
+        }
+        return Ok(());
+    }
     if args.json {
         println!(
             "{}",
@@ -934,41 +1106,15 @@ pub fn execute_presets(args: PresetsArgs) -> anyhow::Result<()> {
 }
 
 fn format_presets_human(catalog: &crate::config::PresetCatalog) -> String {
-    use std::fmt::Write;
-
     let mut out = String::new();
-    out.push_str("lighting presets:\n");
-    for preset in &catalog.lighting_presets {
-        let _ = writeln!(
-            out,
-            "  {} (bg={}, ambient={}, intensity={})",
-            preset.cli_name,
-            preset.default_background,
-            preset.default_ambient,
-            preset.default_intensity
-        );
-    }
-    out.push_str("views:\n");
-    for view in &catalog.views {
-        let _ = writeln!(out, "  {}", view.id);
-    }
-    out.push_str("view groups:\n");
-    for group in &catalog.view_groups {
-        let _ = writeln!(out, "  {} (views={})", group.id, group.views.join(","));
-    }
-    out.push_str("sheets:\n");
-    for sheet in &catalog.sheets {
-        let _ = writeln!(
-            out,
-            "  {} (cols={}, views={})",
-            sheet.cli_name,
-            sheet.atlas_columns,
-            sheet.views.join(",")
-        );
-    }
-    out.push_str("background palettes:\n");
-    for palette in &catalog.background_palettes {
-        let _ = writeln!(out, "  {} ({})", palette.id, palette.hex);
+    for section in [
+        PresetSection::Lighting,
+        PresetSection::Views,
+        PresetSection::ViewGroups,
+        PresetSection::Sheets,
+        PresetSection::Backgrounds,
+    ] {
+        out.push_str(&format_presets_section_human(catalog, section));
     }
     out
 }
@@ -1790,5 +1936,58 @@ views:
         // Overwrites cleanly when --force is true.
         write_file_atomic(&target, b"replacement", true).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "replacement");
+    }
+
+    #[test]
+    fn presets_section_filter_covers_all_sections_and_rejects_unknown() {
+        let catalog = preset_catalog();
+        for &section in PresetSection::ALL {
+            let name = section.name();
+            let parsed =
+                Cli::try_parse_from(["look", "presets", "--section", name, "--json"]).unwrap();
+            match parsed.command {
+                Command::Presets(args) => {
+                    assert_eq!(args.section.as_deref(), Some(name));
+                    assert!(args.json);
+                }
+                _ => panic!("expected presets command"),
+            }
+            assert_eq!(PresetSection::parse(name).unwrap(), section);
+            assert_eq!(
+                PresetSection::parse(&name.to_ascii_uppercase()).unwrap(),
+                section
+            );
+            let json_a = presets_section_json(&catalog, section);
+            let json_b = presets_section_json(&catalog, section);
+            assert_eq!(json_a, json_b);
+            assert_eq!(json_a["status"], "ok");
+            assert_eq!(json_a["section"], name);
+
+            let human_a = format_presets_section_human(&catalog, section);
+            let human_b = format_presets_section_human(&catalog, section);
+            assert_eq!(human_a, human_b);
+            assert!(!human_a.is_empty());
+        }
+        assert_eq!(
+            PresetSection::parse("view_groups").unwrap(),
+            PresetSection::ViewGroups
+        );
+        assert!(PresetSection::parse("bogus").is_err());
+
+        // Omitted --section preserves exact default full catalog output.
+        let default_cli = Cli::try_parse_from(["look", "presets"]).unwrap();
+        match default_cli.command {
+            Command::Presets(args) => {
+                assert!(args.section.is_none());
+                assert!(!args.json);
+            }
+            _ => panic!("expected presets command"),
+        }
+        let full = format_presets_human(&catalog);
+        assert!(full.contains("lighting presets:\n"));
+        assert!(full.contains("views:\n"));
+        assert!(full.contains("view groups:\n"));
+        assert!(full.contains("sheets:\n"));
+        assert!(full.contains("background palettes:\n"));
     }
 }
