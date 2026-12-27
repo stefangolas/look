@@ -1222,12 +1222,10 @@ pub(super) fn unify_coincident_shared_points(
 /// host uv is the verified inversion of that point from the march's host uv.
 /// `None` (keep the chord) when E is straight to S9a, the side is not a
 /// square side, or any inversion misses.
-#[allow(clippy::type_complexity)]
 /// Inserts every named point lying exactly on E (the edge-side face's
 /// `side`, within the identity band) strictly between the chord's
 /// ends into the kept polyline (host uv, edge uv, model, id), ordered by its
 /// parameter along E.
-#[allow(clippy::type_complexity)]
 /// The fixed parameter of domain side `side` (0: u low, 1: u high, 2: v
 /// low, 3: v high), on the surface's own domain rather than the unit square.
 pub(super) fn side_parameter(domain: UvDomain, side: usize) -> f64 {
@@ -1323,6 +1321,9 @@ pub(super) fn insert_named_on_edge(
     super::witness::event_by("cover", "edge_seed_inserted", added); // @witness(cover.edge_seed_inserted)
 }
 
+/// Host uv, edge uv, 3D model points, and vertex ids along a table edge chord.
+type EdgeChord = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>);
+
 /// The host copy of an edge run from the frozen edge list (P2, I6): the run's
 /// two end ids and canonical points stay; between them come E's list points
 /// strictly inside the run's parameter span, ordered along the run, each
@@ -1330,7 +1331,7 @@ pub(super) fn insert_named_on_edge(
 /// marched point, verified to E's band) and on the edge-side face at E's
 /// exact side uv. `None` when E cannot be identified in 3D or a point does
 /// not invert (the caller keeps its own reconstruction).
-#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[allow(clippy::too_many_arguments)]
 pub(super) fn table_edge_chord(
     incidence: &super::incidence::Incidence,
     lists: &super::incidence::EdgeLists,
@@ -1340,7 +1341,7 @@ pub(super) fn table_edge_chord(
     edge_points: &[[f64; 2]],
     canonical: &[[f64; 3]],
     ids: &[u64],
-) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>)> {
+) -> Option<EdgeChord> {
     use truck_geometry::prelude::SearchNearestParameter;
     let n = ids.len();
     if n < 2 || host_points.len() != n || edge_points.len() != n || canonical.len() != n {
@@ -2791,18 +2792,20 @@ pub(super) struct ImprintBow {
     pub(super) edges: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>,
 }
 
+/// Named host-chart vertex `(id, uv, model_xyz)` used by imprint bow splitting.
+type ImprintVertex = (u64, [f64; 2], [f64; 3]);
+
 /// Bisects the host chart's image of the 3D segment a-b until the chart's uv
 /// midpoint lies within `tol` of the 3D midpoint; pushes the interior points
 /// in order. `false` when an inversion misses the line (nothing usable).
-#[allow(clippy::type_complexity)]
 pub(super) fn imprint_bow_split(
     surface: &SharedSurface,
-    a: (u64, [f64; 2], [f64; 3]),
-    b: (u64, [f64; 2], [f64; 3]),
+    a: ImprintVertex,
+    b: ImprintVertex,
     tol: f64,
     depth: u32,
     next_id: &mut dyn FnMut() -> u64,
-    out: &mut Vec<(u64, [f64; 2], [f64; 3])>,
+    out: &mut Vec<ImprintVertex>,
 ) -> bool {
     use truck_geometry::prelude::SearchNearestParameter;
     let mid = [
@@ -2832,7 +2835,6 @@ pub(super) fn imprint_bow_split(
     imprint_bow_split(surface, m, b, tol, depth - 1, next_id, out)
 }
 
-#[allow(clippy::too_many_arguments)]
 /// The parameter intervals of segment `s0 -> s1` that lie strictly inside the
 /// planar polygon `h` (unit normal `n`), off its border by more than `on`.
 /// `h` may be non-convex; a stretch running along one of its sides is border,
@@ -3092,12 +3094,7 @@ pub(super) fn coplanar_imprint(
             // All or nothing per footprint: a partly imprinted footprint
             // leaves a chord dangling inside H (a slit; suspension_rear m000
             // face 7:9).
-            #[allow(clippy::type_complexity)]
-            let mut pieces: Vec<(
-                (u64, [f64; 2], P),
-                (u64, [f64; 2], P),
-                (usize, usize, usize),
-            )> = Vec::new();
+            let mut pieces: Vec<(ImprintVertex, ImprintVertex, (usize, usize, usize))> = Vec::new();
             let mut unresolved = false;
             for i in 0..g.len() {
                 if let Some((plan, _)) = overlay {
