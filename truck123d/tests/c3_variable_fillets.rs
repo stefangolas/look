@@ -260,11 +260,9 @@ fn centrifugal_impeller_backswept_blade_on_toroidal_hub_variable_fillet() {
 
         let sections = build_variable_radius_canal(
             &dag,
-            hub,
-            blade,
+            (hub, blade),
             (1.0, blade_sign),
-            2,
-            &ts,
+            (2, &ts),
             [theta_guess, phi0, u0, v_blade_guess, r0],
             |s| (s[4] - r_at(s[2]), [0.0, 0.0, -dr_du, 0.0, 1.0]),
             1.0e-12,
@@ -335,11 +333,9 @@ fn centrifugal_impeller_splitter_blade_quadratic_belly_fillet() {
 
     let sections = build_variable_radius_canal(
         &dag,
-        hub,
-        splitter,
+        (hub, splitter),
         (1.0, 1.0),
-        2,
-        &ts,
+        (2, &ts),
         [theta0, slant0, u0, (2.5 + r0) / 12.5, r0],
         |s| (s[4] - r_law(s[2]), [0.0, 0.0, -dr_law(s[2]), 0.0, 1.0]),
         1.0e-12,
@@ -408,11 +404,9 @@ fn toroidal_shroud_to_cylindrical_diffuser_azimuthal_variable_fillet() {
 
     let sections = build_variable_radius_canal(
         &dag,
-        shroud,
-        diffuser,
+        (shroud, diffuser),
         (1.0, 1.0),
-        0, // fix torus azimuth u_0 = θ
-        &ts,
+        (0, &ts), // fix torus azimuth u_0 = θ
         [0.0, v0, 0.0, z0, r0],
         |s| (s[4] - r_law(s[0]), [-dr_law(s[0]), 0.0, 0.0, 0.0, 1.0]),
         1.0e-12,
@@ -537,8 +531,7 @@ fn impeller_blade_hub_backplate_triple_corner_contact3() {
         (hub, blade),
         (1.0, 1.0),
         r,
-        triple.inherited_spine_seeds[0],
-        -1.0,
+        (triple.inherited_spine_seeds[0], -1.0),
         &cfg,
     )
     .expect("inherited hub-blade spine");
@@ -578,11 +571,9 @@ fn envelope_singularity_refusal_on_steep_radius_ramp() {
     let x0 = r0 * (1.0 - ca) / sa;
     let res = build_variable_radius_canal(
         &dag,
-        wall_a,
-        wall_b,
+        (wall_a, wall_b),
         (1.0, 1.0),
-        1, // march along v_0 = y
-        &[0.0],
+        (1, &[0.0]), // march along v_0 = y
         [x0, 0.0, x0 * ca - 2.0 * sa, 0.0, r0],
         |s| (s[4] - (r0 + 5000.0 * s[1]), [0.0, -5000.0, 0.0, 0.0, 1.0]),
         1.0e-12,

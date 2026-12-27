@@ -421,13 +421,10 @@ pub struct VariableRadiusState {
 /// - `L(u_0, v_0, u_1, v_1, r) = 0` (station radius law, no arc-length quadrature needed),
 /// holding `state[fixed_idx]` fixed via `4 × 4` Newton and returning the exact
 /// implicit continuation tangent `dx/dt`.
-#[allow(clippy::too_many_arguments)]
 pub fn solve_variable_radius_step_5x4<L>(
     dag: &SurfaceDag,
-    left: SurfaceId,
-    right: SurfaceId,
-    sign_left: f64,
-    sign_right: f64,
+    supports: (SurfaceId, SurfaceId),
+    signs: (f64, f64),
     fixed_idx: usize,
     state_init: [f64; 5],
     radius_law: L,
@@ -436,6 +433,8 @@ pub fn solve_variable_radius_step_5x4<L>(
 where
     L: Fn([f64; 5]) -> (f64, [f64; 5]),
 {
+    let (left, right) = supports;
+    let (sign_left, sign_right) = signs;
     if fixed_idx >= 5 {
         return Err(SolveError::InvalidInput("fixed_idx must be in 0..5"));
     }
@@ -783,10 +782,8 @@ mod tests {
         let u_fixed = 0.8_f64;
         let st = solve_variable_radius_step_5x4(
             &dag,
-            pl,
-            cyl,
-            1.0,
-            1.0,
+            (pl, cyl),
+            (1.0, 1.0),
             2,
             [7.5, 8.0, u_fixed, 1.2, 1.3],
             |s| (s[4] - (1.0 + 0.5 * s[2]), [0.0, 0.0, -0.5, 0.0, 1.0]),
