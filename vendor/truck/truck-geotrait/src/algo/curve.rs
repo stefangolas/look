@@ -54,7 +54,6 @@ where
     C::Point: EuclideanSpace<Scalar = f64, Diff = C::Vector>,
     C::Vector: InnerSpace<Scalar = f64> + Tolerance,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let function = move |t: f64| {
         let diff = curve.subs(t) - point;
         let der = curve.der(t);
@@ -64,7 +63,16 @@ where
         }
     };
     newton::solve(function, hint, trials).ok().and_then(|t| {
-        match ctx.is_small_len((curve.subs(t) - point).magnitude()) // BG-TOL-001: model
+        let pt = curve.subs(t);
+        let scale = pt
+            .to_vec()
+            .magnitude()
+            .max(point.to_vec().magnitude())
+            .max(1.0);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
+        match ctx.is_small_len((pt - point).magnitude()) // BG-TOL-001: model
         {
             true => Some(t),
             false => None,

@@ -76,7 +76,6 @@ fn take_one_axis_by_normal(n: Vector3) -> Vector3 {
 }
 
 pub(super) fn attach_plane(mut pts: Vec<Vec<Point3>>) -> Option<Plane> {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let center = pts
         .iter()
         .flatten()
@@ -100,6 +99,10 @@ pub(super) fn attach_plane(mut pts: Vec<Vec<Point3>>) -> Option<Plane> {
         .for_each(|pt| *pt = mat.invert().unwrap().transform_point(*pt));
     let bnd_box: BoundingBox<Point3> = pts.iter().flatten().collect();
     let diag = bnd_box.diagonal();
+    let scale = diag.magnitude().max(1.0);
+    let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()?
+        .value;
     if !ctx.is_small_len(diag[2]) {
         // BG-TOL-001: model
         return None;
