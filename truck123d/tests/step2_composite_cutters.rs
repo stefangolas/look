@@ -139,7 +139,6 @@ fn run_door(body: &str) -> String {
 
 /// The realized volume of one recorded node (a group is the sum of its
 /// members; sweep pieces only touch).
-#[allow(dead_code)]
 fn realized_volume(node: &serde_json::Value) -> f64 {
     if let Some(members) = node.get("group").and_then(|g| g.as_array()) {
         return members.iter().map(realized_volume).sum();

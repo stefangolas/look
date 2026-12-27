@@ -17,12 +17,12 @@ where
     let mut res = (0.0, 0.0);
     let mut min = f64::INFINITY;
     let ((u0, u1), (v0, v1)) = (urange, vrange);
-    for i in 0..=division {
-        for j in 0..=division {
-            let p = i as f64 / division as f64;
-            let q = j as f64 / division as f64;
-            let u = u0 * (1.0 - p) + u1 * p;
-            let v = v0 * (1.0 - q) + v1 * q;
+    for ui in 0..=division {
+        for vi in 0..=division {
+            let pu = ui as f64 / division as f64;
+            let qv = vi as f64 / division as f64;
+            let u = u0 * (1.0 - pu) + u1 * pu;
+            let v = v0 * (1.0 - qv) + v1 * qv;
             let dist = surface.subs(u, v).distance2(point);
             if dist < min {
                 min = dist;
@@ -384,20 +384,20 @@ fn sub_parameter_division<S>(
             }
             let (u_gen, v_gen) = ((u[0] + u[1]) / 2.0, (v[0] + v[1]) / 2.0);
             let hash = HashGen::hash2(surface.subs(u_gen, v_gen));
-            let p = 0.5 + (0.2 * hash[0] - 0.1);
-            let q = 0.5 + (0.2 * hash[1] - 0.1);
-            let u0 = u[0] * (1.0 - p) + u[1] * p;
-            let v0 = v[0] * (1.0 - q) + v[1] * q;
+            let pu = 0.5 + (0.2 * hash[0] - 0.1);
+            let qv = 0.5 + (0.2 * hash[1] - 0.1);
+            let u0 = u[0] * (1.0 - pu) + u[1] * pu;
+            let v0 = v[0] * (1.0 - qv) + v[1] * qv;
             let p0 = surface.subs(u0, v0);
             let pt00 = surface.subs(u[0], v[0]);
             let pt01 = surface.subs(u[0], v[1]);
             let pt10 = surface.subs(u[1], v[0]);
             let pt11 = surface.subs(u[1], v[1]);
             let pt = S::Point::from_vec(
-                pt00.to_vec() * (1.0 - p) * (1.0 - q)
-                    + pt01.to_vec() * (1.0 - p) * q
-                    + pt10.to_vec() * p * (1.0 - q)
-                    + pt11.to_vec() * p * q,
+                pt00.to_vec() * (1.0 - pu) * (1.0 - qv)
+                    + pt01.to_vec() * (1.0 - pu) * qv
+                    + pt10.to_vec() * pu * (1.0 - qv)
+                    + pt11.to_vec() * pu * qv,
             );
             if p0.distance2(pt) > tol * tol {
                 let delu = pt00.midpoint(pt01).distance(p0) + pt10.midpoint(pt11).distance(p0);
