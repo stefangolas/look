@@ -494,10 +494,42 @@ pub(super) fn seeds_at_one_edge_crossing(
         b: b1,
     };
     let exact = super::incidence::exact_at(&seeds);
+    let edge_tangent_to_curved_other =
+        |dir: [f64; 3], len: f64, other: &EdgeSide, uv0: [f64; 2], uv1: [f64; 2]| -> bool {
+            if other.surface.is_affine_planar() {
+                return false;
+            }
+            let um = 0.5 * (uv0[0] + uv1[0]);
+            let vm = 0.5 * (uv0[1] + uv1[1]);
+            let su = other.surface.uder(um, vm);
+            let sv = other.surface.vder(um, vm);
+            let n = [
+                su.y * sv.z - su.z * sv.y,
+                su.z * sv.x - su.x * sv.z,
+                su.x * sv.y - su.y * sv.x,
+            ];
+            let nl = norm(n);
+            if !(nl > 0.0) {
+                return false;
+            }
+            const TANGENT_SIN_TOL: f64 = 1.0e-3; // H-3: dimensionless curved-surface grazing-angle threshold
+            let dot_val = dir[0] * n[0] + dir[1] * n[1] + dir[2] * n[2];
+            dot_val.abs() <= TANGENT_SIN_TOL * len * nl
+        };
     let (decision, at) = curves_meet(&side_a, &side_b, exact);
     match decision {
         Decision::On { .. } => {
-            let near = dist3(seeds[0], at) <= band && dist3(seeds[1], at) <= band;
+            let tol_a = if edge_tangent_to_curved_other(da, la, b, b0, b1) {
+                band
+            } else {
+                band.min(exact)
+            };
+            let tol_b = if edge_tangent_to_curved_other(db, lb, a, a0, a1) {
+                band
+            } else {
+                band.min(exact)
+            };
+            let near = dist3(seeds[0], at) <= tol_a && dist3(seeds[1], at) <= tol_b;
             super::witness::event_if("cover", "seed_edge_crossing_certified", near); // @witness(cover.seed_edge_crossing_certified)
             near
         }
@@ -8286,5 +8318,153 @@ mod tests {
         assert_eq!(kept.len(), 1);
         assert!(kept[0].is_border_split());
         assert_eq!(kept[0].ids, vec![id_shared]);
+    }
+
+    #[test]
+    fn seeds_at_one_edge_crossing_allows_curved_tangent_drift_and_rejects_transverse(
+    ) -> Result<(), String> {
+        use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid, RationalNet};
+
+        let r = 3.0_f64;
+        let z0 = -8.0_f64;
+        let z1 = 8.0_f64;
+        let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+        let cyl_verts = vec![
+            [r, 0.0, z0],
+            [0.0, r, z0],
+            [-r, 0.0, z0],
+            [0.0, -r, z0],
+            [r, 0.0, z1],
+            [0.0, r, z1],
+            [-r, 0.0, z1],
+            [0.0, -r, z1],
+        ];
+        let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+        let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 1.0, 1.0];
+        let mut cyl_faces = Vec::with_capacity(6);
+        for k in 0..4 {
+            let a = k;
+            let b = (k + 1) % 4;
+            let c = b + 4;
+            let d = a + 4;
+            let net = RationalNet::from_parts(
+                2,
+                1,
+                ku.clone(),
+                kv.clone(),
+                vec![
+                    cyl_verts[a],
+                    [mid_xy[k][0], mid_xy[k][1], z0],
+                    cyl_verts[b],
+                    cyl_verts[d],
+                    [mid_xy[k][0], mid_xy[k][1], z1],
+                    cyl_verts[c],
+                ],
+                vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+            )
+            .ok_or_else(|| "quarter cylinder net invalid".to_string())?;
+            cyl_faces.push((
+                vec![a, b, c, d],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+                Some(net),
+            ));
+        }
+        cyl_faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
+        cyl_faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
+        let cyl_boundary = LeafBoundary::from_parts_with_nets(cyl_verts, cyl_faces)
+            .ok_or_else(|| "cylinder boundary invalid".to_string())?;
+        let cyl_leaf = LeafSolid::from_boundary(0, cyl_boundary);
+
+        let mk_box = |leaf_id: u64,
+                      x0: f64,
+                      x1: f64,
+                      y0: f64,
+                      y1: f64,
+                      bz0: f64,
+                      bz1: f64|
+         -> Result<LeafSolid, String> {
+            let line = vec![CarrierClass::Line; 4];
+            let verts = vec![
+                [x0, y0, bz0],
+                [x1, y0, bz0],
+                [x1, y1, bz0],
+                [x0, y1, bz0],
+                [x0, y0, bz1],
+                [x1, y0, bz1],
+                [x1, y1, bz1],
+                [x0, y1, bz1],
+            ];
+            let faces = vec![
+                (vec![0, 3, 2, 1], line.clone()),
+                (vec![4, 5, 6, 7], line.clone()),
+                (vec![0, 1, 5, 4], line.clone()),
+                (vec![1, 2, 6, 5], line.clone()),
+                (vec![2, 3, 7, 6], line.clone()),
+                (vec![3, 0, 4, 7], line),
+            ];
+            let bnd = LeafBoundary::from_parts(verts, faces)
+                .ok_or_else(|| "box boundary invalid".to_string())?;
+            Ok(LeafSolid::from_boundary(leaf_id, bnd))
+        };
+
+        // Case 1: Box edge (1, 0, 3) meets cylinder meridian (0, 0, 4) tangentially to
+        // curved face (0, 0) at [3.0, 0.0, -5.0]; sub-band root drift along the tangent
+        // edge must remain accepted.
+        let tangent_box = mk_box(1, 3.0, 13.0, -5.0, 5.0, -5.0, 5.0)?;
+        let leaves_tan = [cyl_leaf.clone(), tangent_box];
+        let mut sides_tan = BTreeMap::new();
+        let at_tan = [3.0_f64, 0.0, -5.0];
+        let drift_tan = [3.0_f64, 6.23e-7, -5.0]; // H-3: tangential grazing root spread under far_rot
+        let band_tan = crate::boolean::incidence::same_point(&[at_tan]);
+        assert!(
+            crate::boolean::incidence::with_leaves_extent(&leaves_tan, || {
+                seeds_at_one_edge_crossing(
+                    &mut sides_tan,
+                    &leaves_tan,
+                    [(0, 0, 4), (1, 0, 3)],
+                    [at_tan, drift_tan],
+                    band_tan,
+                )
+            }),
+            "grazing root drift tangent to curved surface must stay merged"
+        );
+
+        // Case 2: Box edge crosses curved rim (0, 0, 1) transversely at 45 deg; 1 um
+        // separation along the crossing must stay rejected.
+        let xy_cross = r * std::f64::consts::FRAC_1_SQRT_2;
+        let trans_box = mk_box(
+            1,
+            xy_cross - 1.0,
+            xy_cross + 1.0,
+            xy_cross,
+            xy_cross + 2.0,
+            -8.0,
+            2.0,
+        )?;
+        let leaves_trans = [cyl_leaf, trans_box];
+        let mut sides_trans = BTreeMap::new();
+        let at_trans = [xy_cross, xy_cross, -8.0];
+        let off_trans = [xy_cross + 1.0e-6, xy_cross, -8.0]; // H-3: 1 um transverse separation
+        let band_trans = crate::boolean::incidence::same_point(&[at_trans]);
+        assert!(
+            !crate::boolean::incidence::with_leaves_extent(&leaves_trans, || {
+                seeds_at_one_edge_crossing(
+                    &mut sides_trans,
+                    &leaves_trans,
+                    [(0, 0, 1), (1, 0, 1)],
+                    [at_trans, off_trans],
+                    band_trans,
+                )
+            }),
+            "1 um separation at transverse curved crossing must remain distinct"
+        );
+        Ok(())
     }
 }
