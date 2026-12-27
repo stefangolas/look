@@ -6371,6 +6371,19 @@ pub(super) fn trace_face_arcs(
                 continue;
             };
             let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
+            let edge_key = super::incidence::EdgeKey::new(edge.0, edge.1, edge.2);
+            let canonical_id = table
+                .edge_lists
+                .renamed(id)
+                .map_or(id, |(winner, _)| winner);
+            if !table
+                .edge_lists
+                .points(edge_key)
+                .iter()
+                .any(|q| q.id == id || q.id == canonical_id)
+            {
+                continue;
+            }
             let list = seed_edges.entry(id).or_default();
             if !list.contains(&edge) {
                 list.push(edge);
