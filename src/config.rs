@@ -254,6 +254,32 @@ pub fn resolve_view_sheet(
     }
 }
 
+/// Maximum allowed fractional framing padding (`render.padding` / `--padding`).
+pub const MAX_FRAMING_PADDING: f32 = 0.45;
+
+/// Validates fractional framing padding in `0.0..=0.45` and returns the
+/// corresponding camera fit-distance multiplier `1.0 / (1.0 - padding)`.
+/// `padding == 0.0` returns exact `1.0`.
+pub fn framing_padding_scale(padding: f32) -> anyhow::Result<f32> {
+    if !padding.is_finite() || !(0.0..=MAX_FRAMING_PADDING).contains(&padding) {
+        bail!("framing padding must be finite and between 0.0 and {MAX_FRAMING_PADDING}");
+    }
+    Ok(1.0 / (1.0 - padding))
+}
+
+/// Applies fractional framing padding to all resolved views using the exact
+/// `1.0 / (1.0 - padding)` scale factor shared by CLI and YAML paths.
+pub fn apply_framing_padding(views: &mut [ViewConfig], padding: f32) -> anyhow::Result<()> {
+    let scale = framing_padding_scale(padding)?;
+    if padding == 0.0 {
+        return Ok(());
+    }
+    for view in views {
+        view.padding *= scale;
+    }
+    Ok(())
+}
+
 /// Resolves optional `sheet`, optional `turntable`, and explicit `views` into
 /// the final `(views, atlas_columns)` pair shared by CLI and YAML paths.
 /// Rejects combining more than one view source.
@@ -393,6 +419,10 @@ pub struct RenderConfig {
     /// many tile columns. Resolution remains the per-view tile size.
     #[serde(default)]
     pub atlas_columns: Option<u32>,
+    /// Extra fractional framing margin around the fitted subject (`0.0..=0.45`).
+    /// Scales camera fit distance by `1.0 / (1.0 - padding)`; `0.0` is identity.
+    #[serde(default)]
+    pub padding: f32,
 }
 
 impl Default for RenderConfig {
@@ -404,6 +434,7 @@ impl Default for RenderConfig {
             material_mode: default_material_mode(),
             antialias: false,
             atlas_columns: None,
+            padding: 0.0,
         }
     }
 }
@@ -515,13 +546,14 @@ impl JobFile {
         if self.scene.source.is_relative() {
             self.scene.source = base.join(&self.scene.source);
         }
-        let (views, atlas_columns) = resolve_turntable_or_sheet(
+        let (mut views, atlas_columns) = resolve_turntable_or_sheet(
             self.sheet,
             self.turntable,
             self.views,
             self.render.atlas_columns,
             default_camera_kind(),
         )?;
+        apply_framing_padding(&mut views, self.render.padding)?;
         self.render.atlas_columns = atlas_columns;
         let config = NormalizedConfig {
             scene: self.scene,
@@ -558,6 +590,7 @@ impl NormalizedConfig {
         if self.render.atlas_columns == Some(0) {
             bail!("atlas column count must be positive");
         }
+        framing_padding_scale(self.render.padding)?;
         if self
             .views
             .iter()
@@ -1162,5 +1195,39 @@ mod tests {
                 .into_normalized(Path::new("."))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn framing_padding_validates_scales_and_round_trips() {
+        assert_eq!(framing_padding_scale(0.0).unwrap(), 1.0);
+        let s20 = framing_padding_scale(0.2).unwrap();
+        let s40 = framing_padding_scale(0.4).unwrap();
+        assert!((s20 - 1.25).abs() < 1.0e-6);
+        assert!((s40 - (1.0 / 0.6)).abs() < 1.0e-6);
+        assert!(1.0 < s20 && s20 < s40);
+
+        for bad in [-0.01, 0.46, 1.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
+            assert!(framing_padding_scale(bad).is_err());
+        }
+
+        let yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  padding: 0.2\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        let job: JobFile = serde_yaml::from_str(yaml).unwrap();
+        let cfg = job.into_normalized(Path::new(".")).unwrap();
+        assert_eq!(cfg.render.padding, 0.2);
+        assert!((cfg.views[0].padding - 1.1 * 1.25).abs() < 1.0e-6);
+        let rt = serde_yaml::to_string(&cfg.render).unwrap();
+        let decoded: RenderConfig = serde_yaml::from_str(&rt).unwrap();
+        assert_eq!(decoded.padding, 0.2);
+
+        let zero_yaml = "version: 1\nscene:\n  source: part.glb\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        let zero_cfg = serde_yaml::from_str::<JobFile>(zero_yaml)
+            .unwrap()
+            .into_normalized(Path::new("."))
+            .unwrap();
+        assert_eq!(zero_cfg.render.padding, 0.0);
+        assert_eq!(zero_cfg.views[0].padding, 1.1);
+
+        let unknown_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  margin: 0.2\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(serde_yaml::from_str::<JobFile>(unknown_yaml).is_err());
     }
 }

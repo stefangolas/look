@@ -232,4 +232,30 @@ mod tests {
             assert_eq!(a.position, b.position);
         }
     }
+
+    #[test]
+    fn framing_padding_scales_distance_monotonically_and_zero_is_identity() {
+        use crate::config::apply_framing_padding;
+
+        let bounds = Bounds {
+            min: [-1.0; 3],
+            max: [1.0; 3],
+        };
+        let base_view = ViewConfig::named(NamedView::Iso, CameraKind::Perspective);
+        let mut zero_views = vec![base_view.clone()];
+        apply_framing_padding(&mut zero_views, 0.0).unwrap();
+        let cam_base = prepare_camera(&base_view, &bounds, [512, 512]);
+        let cam_zero = prepare_camera(&zero_views[0], &bounds, [512, 512]);
+        assert_eq!(cam_base.view_projection, cam_zero.view_projection);
+        assert_eq!(cam_base.position, cam_zero.position);
+
+        let mut padded_views = vec![base_view];
+        apply_framing_padding(&mut padded_views, 0.25).unwrap();
+        let cam_padded = prepare_camera(&padded_views[0], &bounds, [512, 512]);
+        let d_base = Vec3::from_array(cam_base.position).length();
+        let d_padded = Vec3::from_array(cam_padded.position).length();
+        assert!(d_padded > d_base);
+        let expected_ratio = 1.0 / (1.0 - 0.25_f32);
+        assert!((d_padded / d_base - expected_ratio).abs() < 1.0e-5);
+    }
 }
