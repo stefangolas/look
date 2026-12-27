@@ -16,7 +16,9 @@
 
 use std::collections::BTreeMap;
 
+use truck_base::cgmath64::Point3;
 use truck_epistemics::P2Grade;
+use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::coincidence::SAME_POINT;
 use super::float_cover::{distinct_arc_ends, seed_identities_with, SeedConformity};
@@ -219,10 +221,16 @@ impl IdentityTable {
         // One decision "this seed is that vertex", read by the edge lists
         // (a seed near an edge end is dropped only when it IS that end) and
         // by the renames below.
-        let vertex_renames = seed_vertex_renames(
+        let seed_own_models: BTreeMap<SeedId, [f64; 3]> = trace
+            .seeds
+            .iter()
+            .map(|seed| (seed.id, seed.model))
+            .collect();
+        let vertex_renames = seed_vertex_renames_with_own_models(
             leaves,
             &table.ids,
             &table.models,
+            Some(&seed_own_models),
             &table.vertex_ids,
             &table.vertex_points,
             Some(&table.incidence),
@@ -427,6 +435,8 @@ fn compute_authored_vertex_classes(
 /// [`SAME_POINT`] per unit of `1 + |coordinate|`), each renamed to that
 /// vertex's id and position. A seed within the band of two different vertex
 /// classes is ambiguous and keeps its name.
+/// [`seed_vertex_renames_with_own_models`] with `seed_own_models = None` (tests).
+#[cfg(test)]
 fn seed_vertex_renames(
     leaves: &[LeafSolid],
     ids: &BTreeMap<SeedId, u64>,
@@ -435,75 +445,26 @@ fn seed_vertex_renames(
     vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
     incidence: Option<&super::incidence::Incidence>,
 ) -> Vec<(u64, (u64, [f64; 3]))> {
-    // The references of each vertex class, and the seeds of each seed class:
-    // a seed class is a vertex when one of its seeds has a construction
-    // reason to be it (the vertex ends the seed's own edge, or is a corner of
-    // the face the seed was solved against), within the band; otherwise only
-    // on exact coincidence.
-    let mut keys_of: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
-    for (key, id) in vertex_ids {
-        keys_of.entry(*id).or_default().push(*key);
-    }
-    let mut seeds_of: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
-    for (seed, id) in ids {
-        seeds_of.entry(*id).or_default().push(*seed);
-    }
-    let corner_of = |leaf: usize, face: u32, vertex: usize| {
-        leaves
-            .get(leaf)
-            .and_then(|solid| solid.boundary().faces().get(face as usize))
-            .is_some_and(|f| f.loop_().contains(&vertex))
-    };
-    // A construction reason names the entity the vertex must lie on for the
-    // root to be it: a root of edge E against face F, with the vertex ending
-    // E, is that vertex exactly when the vertex lies on F; with the vertex a
-    // corner of F, when it lies on E. Near is not on: a face passing a few
-    // micrometres from the vertex crosses each edge there at its own point.
-    // The certified predicate decides; undecided keeps the reason alone
-    // (build-first: never turn an unresolved incidence check into a missed weld).
-    let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
-        Some(super::enclosure::Decision::On { .. }) => true,
-        Some(super::enclosure::Decision::Off { .. }) => {
-            super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
-            false
-        }
-        _ => {
-            super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
-            true
-        }
-    };
-    let reason = |class: u64, vertex: u64, at: [f64; 3], exact: f64| {
-        let (Some(keys), Some(seeds)) = (keys_of.get(&vertex), seeds_of.get(&class)) else {
-            return false;
-        };
-        seeds.iter().any(|s| {
-            keys.iter().any(|&(leaf, v)| {
-                if leaf == s.edge_leaf && (v == s.edge_lo || v == s.edge_hi) {
-                    let Some(incidence) = incidence else {
-                        return true;
-                    };
-                    return lies_on(
-                        incidence
-                            .region((s.other_leaf, s.other_face))
-                            .and_then(|region| region.certified_on_surface(at, exact))
-                            .and_then(|(decision, in_trim)| in_trim.then_some(decision)),
-                    );
-                }
-                if leaf == s.other_leaf && corner_of(leaf, s.other_face, v) {
-                    let Some(incidence) = incidence else {
-                        return true;
-                    };
-                    let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
-                    return lies_on(
-                        incidence
-                            .edge(own)
-                            .map(|curve| curve.certified_on(at, exact)),
-                    );
-                }
-                false
-            })
-        })
-    };
+    seed_vertex_renames_with_own_models(
+        leaves,
+        ids,
+        models,
+        None,
+        vertex_ids,
+        vertex_points,
+        incidence,
+    )
+}
+
+fn seed_vertex_renames_with_own_models(
+    leaves: &[LeafSolid],
+    ids: &BTreeMap<SeedId, u64>,
+    models: &BTreeMap<SeedId, [f64; 3]>,
+    seed_own_models: Option<&BTreeMap<SeedId, [f64; 3]>>,
+    vertex_ids: &BTreeMap<(usize, usize), u64>,
+    vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
+    incidence: Option<&super::incidence::Incidence>,
+) -> Vec<(u64, (u64, [f64; 3]))> {
     let mut shared_points: Vec<(u64, [f64; 3])> = Vec::new();
     let mut seen = std::collections::BTreeSet::new();
     for (key, &id) in vertex_ids {
@@ -517,6 +478,407 @@ fn seed_vertex_renames(
     if shared_points.is_empty() {
         return Vec::new();
     }
+    // The references of each vertex class, and the seeds of each seed class:
+    // a seed class is a vertex when one of its seeds has a construction
+    // reason to be it (the vertex ends the seed's own edge, or is a corner of
+    // the face the seed was solved against), within the band; otherwise only
+    // on exact coincidence. Built lazily so passes without near-vertex seeds
+    // avoid allocating the full vertex/seed inverse maps.
+    let inverse_maps: std::cell::OnceCell<(
+        BTreeMap<u64, Vec<(usize, usize)>>,
+        BTreeMap<u64, Vec<SeedId>>,
+    )> = std::cell::OnceCell::new();
+    let get_maps = || {
+        inverse_maps.get_or_init(|| {
+            let mut keys_of: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
+            for (key, id) in vertex_ids {
+                if super::nassemble::is_shared_identity(*id) {
+                    keys_of.entry(*id).or_default().push(*key);
+                }
+            }
+            let mut seeds_of: BTreeMap<u64, Vec<SeedId>> = BTreeMap::new();
+            for (seed, id) in ids {
+                seeds_of.entry(*id).or_default().push(*seed);
+            }
+            (keys_of, seeds_of)
+        })
+    };
+    let corner_of = |leaf: usize, face: u32, vertex: usize| {
+        leaves
+            .get(leaf)
+            .and_then(|solid| solid.boundary().faces().get(face as usize))
+            .is_some_and(|f| f.loop_().contains(&vertex))
+    };
+    // A construction reason names the entity the vertex must lie on for the
+    // root to be it: a root of edge E against face F, with the vertex ending
+    // E, is that vertex exactly when the vertex lies on F; with the vertex a
+    // corner of F, when it lies on E. Near is not on: a face passing a few
+    // micrometres from the vertex crosses each edge there at its own point.
+    // The certified predicate decides; undecided keeps the reason alone
+    // (build-first: never turn an unresolved incidence check into a missed weld),
+    // while flagging `reason_certified = false` for residual tracking.
+    let lies_on = |decision: Option<super::enclosure::Decision>| match decision {
+        Some(super::enclosure::Decision::On { .. }) => (true, true),
+        Some(super::enclosure::Decision::Off { .. }) => {
+            super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+            (false, true)
+        }
+        _ => {
+            super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
+            (true, false)
+        }
+    };
+    let vertex_on_other_face = |incidence: &super::incidence::Incidence,
+                                s: &SeedId,
+                                at: [f64; 3],
+                                exact: f64|
+     -> (bool, bool) {
+        let Some(region) = incidence.region((s.other_leaf, s.other_face)) else {
+            return lies_on(None);
+        };
+        let planar_proj = (region.plane().is_some()).then(|| region.project(at, None));
+        let Some((decision, in_trim)) = region.certified_on_surface(at, exact) else {
+            return lies_on(None);
+        };
+        match decision {
+            super::enclosure::Decision::Off { .. } => lies_on(Some(decision)),
+            super::enclosure::Decision::On { .. } => {
+                if let Some(proj) = planar_proj.as_ref() {
+                    if in_trim && proj.in_trim && proj.gap <= 2.0 * exact {
+                        (true, true)
+                    } else if !proj.in_trim || proj.gap > 2.0 * exact {
+                        super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                        (false, true)
+                    } else {
+                        lies_on(None)
+                    }
+                } else if in_trim {
+                    (true, true)
+                } else {
+                    lies_on(None)
+                }
+            }
+            super::enclosure::Decision::Unresolved { lower, upper } => {
+                if lower > exact {
+                    super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                    return (false, true);
+                }
+                let mut proj_gap = region.project(at, None).gap;
+                if proj_gap > 2.0 * exact {
+                    if let Some(&seed_pt) = models.get(s) {
+                        let seed_uv = region.project(seed_pt, None).uv;
+                        proj_gap = proj_gap.min(region.project(at, Some(seed_uv)).gap);
+                    }
+                    let surf = region.surface();
+                    let target = Point3::new(at[0], at[1], at[2]);
+                    if let Some((u, v)) = surf.search_nearest_parameter(target, None, 50) {
+                        let p = surf.subs(u, v);
+                        let d =
+                            ((p.x - at[0]).powi(2) + (p.y - at[1]).powi(2) + (p.z - at[2]).powi(2))
+                                .sqrt();
+                        proj_gap = proj_gap.min(d);
+                    }
+                }
+                if proj_gap.min(upper) > 2.0 * exact {
+                    super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                    (false, true)
+                } else if in_trim {
+                    lies_on(Some(decision))
+                } else {
+                    lies_on(None)
+                }
+            }
+        }
+    };
+    let vertex_on_seed_edge = |incidence: &super::incidence::Incidence,
+                               own: super::incidence::EdgeKey,
+                               at: [f64; 3],
+                               exact: f64|
+     -> (bool, bool) {
+        match incidence.edge(own) {
+            None => lies_on(None),
+            Some(curve) => match curve.certified_on(at, exact) {
+                super::enclosure::Decision::Unresolved { lower, upper } => {
+                    let proj = curve.project(at);
+                    if lower > exact || proj.gap.min(upper) > 2.0 * exact + curve.agreement() {
+                        super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                        (false, true)
+                    } else {
+                        lies_on(Some(super::enclosure::Decision::Unresolved {
+                            lower,
+                            upper,
+                        }))
+                    }
+                }
+                other => lies_on(Some(other)),
+            },
+        }
+    };
+    // Reject false surface-near snaps on curved grazing intersections: if the seed
+    // is a converged interior root on `(edge, other_face)` strictly bracketed away
+    // from `at` by opposite-sign normal offsets along `edge`, `at` is a distinct point.
+    let grazing_edge_root_separated = |incidence: &super::incidence::Incidence,
+                                       s: &SeedId,
+                                       at: [f64; 3],
+                                       edge_end_t: Option<f64>|
+     -> bool {
+        let Some(&seed_pt) = models.get(s) else {
+            return false;
+        };
+        let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
+        let (Some(curve), Some(region)) = (
+            incidence.edge(own),
+            incidence.region((s.other_leaf, s.other_face)),
+        ) else {
+            return false;
+        };
+        let t_seed = curve.project(seed_pt).t;
+        let t_at = edge_end_t.unwrap_or_else(|| curve.project(at).t);
+        let dt = t_seed - t_at;
+        if dt.abs() == 0.0 {
+            return false;
+        }
+        let t_opp = (t_seed + dt).clamp(0.0, 1.0);
+        if !((t_opp - t_seed) * dt > 0.0) {
+            return false;
+        }
+        let surf = region.surface();
+        // Project onto the smooth surface extension (without `region.project`'s
+        // trim-domain clip) so grazing crossings just past a face boundary stay
+        // unclipped when bracketing opposite-sign offsets along `curve`.
+        let surf_uv = |p: [f64; 3], hint: Option<[f64; 2]>| -> [f64; 2] {
+            let target = Point3::new(p[0], p[1], p[2]);
+            surf.search_nearest_parameter(target, hint.map(|h| (h[0], h[1])), 50)
+                .map(|(u, v)| [u, v])
+                .unwrap_or_else(|| region.project(p, hint).uv)
+        };
+        let p_seed = curve.eval(t_seed);
+        let f_uv = surf_uv(p_seed, None);
+        let (_, du, dv) = surf.eval_ders1(f_uv[0], f_uv[1]);
+        let n_vec = du.cross(dv);
+        let n_len = (n_vec.x * n_vec.x + n_vec.y * n_vec.y + n_vec.z * n_vec.z).sqrt();
+        if !(n_len > 0.0 && n_len.is_finite()) {
+            return false;
+        }
+        let n_hat = [n_vec.x / n_len, n_vec.y / n_len, n_vec.z / n_len];
+        let signed_offset = |p: [f64; 3]| -> f64 {
+            let uv = surf_uv(p, Some(f_uv));
+            let q = surf.subs(uv[0], uv[1]);
+            (p[0] - q.x) * n_hat[0] + (p[1] - q.y) * n_hat[1] + (p[2] - q.z) * n_hat[2]
+        };
+        let h_seed = signed_offset(p_seed);
+        let h_at = signed_offset(curve.eval(t_at));
+        let mut h_opp = signed_offset(curve.eval(t_opp));
+        if !(h_at * h_opp < 0.0) {
+            return false;
+        }
+        let coord_mag = [at[0], at[1], at[2], seed_pt[0], seed_pt[1], seed_pt[2]]
+            .into_iter()
+            .fold(1.0_f64, |m, v| m.max(v.abs()));
+        const ULP_MARGIN: f64 = 16.0; // H-3: dimensionless f64 coordinate-rounding margin
+        const RESIDUAL_RATIO: f64 = 0.25; // H-3: dimensionless interior-root dominance ratio
+        const WIDE_BRACKET_THRESHOLD: f64 = 8.0; // H-3: dimensionless near-floor bracket threshold
+        let floor = ULP_MARGIN * f64::EPSILON * coord_mag;
+        // When `t_at` lies at an authored edge end or `|h_opp|` sits near the
+        // ULP floor (e.g. `v = 0.0 / 1.0` cylinder cap-wall corners), widen
+        // `t_opp` away from `t_seed` while preserving sign separation.
+        if (edge_end_t.is_some() || h_opp.abs() <= WIDE_BRACKET_THRESHOLD * floor)
+            && h_at.abs().min(h_opp.abs()) <= WIDE_BRACKET_THRESHOLD * floor
+        {
+            for mult in [4.0_f64, 16.0_f64] {
+                let t_wide = (t_seed + mult * dt).clamp(0.0, 1.0);
+                if !((t_wide - t_seed) * dt > 0.0) {
+                    continue;
+                }
+                let h_wide = signed_offset(curve.eval(t_wide));
+                if h_at * h_wide < 0.0 && h_wide.abs() > h_opp.abs() {
+                    h_opp = h_wide;
+                }
+            }
+        }
+        let bracket_min = h_at.abs().min(h_opp.abs());
+        let residual_limit = if bracket_min > 2.0 * floor {
+            (RESIDUAL_RATIO * bracket_min).max(floor)
+        } else {
+            RESIDUAL_RATIO * bracket_min
+        };
+        bracket_min > floor && h_seed.abs() < residual_limit
+    };
+    let member_on_at =
+        |incidence: &super::incidence::Incidence, m: &SeedId, at: [f64; 3], exact: f64| -> bool {
+            let own_m = super::incidence::EdgeKey::new(m.edge_leaf, m.edge_lo, m.edge_hi);
+            let Some(curve) = incidence.edge(own_m) else {
+                return false;
+            };
+            let edge_ok = if curve.is_straight() {
+                curve.project(at).gap <= curve.exact().max(curve.agreement())
+            } else {
+                match curve.certified_on(at, exact) {
+                    super::enclosure::Decision::On { .. } => true,
+                    super::enclosure::Decision::Off { .. } => false,
+                    super::enclosure::Decision::Unresolved { lower, upper } => {
+                        let proj = curve.project(at);
+                        lower <= exact && proj.gap.min(upper) <= 2.0 * exact + curve.agreement()
+                    }
+                }
+            };
+            if !edge_ok {
+                return false;
+            }
+            let Some(region) = incidence.region((m.other_leaf, m.other_face)) else {
+                return false;
+            };
+            let seed_hint = seed_own_models
+                .and_then(|map| map.get(m))
+                .or_else(|| models.get(m))
+                .map(|&seed_pt| region.project(seed_pt, None).uv);
+            let proj = region.project(at, None);
+            let mut best_gap = proj.gap;
+            let mut best_uv = proj.uv;
+            let mut in_trim = proj.in_trim;
+            if best_gap > 2.0 * exact {
+                if let Some(hint_uv) = seed_hint {
+                    let hinted = region.project(at, Some(hint_uv));
+                    if hinted.gap < best_gap {
+                        best_gap = hinted.gap;
+                        best_uv = hinted.uv;
+                        in_trim = hinted.in_trim;
+                    }
+                }
+                if best_gap > 2.0 * exact {
+                    let surf = region.surface();
+                    let target = Point3::new(at[0], at[1], at[2]);
+                    if let Some((u, v)) = surf.search_nearest_parameter(target, None, 50) {
+                        let p = surf.subs(u, v);
+                        let d = point_gap([p.x, p.y, p.z], at);
+                        if d < best_gap {
+                            best_gap = d;
+                            best_uv = [u, v];
+                            in_trim = region.uv_in_trim(best_uv);
+                        }
+                    }
+                }
+            }
+            if region.plane().is_none() {
+                let Some((decision, cert_in_trim)) = region.certified_on_surface(at, exact) else {
+                    return false;
+                };
+                match decision {
+                    super::enclosure::Decision::Off { .. } => return false,
+                    super::enclosure::Decision::On { .. } => {
+                        in_trim = in_trim || cert_in_trim;
+                    }
+                    super::enclosure::Decision::Unresolved { lower, upper } => {
+                        if lower > exact || best_gap.min(upper) > 2.0 * exact {
+                            return false;
+                        }
+                        in_trim = in_trim || cert_in_trim;
+                    }
+                }
+            } else if best_gap > 2.0 * exact {
+                return false;
+            }
+            if !in_trim {
+                let corners = region.corners_uv();
+                let n = corners.len();
+                if n < 3 {
+                    return false;
+                }
+                let mut best_d2 = f64::INFINITY;
+                let mut bdry_uv = best_uv;
+                for i in 0..n {
+                    let a = corners[i];
+                    let b = corners[(i + 1) % n];
+                    let ab = [b[0] - a[0], b[1] - a[1]];
+                    let len2 = ab[0] * ab[0] + ab[1] * ab[1];
+                    let t = if len2 > 0.0 {
+                        (((best_uv[0] - a[0]) * ab[0] + (best_uv[1] - a[1]) * ab[1]) / len2)
+                            .clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    let cand = [a[0] + t * ab[0], a[1] + t * ab[1]];
+                    let d2 = (best_uv[0] - cand[0]).powi(2) + (best_uv[1] - cand[1]).powi(2);
+                    if d2 < best_d2 {
+                        best_d2 = d2;
+                        bdry_uv = cand;
+                    }
+                }
+                let b_pt = region.surface().subs(bdry_uv[0], bdry_uv[1]);
+                if point_gap([b_pt.x, b_pt.y, b_pt.z], at) > 2.0 * exact {
+                    return false;
+                }
+            }
+            true
+        };
+    let reason = |class: u64,
+                  vertex: u64,
+                  at: [f64; 3],
+                  class_point: [f64; 3],
+                  exact: f64|
+     -> (bool, bool) {
+        let (keys_of, seeds_of) = get_maps();
+        let (Some(keys), Some(seeds)) = (keys_of.get(&vertex), seeds_of.get(&class)) else {
+            return (false, true);
+        };
+        let mut matched_unresolved = false;
+        let mut all_members_verified: Option<bool> = None;
+        for s in seeds {
+            // A wide seed class merging distinct geometric features must not
+            // borrow a vertex construction reason from a distant member seed
+            // whose own root lies > exact from the class representative, unless
+            // every member of the class meets at `at` (tangential far_rot spread).
+            if let Some(&own_pt) = seed_own_models.and_then(|map| map.get(s)) {
+                let exact_self = super::incidence::exact_at(&[own_pt, class_point]);
+                if point_gap(own_pt, class_point) > exact_self {
+                    let all_ok = *all_members_verified.get_or_insert_with(|| {
+                        incidence.is_some_and(|inc| {
+                            seeds.iter().all(|m| member_on_at(inc, m, at, exact))
+                        })
+                    });
+                    if !all_ok {
+                        continue;
+                    }
+                }
+            }
+            let own = super::incidence::EdgeKey::new(s.edge_leaf, s.edge_lo, s.edge_hi);
+            for &(leaf, v) in keys {
+                if leaf == s.edge_leaf && (v == s.edge_lo || v == s.edge_hi) {
+                    let Some(incidence) = incidence else {
+                        return (true, false);
+                    };
+                    let (matched, certified) = vertex_on_other_face(incidence, s, at, exact);
+                    if matched {
+                        let end_t = if v == s.edge_lo { Some(0.0) } else { Some(1.0) };
+                        if grazing_edge_root_separated(incidence, s, at, end_t) {
+                            super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                            continue;
+                        }
+                        if certified {
+                            return (true, true);
+                        }
+                        matched_unresolved = true;
+                    }
+                } else if leaf == s.other_leaf && corner_of(leaf, s.other_face, v) {
+                    let Some(incidence) = incidence else {
+                        return (true, false);
+                    };
+                    let (matched, certified) = vertex_on_seed_edge(incidence, own, at, exact);
+                    if matched {
+                        if grazing_edge_root_separated(incidence, s, at, None) {
+                            super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
+                            continue;
+                        }
+                        if certified {
+                            return (true, true);
+                        }
+                        matched_unresolved = true;
+                    }
+                }
+            }
+        }
+        (matched_unresolved, !matched_unresolved)
+    };
     let cell = super::incidence::same_point_cell(
         shared_points.iter().map(|(_, p)| p).chain(models.values()),
     );
@@ -553,9 +915,13 @@ fn seed_vertex_renames(
                         // Within the identity band but outside ExactBand it is a second point.
                         let exact = super::incidence::exact_at(&[point, q]);
                         let pair_band = super::incidence::band_between(point, q);
-                        let by_reason =
-                            gap <= pair_band && gap > exact && reason(id, vertex, q, exact);
+                        let (by_reason, reason_certified) = if gap <= pair_band && gap > exact {
+                            reason(id, vertex, q, point, exact)
+                        } else {
+                            (false, true)
+                        };
                         let is_vertex = gap <= exact || by_reason;
+                        let certified = gap <= exact || (by_reason && reason_certified);
                         if gap <= 4.0 * pair_band && gap > exact {
                             super::dlog::record("identity", "seed_vertex")
                                 .outcome(if is_vertex { "is_vertex" } else { "kept_apart" })
@@ -563,7 +929,12 @@ fn seed_vertex_renames(
                                 .id(vertex)
                                 .gap(gap, "band", pair_band)
                                 .point(q)
-                                .text(|| format!("construction reason certified: {by_reason}"))
+                                .text(|| {
+                                    format!(
+                                        "construction reason certified: {certified} (unresolved: {})",
+                                        by_reason && !reason_certified
+                                    )
+                                })
                                 .emit();
                         }
                         if is_vertex && !near.iter().any(|n| n.0 == vertex) {
@@ -1049,5 +1420,611 @@ mod tests {
             1,
             "a root at its own edge's end is that vertex"
         );
+    }
+
+    #[test]
+    fn grazing_coaxial_equals_boundary_seed_with_slack_stays_distinct() -> Result<(), &'static str>
+    {
+        use super::super::float_trace::SeedId;
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+
+        let quarter_cyl_leaf = |leaf_id: u64, cx: f64| -> Result<LeafSolid, &'static str> {
+            let r = 5.0_f64;
+            let z0 = -8.0_f64;
+            let z1 = 8.0_f64;
+            let verts = vec![
+                [cx + r, 0.0, z0],
+                [cx, r, z0],
+                [cx - r, 0.0, z0],
+                [cx, -r, z0],
+                [cx + r, 0.0, z1],
+                [cx, r, z1],
+                [cx - r, 0.0, z1],
+                [cx, -r, z1],
+            ];
+            let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+            let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let mut faces = Vec::with_capacity(6);
+            for k in 0..4 {
+                let a = k;
+                let b = (k + 1) % 4;
+                let c = b + 4;
+                let d = a + 4;
+                let mx = cx + mid_xy[k][0];
+                let my = mid_xy[k][1];
+                let net = RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    vec![
+                        verts[a],
+                        [mx, my, z0],
+                        verts[b],
+                        verts[d],
+                        [mx, my, z1],
+                        verts[c],
+                    ],
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                )
+                .ok_or("quarter cylinder rational net failed")?;
+                faces.push(LeafFaceInput {
+                    loop_: vec![a, b, c, d],
+                    carriers: vec![
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                    ],
+                    holes: Vec::new(),
+                    hole_carriers: Vec::new(),
+                    net: Some(net),
+                    outer_uv: Vec::new(),
+                    hole_uvs: Vec::new(),
+                    carrier_id: None,
+                    span_uv_domain: None,
+                });
+            }
+            faces.push(LeafFaceInput {
+                loop_: vec![0, 3, 2, 1],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            faces.push(LeafFaceInput {
+                loop_: vec![4, 5, 6, 7],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            let boundary =
+                LeafBoundary::from_face_inputs(verts, faces).ok_or("cyl boundary failed")?;
+            Ok(LeafSolid::from_boundary(leaf_id, boundary))
+        };
+
+        let shift = 1.0e-6_f64; // H-3: test fixture radial shift matching coaxial_equal
+        let leaves = vec![quarter_cyl_leaf(0, 0.0)?, quarter_cyl_leaf(1, shift)?];
+        let incidence = super::super::incidence::Incidence::build(&leaves);
+
+        let sx = 5.035e-7_f64; // H-3: solver seed slack near half-micrometre grazing intersection
+        let sy = (25.0_f64 - sx * sx).sqrt();
+        let seed_pt = [sx, sy, -8.0];
+        let eps_x = 3.06e-16_f64; // H-3: float cos(pi/2) x-offset at 90-degree cylinder station
+        let v0_id = 0x7600_0000_0000_0010_u64;
+        let v1_id = 0x7600_0001_0000_0010_u64;
+        let vertex_ids = BTreeMap::from([((0usize, 1usize), v0_id), ((1usize, 1usize), v1_id)]);
+        let vertex_points = BTreeMap::from([
+            ((0usize, 1usize), [eps_x, 5.0, -8.0]),
+            ((1usize, 1usize), [shift + eps_x, 5.0, -8.0]),
+        ]);
+        for seed in [
+            SeedId {
+                edge_leaf: 0,
+                edge_lo: 0,
+                edge_hi: 1,
+                other_leaf: 1,
+                other_face: 0,
+                root: 0,
+            },
+            SeedId {
+                edge_leaf: 0,
+                edge_lo: 0,
+                edge_hi: 1,
+                other_leaf: 1,
+                other_face: 1,
+                root: 0,
+            },
+            SeedId {
+                edge_leaf: 1,
+                edge_lo: 1,
+                edge_hi: 2,
+                other_leaf: 0,
+                other_face: 0,
+                root: 0,
+            },
+        ] {
+            let ids = BTreeMap::from([(seed, 0x4000_0000_0000_0028_u64)]);
+            let models = BTreeMap::from([(seed, seed_pt)]);
+            let renames = seed_vertex_renames(
+                &leaves,
+                &ids,
+                &models,
+                &vertex_ids,
+                &vertex_points,
+                Some(&incidence),
+            );
+            assert!(
+                renames.is_empty(),
+                "grazing equals-boundary seed {seed:?} at {seed_pt:?} must stay distinct: {renames:?}"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn spread_seed_class_with_distant_corner_member_does_not_steal_distinct_root(
+    ) -> Result<(), &'static str> {
+        use super::super::float_trace::SeedId;
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+
+        let quarter_cyl_leaf = |leaf_id: u64,
+                                cx: f64,
+                                cy: f64,
+                                r: f64,
+                                z0: f64,
+                                z1: f64|
+         -> Result<LeafSolid, &'static str> {
+            let verts = vec![
+                [cx + r, cy, z0],
+                [cx, cy + r, z0],
+                [cx - r, cy, z0],
+                [cx, cy - r, z0],
+                [cx + r, cy, z1],
+                [cx, cy + r, z1],
+                [cx - r, cy, z1],
+                [cx, cy - r, z1],
+            ];
+            let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+            let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let mut faces = Vec::with_capacity(6);
+            for k in 0..4 {
+                let a = k;
+                let b = (k + 1) % 4;
+                let c = b + 4;
+                let d = a + 4;
+                let mx = cx + mid_xy[k][0];
+                let my = cy + mid_xy[k][1];
+                let net = RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    vec![
+                        verts[a],
+                        [mx, my, z0],
+                        verts[b],
+                        verts[d],
+                        [mx, my, z1],
+                        verts[c],
+                    ],
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                )
+                .ok_or("quarter cylinder rational net failed")?;
+                faces.push(LeafFaceInput {
+                    loop_: vec![a, b, c, d],
+                    carriers: vec![
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                    ],
+                    holes: Vec::new(),
+                    hole_carriers: Vec::new(),
+                    net: Some(net),
+                    outer_uv: Vec::new(),
+                    hole_uvs: Vec::new(),
+                    carrier_id: None,
+                    span_uv_domain: None,
+                });
+            }
+            faces.push(LeafFaceInput {
+                loop_: vec![0, 3, 2, 1],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            faces.push(LeafFaceInput {
+                loop_: vec![4, 5, 6, 7],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            let boundary =
+                LeafBoundary::from_face_inputs(verts, faces).ok_or("cyl boundary failed")?;
+            Ok(LeafSolid::from_boundary(leaf_id, boundary))
+        };
+
+        // 1. Coaxial equals: seed 0x28 merges rim-wall crossing at x=5.035e-7 with // H-3
+        //    vertical edge 0:1-5 x cap 1:4 at [0, 5, -8]; class rep must stay apart.
+        let shift = 1.0e-6_f64; // H-3: test fixture radial shift matching coaxial_equal
+        let coax_leaves = vec![
+            quarter_cyl_leaf(0, 0.0, 0.0, 5.0, -8.0, 8.0)?,
+            quarter_cyl_leaf(1, shift, 0.0, 5.0, -8.0, 8.0)?,
+        ];
+        let coax_inc = super::super::incidence::Incidence::build(&coax_leaves);
+        let sx = 5.035e-7_f64; // H-3: half-micrometre grazing intersection coordinate
+        let sy = (25.0_f64 - sx * sx).sqrt();
+        let coax_rep = [sx, sy, -8.0];
+        let coax_v_pt = [0.0, 5.0, -8.0];
+        let coax_v_id = 0x7600_0000_0000_0010_u64;
+        let coax_s_rim = SeedId {
+            edge_leaf: 0,
+            edge_lo: 0,
+            edge_hi: 1,
+            other_leaf: 1,
+            other_face: 0,
+            root: 0,
+        };
+        let coax_s_vert = SeedId {
+            edge_leaf: 0,
+            edge_lo: 1,
+            edge_hi: 5,
+            other_leaf: 1,
+            other_face: 4,
+            root: 0,
+        };
+        let coax_class = 0x4000_0000_0000_0028_u64;
+        let coax_ids = BTreeMap::from([(coax_s_rim, coax_class), (coax_s_vert, coax_class)]);
+        let coax_models = BTreeMap::from([(coax_s_rim, coax_rep), (coax_s_vert, coax_rep)]);
+        let coax_own = BTreeMap::from([(coax_s_rim, coax_rep), (coax_s_vert, coax_v_pt)]);
+        let coax_v_ids = BTreeMap::from([((0usize, 1usize), coax_v_id)]);
+        let coax_v_pts = BTreeMap::from([((0usize, 1usize), coax_v_pt)]);
+        let coax_renames = seed_vertex_renames_with_own_models(
+            &coax_leaves,
+            &coax_ids,
+            &coax_models,
+            Some(&coax_own),
+            &coax_v_ids,
+            &coax_v_pts,
+            Some(&coax_inc),
+        );
+        assert!(
+            coax_renames.is_empty(),
+            "spread class must not hijack coaxial grazing root onto L0 vertex: {coax_renames:?}"
+        );
+
+        // 2. Corner-tangent equals: box [-5,5]^3 + cylinder corner one micrometre inside
+        //    merges rim-wall crossing on x=5 with cylinder meridian-cap seed at V_cyl.
+        let box_corners2 = vec![
+            [-5.0, -5.0, -5.0],
+            [5.0, -5.0, -5.0],
+            [5.0, 5.0, -5.0],
+            [-5.0, 5.0, -5.0],
+            [-5.0, -5.0, 5.0],
+            [5.0, -5.0, 5.0],
+            [5.0, 5.0, 5.0],
+            [-5.0, 5.0, 5.0],
+        ];
+        let box_quads = [
+            [0, 3, 2, 1],
+            [4, 5, 6, 7],
+            [0, 1, 5, 4],
+            [1, 2, 6, 5],
+            [2, 3, 7, 6],
+            [3, 0, 4, 7],
+        ];
+        let box_boundary2 = LeafBoundary::from_parts(
+            box_corners2,
+            box_quads
+                .iter()
+                .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                .collect(),
+        )
+        .ok_or("box2 failed")?;
+        let r = 3.0_f64;
+        let delta = 1.0e-6_f64; // H-3: test fixture radial offset matching corner_tangent
+        let c = 5.0 + (r - delta) * std::f64::consts::FRAC_1_SQRT_2;
+        let off = delta * std::f64::consts::FRAC_1_SQRT_2;
+        let ct_v_pt = [5.0 - off, 5.0 - off, -5.0];
+        let ct_rep = [5.0, 5.0 - 2.0 * off, -5.0];
+        let ct_v_id = 0x7600_0001_0000_0003_u64;
+        let mer_x = c - r * std::f64::consts::FRAC_1_SQRT_2;
+        let cyl_225_verts = vec![
+            [c, c - r, -5.0],
+            [c + r, c, -5.0],
+            [c, c + r, -5.0],
+            [mer_x, mer_x, -5.0],
+            [c, c - r, 5.0],
+            [c + r, c, 5.0],
+            [c, c + r, 5.0],
+            [mer_x, mer_x, 5.0],
+        ];
+        let cyl_225_faces = vec![
+            (vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4]),
+            (vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4]),
+            (
+                vec![2, 3, 7, 6],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+            ),
+            (
+                vec![3, 0, 4, 7],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+            ),
+            (
+                vec![0, 1, 5, 4],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+            ),
+            (
+                vec![1, 2, 6, 5],
+                vec![
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                    CarrierClass::Circle,
+                    CarrierClass::Line,
+                ],
+            ),
+        ];
+        let cyl_225_boundary =
+            LeafBoundary::from_parts(cyl_225_verts, cyl_225_faces).ok_or("cyl225 failed")?;
+        let ct2_leaves = vec![
+            LeafSolid::from_boundary(0, box_boundary2),
+            LeafSolid::from_boundary(1, cyl_225_boundary),
+        ];
+        let ct2_inc = super::super::incidence::Incidence::build(&ct2_leaves);
+        let ct_s_rim = SeedId {
+            edge_leaf: 1,
+            edge_lo: 0,
+            edge_hi: 3,
+            other_leaf: 0,
+            other_face: 3,
+            root: 0,
+        };
+        let ct_s_mer = SeedId {
+            edge_leaf: 1,
+            edge_lo: 3,
+            edge_hi: 7,
+            other_leaf: 0,
+            other_face: 0,
+            root: 0,
+        };
+        let ct_class = 0x4000_0000_0000_0002_u64;
+        let ct_ids = BTreeMap::from([(ct_s_rim, ct_class), (ct_s_mer, ct_class)]);
+        let ct_models = BTreeMap::from([(ct_s_rim, ct_rep), (ct_s_mer, ct_rep)]);
+        let ct_own = BTreeMap::from([(ct_s_rim, ct_rep), (ct_s_mer, ct_v_pt)]);
+        let ct_v_ids = BTreeMap::from([((1usize, 3usize), ct_v_id)]);
+        let ct_v_pts = BTreeMap::from([((1usize, 3usize), ct_v_pt)]);
+        let ct_renames = seed_vertex_renames_with_own_models(
+            &ct2_leaves,
+            &ct_ids,
+            &ct_models,
+            Some(&ct_own),
+            &ct_v_ids,
+            &ct_v_pts,
+            Some(&ct2_inc),
+        );
+        assert!(
+            ct_renames.is_empty(),
+            "spread class must not collapse corner-tangent box-x root onto V_cyl: {ct_renames:?}"
+        );
+        let _ = ct_v_pt;
+        Ok(())
+    }
+
+    #[test]
+    fn tangential_far_rot_seed_class_at_common_vertex_keeps_vertex_rename(
+    ) -> Result<(), &'static str> {
+        use super::super::float_trace::SeedId;
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+
+        let inv = 1.0 / 14.0_f64.sqrt();
+        let (kx, ky, kz) = (1.0 * inv, 2.0 * inv, 3.0 * inv);
+        let (s, c) = 0.7371_f64.sin_cos();
+        let omc = 1.0 - c;
+        let rot = [
+            [
+                c + kx * kx * omc,
+                kx * ky * omc - kz * s,
+                kx * kz * omc + ky * s,
+            ],
+            [
+                ky * kx * omc + kz * s,
+                c + ky * ky * omc,
+                ky * kz * omc - kx * s,
+            ],
+            [
+                kz * kx * omc - ky * s,
+                kz * ky * omc + kx * s,
+                c + kz * kz * omc,
+            ],
+        ];
+        let far_shift = [1234.5678_f64, -2345.6789_f64, 3456.7891_f64];
+        let xform = |p: [f64; 3]| -> [f64; 3] {
+            [
+                rot[0][0] * p[0] + rot[0][1] * p[1] + rot[0][2] * p[2] + far_shift[0],
+                rot[1][0] * p[0] + rot[1][1] * p[1] + rot[1][2] * p[2] + far_shift[1],
+                rot[2][0] * p[0] + rot[2][1] * p[1] + rot[2][2] * p[2] + far_shift[2],
+            ]
+        };
+
+        let build_cyl = |leaf_id: u64,
+                         r: f64,
+                         s0: f64,
+                         s1: f64,
+                         y_axis: bool|
+         -> Result<LeafSolid, &'static str> {
+            let local = |x: f64, y: f64, s_coord: f64| -> [f64; 3] {
+                if y_axis {
+                    xform([x, s_coord, -y])
+                } else {
+                    xform([x, y, s_coord])
+                }
+            };
+            let verts = vec![
+                local(r, 0.0, s0),
+                local(0.0, r, s0),
+                local(-r, 0.0, s0),
+                local(0.0, -r, s0),
+                local(r, 0.0, s1),
+                local(0.0, r, s1),
+                local(-r, 0.0, s1),
+                local(0.0, -r, s1),
+            ];
+            let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+            let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let mut faces = Vec::with_capacity(6);
+            for k in 0..4 {
+                let a = k;
+                let b = (k + 1) % 4;
+                let c_idx = b + 4;
+                let d = a + 4;
+                let [mx, my] = mid_xy[k];
+                let net = RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    vec![
+                        verts[a],
+                        local(mx, my, s0),
+                        verts[b],
+                        verts[d],
+                        local(mx, my, s1),
+                        verts[c_idx],
+                    ],
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                )
+                .ok_or("quarter cylinder rational net failed")?;
+                faces.push(LeafFaceInput {
+                    loop_: vec![a, b, c_idx, d],
+                    carriers: vec![
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                    ],
+                    holes: Vec::new(),
+                    hole_carriers: Vec::new(),
+                    net: Some(net),
+                    outer_uv: Vec::new(),
+                    hole_uvs: Vec::new(),
+                    carrier_id: None,
+                    span_uv_domain: None,
+                });
+            }
+            faces.push(LeafFaceInput {
+                loop_: vec![0, 3, 2, 1],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            faces.push(LeafFaceInput {
+                loop_: vec![4, 5, 6, 7],
+                carriers: vec![CarrierClass::Circle; 4],
+                holes: Vec::new(),
+                hole_carriers: Vec::new(),
+                net: None,
+                outer_uv: Vec::new(),
+                hole_uvs: Vec::new(),
+                carrier_id: None,
+                span_uv_domain: None,
+            });
+            let boundary =
+                LeafBoundary::from_face_inputs(verts, faces).ok_or("cyl boundary failed")?;
+            Ok(LeafSolid::from_boundary(leaf_id, boundary))
+        };
+
+        let leaves = vec![
+            build_cyl(0, 5.0, -10.0, 10.0, false)?,
+            build_cyl(1, 5.0, 0.0, 12.0, true)?,
+        ];
+        let incidence = super::super::incidence::Incidence::build(&leaves);
+        let v_pt = xform([5.0, 0.0, 0.0]);
+        let dz = 1.298e-6_f64; // H-3: test fixture far_rot tangential grazing drift matching ang90.tee_equal
+        let rep = xform([5.0, 0.0, dz]);
+        let v_id = 0x7600_0001_0000_0000_u64;
+        let s_grazing = SeedId {
+            edge_leaf: 0,
+            edge_lo: 0,
+            edge_hi: 4,
+            other_leaf: 1,
+            other_face: 0,
+            root: 0,
+        };
+        let s_exact = SeedId {
+            edge_leaf: 0,
+            edge_lo: 0,
+            edge_hi: 4,
+            other_leaf: 1,
+            other_face: 4,
+            root: 0,
+        };
+        let seed_class = 0x4000_0000_0000_0006_u64;
+        let ids = BTreeMap::from([(s_grazing, seed_class), (s_exact, seed_class)]);
+        let models = BTreeMap::from([(s_grazing, rep), (s_exact, rep)]);
+        let own = BTreeMap::from([(s_grazing, rep), (s_exact, v_pt)]);
+        let v_ids = BTreeMap::from([((1usize, 0usize), v_id)]);
+        let v_pts = BTreeMap::from([((1usize, 0usize), v_pt)]);
+        let renames = seed_vertex_renames_with_own_models(
+            &leaves,
+            &ids,
+            &models,
+            Some(&own),
+            &v_ids,
+            &v_pts,
+            Some(&incidence),
+        );
+        assert_eq!(renames.len(), 1);
+        assert_eq!(renames[0].0, seed_class);
+        assert_eq!(renames[0].1 .0, v_id);
+        Ok(())
     }
 }
