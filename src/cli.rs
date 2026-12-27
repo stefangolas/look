@@ -56,6 +56,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "init-config"
                 | "config-schema"
                 | "diff-config"
+                | "explain-config"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -86,6 +87,8 @@ pub enum Command {
     ConfigSchema(ConfigSchemaArgs),
     /// Compare two YAML render configs and emit deterministic field-level differences.
     DiffConfig(DiffConfigArgs),
+    /// Explain each normalized YAML config field's effective value and source (yaml vs default).
+    ExplainConfig(ExplainConfigArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -303,6 +306,14 @@ pub struct ConfigSchemaArgs {
 pub struct DiffConfigArgs {
     pub left: PathBuf,
     pub right: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ExplainConfigArgs {
+    pub config: PathBuf,
 
     #[arg(long)]
     pub json: bool,
@@ -993,6 +1004,125 @@ pub fn execute_diff_config(args: DiffConfigArgs) -> anyhow::Result<bool> {
                     "status": "error",
                     "left": args.left,
                     "right": args.right,
+                    "error": format!("{error:#}"),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+            Err(error)
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ExplainFieldEntry {
+    value: serde_json::Value,
+    source: &'static str,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ExplainConfigReport {
+    status: &'static str,
+    config: PathBuf,
+    fields: std::collections::BTreeMap<String, ExplainFieldEntry>,
+}
+
+fn insert_explained_section(
+    out: &mut std::collections::BTreeMap<String, ExplainFieldEntry>,
+    section: &str,
+    effective: serde_json::Value,
+    defaults: &serde_json::Value,
+) {
+    if let (serde_json::Value::Object(eff_map), serde_json::Value::Object(def_map)) =
+        (effective, defaults)
+    {
+        for (key, value) in eff_map {
+            let source = match def_map.get(&key) {
+                Some(default_val) if default_val == &value => "default",
+                _ => "yaml",
+            };
+            out.insert(
+                format!("{section}.{key}"),
+                ExplainFieldEntry { value, source },
+            );
+        }
+    }
+}
+
+fn explain_normalized_config(
+    config_path: &Path,
+    config: &NormalizedConfig,
+) -> anyhow::Result<ExplainConfigReport> {
+    let mut fields = std::collections::BTreeMap::new();
+    let default_scene = serde_json::json!({
+        "up_axis": UpAxis::Y,
+        "units": serde_json::Value::Null,
+    });
+    insert_explained_section(
+        &mut fields,
+        "scene",
+        serde_json::to_value(&config.scene)?,
+        &default_scene,
+    );
+    insert_explained_section(
+        &mut fields,
+        "render",
+        serde_json::to_value(&config.render)?,
+        &serde_json::to_value(RenderConfig::default())?,
+    );
+    insert_explained_section(
+        &mut fields,
+        "lighting",
+        serde_json::to_value(&config.lighting)?,
+        &serde_json::to_value(LightingConfig::default())?,
+    );
+    insert_explained_section(
+        &mut fields,
+        "output",
+        serde_json::to_value(&config.output)?,
+        &serde_json::to_value(OutputConfig::default())?,
+    );
+    fields.insert(
+        "views".to_owned(),
+        ExplainFieldEntry {
+            value: serde_json::to_value(&config.views)?,
+            source: "yaml",
+        },
+    );
+    Ok(ExplainConfigReport {
+        status: "ok",
+        config: config_path.to_path_buf(),
+        fields,
+    })
+}
+
+fn format_explain_config_human(report: &ExplainConfigReport) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    let _ = writeln!(out, "config: {}", report.config.display());
+    for (field, entry) in &report.fields {
+        let _ = writeln!(out, "  {field}: {} [{}]", entry.value, entry.source);
+    }
+    out
+}
+
+pub fn execute_explain_config(args: ExplainConfigArgs) -> anyhow::Result<()> {
+    let result = NormalizedConfig::from_yaml(&args.config)
+        .and_then(|config| explain_normalized_config(&args.config, &config));
+    match result {
+        Ok(report) => {
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", format_explain_config_human(&report));
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if args.json {
+                let payload = serde_json::json!({
+                    "status": "error",
+                    "config": args.config,
                     "error": format!("{error:#}"),
                 });
                 println!("{}", serde_json::to_string_pretty(&payload)?);
@@ -2303,6 +2433,63 @@ sheet: contact
         assert!(format_config_diff_human(&diff_a).contains("diff background:"));
 
         let bad_yaml = b"version: 99\n";
+        assert!(NormalizedConfig::from_yaml_bytes(bad_yaml, Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn explain_config_reports_yaml_vs_default_sources_deterministically() {
+        let args = vec![
+            OsString::from("look"),
+            OsString::from("explain-config"),
+            OsString::from("job.yaml"),
+        ];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "explain-config", "job.yaml", "--json"]).unwrap();
+        match parsed.command {
+            Command::ExplainConfig(explain) => {
+                assert_eq!(explain.config, PathBuf::from("job.yaml"));
+                assert!(explain.json);
+            }
+            _ => panic!("expected explain-config command"),
+        }
+
+        let yaml = br#"
+version: 1
+scene:
+  source: part.glb
+render:
+  background: studio
+  atlas_gap: 8
+lighting:
+  preset: blueprint
+sheet: contact
+"#;
+        let cfg = NormalizedConfig::from_yaml_bytes(yaml, Path::new(".")).unwrap();
+        let report_a = explain_normalized_config(Path::new("job.yaml"), &cfg).unwrap();
+        let report_b = explain_normalized_config(Path::new("job.yaml"), &cfg).unwrap();
+        assert_eq!(report_a, report_b);
+        assert_eq!(report_a.status, "ok");
+
+        assert_eq!(report_a.fields["scene.source"].source, "yaml");
+        assert_eq!(report_a.fields["scene.up_axis"].source, "default");
+        assert_eq!(report_a.fields["render.background"].source, "yaml");
+        assert_eq!(report_a.fields["render.atlas_gap"].source, "yaml");
+        assert_eq!(report_a.fields["render.padding"].source, "default");
+        assert_eq!(report_a.fields["lighting.preset"].source, "yaml");
+        assert_eq!(report_a.fields["lighting.ambient"].source, "default");
+        assert_eq!(report_a.fields["output.naming"].source, "default");
+        assert_eq!(report_a.fields["views"].source, "yaml");
+
+        let human = format_explain_config_human(&report_a);
+        assert!(human.contains("render.background: \"studio\" [yaml]"));
+        assert!(human.contains("render.padding: 0.0 [default]"));
+        let keys: Vec<&String> = report_a.fields.keys().collect();
+        let mut sorted = keys.clone();
+        sorted.sort();
+        assert_eq!(keys, sorted);
+
+        let bad_yaml = b"version: 1\nscene:\n  source: part.glb\nextra: true\n";
         assert!(NormalizedConfig::from_yaml_bytes(bad_yaml, Path::new(".")).is_err());
     }
 }
