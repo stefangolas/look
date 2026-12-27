@@ -702,7 +702,15 @@ where
 impl IncludeCurve<NurbsCurve<Vector3>> for NurbsSurface<Vector3> {
     #[inline(always)]
     fn include(&self, curve: &NurbsCurve<Vector3>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points()
+            .iter()
+            .flat_map(|row| row.iter())
+            .chain(curve.control_points().iter())
+            .map(|p| p.magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.subs(curve.knot_vec()[0]);
             let mut hint = match self.search_parameter(pt, None, INCLUDE_CURVE_TRIALS) {
@@ -752,7 +760,20 @@ impl IncludeCurve<NurbsCurve<Vector3>> for NurbsSurface<Vector3> {
 impl IncludeCurve<BSplineCurve<Point3>> for NurbsSurface<Vector4> {
     #[inline(always)]
     fn include(&self, curve: &BSplineCurve<Point3>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points()
+            .iter()
+            .flat_map(|row| row.iter())
+            .map(|p| EuclideanSpace::to_vec(p.to_point()).magnitude())
+            .chain(
+                curve
+                    .control_points
+                    .iter()
+                    .map(|p| EuclideanSpace::to_vec(*p).magnitude()),
+            )
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.front();
             let mut hint = match self.search_parameter(pt, None, INCLUDE_CURVE_TRIALS) {
@@ -802,7 +823,15 @@ impl IncludeCurve<BSplineCurve<Point3>> for NurbsSurface<Vector4> {
 impl IncludeCurve<NurbsCurve<Vector4>> for NurbsSurface<Vector4> {
     #[inline(always)]
     fn include(&self, curve: &NurbsCurve<Vector4>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points()
+            .iter()
+            .flat_map(|row| row.iter())
+            .chain(curve.control_points().iter())
+            .map(|p| EuclideanSpace::to_vec(p.to_point()).magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.front();
             let mut hint = match self.search_parameter(pt, None, INCLUDE_CURVE_TRIALS) {

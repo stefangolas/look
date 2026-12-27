@@ -26,8 +26,17 @@ impl Revolution {
     }
     #[inline(always)]
     fn contains(self, p: Point3) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
-        ctx.is_small_len((p - self.origin).cross(self.axis).magnitude()) // BG-TOL-001: model
+        let d = (p - self.origin).magnitude();
+        let scale = if d.is_finite() && d > 0.0 {
+            d.max(1.0)
+        } else {
+            1.0
+        };
+        let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return false;
+        };
+        ctx.value
+            .is_small_len((p - self.origin).cross(self.axis).magnitude()) // BG-TOL-001: model
     }
     #[inline(always)]
     fn proj_point(&self, p: Point3) -> Point2 {
@@ -164,25 +173,33 @@ impl<C: ParametricCurve3D> ParametricSurface for RevolutedCurve<C> {
 impl<C: ParametricCurve3D + BoundedCurve> ParametricSurface3D for RevolutedCurve<C> {
     #[inline(always)]
     fn normal(&self, u: f64, v: f64) -> Vector3 {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let (u0, u1) = self.curve.range_tuple();
-        let (uder, vder) = if ctx.is_small_ratio(u - u0) {
+        let on_axis_at = |pt: Point3| {
+            let lever = (pt - self.origin()).magnitude();
+            let scale = if lever.is_finite() && lever > 0.0 {
+                lever.max(1.0)
+            } else {
+                1.0
+            };
+            let radius = self.axis().cross(pt - self.origin());
+            let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+                return false;
+            };
+            ctx.value.is_small_len(radius.magnitude()) // BG-TOL-001: model
+        };
+        let (uder, vder) = if (u - u0).abs() <= TOLERANCE {
             // BG-TOL-001: param
             let pt = self.curve.subs(u);
-            let radius = self.axis().cross(pt - self.origin());
-            if ctx.is_small_len(radius.magnitude()) {
-                // BG-TOL-001: model
+            if on_axis_at(pt) {
                 let uder = self.curve.der(u);
                 (uder, self.axis().cross(uder))
             } else {
                 (self.uder(u, v), self.vder(u, v))
             }
-        } else if ctx.is_small_ratio(u - u1) {
+        } else if (u - u1).abs() <= TOLERANCE {
             // BG-TOL-001: param
             let pt = self.curve.subs(u);
-            let radius = self.axis().cross(pt - self.origin());
-            if ctx.is_small_len(radius.magnitude()) {
-                // BG-TOL-001: model
+            if on_axis_at(pt) {
                 let uder = self.curve.der(u);
                 (uder, uder.cross(self.axis()))
             } else {
@@ -383,6 +400,25 @@ impl<C: ParametricCurve3D + BoundedCurve> RevolutedCurve<C> {
     }
 }
 
+fn revolved_tolerance_ctx<C: ParametricCurve3D + BoundedCurve>(
+    rev: &RevolutedCurve<C>,
+    points: &[Point3],
+) -> Option<ToleranceCtx> {
+    let mut scale = 1.0_f64;
+    for p in [rev.curve.front(), rev.curve.back()]
+        .iter()
+        .chain(points.iter())
+    {
+        let d = (*p - rev.origin()).magnitude();
+        if d.is_finite() && d > scale {
+            scale = d;
+        }
+    }
+    ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()
+        .map(|cert| cert.value)
+}
+
 impl<C: ParametricCurve3D + BoundedCurve> SearchParameter<D2> for RevolutedCurve<C> {
     type Point = Point3;
     fn search_parameter<H: Into<SPHint2D>>(
@@ -391,7 +427,7 @@ impl<C: ParametricCurve3D + BoundedCurve> SearchParameter<D2> for RevolutedCurve
         hint: H,
         trials: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = revolved_tolerance_ctx(self, &[point])?;
         let (t0, t1) = self.curve.range_tuple();
         if self.is_front_fixed() && ctx.near_pt(self.curve.front(), point) {
             // BG-TOL-001: model
@@ -454,7 +490,7 @@ impl<C: ParametricCurve3D + BoundedCurve> SearchNearestParameter<D2> for Revolut
         hint: H,
         trials: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = revolved_tolerance_ctx(self, &[point])?;
         let (t0, t1) = self.curve.range_tuple();
         let on_axis = move |o: Point3, normal: Vector3| {
             let op = point - o;

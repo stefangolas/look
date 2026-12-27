@@ -46,8 +46,14 @@ impl ContactCircle {
         surface1: &impl FilletableSurface,
         radius: f64,
     ) -> Option<Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let (p, der) = point_on_curve;
+        let scale = [EuclideanSpace::to_vec(p).magnitude(), radius.abs()]
+            .into_iter()
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let (mut p0, mut p1) = (p, p);
         let (mut u0, mut v0) = surface0.search_parameter(p0, None, 100)?;
         let (mut u1, mut v1) = surface1.search_parameter(p1, None, 100)?;
