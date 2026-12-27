@@ -1563,7 +1563,36 @@ pub(in crate::boolean) fn seed_identities_with(
             }
             continue;
         }
-        let (keep, drop) = if seeds[root_a].id.key() <= seeds[root_b].id.key() {
+        let keep_left = if seeds[root_a].id.edge_leaf == seeds[root_b].id.edge_leaf {
+            seeds[root_a].id.key() <= seeds[root_b].id.key()
+        } else {
+            let mut corner_rep_rank = |seed: &super::float_trace::EdgeFaceSeed| {
+                leaves.map_or((false, false), |ls| {
+                    let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
+                    let edge_straight = straight_edge_cache
+                        .entry(edge)
+                        .or_insert_with(|| straight_edge_endpoints(ls, edge, geometric_straight))
+                        .is_some();
+                    let face_planar = cached_planar_face(
+                        &mut face_planar_cache,
+                        ls,
+                        (seed.id.other_leaf, seed.id.other_face),
+                    );
+                    (face_planar, edge_straight)
+                })
+            };
+            let ra = &seeds[root_a];
+            let rb = &seeds[root_b];
+            corner_rep_rank(ra)
+                .cmp(&corner_rep_rank(rb))
+                .then_with(|| ra.edge_side_gap.total_cmp(&rb.edge_side_gap))
+                .then_with(|| ra.model[0].total_cmp(&rb.model[0]))
+                .then_with(|| ra.model[1].total_cmp(&rb.model[1]))
+                .then_with(|| ra.model[2].total_cmp(&rb.model[2]))
+                .then_with(|| ra.id.key().cmp(&rb.id.key()))
+                .is_le()
+        };
+        let (keep, drop) = if keep_left {
             (root_a, root_b)
         } else {
             (root_b, root_a)
