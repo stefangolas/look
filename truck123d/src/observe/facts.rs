@@ -20,7 +20,7 @@
 //! pure function of the realized value's witness.
 //!
 //! The volume is report-only (P4, spec section 5): a bad or coarse enclosure is
-//! reported and flagged ([`Facts::volume_flagged`]) but NEVER gates. The R7
+//! reported and flagged (`Facts::volume_flagged`) but NEVER gates. The R7
 //! checker `check_facts` compares the reported facts against the realized
 //! object's own certified boundary and never refuses on a volume value.
 
@@ -223,9 +223,12 @@ pub(crate) fn boundary_of(realized: &Realized) -> Option<CertifiedBoundary> {
 pub struct Facts {
     bbox: [[f64; 3]; 2],
     volume: f64,
+    #[cfg(test)]
     volume_bracket: [f64; 2],
     faces: usize,
+    #[cfg(test)]
     valid: bool,
+    #[cfg(test)]
     volume_flagged: bool,
 }
 
@@ -241,15 +244,23 @@ impl Facts {
         faces: usize,
         valid: bool,
     ) -> Self {
+        #[cfg(test)]
         let ordered = volume_bracket[0].is_finite()
             && volume_bracket[1].is_finite()
             && volume_bracket[0] <= volume_bracket[1];
+        #[cfg(not(test))]
+        let _ = volume_bracket;
+        #[cfg(not(test))]
+        let _ = valid;
         Self {
             bbox,
             volume,
+            #[cfg(test)]
             volume_bracket,
             faces,
+            #[cfg(test)]
             valid,
+            #[cfg(test)]
             volume_flagged: !ordered,
         }
     }
@@ -265,6 +276,7 @@ impl Facts {
     }
 
     /// The certified volume bracket.
+    #[cfg(test)]
     pub(crate) const fn volume_bracket(&self) -> [f64; 2] {
         self.volume_bracket
     }
@@ -275,12 +287,14 @@ impl Facts {
     }
 
     /// Whether the R6 postcondition held.
+    #[cfg(test)]
     pub(crate) const fn valid(&self) -> bool {
         self.valid
     }
 
     /// Whether the volume enclosure is not finite and ordered. A flagged
     /// measurement is still reported in full; it never refuses a stage.
+    #[cfg(test)]
     pub(crate) const fn volume_flagged(&self) -> bool {
         self.volume_flagged
     }
