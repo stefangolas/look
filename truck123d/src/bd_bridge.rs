@@ -2709,7 +2709,6 @@ impl truck_epistemics::BooleanWithPolicy<crate::facade::ModeValue, TreeNode>
 /// recorded, never gating: the new path always delivers when P1/P2 hold. The
 /// `LocatedRefusal` error is the frozen C1 shape (build spec s5), so the size
 /// lint is allowed rather than changing the contract.
-#[allow(clippy::result_large_err)]
 pub fn canonical_boolean_with_policy(
     a: &TreeNode,
     op: crate::facade::ModeValue,
@@ -3467,7 +3466,6 @@ pub struct NaryFuseOutcome {
 /// envelope conflict graph is conservative and the coloring deterministic
 /// (T6.3/T6.4); a grouped plan that finds an intra-group conflict is a bug the
 /// `tool_tool_contact_solves` self-check makes visible.
-#[allow(clippy::result_large_err)]
 pub fn fuse_nary(
     base: &TreeNode,
     tools: &[TreeNode],
@@ -4036,7 +4034,6 @@ pub fn default_construction_policy() -> truck_epistemics::Policy {
 /// A swept-carrier pair is the landed funnel arm (BC-030's descope discipline):
 /// the C2 entry refuses the not-yet-wired spline pipeline with the same typed
 /// P2 refusal the face keeps, so the walker consults it and propagates it.
-#[allow(clippy::result_large_err)]
 pub fn tree_boolean_with_policy(
     node: &TreeNode,
     policy: &truck_epistemics::Policy,
@@ -4051,7 +4048,6 @@ pub fn tree_boolean_with_policy(
 /// (S3's RootKey identity governs; never a global frontier) and renders the D7
 /// coverage verdict. Report-only: the frontier shapes the verdict label, never
 /// the geometry (R0.5/R6).
-#[allow(clippy::result_large_err)]
 pub fn tree_boolean_with_coverage(
     node: &TreeNode,
     policy: &truck_epistemics::Policy,
@@ -4294,7 +4290,6 @@ impl CoverageRecorder {
 /// the BC-076-routed execution under the default construction policy. This is
 /// the D7 preview-tier coverage half R2/R6 requires be reported.
 #[allow(dead_code)]
-#[allow(clippy::result_large_err)]
 pub fn realization_coverage(
     node: &TreeNode,
 ) -> Result<CoverageVerdict, truck_epistemics::LocatedRefusal> {

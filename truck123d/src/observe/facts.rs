@@ -1,10 +1,8 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
 // `Result<_, Cause>` is the frozen section 6 stage shape; `Cause` is a rich
-// evidence record by design, so the large-error lint is allowed here rather
-// than boxing (which would change every stage signature). Same disposition as
-// `truck-epistemics::realize` and `realize/mod.rs`.
-#![allow(clippy::result_large_err)]
+// evidence record by design, so the large-error lint is allowed at the
+// workspace level rather than boxing (which would change every stage signature).
 
 //! R7-observe: the measured facts of a realized solid (`realize.yaml`, T6).
 //!
