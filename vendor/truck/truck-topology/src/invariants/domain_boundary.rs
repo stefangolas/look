@@ -65,7 +65,6 @@ pub fn check<P, C, S>(face: &Face<P, C, S>) -> Outcome<()> {
 }
 
 #[cfg(test)]
-#[allow(clippy::indexing_slicing)] // H-1: test-only indexing of hand-built face witnesses over `()`, not a kernel path
 mod tests {
     #![deny(clippy::unwrap_used)]
     use super::*;
@@ -73,11 +72,11 @@ mod tests {
 
     #[test]
     fn domain_boundary_closed_wires_hold() {
-        let v = Vertex::news([(); 3]);
+        let [v0, v1, v2] = [(); 3].map(|()| Vertex::new(()));
         let wire = wire![
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[0], ()),
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v0, ()),
         ];
         let face = Face::new(vec![wire], ());
         let out = check(&face);
@@ -89,8 +88,8 @@ mod tests {
 
     #[test]
     fn domain_boundary_open_wire_violates() {
-        let v = Vertex::news([(); 3]);
-        let wire = wire![Edge::new(&v[0], &v[1], ()), Edge::new(&v[1], &v[2], ()),];
+        let [v0, v1, v2] = [(); 3].map(|()| Vertex::new(()));
+        let wire = wire![Edge::new(&v0, &v1, ()), Edge::new(&v1, &v2, ()),];
         assert!(!wire.is_closed());
         // `Face::new` would refuse the non-closed wire (remove_try panics), so
         // the violating witness is built unchecked.
@@ -118,11 +117,11 @@ mod tests {
 
     #[test]
     fn domain_boundary_certificate_names_the_invariant() {
-        let v = Vertex::news([(); 3]);
+        let [v0, v1, v2] = [(); 3].map(|()| Vertex::new(()));
         let wire = wire![
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[0], ()),
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v0, ()),
         ];
         let face = Face::new(vec![wire], ());
         let out = check(&face);

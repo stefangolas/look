@@ -83,10 +83,6 @@ pub fn check<P, C, S>(shell: &Shell<P, C, S>) -> Outcome<()> {
 #[cfg(test)]
 mod tests {
     #![deny(clippy::unwrap_used)]
-    // The witnesses below are copied verbatim from `singular_vertices`' own
-    // doctests in shell.rs; array/Vec indexing there is test scaffolding, not
-    // a kernel data path (the invariants module otherwise denies indexing).
-    #![allow(clippy::indexing_slicing)]
 
     use super::*;
     use crate::*;
@@ -94,20 +90,20 @@ mod tests {
     /// A genuinely closed manifold witness: the tetrahedron. Each edge is used
     /// by exactly two faces of opposite sense and each face reuses no edge id.
     fn closed_tetrahedron_shell() -> Shell<(), (), ()> {
-        let v = Vertex::news([(); 4]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[0], &v[2], ()),
-            Edge::new(&v[0], &v[3], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[3], ()),
-            Edge::new(&v[1], &v[3], ()),
+        let [v0, v1, v2, v3] = [(); 4].map(|()| Vertex::new(()));
+        let [e0, e1, e2, e3, e4, e5] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v0, &v2, ()),
+            Edge::new(&v0, &v3, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v3, ()),
+            Edge::new(&v1, &v3, ()),
         ];
         let wire = vec![
-            wire![&edge[0], &edge[3], &edge[1].inverse()],
-            wire![&edge[0].inverse(), &edge[2], &edge[5].inverse()],
-            wire![&edge[1], &edge[4], &edge[2].inverse()],
-            wire![&edge[3].inverse(), &edge[5], &edge[4].inverse()],
+            wire![&e0, &e3, &e1.inverse()],
+            wire![&e0.inverse(), &e2, &e5.inverse()],
+            wire![&e1, &e4, &e2.inverse()],
+            wire![&e3.inverse(), &e5, &e4.inverse()],
         ];
         let shell: Shell<_, _, _> = wire.into_iter().map(|w| Face::new(vec![w], ())).collect();
         assert_eq!(shell.shell_condition(), ShellCondition::Closed);
@@ -133,33 +129,33 @@ mod tests {
     fn vertex_link_singular_vertex_violates() {
         // The closed-and-connected singular witness from singular_vertices'
         // doctest: v[0] is the vertex whose link is not a single cycle.
-        let v = Vertex::news([(); 7]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()), // 0
-            Edge::new(&v[0], &v[2], ()), // 1
-            Edge::new(&v[0], &v[3], ()), // 2
-            Edge::new(&v[1], &v[2], ()), // 3
-            Edge::new(&v[2], &v[3], ()), // 4
-            Edge::new(&v[3], &v[1], ()), // 5
-            Edge::new(&v[0], &v[4], ()), // 6
-            Edge::new(&v[0], &v[5], ()), // 7
-            Edge::new(&v[0], &v[6], ()), // 8
-            Edge::new(&v[4], &v[5], ()), // 9
-            Edge::new(&v[5], &v[6], ()), // 10
-            Edge::new(&v[6], &v[4], ()), // 11
+        let [v0, v1, v2, v3, v4, v5, v6] = [(); 7].map(|()| Vertex::new(()));
+        let [e0, e1, e2, e3, e4, e5, e6, e7, e8, e9, e10, e11] = [
+            Edge::new(&v0, &v1, ()), // 0
+            Edge::new(&v0, &v2, ()), // 1
+            Edge::new(&v0, &v3, ()), // 2
+            Edge::new(&v1, &v2, ()), // 3
+            Edge::new(&v2, &v3, ()), // 4
+            Edge::new(&v3, &v1, ()), // 5
+            Edge::new(&v0, &v4, ()), // 6
+            Edge::new(&v0, &v5, ()), // 7
+            Edge::new(&v0, &v6, ()), // 8
+            Edge::new(&v4, &v5, ()), // 9
+            Edge::new(&v5, &v6, ()), // 10
+            Edge::new(&v6, &v4, ()), // 11
         ];
         let wire = vec![
-            wire![&edge[0].inverse(), &edge[1], &edge[3].inverse()],
-            wire![&edge[1].inverse(), &edge[2], &edge[4].inverse()],
-            wire![&edge[2].inverse(), &edge[0], &edge[5].inverse()],
-            wire![&edge[3], &edge[4], &edge[5]],
-            wire![&edge[6].inverse(), &edge[7], &edge[9].inverse()],
-            wire![&edge[7].inverse(), &edge[8], &edge[10].inverse()],
-            wire![&edge[8].inverse(), &edge[6], &edge[11].inverse()],
-            wire![&edge[9], &edge[10], &edge[11]],
+            wire![&e0.inverse(), &e1, &e3.inverse()],
+            wire![&e1.inverse(), &e2, &e4.inverse()],
+            wire![&e2.inverse(), &e0, &e5.inverse()],
+            wire![&e3, &e4, &e5],
+            wire![&e6.inverse(), &e7, &e9.inverse()],
+            wire![&e7.inverse(), &e8, &e10.inverse()],
+            wire![&e8.inverse(), &e6, &e11.inverse()],
+            wire![&e9, &e10, &e11],
         ];
         let shell: Shell<_, _, _> = wire.into_iter().map(|w| Face::new(vec![w], ())).collect();
-        assert_eq!(shell.singular_vertices(), vec![v[0].clone()]);
+        assert_eq!(shell.singular_vertices(), vec![v0]);
         let outcome = check(&shell);
         assert!(
             matches!(
@@ -181,13 +177,13 @@ mod tests {
         // path of two edges rather than a cycle, and `singular_vertices` is
         // empty. The S^1 single-cycle proposition is NOT certified off a
         // closed shell, so the checker refuses instead of over-certifying.
-        let v = Vertex::news([(), (), ()]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[0], ()),
+        let [v0, v1, v2] = [(); 3].map(|()| Vertex::new(()));
+        let [e0, e1, e2] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v0, ()),
         ];
-        let shell: Shell<_, _, _> = vec![Face::new(vec![wire![&edge[0], &edge[1], &edge[2]]], ())]
+        let shell: Shell<_, _, _> = vec![Face::new(vec![wire![&e0, &e1, &e2]], ())]
             .into_iter()
             .collect();
         assert!(shell.singular_vertices().is_empty());
@@ -202,13 +198,13 @@ mod tests {
         // The open single triangle: three edges, one face, every vertex link
         // is a connected path of two edges rather than a cycle. The closure
         // precondition is not established, so the checker must refuse.
-        let v = Vertex::news([(), (), ()]);
-        let edge = [
-            Edge::new(&v[0], &v[1], ()),
-            Edge::new(&v[1], &v[2], ()),
-            Edge::new(&v[2], &v[0], ()),
+        let [v0, v1, v2] = [(); 3].map(|()| Vertex::new(()));
+        let [e0, e1, e2] = [
+            Edge::new(&v0, &v1, ()),
+            Edge::new(&v1, &v2, ()),
+            Edge::new(&v2, &v0, ()),
         ];
-        let shell: Shell<_, _, _> = vec![Face::new(vec![wire![&edge[0], &edge[1], &edge[2]]], ())]
+        let shell: Shell<_, _, _> = vec![Face::new(vec![wire![&e0, &e1, &e2]], ())]
             .into_iter()
             .collect();
         assert_ne!(shell.shell_condition(), ShellCondition::Closed);
