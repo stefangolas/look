@@ -149,10 +149,91 @@ pub(super) fn polyline_gap_uv_within(
     true
 }
 
+fn uv_arc_len(arc: &FaceArc) -> f64 {
+    arc.points
+        .windows(2)
+        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+        .sum()
+}
+
+fn cmp_point<const K: usize>(a: &[f64; K], b: &[f64; K]) -> std::cmp::Ordering {
+    for d in 0..K {
+        let ord = a[d].total_cmp(&b[d]);
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+fn is_forward_pts<const K: usize>(pts: &[[f64; K]]) -> bool {
+    for (a, b) in pts.iter().zip(pts.iter().rev()) {
+        let ord = cmp_point(a, b);
+        if ord != std::cmp::Ordering::Equal {
+            return ord == std::cmp::Ordering::Less;
+        }
+    }
+    true
+}
+
+fn cmp_pts_sym<const K: usize>(a: &[[f64; K]], b: &[[f64; K]]) -> std::cmp::Ordering {
+    let len_ord = a.len().cmp(&b.len());
+    if len_ord != std::cmp::Ordering::Equal {
+        return len_ord;
+    }
+    let fa = is_forward_pts(a);
+    let fb = is_forward_pts(b);
+    for idx in 0..a.len() {
+        let pa = &a[if fa { idx } else { a.len() - 1 - idx }];
+        let pb = &b[if fb { idx } else { b.len() - 1 - idx }];
+        let ord = cmp_point(pa, pb);
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+/// Leaf- and ordinal-independent ordering so kept-arc selection is symmetric
+/// under CSG operand reversal (`rev`), breaking ties only by geometry first.
+fn cmp_face_arc_symmetric(lhs: &FaceArc, rhs: &FaceArc) -> std::cmp::Ordering {
+    lhs.ids
+        .len()
+        .cmp(&rhs.ids.len())
+        .then_with(|| uv_arc_len(lhs).total_cmp(&uv_arc_len(rhs)))
+        .then_with(|| cmp_pts_sym(&lhs.points, &rhs.points))
+        .then_with(|| cmp_pts_sym(&lhs.canonical, &rhs.canonical))
+        .then_with(|| lhs.ids.cmp(&rhs.ids))
+        .then_with(|| lhs.origin.cmp(&rhs.origin))
+        .then_with(|| lhs.partner.cmp(&rhs.partner))
+}
+
 pub(super) fn drop_coincident_runs_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
+    if !out.values().any(|arcs| arcs.len() >= 2) {
+        super::witness::event_by("cover", "coincident_run_cut", 0); // @witness(cover.coincident_run_cut)
+        return;
+    }
+    // Snapshot station IDs per (face, curve_ordinal, partner_face) before
+    // draining `out`, so we never drop `b[from_b..=to_b]` if `a[low_a..=high_a]`
+    // introduces unshared interior stations missing on `b`'s partner face.
+    type PartnerStationKey = (usize, (usize, u32));
+    let mut partner_stations: BTreeMap<(usize, u32), BTreeMap<PartnerStationKey, BTreeSet<u64>>> =
+        BTreeMap::new();
+    for (&face, arcs) in out.iter() {
+        for arc in arcs {
+            if let Some((ord, partner)) = arc.origin {
+                partner_stations
+                    .entry(face)
+                    .or_default()
+                    .entry((ord, partner))
+                    .or_default()
+                    .extend(arc.ids.iter().copied());
+            }
+        }
+    }
     let mut work_faces: Vec<((usize, u32), Vec<FaceArc>)> = Vec::new();
     for (&key, arcs) in out.iter_mut() {
         if arcs.len() >= 2 {
@@ -168,7 +249,8 @@ pub(super) fn drop_coincident_runs_with(
         let mut stamp: u32 = 0;
         let total = arcs_in.len();
         let mut work: Vec<FaceArc> = arcs_in.clone();
-        work.reverse();
+        // Sort in reverse symmetric order so `work.pop()` visits smallest first.
+        work.sort_by(|lhs, rhs| cmp_face_arc_symmetric(rhs, lhs));
         let mut kept: Vec<FaceArc> = Vec::with_capacity(total);
         let mut carriers: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
         let mut first_pos_maps: Vec<Option<rustc_hash::FxHashMap<u64, usize>>> =
@@ -236,6 +318,11 @@ pub(super) fn drop_coincident_runs_with(
                 } else {
                     None
                 };
+            let b_partner_ids = b.origin.and_then(|(b_ord, b_partner)| {
+                partner_stations
+                    .get(&b_partner)
+                    .and_then(|by_origin| by_origin.get(&(b_ord, *key)))
+            });
             'earlier: for &earlier in &candidates {
                 let a = &kept[earlier];
                 let first_in_a_map = first_pos_maps[earlier].as_ref();
@@ -268,6 +355,14 @@ pub(super) fn drop_coincident_runs_with(
                     if high_a == low_a || a.ids[low_a + 1..high_a].iter().any(|&id| b_contains(id))
                     {
                         continue;
+                    }
+                    if let Some(partner_ids) = b_partner_ids {
+                        if a.ids[low_a + 1..high_a]
+                            .iter()
+                            .any(|id| !partner_ids.contains(id))
+                        {
+                            continue;
+                        }
                     }
                     let run_b = &b.points[from_b..=to_b];
                     let run_a = &a.points[low_a..=high_a];
@@ -3310,8 +3405,11 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     // no axis-aligned plane piles up at one coordinate. By Cauchy-Schwarz,
     // |p.d - q.d| <= ||p - q||, so scanning proj_j - proj_i <= sweep_tol has
     // zero false negatives while avoiding 27-cell hash-grid probing.
+    // Cross-arc interior `0x5...` points weld only when exact (`exact_at`),
+    // matching `unify_coincident_shared_points` so distinct micrometre curves stay separate.
     const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
-    let sweep_tol = gap_limit * (1.0 + 1.0e-9) + 1.0e-15;
+    let exact_cell = super::incidence::exact_at(&[[max_abs, max_abs, max_abs]]).max(1.0e-12); // H-3: floor matches unify_coincident_shared_points sweep cell
+    let sweep_tol = exact_cell * (1.0 + 1.0e-9) + 1.0e-15; // H-3: dimensionless Cauchy-Schwarz margin
     let mut swept: Vec<(f64, usize)> = points
         .iter()
         .enumerate()
@@ -3336,9 +3434,9 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             if id_i == id_j {
                 continue;
             }
-            if (pi[0] - pj[0]).abs() <= gap_limit
-                && (pi[1] - pj[1]).abs() <= gap_limit
-                && (pi[2] - pj[2]).abs() <= gap_limit
+            if (pi[0] - pj[0]).abs() <= exact_cell
+                && (pi[1] - pj[1]).abs() <= exact_cell
+                && (pi[2] - pj[2]).abs() <= exact_cell
             {
                 let (lo, hi) = if idx_i < idx_j {
                     (idx_i, idx_j)
@@ -3388,11 +3486,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             + (model[1] - other_model[1]).powi(2)
             + (model[2] - other_model[2]).powi(2))
         .sqrt();
-        if gap <= gap_limit {
+        let pair_limit = super::incidence::exact_at(&[*model, *other_model]);
+        if gap <= pair_limit {
             let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
             if a != b {
                 let merged = merge_boxes(cluster_box[a], cluster_box[b]);
-                if box_diag(merged) > 2.0 * gap_limit {
+                let max_diag = 2.0 * super::incidence::exact_at(&[merged.0, merged.1]);
+                if box_diag(merged) > max_diag {
                     super::witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
                     continue;
                 }
@@ -4371,5 +4471,126 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
         partner: arc.partner,
         origin: arc.origin,
         also: arc.also,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn drop_coincident_runs_keeps_partner_copies_consistent_and_symmetric() {
+        let (f0, f1, f2) = ((0usize, 3u32), (1usize, 3u32), (2usize, 2u32));
+        let (s0, s1) = (shared_seed_identity(8), shared_seed_identity(20));
+        let a_mid = shared_arc_identity(62, 1);
+        let b_mid = shared_arc_identity(71, 1);
+
+        let arc_01 = FaceArc {
+            points: vec![[0.2, 0.0], [0.2, 0.5], [0.2, 1.0]],
+            ids: vec![s0, a_mid, s1],
+            canonical: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 10.0], [0.0, 0.0, 20.0]],
+            partner: Some(1),
+            origin: Some((62, f1)),
+            also: Vec::new(),
+        };
+        let arc_10 = FaceArc {
+            origin: Some((62, f0)),
+            partner: Some(0),
+            ..arc_01.clone()
+        };
+        let arc_02 = FaceArc {
+            points: vec![[0.2, 0.0], [0.2, 0.5], [0.2, 1.0]],
+            ids: vec![s0, b_mid, s1],
+            canonical: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 10.0], [0.0, 0.0, 20.0]],
+            partner: Some(2),
+            origin: Some((71, f2)),
+            also: Vec::new(),
+        };
+        let arc_20 = FaceArc {
+            origin: Some((71, f0)),
+            partner: Some(0),
+            ..arc_02.clone()
+        };
+
+        let mut out = BTreeMap::new();
+        out.insert(f0, vec![arc_01, arc_02]);
+        out.insert(f1, vec![arc_10]);
+        out.insert(f2, vec![arc_20]);
+        drop_coincident_runs_with(&mut out, &BTreeSet::new());
+
+        assert_eq!(
+            out[&f0].len(),
+            2,
+            "must not drop arc when partner lacks unshared interior id"
+        );
+        assert_eq!(out[&f0][0].ids, out[&f1][0].ids);
+        assert_eq!(out[&f0][1].ids, out[&f2][0].ids);
+
+        // When no partner conflict exists, kept-arc choice must be identical across
+        // operand reversal (`rev`) even when ordinals and point order reverse.
+        let mk_fwd = |ord: usize, pts: Vec<[f64; 2]>, ids: Vec<u64>| FaceArc {
+            canonical: pts.iter().map(|p| [p[0], p[1], 0.0]).collect(),
+            points: pts,
+            ids,
+            partner: Some(ord),
+            origin: Some((ord, (ord, 0))),
+            also: Vec::new(),
+        };
+        let short_a = mk_fwd(0, vec![[0.2, 0.2], [0.5, 0.2]], vec![1, 2]);
+        let short_b = mk_fwd(1, vec![[0.2, 0.2], [0.35, 0.2], [0.5, 0.2]], vec![1, 30, 2]);
+        let mut forward = BTreeMap::new();
+        forward.insert((9usize, 0u32), vec![short_a.clone(), short_b.clone()]);
+        drop_coincident_runs_with(&mut forward, &BTreeSet::new());
+
+        let mut rev_a = short_a;
+        rev_a.points.reverse();
+        rev_a.canonical.reverse();
+        rev_a.ids.reverse();
+        rev_a.origin = Some((99, (99, 0)));
+        rev_a.partner = Some(99);
+        let mut rev_b = short_b;
+        rev_b.points.reverse();
+        rev_b.canonical.reverse();
+        rev_b.ids.reverse();
+        rev_b.origin = Some((1, (1, 0)));
+        rev_b.partner = Some(1);
+        let mut reversed = BTreeMap::new();
+        reversed.insert((9usize, 0u32), vec![rev_b, rev_a]);
+        drop_coincident_runs_with(&mut reversed, &BTreeSet::new());
+
+        assert_eq!(forward[&(9, 0)].len(), 1);
+        assert_eq!(reversed[&(9, 0)].len(), 1);
+        assert_eq!(
+            forward[&(9, 0)][0].canonical.len(),
+            reversed[&(9, 0)][0].canonical.len()
+        );
+    }
+
+    #[test]
+    fn weld_coincident_arc_points_preserves_thin_wall_and_welds_exact() {
+        let a = shared_arc_identity(1, 1);
+        let b_far = shared_arc_identity(2, 1);
+        let b_exact = shared_arc_identity(3, 1);
+        let mk = |ord: usize, id: u64, x: f64| FaceArc {
+            points: vec![[0.0, ord as f64], [0.5, ord as f64], [1.0, ord as f64]],
+            ids: vec![1, id, 2],
+            canonical: vec![[0.0, 0.0, 0.0], [x, 0.0, 0.0], [10.0, 0.0, 0.0]],
+            partner: Some(ord),
+            origin: Some((ord, (ord, 0))),
+            also: Vec::new(),
+        };
+        let mut out = BTreeMap::new();
+        out.insert(
+            (0usize, 1u32),
+            vec![
+                mk(0, a, 5.0),
+                mk(1, b_far, 5.0 + 1.0e-6), // H-3: distinct 1 um thin-wall curve must not weld
+                mk(2, b_exact, 5.0 + 1.0e-12), // H-3: within exact_at(&[[5.0,0,0]]) must weld
+            ],
+        );
+        weld_coincident_arc_points(&mut out);
+        assert_eq!(out[&(0, 1)][0].ids[1], a);
+        assert_eq!(out[&(0, 1)][1].ids[1], b_far);
+        assert_eq!(out[&(0, 1)][2].ids[1], a);
     }
 }

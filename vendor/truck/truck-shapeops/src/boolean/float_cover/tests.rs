@@ -2701,25 +2701,39 @@ fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() {
 
 #[test]
 fn a_chain_of_coincident_arc_points_welds_to_one_name() {
-    // A ~ C and C ~ B within the weld gap, A and B farther apart: all three
-    // are one point and take the least id.
+    // A ~ C and C ~ B within `exact_at`, A and B farther apart: all three
+    // are one point and take the least id, while `0.9e-6` apart stays separate.
     let base = crate::boolean::nassemble::SHARED_ARC_BASE;
     let (a, b, c) = (base + 1, base + 2, base + 3);
     let arc = |y: f64, x: f64, ids: [u64; 3], origin: usize| {
         run_arc(vec![[0.0, y], [x, 0.0], [10.0, y]], ids.to_vec(), origin)
     };
-    let mut out = BTreeMap::new();
-    out.insert(
+    let step = 0.85 * super::incidence::exact_at(&[[5.0, 0.0, 0.0]]);
+    let mut exact_out = BTreeMap::new();
+    exact_out.insert(
         (0usize, 1u32),
         vec![
             arc(1.0, 5.0, [1, a, 2], 0),
-            arc(2.0, 5.0 + 0.9e-6, [3, c, 4], 1),
-            arc(3.0, 5.0 + 1.8e-6, [5, b, 6], 2),
+            arc(2.0, 5.0 + step, [3, c, 4], 1),
+            arc(3.0, 5.0 + 2.0 * step, [5, b, 6], 2),
         ],
     );
-    weld_coincident_arc_points(&mut out);
-    let middles: Vec<u64> = out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
-    assert_eq!(middles, vec![a, a, a]);
+    weld_coincident_arc_points(&mut exact_out);
+    let exact_middles: Vec<u64> = exact_out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
+    assert_eq!(exact_middles, vec![a, a, a]);
+
+    let mut separate_out = BTreeMap::new();
+    separate_out.insert(
+        (0usize, 1u32),
+        vec![
+            arc(1.0, 5.0, [1, a, 2], 0),
+            arc(2.0, 5.0 + 0.9e-6, [3, c, 4], 1), // H-3: distinct 0.9 um curves must stay separate
+            arc(3.0, 5.0 + 1.8e-6, [5, b, 6], 2), // H-3: distinct 1.8 um curves must stay separate
+        ],
+    );
+    weld_coincident_arc_points(&mut separate_out);
+    let separate_middles: Vec<u64> = separate_out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
+    assert_eq!(separate_middles, vec![a, c, b]);
 }
 
 #[test]
