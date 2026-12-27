@@ -4491,6 +4491,403 @@ pub(super) fn weld_triple_points_with(
 
     collect_same_pair_crossings(out, solve, &mut next_id, &mut obligations);
     super::subdivision::close(out, &mut obligations);
+    if let Some(surfaces) = solve {
+        resolve_parallel_same_leaf_crossings(out, surfaces);
+    }
+}
+
+/// Inserts surface-exact synchronized curve stations along unwelded crossing
+/// segments of distinct arcs sharing a partner leaf (`fi.0 == fj.0`, e.g.,
+/// concentric thin-wall faces separated by less than march chordal sagitta),
+/// eliminating spurious UV polyline crossings before `face_arrangement`.
+fn resolve_parallel_same_leaf_crossings(
+    out: &mut BTreeMap<FaceKey2, Vec<FaceArc>>,
+    surfaces: &BTreeMap<FaceKey2, SharedSurface>,
+) {
+    use crate::boolean::float_march::{monotone_3x3_corrector_and_deriv, MonotoneAxis};
+
+    const MAX_ROUNDS: usize = 16;
+    // Strictly below SAMPLE_ORDINAL_BASE (0x00cc_0000) and the spike-tip threshold
+    // (0x00d0_0000), so synchronized points read as interior arc points (id_kind == 1)
+    // and arcs carrying them still participate in weld/T-junction/unify passes.
+    const PARALLEL_ARC_ORDINAL_BASE: u64 = 0x00ca_0000;
+    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let mut serial: u64 = 0;
+
+    let partner_segment_uv =
+        |arc_face: &FaceArc, seg: usize, arc_partner: &FaceArc| -> Option<([f64; 2], [f64; 2])> {
+            let id0 = *arc_face.ids.get(seg)?;
+            let id1 = *arc_face.ids.get(seg + 1)?;
+            let idx0 = arc_partner.ids.iter().position(|&id| id == id0)?;
+            let idx1 = arc_partner.ids.iter().position(|&id| id == id1)?;
+            Some((
+                *arc_partner.points.get(idx0)?,
+                *arc_partner.points.get(idx1)?,
+            ))
+        };
+
+    for _round in 0..MAX_ROUNDS {
+        let crossings = collect_arc_crossings(out, true);
+        if crossings.is_empty() {
+            break;
+        }
+        let mut grouped: BTreeMap<(FaceKey2, usize, usize), Vec<(usize, usize, [f64; 3])>> =
+            BTreeMap::new();
+        for c in crossings {
+            let (a0, a1) = (c.arcs[0], c.arcs[1]);
+            let (oi, sa, oj, sb) = if a0.0 <= a1.0 {
+                (a0.0, a0.1, a1.0, a1.1)
+            } else {
+                (a1.0, a1.1, a0.0, a0.1)
+            };
+            grouped
+                .entry((c.face, oi, oj))
+                .or_default()
+                .push((sa, sb, c.model));
+        }
+
+        let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
+        let mut projection_ok: BTreeMap<(usize, usize, usize, usize), bool> = BTreeMap::new();
+        let mut inserted_t: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
+
+        for ((face, oi, oj), hits) in grouped {
+            let Some(face_arcs) = out.get(&face) else {
+                continue;
+            };
+            let Some(ai_face) = face_arcs
+                .iter()
+                .find(|a| a.origin.is_some_and(|o| o.0 == oi))
+            else {
+                continue;
+            };
+            let Some(aj_face) = face_arcs
+                .iter()
+                .find(|a| a.origin.is_some_and(|o| o.0 == oj))
+            else {
+                continue;
+            };
+            let (Some((_, fi)), Some((_, fj))) = (ai_face.origin, aj_face.origin) else {
+                continue;
+            };
+            let Some(ai_partner) = out
+                .get(&fi)
+                .and_then(|arcs| arcs.iter().find(|a| a.origin == Some((oi, face))))
+            else {
+                continue;
+            };
+            let Some(aj_partner) = out
+                .get(&fj)
+                .and_then(|arcs| arcs.iter().find(|a| a.origin == Some((oj, face))))
+            else {
+                continue;
+            };
+            let (Some(s_face), Some(s_i), Some(s_j)) =
+                (surfaces.get(&face), surfaces.get(&fi), surfaces.get(&fj))
+            else {
+                continue;
+            };
+
+            let dom_f = s_face.domain();
+            let span_u_f = (dom_f.u[1] - dom_f.u[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
+            let span_v_f = (dom_f.v[1] - dom_f.v[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
+
+            let mut solve_on_segment = |target_ord: usize,
+                                        target_face_arc: &FaceArc,
+                                        target_partner_arc: &FaceArc,
+                                        target_partner_face: FaceKey2,
+                                        target_surf: &SharedSurface,
+                                        target_seg: usize,
+                                        seed_uv_face: Option<[f64; 2]>,
+                                        c_model: [f64; 3]|
+             -> Option<super::subdivision::Obligation> {
+                let (Some(&q0), Some(&q1)) = (
+                    target_face_arc.points.get(target_seg),
+                    target_face_arc.points.get(target_seg + 1),
+                ) else {
+                    return None;
+                };
+                let (Some(&from_id), Some(&to_id)) = (
+                    target_face_arc.ids.get(target_seg),
+                    target_face_arc.ids.get(target_seg + 1),
+                ) else {
+                    return None;
+                };
+                let (Some(&c0), Some(&c1)) = (
+                    target_face_arc.canonical.get(target_seg),
+                    target_face_arc.canonical.get(target_seg + 1),
+                ) else {
+                    return None;
+                };
+                let (pq0, pq1) =
+                    partner_segment_uv(target_face_arc, target_seg, target_partner_arc)?;
+                let dq = [q1[0] - q0[0], q1[1] - q0[1]];
+                let len2 = dq[0] * dq[0] + dq[1] * dq[1];
+                if !(len2 > 0.0 && len2.is_finite()) {
+                    return None;
+                }
+                let t_proj = match seed_uv_face {
+                    Some(uv_t) => ((uv_t[0] - q0[0]) * dq[0] + (uv_t[1] - q0[1]) * dq[1]) / len2,
+                    None => 0.5,
+                };
+                if !crossing_interior_param(t_proj) {
+                    return None;
+                }
+                let uv_f_mid = [q0[0] + t_proj * dq[0], q0[1] + t_proj * dq[1]];
+                let uv_p_init = [
+                    pq0[0] + t_proj * (pq1[0] - pq0[0]),
+                    pq0[1] + t_proj * (pq1[1] - pq0[1]),
+                ];
+                let (primary_axis, secondary_axis) =
+                    if dq[0].abs() / span_u_f >= dq[1].abs() / span_v_f {
+                        (MonotoneAxis::U0, MonotoneAxis::V0)
+                    } else {
+                        (MonotoneAxis::V0, MonotoneAxis::U0)
+                    };
+                let q_pred_for = |axis: MonotoneAxis| -> [f64; 4] {
+                    match axis {
+                        MonotoneAxis::U0 => [
+                            seed_uv_face.map_or(uv_f_mid[0], |u| u[0]),
+                            uv_f_mid[1],
+                            uv_p_init[0],
+                            uv_p_init[1],
+                        ],
+                        _ => [
+                            uv_f_mid[0],
+                            seed_uv_face.map_or(uv_f_mid[1], |u| u[1]),
+                            uv_p_init[0],
+                            uv_p_init[1],
+                        ],
+                    }
+                };
+                let res = monotone_3x3_corrector_and_deriv(
+                    s_face,
+                    target_surf,
+                    primary_axis,
+                    q_pred_for(primary_axis),
+                    tau_in,
+                )
+                .or_else(|| {
+                    monotone_3x3_corrector_and_deriv(
+                        s_face,
+                        target_surf,
+                        secondary_axis,
+                        q_pred_for(secondary_axis),
+                        tau_in,
+                    )
+                })?;
+
+                let accept = super::incidence::same_point(&[c_model]).min(tau_in);
+                if !(res.residual.is_finite() && res.residual <= accept) {
+                    return None;
+                }
+                let uv_f = [res.q[0], res.q[1]];
+                let uv_p = [res.q[2], res.q[3]];
+                let dom_p = target_surf.domain();
+                let span_u_p = (dom_p.u[1] - dom_p.u[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
+                let span_v_p = (dom_p.v[1] - dom_p.v[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
+                const DOMAIN_SLACK: f64 = 1.0e-9; // H-3: dimensionless scaled domain containment slack
+                let in_dom = uv_f[0] >= dom_f.u[0] - DOMAIN_SLACK * span_u_f
+                    && uv_f[0] <= dom_f.u[1] + DOMAIN_SLACK * span_u_f
+                    && uv_f[1] >= dom_f.v[0] - DOMAIN_SLACK * span_v_f
+                    && uv_f[1] <= dom_f.v[1] + DOMAIN_SLACK * span_v_f
+                    && uv_p[0] >= dom_p.u[0] - DOMAIN_SLACK * span_u_p
+                    && uv_p[0] <= dom_p.u[1] + DOMAIN_SLACK * span_u_p
+                    && uv_p[1] >= dom_p.v[0] - DOMAIN_SLACK * span_v_p
+                    && uv_p[1] <= dom_p.v[1] + DOMAIN_SLACK * span_v_p;
+                if !in_dom {
+                    return None;
+                }
+                let t_solved = ((uv_f[0] - q0[0]) * dq[0] + (uv_f[1] - q0[1]) * dq[1]) / len2;
+                if !crossing_interior_param(t_solved) {
+                    return None;
+                }
+                let p_f = s_face.subs(uv_f[0], uv_f[1]);
+                let model_pt = [p_f.x, p_f.y, p_f.z];
+                let chord_pt = [
+                    c0[0] + t_solved * (c1[0] - c0[0]),
+                    c0[1] + t_solved * (c1[1] - c0[1]),
+                    c0[2] + t_solved * (c1[2] - c0[2]),
+                ];
+                let seg_len =
+                    ((c1[0] - c0[0]).powi(2) + (c1[1] - c0[1]).powi(2) + (c1[2] - c0[2]).powi(2))
+                        .sqrt();
+                let shift = ((model_pt[0] - chord_pt[0]).powi(2)
+                    + (model_pt[1] - chord_pt[1]).powi(2)
+                    + (model_pt[2] - chord_pt[2]).powi(2))
+                .sqrt();
+                if !(shift.is_finite() && shift <= 0.5 * seg_len + tau_in) {
+                    return None;
+                }
+                let entry = inserted_t.entry((target_ord, target_seg)).or_default();
+                const DEDUP_T_TOL: f64 = 1.0e-9; // H-3: dimensionless segment station deduplication gap
+                if entry.iter().any(|&pt| (pt - t_solved).abs() <= DEDUP_T_TOL) {
+                    return None;
+                }
+                entry.push(t_solved);
+                let id = shared_arc_identity(
+                    PARALLEL_ARC_ORDINAL_BASE + (serial >> 20).min(0x0001_ffff),
+                    (serial & 0x000f_ffff) + 1,
+                );
+                serial = serial.saturating_add(1);
+                let mut uv_map = BTreeMap::new();
+                uv_map.insert(face, uv_f);
+                uv_map.insert(target_partner_face, uv_p);
+                Some(super::subdivision::Obligation {
+                    from: from_id,
+                    to: to_id,
+                    t: t_solved,
+                    id,
+                    model: model_pt,
+                    uv: uv_map,
+                    curve: Some(target_ord),
+                    replaces: false,
+                })
+            };
+
+            for (sa, sb, c_model) in hits {
+                let (Some(&a0), Some(&a1), Some(&b0), Some(&b1)) = (
+                    ai_face.canonical.get(sa),
+                    ai_face.canonical.get(sa + 1),
+                    aj_face.canonical.get(sb),
+                    aj_face.canonical.get(sb + 1),
+                ) else {
+                    continue;
+                };
+                let seg_len = |p: [f64; 3], q: [f64; 3]| {
+                    ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
+                };
+                let exact = super::incidence::exact_at(&[c_model]);
+                if seg_len(a0, a1) <= 2.0 * exact && seg_len(b0, b1) <= 2.0 * exact {
+                    continue;
+                }
+                let mut made_progress = false;
+                for v_idx in [sa, sa + 1] {
+                    let Some(&uv_src) = ai_face.points.get(v_idx) else {
+                        continue;
+                    };
+                    let key = (oj, sb, oi, v_idx);
+                    let ok = match projection_ok.get(&key) {
+                        Some(&prev) => prev,
+                        None => {
+                            let res = solve_on_segment(
+                                oj,
+                                aj_face,
+                                aj_partner,
+                                fj,
+                                s_j,
+                                sb,
+                                Some(uv_src),
+                                c_model,
+                            );
+                            let ok = res.is_some();
+                            if let Some(ob) = res {
+                                obligations.push(ob);
+                            }
+                            projection_ok.insert(key, ok);
+                            ok
+                        }
+                    };
+                    if ok {
+                        made_progress = true;
+                    }
+                }
+                for v_idx in [sb, sb + 1] {
+                    let Some(&uv_src) = aj_face.points.get(v_idx) else {
+                        continue;
+                    };
+                    let key = (oi, sa, oj, v_idx);
+                    let ok = match projection_ok.get(&key) {
+                        Some(&prev) => prev,
+                        None => {
+                            let res = solve_on_segment(
+                                oi,
+                                ai_face,
+                                ai_partner,
+                                fi,
+                                s_i,
+                                sa,
+                                Some(uv_src),
+                                c_model,
+                            );
+                            let ok = res.is_some();
+                            if let Some(ob) = res {
+                                obligations.push(ob);
+                            }
+                            projection_ok.insert(key, ok);
+                            ok
+                        }
+                    };
+                    if ok {
+                        made_progress = true;
+                    }
+                }
+                if !made_progress {
+                    for (
+                        ord_a,
+                        arc_a,
+                        part_a,
+                        f_a,
+                        surf_a,
+                        seg_a,
+                        ord_b,
+                        arc_b,
+                        part_b,
+                        f_b,
+                        surf_b,
+                        seg_b,
+                    ) in [
+                        (
+                            oi, ai_face, ai_partner, fi, s_i, sa, oj, aj_face, aj_partner, fj, s_j,
+                            sb,
+                        ),
+                        (
+                            oj, aj_face, aj_partner, fj, s_j, sb, oi, ai_face, ai_partner, fi, s_i,
+                            sa,
+                        ),
+                    ] {
+                        if projection_ok.contains_key(&(ord_a, seg_a, usize::MAX, 0)) {
+                            continue;
+                        }
+                        let ob_mid = solve_on_segment(
+                            ord_a, arc_a, part_a, f_a, surf_a, seg_a, None, c_model,
+                        );
+                        projection_ok.insert((ord_a, seg_a, usize::MAX, 0), ob_mid.is_some());
+                        if let Some(ob) = ob_mid {
+                            if let Some(&uv_mid) = ob.uv.get(&face) {
+                                if !projection_ok.contains_key(&(ord_b, seg_b, ord_a, usize::MAX)) {
+                                    let ob_sync = solve_on_segment(
+                                        ord_b,
+                                        arc_b,
+                                        part_b,
+                                        f_b,
+                                        surf_b,
+                                        seg_b,
+                                        Some(uv_mid),
+                                        c_model,
+                                    );
+                                    projection_ok.insert(
+                                        (ord_b, seg_b, ord_a, usize::MAX),
+                                        ob_sync.is_some(),
+                                    );
+                                    if let Some(sync) = ob_sync {
+                                        obligations.push(sync);
+                                    }
+                                }
+                            }
+                            obligations.push(ob);
+                        }
+                    }
+                }
+            }
+        }
+        if obligations.is_empty() {
+            break;
+        }
+        let inserted = super::subdivision::close(out, &mut obligations);
+        if inserted == 0 {
+            break;
+        }
+    }
 }
 
 /// Proper interior crossings between two distinct traced arcs of the SAME face
@@ -4787,6 +5184,13 @@ fn collect_same_pair_crossings(
 /// Every proper crossing between two traced arcs of one face whose other faces
 /// differ from each other and from the face (a three-face crossing).
 pub(super) fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCrossing> {
+    collect_arc_crossings(out, false)
+}
+
+fn collect_arc_crossings(
+    out: &BTreeMap<FaceKey2, Vec<FaceArc>>,
+    same_partner_leaf_only: bool,
+) -> Vec<ArcCrossing> {
     let mut crossings = Vec::new();
     for (&face, arcs) in out {
         let traced: Vec<(usize, &FaceArc, FaceKey2, [f64; 4])> = arcs
@@ -4804,7 +5208,12 @@ pub(super) fn arc_crossings(out: &BTreeMap<FaceKey2, Vec<FaceArc>>) -> Vec<ArcCr
         let mut b_hits: Vec<usize> = Vec::new();
         for (i, &(oi, ai, fi, bi)) in traced.iter().enumerate() {
             for &(oj, aj, fj, bj) in traced.iter().skip(i + 1) {
-                if fi == fj || fi == face || fj == face || !uv_boxes_meet(bi, bj) {
+                if fi == fj
+                    || fi == face
+                    || fj == face
+                    || (same_partner_leaf_only && fi.0 != fj.0)
+                    || !uv_boxes_meet(bi, bj)
+                {
                     continue;
                 }
                 let mut triple = [face, fi, fj];
@@ -5507,6 +5916,229 @@ mod tests {
             assert_eq!(out[&f0][0].ids, vec![s0, a1, a2, s1]);
             assert_eq!(out[&f0][1].ids, vec![s0, b1, b2, s1]);
             assert_eq!(out[&f2][0].ids, vec![s0, b1, b2, s1]);
+        });
+    }
+
+    fn thin_wall_cut_fixture() -> (
+        BTreeMap<(usize, u32), Vec<FaceArc>>,
+        BTreeMap<(usize, u32), SharedSurface>,
+        [f64; 2],
+        [f64; 2],
+        [f64; 3],
+    ) {
+        use truck_base::cgmath64::Vector4;
+        use truck_geometry::prelude::{
+            BSplineSurface, KnotVec, NurbsSurface, SearchNearestParameter,
+        };
+
+        let w = std::f64::consts::FRAC_1_SQRT_2;
+        let make_z_cyl = |r: f64| {
+            SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+                (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+                vec![
+                    vec![
+                        Vector4::new(r, 0.0, -20.0, 1.0),
+                        Vector4::new(r, 0.0, 20.0, 1.0),
+                    ],
+                    vec![
+                        Vector4::new(r * w, r * w, -20.0 * w, w),
+                        Vector4::new(r * w, r * w, 20.0 * w, w),
+                    ],
+                    vec![
+                        Vector4::new(0.0, r, -20.0, 1.0),
+                        Vector4::new(0.0, r, 20.0, 1.0),
+                    ],
+                ],
+            )))
+        };
+        let eps = 1.0e-6_f64; // H-3: thin_wall eps=1e-6 radial wall thickness
+        let r_out = 50.0_f64;
+        let r_in = r_out - eps;
+        let cut_r = 10.0_f64;
+        let cy = r_in - cut_r;
+        let s_in = make_z_cyl(r_in);
+        let s_out = make_z_cyl(r_out);
+        // Cutter cylinder along +X centered at (0, cy, 0), u in [0, 1] from +Z to +Y, x in [0, 40].
+        let s_cut = SharedSurface::from_nurbs(NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(0.0, cy, cut_r, 1.0),
+                    Vector4::new(40.0, cy, cut_r, 1.0),
+                ],
+                vec![
+                    Vector4::new(0.0, (cy + cut_r) * w, cut_r * w, w),
+                    Vector4::new(40.0 * w, (cy + cut_r) * w, cut_r * w, w),
+                ],
+                vec![
+                    Vector4::new(0.0, cy + cut_r, 0.0, 1.0),
+                    Vector4::new(40.0, cy + cut_r, 0.0, 1.0),
+                ],
+            ],
+        )));
+
+        let sample_pair = |u_cut: f64, radius: f64, s_wall: &SharedSurface| {
+            let p_edge = s_cut.subs(u_cut, 0.0);
+            let x = (radius * radius - p_edge.y * p_edge.y).sqrt();
+            let v_cut = x / 40.0;
+            let p_cut = s_cut.subs(u_cut, v_cut);
+            let Some((u_w, v_w)) = s_wall.search_nearest_parameter(p_cut, Some((0.5, 0.5)), 30)
+            else {
+                panic!("expected projection onto concentric wall");
+            };
+            ([u_cut, v_cut], [u_w, v_w], [p_cut.x, p_cut.y, p_cut.z])
+        };
+
+        let (f_in, f_out, f_cut) = ((0usize, 0u32), (0usize, 1u32), (1usize, 0u32));
+        let in_u = [0.2_f64, 0.45, 0.7];
+        let out_u = [0.2_f64, 0.7];
+        let mut cut_in_pts = Vec::new();
+        let mut cut_in_can = Vec::new();
+        let mut wall_in_pts = Vec::new();
+        for &u in &in_u {
+            let (uc, uw, m) = sample_pair(u, r_in, &s_in);
+            cut_in_pts.push(uc);
+            cut_in_can.push(m);
+            wall_in_pts.push(uw);
+        }
+        let mut cut_out_pts = Vec::new();
+        let mut cut_out_can = Vec::new();
+        let mut wall_out_pts = Vec::new();
+        for &u in &out_u {
+            let (uc, uw, m) = sample_pair(u, r_out, &s_out);
+            cut_out_pts.push(uc);
+            cut_out_can.push(m);
+            wall_out_pts.push(uw);
+        }
+        let (sib_end_uv, _, sib_end_model) = sample_pair(0.1_f64, r_out, &s_out);
+        let out_seed_uv = cut_out_pts[0];
+
+        let in_ids = vec![
+            shared_seed_identity(1),
+            shared_arc_identity(2, 1),
+            shared_seed_identity(2),
+        ];
+        let out_ids = vec![shared_seed_identity(3), shared_seed_identity(4)];
+
+        let mut out = BTreeMap::new();
+        out.insert(
+            f_cut,
+            vec![
+                FaceArc {
+                    points: cut_in_pts,
+                    ids: in_ids.clone(),
+                    canonical: cut_in_can.clone(),
+                    partner: Some(0),
+                    origin: Some((2, f_in)),
+                    also: Vec::new(),
+                },
+                FaceArc {
+                    points: cut_out_pts,
+                    ids: out_ids.clone(),
+                    canonical: cut_out_can.clone(),
+                    partner: Some(0),
+                    origin: Some((3, f_out)),
+                    also: Vec::new(),
+                },
+            ],
+        );
+        out.insert(
+            f_in,
+            vec![FaceArc {
+                points: wall_in_pts,
+                ids: in_ids,
+                canonical: cut_in_can,
+                partner: Some(1),
+                origin: Some((2, f_cut)),
+                also: Vec::new(),
+            }],
+        );
+        out.insert(
+            f_out,
+            vec![FaceArc {
+                points: wall_out_pts,
+                ids: out_ids,
+                canonical: cut_out_can,
+                partner: Some(1),
+                origin: Some((3, f_cut)),
+                also: Vec::new(),
+            }],
+        );
+
+        let mut surfaces = BTreeMap::new();
+        surfaces.insert(f_in, s_in);
+        surfaces.insert(f_out, s_out);
+        surfaces.insert(f_cut, s_cut);
+        (out, surfaces, out_seed_uv, sib_end_uv, sib_end_model)
+    }
+
+    #[test]
+    fn weld_triple_points_resolves_parallel_thin_wall_chord_crossings() {
+        crate::boolean::incidence::with_optional_model_extent(Some(70.0), || {
+            let f_cut = (1usize, 0u32);
+            let (mut out, surfaces, _, _, _) = thin_wall_cut_fixture();
+
+            assert_eq!(
+                arc_crossings(&out).len(),
+                2,
+                "staggered coarse chords across thin wall must initially cross twice in UV"
+            );
+
+            weld_triple_points_with(&mut out, Some(&surfaces));
+
+            assert!(
+                arc_crossings(&out).is_empty(),
+                "synchronized stations must eliminate spurious UV chord crossings: {:?}",
+                out[&f_cut]
+            );
+            assert_eq!(
+                crate::boolean::float_cover::subdivision::arc_copies_disagree(&out, 0).1,
+                0
+            );
+            assert!(out[&f_cut][1].ids.iter().all(|&id| id < TRIPLE_POINT_BASE));
+            assert!(
+                out[&f_cut]
+                    .iter()
+                    .flat_map(|arc| arc.ids.iter())
+                    .all(|&id| crate::boolean::identity_census::id_kind(id) != 2),
+                "parallel crossing stations must keep interior arc kind, not spike tip kind 2"
+            );
+        });
+    }
+
+    #[test]
+    fn unify_face_placements_includes_parallel_crossing_synchronized_arcs() {
+        crate::boolean::incidence::with_optional_model_extent(Some(70.0), || {
+            let (f_out, f_cut) = ((0usize, 1u32), (1usize, 0u32));
+            let (mut out, surfaces, exact_seed_uv, sib_end_uv, sib_end_model) =
+                thin_wall_cut_fixture();
+            let exact_seed_model = out[&f_cut][1].canonical[0];
+            let seed_shared = out[&f_cut][1].ids[0];
+            const SEED_UV_JITTER: f64 = 1.0e-13; // H-3: dimensionless sub-same_point UV placement difference
+            assert!(out.get(&f_cut).is_some_and(|v| v.len() > 1));
+            if let Some(arcs) = out.get_mut(&f_cut) {
+                arcs[1].points[0][0] += SEED_UV_JITTER;
+                arcs.push(FaceArc {
+                    points: vec![exact_seed_uv, sib_end_uv],
+                    ids: vec![seed_shared, shared_seed_identity(5)],
+                    canonical: vec![exact_seed_model, sib_end_model],
+                    partner: None,
+                    origin: Some((4, f_out)),
+                    also: Vec::new(),
+                });
+            }
+
+            weld_triple_points_with(&mut out, Some(&surfaces));
+            assert!(
+                out[&f_cut][1].ids.len() > 2,
+                "expected synchronized parallel-crossing stations on cut_out arc"
+            );
+
+            unify_face_placements(&surfaces, &mut out);
+            assert_eq!(
+                out[&f_cut][1].points[0], out[&f_cut][2].points[0],
+                "synchronized arc must not be skipped by unify_face_placements"
+            );
         });
     }
 }
