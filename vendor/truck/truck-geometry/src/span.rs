@@ -289,10 +289,8 @@ fn bspline_spans(surface: &BSplineSurface<Point3>) -> Vec<SpanRecord> {
                 udeg,
                 vdeg,
                 l * vdeg,
-                u0,
-                u1,
-                v0,
-                v1,
+                (u0, u1),
+                (v0, v1),
             ));
         }
     }
@@ -397,16 +395,13 @@ fn processor_spans(processor: &Processor<Box<Surface>, Matrix4>) -> Vec<SpanReco
 /// columns are the `vdegree + 1` entries starting at `v_start`. Out-of-range
 /// grid cells contribute nothing (they are the next span's shared junction or
 /// beyond the grid).
-#[allow(clippy::too_many_arguments)]
 fn span_record_from_grid(
     rows: &[Vec<Point3>],
     udeg: usize,
     vdeg: usize,
     v_start: usize,
-    u0: f64,
-    u1: f64,
-    v0: f64,
-    v1: f64,
+    (u0, u1): (f64, f64),
+    (v0, v1): (f64, f64),
 ) -> SpanRecord {
     let w_u = u1 - u0;
     let w_v = v1 - v0;
