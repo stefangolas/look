@@ -276,7 +276,7 @@ fn signup_vector(vector: [f32; 3], map: &mut HashMap<[i64; 3], usize>) -> usize 
     let vector = array![i =>
         ((vector[i] as f64 + TOLERANCE * 0.25) / (TOLERANCE * 0.5)) as i64; 3];
     let len = map.len();
-    *map.entry(vector).or_insert_with(|| len)
+    *map.entry(vector).or_insert(len)
 }
 
 fn decode_vector<T: From<[f64; 3]>>((code, _): ([i64; 3], usize)) -> T {
