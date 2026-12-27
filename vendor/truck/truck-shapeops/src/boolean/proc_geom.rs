@@ -716,7 +716,11 @@ impl AnalyticSurface {
             }
         };
         Ok(jet3_from_partials_and_outward(
-            p, du, dv, duu, duv, dvv, duuu, duuv, duvv, dvvv, outward,
+            p,
+            (du, dv),
+            (duu, duv, dvv),
+            (duuu, duuv, duvv, dvvv),
+            outward,
         ))
     }
 }
@@ -1036,20 +1040,16 @@ fn jet2_from_partials(
 
 /// Builds `SurfaceJet3` with an explicit outward unit normal direction (handles
 /// poles where `S_u × S_v = 0` cleanly when analytic outward normal is known).
-#[allow(clippy::too_many_arguments)]
 fn jet3_from_partials_and_outward(
     p: [f64; 3],
-    du: [f64; 3],
-    dv: [f64; 3],
-    duu: [f64; 3],
-    duv: [f64; 3],
-    dvv: [f64; 3],
-    duuu: [f64; 3],
-    duuv: [f64; 3],
-    duvv: [f64; 3],
-    dvvv: [f64; 3],
+    j1: ([f64; 3], [f64; 3]),
+    j2: ([f64; 3], [f64; 3], [f64; 3]),
+    j3: ([f64; 3], [f64; 3], [f64; 3], [f64; 3]),
     outward: [f64; 3],
 ) -> SurfaceJet3 {
+    let (du, dv) = j1;
+    let (duu, duv, dvv) = j2;
+    let (duuu, duuv, duvv, dvvv) = j3;
     let n_unit = normalize(outward).unwrap_or([0.0, 0.0, 1.0]);
     let n_raw = cross(du, dv);
     let len = norm(n_raw);

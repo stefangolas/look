@@ -1555,22 +1555,23 @@ where
 /// Walks the exact intersection using Theorem 4.6 conditioned 3×3 monotone
 /// coordinate continuation directly (with automatic 4×4 fallback), suitable
 /// for building procedural [`ArcChart`] chains.
-#[allow(clippy::too_many_arguments)]
-pub fn march_intersection_monotone<S0, S1>(
+pub fn march_intersection_monotone<S0, S1, FL, FR, FM>(
     left: &S0,
     right: &S1,
     start: ([f64; 2], [f64; 2]),
     direction: Vector3,
-    inside_left: impl Fn([f64; 2]) -> bool,
-    inside_right: impl Fn([f64; 2]) -> bool,
-    met_arc: impl Fn(Point3) -> bool,
-    tau_in: f64,
-    config: MarchStepConfig,
+    predicates: (FL, FR, FM),
+    step: (f64, MarchStepConfig),
 ) -> MarchOutcome
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
+    FL: Fn([f64; 2]) -> bool,
+    FR: Fn([f64; 2]) -> bool,
+    FM: Fn(Point3) -> bool,
 {
+    let (inside_left, inside_right, met_arc) = predicates;
+    let (tau_in, config) = step;
     march_intersection_core(
         left,
         right,
@@ -2684,11 +2685,8 @@ mod tests {
             &first,
             (uv_second, uv_first),
             dir,
-            unit_domain,
-            first_domain,
-            |_| false,
-            0.1,
-            cfg,
+            (unit_domain, first_domain, |_| false),
+            (0.1, cfg),
         );
         let four = march_intersection_core(
             &second,
@@ -2759,18 +2757,18 @@ mod tests {
             &sphere,
             (uv_cyl, uv_sph),
             dir,
-            |_| true,
-            |_| true,
-            |_| false,
-            0.05,
-            MarchStepConfig {
-                h_init: 0.02,
-                h_max: 0.15,
-                sag_tol: Some(1.0e-3),
-                left_uv_span: [2.0 * PI, 4.0],
-                right_uv_span: [PI, 2.0 * PI],
-                start_on_boundary: false,
-            },
+            (|_| true, |_| true, |_| false),
+            (
+                0.05,
+                MarchStepConfig {
+                    h_init: 0.02,
+                    h_max: 0.15,
+                    sag_tol: Some(1.0e-3), // H-3: unit-sphere grazing test sagitta
+                    left_uv_span: [2.0 * PI, 4.0],
+                    right_uv_span: [PI, 2.0 * PI],
+                    start_on_boundary: false,
+                },
+            ),
         );
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
         assert_on_both(&cyl, &sphere, &outcome);

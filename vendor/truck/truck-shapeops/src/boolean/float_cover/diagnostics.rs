@@ -1225,15 +1225,10 @@ pub fn gm4_identity_audit(
             }
             gm4_audit_remap(
                 cell,
-                &cell_ids,
-                &cell_local,
+                (&cell_ids, &cell_local),
                 &bits_to_vertex,
-                &authored,
-                &canonical,
-                &on_boundary,
-                reverse_orientation,
-                leaf,
-                face,
+                (&on_boundary, reverse_orientation),
+                (leaf, face),
                 &mut audit,
             );
         }
@@ -1319,20 +1314,17 @@ pub(super) fn cell_label(source: CellSegmentSource) -> &'static str {
 }
 
 /// Read-only replica of [`remap_float_cell`]'s audit decisions.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn gm4_audit_remap(
     cell: &RegularLeaf,
-    cell_ids: &[u64],
-    cell_local: &[bool],
+    cell_data: (&[u64], &[bool]),
     bits_to_vertex: &BTreeMap<[u64; 3], usize>,
-    _authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
-    _canonical: &BTreeMap<usize, (u64, [f64; 3])>,
-    on_boundary: &[bool],
-    reverse: bool,
-    leaf: usize,
-    face: u32,
+    boundary: (&[bool], bool),
+    owner: (usize, u32),
     audit: &mut Gm4IdentityAudit,
 ) {
+    let (cell_ids, cell_local) = cell_data;
+    let (on_boundary, reverse) = boundary;
+    let (leaf, face) = owner;
     let loops = cell.loops().to_vec();
     let sources: Vec<CellSegmentSource> = cell
         .segments()
