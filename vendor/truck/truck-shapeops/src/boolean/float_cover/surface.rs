@@ -68,15 +68,20 @@ pub(in crate::boolean) fn face_surface(
 }
 
 /// A hash of one face's loop vertex coordinates (outer + holes), carrier tag,
-/// and rational net metadata (degrees, knots, control-point endpoints): part of
-/// the memo key, so two leaves that share a witness value but not geometry
-/// (hand-built fixtures, multi-span carriers, or multi-loop faces) never share
-/// an entry.
+/// and full rational net (degrees, knots, control points, weights, loop
+/// parameters, pole): part of the memo key, so two leaves that share a
+/// witness value but not geometry (hand-built fixtures, multi-span carriers,
+/// or multi-loop faces) never share an entry.
 pub(super) fn face_fingerprint(leaf: &LeafSolid, face: u32) -> u64 {
     let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    // Feed byte-by-byte into FNV-1a rather than 64-bit words: word-wise FNV-1a
+    // preserves bit 63 across `(h ^ x) * odd_prime`, so an even number of sign-bit
+    // flips on symmetric f64 coordinates cancels out completely.
     let mut eat = |x: u64| {
-        h ^= x;
-        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        for b in x.to_le_bytes() {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
     };
     let boundary = leaf.boundary();
     if let Some(f) = boundary.faces().get(face as usize) {
@@ -94,21 +99,28 @@ pub(super) fn face_fingerprint(leaf: &LeafSolid, face: u32) -> u64 {
                 eat(k.to_bits());
             }
             eat(net.points().len() as u64);
-            if let Some(first) = net.points().first() {
-                for c in first {
+            for pt in net.points() {
+                for c in pt {
                     eat(c.to_bits());
                 }
             }
-            if let Some(last) = net.points().last() {
-                for c in last {
+            eat(net.weights().len() as u64);
+            for &w in net.weights() {
+                eat(w.to_bits());
+            }
+            eat(net.loop_uv().len() as u64);
+            for uv in net.loop_uv() {
+                for c in uv {
                     eat(c.to_bits());
                 }
             }
-            if let Some(&w0) = net.weights().first() {
-                eat(w0.to_bits());
-            }
-            if let Some(&w1) = net.weights().last() {
-                eat(w1.to_bits());
+            if let Some((at, depart)) = net.pole() {
+                eat(1);
+                eat(at as u64);
+                eat(depart[0].to_bits());
+                eat(depart[1].to_bits());
+            } else {
+                eat(0);
             }
         }
         eat(f.carrier_id().map_or(u64::MAX, |c| u64::from(c.0)));
@@ -124,6 +136,12 @@ pub(super) fn face_fingerprint(leaf: &LeafSolid, face: u32) -> u64 {
             }
         }
     }
+    // MurmurHash3 fmix64 finalizer for full 64-bit avalanche.
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xc4ce_b9fe_1a85_ec53);
+    h ^= h >> 33;
     h
 }
 
@@ -391,4 +409,85 @@ pub(super) fn authored_loop_uv_uncached(
         out.push(uv);
     }
     Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::boolean::nary::{CarrierClass, FaceRef, LeafBoundary, LeafSolid, RationalNet};
+    use truck_base::cgmath64::InnerSpace;
+    use truck_geometry::prelude::ParametricSurface3D;
+
+    #[test]
+    fn face_fingerprint_distinguishes_flipped_net_and_avoids_cache_collision() -> Result<(), String>
+    {
+        let verts = vec![
+            [0.0, 0.0, 0.0],
+            [1.0, 0.0, 0.0],
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 0.0],
+            [0.0, 0.0, 1.0],
+            [1.0, 0.0, 1.0],
+            [1.0, 1.0, 1.0],
+            [0.0, 1.0, 1.0],
+        ];
+        let loops = [
+            vec![0, 3, 2, 1],
+            vec![4, 5, 6, 7],
+            vec![0, 1, 5, 4],
+            vec![1, 2, 6, 5],
+            vec![2, 3, 7, 6],
+            vec![3, 0, 4, 7],
+        ];
+        let make_cube = |flip_face0: bool| -> Result<LeafSolid, String> {
+            let mut faces = Vec::with_capacity(6);
+            for (idx, lp) in loops.iter().enumerate() {
+                let net = if idx == 0 {
+                    let c = [verts[lp[0]], verts[lp[1]], verts[lp[2]], verts[lp[3]]];
+                    let pts = if flip_face0 {
+                        vec![c[0], c[3], c[1], c[2]]
+                    } else {
+                        vec![c[0], c[1], c[3], c[2]]
+                    };
+                    Some(
+                        RationalNet::from_parts(
+                            1,
+                            1,
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            vec![0.0, 0.0, 1.0, 1.0],
+                            pts,
+                            vec![1.0; 4],
+                            vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                        )
+                        .ok_or_else(|| "cube face net invalid".to_string())?,
+                    )
+                } else {
+                    None
+                };
+                faces.push((lp.clone(), vec![CarrierClass::Line; 4], net));
+            }
+            let boundary = LeafBoundary::from_parts_with_nets(verts.clone(), faces)
+                .ok_or_else(|| "unit cube boundary invalid".to_string())?;
+            Ok(LeafSolid::from_boundary(1, boundary))
+        };
+
+        let normal_cube = make_cube(false)?;
+        let flipped_cube = make_cube(true)?;
+        assert_ne!(
+            face_fingerprint(&normal_cube, 0),
+            face_fingerprint(&flipped_cube, 0),
+            "faces with identical witness, face, first, and last control points must still get distinct fingerprints when interior control points flip"
+        );
+
+        let f0 = FaceRef::new(0, 0);
+        let s_normal = face_surface(&normal_cube, f0)?;
+        let s_flipped = face_surface(&flipped_cube, f0)?;
+        let n_normal = s_normal.surface.normal(0.5, 0.5);
+        let n_flipped = s_flipped.surface.normal(0.5, 0.5);
+        assert!(
+            n_normal.dot(n_flipped) < -0.9,
+            "face_surface cache must not alias normal and flipped nets: n_normal={n_normal:?}, n_flipped={n_flipped:?}"
+        );
+        Ok(())
+    }
 }
