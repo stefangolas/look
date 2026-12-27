@@ -110,7 +110,7 @@ an absolute path.
 | Degeneracy / features | coincidence families; fillets, chamfers, shells, lofts at their degenerate limits | `adv.py`, `features.py` |
 | Known answers | about 200 cases with closed-form results, plus incidence grids | `known_harness/known/known.py`, `known_harness/grid*.py` |
 | Exact area | closed-form area and volume at 1e-8 | `cargo test -p truck123d --test exact_area` |
-| Quadrics and torus | **Planned, not built**: quadric pairs by signature type; torus vs plane (incl. the bitangent plane, whose section is a pair of Villarceau circles), torus vs cylinder/sphere, coaxial and tangent | `docs/ADVERSARIAL_ENUMERATION_PLAN.md` §3.3 |
+| Quadrics and torus | quadric pairs by signature type; torus vs plane (incl. bitangent Villarceau circles), torus vs cylinder/sphere/torus, coaxial and tangent, 1e-3/1e3 scales | `quadrics_torus.py [--quick] [--families]` |
 
 Worth adding: each passing case again at scale 1e-3 and 1e3. Tiny parts and
 features 1e-6 thick far from the origin fail where absolute tolerances or
