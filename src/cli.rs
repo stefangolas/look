@@ -61,6 +61,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "normalize-config"
                 | "inspect"
                 | "doctor"
+                | "capabilities"
                 | "presets"
                 | "list-views"
                 | "list-backgrounds"
@@ -103,6 +104,8 @@ pub enum Command {
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
     Doctor(DoctorArgs),
+    /// Report supported formats, material modes, presets, views, and zero-GPU subcommands.
+    Capabilities(CapabilitiesArgs),
     /// List built-in lighting presets, named views, sheets, and background palettes.
     Presets(PresetsArgs),
     /// List all built-in named views and named view-group tokens (zero GPU).
@@ -387,6 +390,12 @@ pub struct InspectArgs {
 
 #[derive(Debug, Args)]
 pub struct DoctorArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CapabilitiesArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -1469,6 +1478,84 @@ fn print_server_result(result: serde_json::Value, json: bool) -> anyhow::Result<
     Ok(())
 }
 
+const SUPPORTED_SCENE_FORMATS: [&str; 4] = ["glb", "stl", "step", "stp"];
+
+const ZERO_GPU_SUBCOMMANDS: [&str; 14] = [
+    "capabilities",
+    "config-schema",
+    "diff-config",
+    "explain-config",
+    "init-config",
+    "inspect",
+    "list-backgrounds",
+    "list-lighting",
+    "list-materials",
+    "list-views",
+    "merge-config",
+    "normalize-config",
+    "presets",
+    "validate",
+];
+
+fn capabilities_json() -> serde_json::Value {
+    let catalog = preset_catalog();
+    let schema = config_schema();
+    serde_json::json!({
+        "status": "ok",
+        "formats": SUPPORTED_SCENE_FORMATS,
+        "material_modes": schema.enums.material_modes,
+        "lighting_presets": catalog.lighting_presets.iter().map(|p| p.cli_name).collect::<Vec<_>>(),
+        "background_palettes": catalog.background_palettes.iter().map(|p| p.id).collect::<Vec<_>>(),
+        "named_backgrounds": catalog.named_backgrounds,
+        "views": catalog.views.iter().map(|v| v.id).collect::<Vec<_>>(),
+        "view_groups": catalog.view_groups.iter().map(|g| g.id).collect::<Vec<_>>(),
+        "sheets": catalog.sheets.iter().map(|s| s.cli_name).collect::<Vec<_>>(),
+        "zero_gpu_subcommands": ZERO_GPU_SUBCOMMANDS,
+    })
+}
+
+fn format_capabilities_human(caps: &serde_json::Value) -> String {
+    use std::fmt::Write;
+
+    let join = |key: &str| -> String {
+        caps[key]
+            .as_array()
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(|v| v.as_str())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            })
+            .unwrap_or_default()
+    };
+    let mut out = String::new();
+    let _ = writeln!(out, "formats: {}", join("formats"));
+    let _ = writeln!(out, "material_modes: {}", join("material_modes"));
+    let _ = writeln!(out, "lighting_presets: {}", join("lighting_presets"));
+    let _ = writeln!(out, "background_palettes: {}", join("background_palettes"));
+    let _ = writeln!(out, "named_backgrounds: {}", join("named_backgrounds"));
+    let _ = writeln!(out, "views: {}", join("views"));
+    let _ = writeln!(out, "view_groups: {}", join("view_groups"));
+    let _ = writeln!(out, "sheets: {}", join("sheets"));
+    let _ = writeln!(
+        out,
+        "zero_gpu_subcommands: {}",
+        join("zero_gpu_subcommands")
+    );
+    out
+}
+
+pub fn execute_capabilities(args: CapabilitiesArgs) -> anyhow::Result<()> {
+    let caps = capabilities_json();
+    if args.json {
+        println!("{}", serde_json::to_string_pretty(&caps)?);
+    } else {
+        print!("{}", format_capabilities_human(&caps));
+    }
+    Ok(())
+}
+
 pub fn execute_doctor(args: DoctorArgs) -> anyhow::Result<()> {
     let renderer = WgpuRenderer::new()?;
     if args.json {
@@ -2010,8 +2097,7 @@ fn require_supported_scene(path: &Path) -> anyhow::Result<()> {
         .extension()
         .and_then(|value| value.to_str())
         .unwrap_or_default();
-    const SUPPORTED: [&str; 4] = ["glb", "stl", "step", "stp"];
-    if !SUPPORTED
+    if !SUPPORTED_SCENE_FORMATS
         .iter()
         .any(|candidate| extension.eq_ignore_ascii_case(candidate))
     {
@@ -3109,5 +3195,52 @@ render:
         assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_a);
         write_file_atomic(&target, b"overwrite", true).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "overwrite");
+    }
+
+    #[test]
+    fn capabilities_is_deterministic_and_matches_single_owner_tables() {
+        let args = vec![OsString::from("look"), OsString::from("capabilities")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "capabilities", "--json"]).unwrap();
+        match parsed.command {
+            Command::Capabilities(caps) => assert!(caps.json),
+            _ => panic!("expected capabilities command"),
+        }
+
+        let json_a = capabilities_json();
+        let json_b = capabilities_json();
+        assert_eq!(json_a, json_b);
+        assert_eq!(json_a["status"], "ok");
+        assert_eq!(
+            json_a["formats"],
+            serde_json::json!(SUPPORTED_SCENE_FORMATS)
+        );
+        assert_eq!(
+            json_a["zero_gpu_subcommands"],
+            serde_json::json!(ZERO_GPU_SUBCOMMANDS)
+        );
+        assert_eq!(
+            json_a["lighting_presets"].as_array().unwrap().len(),
+            LightingPreset::ALL.len()
+        );
+        assert_eq!(
+            json_a["views"].as_array().unwrap().len(),
+            NamedView::ALL.len()
+        );
+        assert_eq!(
+            json_a["view_groups"].as_array().unwrap().len(),
+            crate::config::VIEW_GROUP_NAMES.len()
+        );
+
+        let human_a = format_capabilities_human(&json_a);
+        let human_b = format_capabilities_human(&json_b);
+        assert_eq!(human_a, human_b);
+        assert!(human_a.contains("formats: glb,stl,step,stp\n"));
+        assert!(human_a.contains("zero_gpu_subcommands: "));
+        for cmd in ZERO_GPU_SUBCOMMANDS {
+            let probe = vec![OsString::from("look"), OsString::from(cmd)];
+            assert!(!should_imply_render(&probe));
+        }
     }
 }
