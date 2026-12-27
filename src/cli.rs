@@ -62,6 +62,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "presets"
                 | "list-views"
                 | "list-backgrounds"
+                | "list-lighting"
                 | "persist"
                 | "sessions"
                 | "close"
@@ -101,6 +102,8 @@ pub enum Command {
     ListViews(ListViewsArgs),
     /// List all built-in background palettes and named backgrounds (zero GPU).
     ListBackgrounds(ListBackgroundsArgs),
+    /// List all built-in lighting presets and default parameters (zero GPU).
+    ListLighting(ListLightingArgs),
     /// Load and GPU-warm a scene in the local session server.
     Persist(PersistArgs),
     /// List live persisted sessions.
@@ -364,6 +367,12 @@ pub struct ListViewsArgs {
 
 #[derive(Debug, Args)]
 pub struct ListBackgroundsArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ListLightingArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -1460,6 +1469,27 @@ pub fn execute_list_backgrounds(args: ListBackgroundsArgs) -> anyhow::Result<()>
         );
     } else {
         print!("{}", format_list_backgrounds_human(&catalog));
+    }
+    Ok(())
+}
+
+fn list_lighting_json(catalog: &crate::config::PresetCatalog) -> serde_json::Value {
+    presets_section_json(catalog, PresetSection::Lighting)
+}
+
+fn format_list_lighting_human(catalog: &crate::config::PresetCatalog) -> String {
+    format_presets_section_human(catalog, PresetSection::Lighting)
+}
+
+pub fn execute_list_lighting(args: ListLightingArgs) -> anyhow::Result<()> {
+    let catalog = preset_catalog();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list_lighting_json(&catalog))?
+        );
+    } else {
+        print!("{}", format_list_lighting_human(&catalog));
     }
     Ok(())
 }
@@ -2633,6 +2663,37 @@ sheet: contact
         assert!(human_a.contains("background palettes:\n"));
         for &(id, hex) in BACKGROUND_PALETTES {
             assert!(human_a.contains(&format!("  {id} ({hex})")));
+        }
+    }
+
+    #[test]
+    fn list_lighting_is_deterministic_and_matches_single_owner_tables() {
+        let args = vec![OsString::from("look"), OsString::from("list-lighting")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "list-lighting", "--json"]).unwrap();
+        match parsed.command {
+            Command::ListLighting(ll) => assert!(ll.json),
+            _ => panic!("expected list-lighting command"),
+        }
+
+        let catalog = preset_catalog();
+        let json_a = list_lighting_json(&catalog);
+        let json_b = list_lighting_json(&preset_catalog());
+        assert_eq!(json_a, json_b);
+        assert_eq!(json_a["status"], "ok");
+        assert_eq!(json_a["section"], "lighting");
+        assert_eq!(
+            json_a["lighting_presets"].as_array().unwrap().len(),
+            LightingPreset::ALL.len()
+        );
+
+        let human_a = format_list_lighting_human(&catalog);
+        let human_b = format_list_lighting_human(&catalog);
+        assert_eq!(human_a, human_b);
+        assert!(human_a.contains("lighting presets:\n"));
+        for preset in LightingPreset::ALL {
+            assert!(human_a.contains(&format!("  {} (", preset.cli_name())));
         }
     }
 }
