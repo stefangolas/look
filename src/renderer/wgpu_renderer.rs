@@ -17,7 +17,7 @@ use crate::{
         LightingConfig, LightingPreset, MaterialMode, RenderConfig, parse_background_color,
         parse_hex_color,
     },
-    renderer::{HardwareFingerprint, RenderBatch, RenderedImage, RenderedTile, Renderer},
+    renderer::{HardwareFingerprint, RenderBatch, RenderedImage, Renderer, compute_atlas_layout},
     scene::{
         AlphaMode, CompiledScene, SourceMaterial, SourceVertexAttributes, TextureWrap, Vertex,
     },
@@ -787,14 +787,11 @@ impl WgpuRenderer {
     ) -> anyhow::Result<RenderedImage> {
         let tile_width = render.resolution[0];
         let tile_height = render.resolution[1];
-        let columns = columns.min(cameras.len() as u32).max(1);
-        let rows = (cameras.len() as u32).div_ceil(columns);
-        let width = tile_width
-            .checked_mul(columns)
-            .context("atlas width overflowed")?;
-        let height = tile_height
-            .checked_mul(rows)
-            .context("atlas height overflowed")?;
+        let view_ids: Vec<&str> = cameras.iter().map(|camera| camera.id.as_str()).collect();
+        let layout = compute_atlas_layout(&view_ids, tile_width, tile_height, columns)?;
+        let columns = layout.columns;
+        let width = layout.width;
+        let height = layout.height;
         let limit = self.device.limits().max_texture_dimension_2d;
         if width > limit || height > limit {
             anyhow::bail!(
@@ -949,19 +946,16 @@ impl WgpuRenderer {
                 multiview_mask: None,
             });
             for (index, bind_group) in bind_groups.iter().enumerate() {
-                let column = index as u32 % columns;
-                let row = index as u32 / columns;
-                let x = column * tile_width;
-                let y = row * tile_height;
+                let tile = &layout.tiles[index];
                 pass.set_viewport(
-                    x as f32,
-                    y as f32,
-                    tile_width as f32,
-                    tile_height as f32,
+                    tile.x as f32,
+                    tile.y as f32,
+                    tile.width as f32,
+                    tile.height as f32,
                     0.0,
                     1.0,
                 );
-                pass.set_scissor_rect(x, y, tile_width, tile_height);
+                pass.set_scissor_rect(tile.x, tile.y, tile.width, tile.height);
                 pass.set_bind_group(0, bind_group, &[]);
                 draw_gpu_scene(
                     &mut pass,
@@ -1065,23 +1059,12 @@ impl WgpuRenderer {
         timings.record("gpu_readback", readback_started.elapsed());
         self.check_device_errors("atlas render")?;
 
-        let tiles = cameras
-            .iter()
-            .enumerate()
-            .map(|(index, camera)| RenderedTile {
-                view: camera.id.clone(),
-                x: index as u32 % columns * tile_width,
-                y: index as u32 / columns * tile_height,
-                width: tile_width,
-                height: tile_height,
-            })
-            .collect();
         Ok(RenderedImage {
             view: "atlas".to_owned(),
             width,
             height,
             rgba,
-            tiles,
+            tiles: layout.tiles,
         })
     }
 }
