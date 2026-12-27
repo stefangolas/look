@@ -223,18 +223,17 @@ impl RationalNet {
     /// distinct from `loop_uv[at]`, and the net maps both parameters (and
     /// the segment between them, checked at its midpoint) to one point.
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
     pub fn from_parts_with_pole(
-        degree_u: usize,
-        degree_v: usize,
-        knots_u: Vec<f64>,
-        knots_v: Vec<f64>,
+        degrees: (usize, usize),
+        knots: (Vec<f64>, Vec<f64>),
         points: Vec<[f64; 3]>,
         weights: Vec<f64>,
         loop_uv: Vec<[f64; 2]>,
-        at: usize,
-        depart: [f64; 2],
+        pole: (usize, [f64; 2]),
     ) -> Option<Self> {
+        let (degree_u, degree_v) = degrees;
+        let (knots_u, knots_v) = knots;
+        let (at, depart) = pole;
         let mut net = Self::from_parts(
             degree_u, degree_v, knots_u, knots_v, points, weights, loop_uv,
         )?;
@@ -3100,15 +3099,9 @@ impl RegularLeaf {
     ) -> Option<Self> {
         let segments = face_boundary_segments(&loops, &ids);
         Self::certified_with_cell(
-            leaf,
-            face,
-            param,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments, // @allow(R2-certificate-literal): segments is the exact incidence list computed by face_boundary_segments from the loops and ids, a verifier, not a literal or unverified value
+            (leaf, face, param),
+            (vertices, loops, ids),
+            (chart, CellSide::Minus, segments),
         )
     }
 
@@ -3118,31 +3111,12 @@ impl RegularLeaf {
     /// authored/trace edge of the recorded loops and every segment endpoint
     /// coincides with the next segment's start by identity (never tolerance).
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
     pub fn certified_with_cell(
-        leaf: usize,
-        face: u32,
-        param: u8,
-        vertices: Vec<[f64; 3]>,
-        loops: Vec<Vec<usize>>,
-        ids: Vec<u64>,
-        chart: RegularChart,
-        side: CellSide,
-        segments: Vec<CellSegment>,
+        key: (usize, u32, u8),
+        geom: (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        meta: (RegularChart, CellSide, Vec<CellSegment>),
     ) -> Option<Self> {
-        Self::with_grade(
-            leaf,
-            face,
-            param,
-            vertices,
-            loops,
-            ids,
-            chart,
-            side,
-            segments,
-            P2Grade::Certified,
-            0.0,
-        )
+        Self::with_grade(key, geom, meta, P2Grade::Certified, 0.0)
     }
 
     /// The producer-only graded cell constructor (G-1): a structurally audited
@@ -3151,39 +3125,23 @@ impl RegularLeaf {
     /// leaf; this one refuses a `Certified` grade (it never upgrades a cell)
     /// and a non-finite or negative measure.
     #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
     pub fn graded_with_cell(
-        leaf: usize,
-        face: u32,
-        param: u8,
-        vertices: Vec<[f64; 3]>,
-        loops: Vec<Vec<usize>>,
-        ids: Vec<u64>,
-        chart: RegularChart,
-        side: CellSide,
-        segments: Vec<CellSegment>,
+        key: (usize, u32, u8),
+        geom: (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        meta: (RegularChart, CellSide, Vec<CellSegment>),
         grade: P2Grade,
         measure: f64,
     ) -> Option<Self> {
         if matches!(grade, P2Grade::Certified) || !measure.is_finite() || measure < 0.0 {
             return None;
         }
-        Self::with_grade(
-            leaf, face, param, vertices, loops, ids, chart, side, segments, grade, measure,
-        )
+        Self::with_grade(key, geom, meta, grade, measure)
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn with_grade(
-        leaf: usize,
-        face: u32,
-        param: u8,
-        vertices: Vec<[f64; 3]>,
-        loops: Vec<Vec<usize>>,
-        ids: Vec<u64>,
-        chart: RegularChart,
-        side: CellSide,
-        segments: Vec<CellSegment>,
+        (leaf, face, param): (usize, u32, u8),
+        (vertices, loops, ids): (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        (chart, side, segments): (RegularChart, CellSide, Vec<CellSegment>),
         grade: P2Grade,
         measure: f64,
     ) -> Option<Self> {
@@ -5357,15 +5315,21 @@ mod seam_tests {
         let certified = tetra_cover(&boundary).regular()[0].clone();
         let graded_source = tetra_cover(&boundary).regular()[1].clone();
         let graded = RegularLeaf::graded_with_cell(
-            graded_source.leaf(),
-            graded_source.face(),
-            graded_source.param(),
-            graded_source.vertices().to_vec(),
-            graded_source.loops().to_vec(),
-            graded_source.ids().to_vec(),
-            graded_source.chart().clone(),
-            graded_source.side(),
-            graded_source.segments().to_vec(),
+            (
+                graded_source.leaf(),
+                graded_source.face(),
+                graded_source.param(),
+            ),
+            (
+                graded_source.vertices().to_vec(),
+                graded_source.loops().to_vec(),
+                graded_source.ids().to_vec(),
+            ),
+            (
+                graded_source.chart().clone(),
+                graded_source.side(),
+                graded_source.segments().to_vec(),
+            ),
             truck_epistemics::P2Grade::FloatDecided,
             1.5,
         )

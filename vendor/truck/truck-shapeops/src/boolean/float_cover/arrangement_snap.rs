@@ -1051,26 +1051,14 @@ fn remap_float_cell_resolved(
         .then(|| (loops.clone(), ids.clone(), vertices.clone()));
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            vertices,
-            loops,
-            ids,
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (leaf, face, cell.param()),
+            (vertices, loops, ids),
+            (cell.chart().clone(), cell.side(), segments),
         ),
         _ => RegularLeaf::graded_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            vertices,
-            loops,
-            ids,
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (leaf, face, cell.param()),
+            (vertices, loops, ids),
+            (cell.chart().clone(), cell.side(), segments),
             cell.grade().clone(),
             cell.measure(),
         ),
@@ -2352,27 +2340,23 @@ fn upgrade_restored_cell_shared_edges(
     }
     let rebuilt = if matches!(cell.grade(), P2Grade::Certified) {
         RegularLeaf::certified_with_cell(
-            cell.leaf(),
-            cell.face(),
-            cell.param(),
-            cell.vertices().to_vec(),
-            cell.loops().to_vec(),
-            cell.ids().to_vec(),
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (cell.leaf(), cell.face(), cell.param()),
+            (
+                cell.vertices().to_vec(),
+                cell.loops().to_vec(),
+                cell.ids().to_vec(),
+            ),
+            (cell.chart().clone(), cell.side(), segments),
         )
     } else {
         RegularLeaf::graded_with_cell(
-            cell.leaf(),
-            cell.face(),
-            cell.param(),
-            cell.vertices().to_vec(),
-            cell.loops().to_vec(),
-            cell.ids().to_vec(),
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (cell.leaf(), cell.face(), cell.param()),
+            (
+                cell.vertices().to_vec(),
+                cell.loops().to_vec(),
+                cell.ids().to_vec(),
+            ),
+            (cell.chart().clone(), cell.side(), segments),
             cell.grade().clone(),
             cell.measure(),
         )

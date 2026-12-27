@@ -1613,30 +1613,18 @@ fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> RegularLeaf {
     let chart = triangle_chart();
     if matches!(&grade, P2Grade::Certified) {
         RegularLeaf::certified_with_cell(
-            0,
-            0,
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments,
+            (0, 0, 0),
+            (vertices, loops, ids),
+            (chart, CellSide::Minus, segments),
         )
         .expect("the synthetic triangle is well formed")
     } else {
         RegularLeaf::graded_with_cell(
-            0,
-            0,
-            0,
-            vertices,
-            loops,
-            ids,
-            chart,
-            CellSide::Minus,
-            segments,
+            (0, 0, 0),
+            (vertices, loops, ids),
+            (chart, CellSide::Minus, segments),
             grade,
-            1.0, // H-3: unit triangle measure
+            1.0,
         )
         .expect("the synthetic triangle is well formed")
     }

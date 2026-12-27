@@ -867,15 +867,12 @@ fn apex_net(segment: &SegmentNet, apex: P3) -> Option<RationalNet> {
     points.extend(std::iter::repeat_n(apex, degree + 1));
     weights.extend(curve.weights.iter().copied());
     RationalNet::from_parts_with_pole(
-        degree,
-        1,
-        bezier_knots(degree),
-        line_knots(),
+        (degree, 1),
+        (bezier_knots(degree), line_knots()),
         points,
         weights,
         vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]],
-        2,
-        [0.0, 1.0],
+        (2, [0.0, 1.0]),
     )
 }
 

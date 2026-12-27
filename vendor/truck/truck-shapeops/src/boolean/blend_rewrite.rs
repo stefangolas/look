@@ -1757,15 +1757,12 @@ fn build_spherical_corner_net(
 
     let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
     RationalNet::from_parts_with_pole(
-        2,
-        2,
-        knots.clone(),
-        knots,
+        (2, 2),
+        (knots.clone(), knots),
         points,
         weights,
         loop_uv,
-        pole_slot,
-        depart,
+        (pole_slot, depart),
     )
 }
 

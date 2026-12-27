@@ -879,15 +879,9 @@ fn certify_cell_typed(
         }
     }
     let cell = RegularLeaf::graded_with_cell(
-        leaf_index,
-        face_index as u32,
-        0,
-        vertices,
-        loops,
-        ids,
-        chart,
-        CellSide::Minus,
-        segments,
+        (leaf_index, face_index as u32, 0),
+        (vertices, loops, ids),
+        (chart, CellSide::Minus, segments),
         P2Grade::FloatDecided,
         float_measure,
     );

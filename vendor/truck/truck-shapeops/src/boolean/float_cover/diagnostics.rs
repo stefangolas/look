@@ -1484,27 +1484,15 @@ pub(super) fn gm4_audit_remap(
     }
     let rejected = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            rebuilt_vertices,
-            rebuilt_loops,
-            rebuilt_ids.clone(),
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (leaf, face, cell.param()),
+            (rebuilt_vertices, rebuilt_loops, rebuilt_ids.clone()),
+            (cell.chart().clone(), cell.side(), segments),
         )
         .is_none(),
         P2Grade::Snapped { .. } | P2Grade::FloatDecided => RegularLeaf::graded_with_cell(
-            leaf,
-            face,
-            cell.param(),
-            rebuilt_vertices,
-            rebuilt_loops,
-            rebuilt_ids.clone(),
-            cell.chart().clone(),
-            cell.side(),
-            segments,
+            (leaf, face, cell.param()),
+            (rebuilt_vertices, rebuilt_loops, rebuilt_ids.clone()),
+            (cell.chart().clone(), cell.side(), segments),
             cell.grade().clone(),
             cell.measure(),
         )
