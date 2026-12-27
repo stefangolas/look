@@ -2,10 +2,7 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
 // `Result<_, Refusal>` is the frozen §6 outcome shape; `Refusal` is a rich
-// evidence record by design, so the large-error lint is allowed here rather
-// than boxing (which would change every stage signature). Same disposition as
-// truck-epistemics::realize.
-#![allow(clippy::result_large_err)]
+// evidence record by design, covered by workspace `result_large_err = "allow"`.
 
 //! The CSG realization composed entry (`loop/assembly/realize.yaml`).
 //!

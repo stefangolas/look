@@ -430,7 +430,7 @@ pub fn spline_loft_boundary_rows(
 /// preserved as the `(rows, loops)` view of [`spline_loft_boundary_rows`] (the
 /// LP-ADM-1A anchor A1). Only the boundary-extractor suite consumes this view
 /// today, so the crate-internal build reads it as dead.
-#[allow(dead_code)]
+#[cfg(feature = "test-internals")]
 pub fn spline_loft_volume_rows(
     sections: &[Vec<ProfileEdge>],
 ) -> Result<(Vec<crate::python::binding::VolumeRow>, Vec<Vec<SpanPoly3>>), Refusal> {

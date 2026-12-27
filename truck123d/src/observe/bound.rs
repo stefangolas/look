@@ -9,13 +9,13 @@
 //! produced only from a `&Realized` by R7.
 
 /// A tree-level estimate. Private interior; producer-only construction.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq)]
-#[allow(dead_code)] // producer-only: the pre-realization estimate; read by the door in Wave 2
 pub struct Bound {
     witness: u64,
 }
 
-#[allow(dead_code)] // producer-only: first used by the RZ-25 fixtures / Wave 2 callers
+#[cfg(test)]
 impl Bound {
     /// The producer-only constructor (R7/R8 callers that estimate before
     /// realization).

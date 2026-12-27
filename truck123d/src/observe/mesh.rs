@@ -16,9 +16,11 @@
 //! `tessellate_realized` takes `&Realized` only, like R7's measurement: it
 //! resolves the certified boundary the R6 producer interned and derives the
 //! triangle count and the watertightness from it. The independent checker
-//! [`check_mesh`] recomputes both from the same boundary.
+//! `check_mesh` recomputes both from the same boundary.
 
-use truck_epistemics::realize::{Backing, Cause, ClaimVerdict, Evidence, Reason, Violation};
+use truck_epistemics::realize::{Backing, Cause, Evidence};
+#[cfg(test)]
+use truck_epistemics::realize::{ClaimVerdict, Reason, Violation};
 
 use super::facts::boundary_of;
 use truck_shapeops::boolean::nary::Realized;
@@ -109,7 +111,7 @@ fn assembled_mesh(
 
 /// The R8 postcondition: every face meshed; watertight edge sharing.
 // @check check_mesh
-#[allow(dead_code)] // registered by G2 tag; wired by the RZ-25 checker
+#[cfg(test)]
 pub(crate) fn check_mesh(out: &Mesh, input: &Realized) -> ClaimVerdict<(), Violation, Reason> {
     let boundary = match boundary_of(input) {
         Some(boundary) => boundary,

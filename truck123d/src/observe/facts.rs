@@ -14,20 +14,22 @@
 //!
 //! `facts_of_realized` takes `&Realized` ONLY (RZ-25's stop condition): the
 //! measurement never consults the tree, and no `From<Bound> for Facts` exists
-//! ([`super::bound::Bound`] is a distinct tree-level estimate that can never
+//! (`super::bound::Bound` is a distinct tree-level estimate that can never
 //! masquerade as a measurement). The R6 producer binds a certified boundary to
 //! its opaque witness through [`intern`]; the measured [`Facts`] are then a
 //! pure function of the realized value's witness.
 //!
 //! The volume is report-only (P4, spec section 5): a bad or coarse enclosure is
 //! reported and flagged ([`Facts::volume_flagged`]) but NEVER gates. The R7
-//! checker [`check_facts`] compares the reported facts against the realized
+//! checker `check_facts` compares the reported facts against the realized
 //! object's own certified boundary and never refuses on a volume value.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use truck_epistemics::realize::{Cause, ClaimVerdict, Reason, Violation};
+use truck_epistemics::realize::Cause;
+#[cfg(test)]
+use truck_epistemics::realize::{ClaimVerdict, Reason, Violation};
 use truck_shapeops::boolean::nary::{LeafBoundary, Realized};
 
 /// One certified face enclosure of a realized boundary: the authored face id,
@@ -421,7 +423,7 @@ fn measure(boundary: &CertifiedBoundary) -> Facts {
 /// certified boundary. The checker NEVER refuses on a volume value (P4):
 /// it recomputes independently and compares.
 // @check check_facts
-#[allow(dead_code)] // registered by G2 tag; wired by the RZ-25 checker
+#[cfg(test)]
 pub(crate) fn check_facts(out: &Facts, input: &Realized) -> ClaimVerdict<(), Violation, Reason> {
     let boundary = match boundary_of(input) {
         Some(boundary) => boundary,
@@ -454,6 +456,7 @@ pub(crate) fn check_facts(out: &Facts, input: &Realized) -> ClaimVerdict<(), Vio
 
 /// The independently written companion of [`measure`]: the same fold expressed
 /// over iterator state, used only by the checker so a producer bug is caught.
+#[cfg(test)]
 fn measure_independent(boundary: &CertifiedBoundary) -> Facts {
     let (flux_lo, flux_hi) = boundary
         .faces()
@@ -490,6 +493,7 @@ fn measure_independent(boundary: &CertifiedBoundary) -> Facts {
 }
 
 /// Whether two measurements agree field for field.
+#[cfg(test)]
 fn facts_agree(a: &Facts, b: &Facts) -> bool {
     a.bbox() == b.bbox()
         && a.volume() == b.volume()
@@ -499,6 +503,7 @@ fn facts_agree(a: &Facts, b: &Facts) -> bool {
         && a.volume_flagged() == b.volume_flagged()
 }
 
+#[cfg(test)]
 fn disprove(detail: &str) -> ClaimVerdict<(), Violation, Reason> {
     ClaimVerdict::Disproven(Violation {
         kind: truck_epistemics::realize::RefusalKind::ClaimRefuted,
