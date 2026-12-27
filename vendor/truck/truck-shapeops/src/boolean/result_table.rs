@@ -910,7 +910,23 @@ impl ResultTable {
         removed_faces: &BTreeSet<usize>,
         new_faces: Vec<FacePatchSpec>,
     ) -> Result<Self, Cause> {
-        let (new_faces, weld_parent) = collapse_vanishing_faces(&new_vertices, new_faces);
+        let tau = vanishing_exact_band(&new_vertices);
+        let mut surviving_curved_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+        for (fi, face) in self.faces.iter().enumerate() {
+            if removed_faces.contains(&fi) {
+                continue;
+            }
+            collect_curved_edges(
+                &new_vertices,
+                &face.carrier,
+                &face.outer,
+                &face.holes,
+                tau,
+                &mut surviving_curved_edges,
+            );
+        }
+        let (new_faces, weld_parent, all_curved_edges) =
+            collapse_vanishing_faces(&new_vertices, new_faces, &surviving_curved_edges);
 
         let scale_ref = new_vertices
             .iter()
@@ -939,7 +955,7 @@ impl ResultTable {
             };
             if weld_parent.is_empty() {
                 assembled_specs.push(spec);
-            } else if let Some(welded) = apply_vertex_weld(spec, &weld_parent) {
+            } else if let Some(welded) = apply_vertex_weld(spec, &weld_parent, &all_curved_edges) {
                 assembled_specs.push(welded);
             }
         }
@@ -5386,9 +5402,105 @@ fn vanishing_exact_band(pool: &[[f64; 3]]) -> f64 {
     ExactBand::from_span(span).with_arithmetic(ArithmeticBound::of_coords(pool))
 }
 
+fn edge_may_curve_on_carrier(
+    pool: &[[f64; 3]],
+    carrier: &FaceCarrier,
+    a: usize,
+    b: usize,
+    tau: f64,
+) -> bool {
+    let (Some(pa), Some(pb)) = (pool.get(a).copied(), pool.get(b).copied()) else {
+        return false;
+    };
+    let ab = sub(pb, pa);
+    let len = norm(ab);
+    if len <= 0.0 {
+        return false;
+    }
+    match carrier {
+        FaceCarrier::Plane { .. } | FaceCarrier::Faceted => false,
+        FaceCarrier::Cylinder { axis, .. } => {
+            let axis_len = norm(*axis);
+            if axis_len <= 0.0 {
+                return true;
+            }
+            let dir = scale(ab, 1.0 / len);
+            let unit_axis = scale(*axis, 1.0 / axis_len);
+            // A cylinder edge is straight iff it is a generator ruling parallel to `axis`.
+            norm(cross(dir, unit_axis)) * len > 2.0 * tau
+        }
+        FaceCarrier::Cone { apex, axis, .. } => {
+            if norm(*axis) <= 0.0 {
+                return true;
+            }
+            // A cone edge is straight iff it lies on a generator ray through `apex`.
+            let ra = sub(pa, *apex);
+            let rlen = norm(ra);
+            if rlen <= 2.0 * tau {
+                return false;
+            }
+            let dir = scale(ab, 1.0 / len);
+            norm(cross(dir, scale(ra, 1.0 / rlen))) * len > 2.0 * tau
+        }
+        FaceCarrier::Sphere { .. } | FaceCarrier::Torus { .. } | FaceCarrier::Rational { .. } => {
+            true
+        }
+    }
+}
+
+fn collect_curved_edges(
+    pool: &[[f64; 3]],
+    carrier: &FaceCarrier,
+    outer: &[usize],
+    holes: &[Vec<usize>],
+    tau: f64,
+    out: &mut BTreeSet<(usize, usize)>,
+) {
+    if matches!(carrier, FaceCarrier::Plane { .. } | FaceCarrier::Faceted) {
+        return;
+    }
+    for lp in std::iter::once(outer).chain(holes.iter().map(Vec::as_slice)) {
+        let count = lp.len();
+        if count < 2 {
+            continue;
+        }
+        for k in 0..count {
+            let a = lp[k];
+            let b = lp[(k + 1) % count];
+            if a != b && edge_may_curve_on_carrier(pool, carrier, a, b, tau) {
+                out.insert((a.min(b), a.max(b)));
+            }
+        }
+    }
+}
+
+fn loop_has_curved_edge(outer: &[usize], curved_edges: &BTreeSet<(usize, usize)>) -> bool {
+    let count = outer.len();
+    if curved_edges.is_empty() || count < 2 {
+        return false;
+    }
+    for k in 0..count {
+        let a = outer[k];
+        let b = outer[(k + 1) % count];
+        if a != b && curved_edges.contains(&(a.min(b), a.max(b))) {
+            return true;
+        }
+    }
+    false
+}
+
 /// The width of a vanishing face (see [`is_vanishing_face`]), `None` when the
 /// face is not planar, has holes, or is wider than the exact band.
 fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
+    let empty = BTreeSet::new();
+    vanishing_width_in_context(pool, face, &empty)
+}
+
+fn vanishing_width_in_context(
+    pool: &[[f64; 3]],
+    face: &FacePatchSpec,
+    curved_edges: &BTreeSet<(usize, usize)>,
+) -> Option<f64> {
     let FaceCarrier::Plane {
         origin,
         u_axis,
@@ -5398,13 +5510,19 @@ fn vanishing_width(pool: &[[f64; 3]], face: &FacePatchSpec) -> Option<f64> {
     else {
         return None;
     };
-    if !face.holes.is_empty() || face.outer.len() < 3 {
+    if !face.holes.is_empty() {
         return None;
+    }
+    if loop_has_curved_edge(&face.outer, curved_edges) {
+        return None;
+    }
+    let count = face.outer.len();
+    if count < 3 {
+        return Some(0.0);
     }
     let point = |v: usize| pool.get(v).copied();
     let mut doubled_area = 0.0f64;
     let mut perimeter = 0.0f64;
-    let count = face.outer.len();
     for k in 0..count {
         let (a, b) = (point(face.outer[k])?, point(face.outer[(k + 1) % count])?);
         let project = |p: [f64; 3]| {
@@ -5471,6 +5589,7 @@ fn weld_loop(lp: &[usize], parent: &HashMap<usize, usize>) -> Vec<usize> {
 fn apply_vertex_weld(
     mut face: FacePatchSpec,
     parent: &HashMap<usize, usize>,
+    curved_edges: &BTreeSet<(usize, usize)>,
 ) -> Option<FacePatchSpec> {
     let orig_holes = face.holes.len();
     face.outer = weld_loop(&face.outer, parent);
@@ -5483,7 +5602,9 @@ fn apply_vertex_weld(
     if face.holes.len() < orig_holes {
         super::witness::event("blend", "vanishing_hole_collapsed"); // @witness(blend.vanishing_hole_collapsed)
     }
-    if face.outer.len() < 3 {
+    if face.outer.len() < 3
+        && !(face.outer.len() == 2 && loop_has_curved_edge(&face.outer, curved_edges))
+    {
         super::witness::event("blend", "vanishing_secondary_face"); // @witness(blend.vanishing_secondary_face)
         return None;
     }
@@ -5498,12 +5619,28 @@ fn apply_vertex_weld(
 fn collapse_vanishing_faces(
     pool: &[[f64; 3]],
     faces: Vec<FacePatchSpec>,
-) -> (Vec<FacePatchSpec>, HashMap<usize, usize>) {
+    surviving_curved_edges: &BTreeSet<(usize, usize)>,
+) -> (
+    Vec<FacePatchSpec>,
+    HashMap<usize, usize>,
+    BTreeSet<(usize, usize)>,
+) {
     let tau = vanishing_exact_band(pool);
+    let mut curved_edges = surviving_curved_edges.clone();
+    for face in &faces {
+        collect_curved_edges(
+            pool,
+            &face.carrier,
+            &face.outer,
+            &face.holes,
+            tau,
+            &mut curved_edges,
+        );
+    }
     let mut collapsed: Vec<Vec<usize>> = Vec::new();
     let mut kept: Vec<FacePatchSpec> = Vec::with_capacity(faces.len());
     for face in faces {
-        match vanishing_width(pool, &face) {
+        match vanishing_width_in_context(pool, &face, &curved_edges) {
             Some(width) => {
                 super::dlog::record("blend", "vanishing_face")
                     .outcome("snapped")
@@ -5517,7 +5654,7 @@ fn collapse_vanishing_faces(
         }
     }
     if collapsed.is_empty() {
-        return (kept, HashMap::new());
+        return (kept, HashMap::new(), curved_edges);
     }
     let mut parent: HashMap<usize, usize> = HashMap::new();
     let gap = |a: usize, b: usize| match (pool.get(a), pool.get(b)) {
@@ -5538,11 +5675,23 @@ fn collapse_vanishing_faces(
             }
         }
     }
+    let welded_curved: BTreeSet<(usize, usize)> = if parent.is_empty() {
+        curved_edges
+    } else {
+        curved_edges
+            .into_iter()
+            .filter_map(|(a, b)| {
+                let wa = weld_root(&parent, a);
+                let wb = weld_root(&parent, b);
+                (wa != wb).then_some((wa.min(wb), wa.max(wb)))
+            })
+            .collect()
+    };
     let welded = kept
         .into_iter()
-        .filter_map(|face| apply_vertex_weld(face, &parent))
+        .filter_map(|face| apply_vertex_weld(face, &parent, &welded_curved))
         .collect();
-    (welded, parent)
+    (welded, parent, welded_curved)
 }
 
 pub(crate) fn plane_basis(normal: [f64; 3]) -> ([f64; 3], [f64; 3]) {
@@ -6601,5 +6750,72 @@ mod cylinder_sliver_tests {
         assert_eq!(offset_groups[0], FaceId(1));
         assert_eq!(offset_groups[1], FaceId(2));
         Ok(())
+    }
+
+    #[test]
+    fn collapse_vanishing_faces_keeps_curved_edge_planar_caps_and_drops_planar_slivers() {
+        let r = 5.0_f64;
+        let x_chord = 4.99_f64;
+        let y_half = (r * r - x_chord * x_chord).sqrt();
+        let pool = vec![
+            [x_chord, -y_half, 0.0], // 0: A (bottom)
+            [x_chord, 0.0, 0.0],     // 1: M (collinear midpoint on chord)
+            [x_chord, y_half, 0.0],  // 2: B (bottom)
+            [x_chord, -y_half, 1.0], // 3: A' (top)
+            [x_chord, y_half, 1.0],  // 4: B' (top)
+            [0.0, 0.0, 0.0],         // 5: far planar point
+            [0.0, 1.0, 0.0],         // 6: far planar point
+            [0.0, 0.5, 0.0],         // 7: collinear midpoint on planar sliver
+        ];
+        let plane_z = |origin_z: f64| {
+            let normal = [0.0, 0.0, 1.0];
+            let (u_axis, v_axis) = plane_basis(normal);
+            FaceCarrier::Plane {
+                origin: [0.0, 0.0, origin_z],
+                normal,
+                u_axis,
+                v_axis,
+            }
+        };
+        let cyl = FaceCarrier::Cylinder {
+            origin: [0.0, 0.0, 0.0],
+            axis: [0.0, 0.0, 1.0],
+            radius: r,
+            outward_radial: true,
+            net: None,
+        };
+        let make_spec = |id: u64, carrier: FaceCarrier, outer: Vec<usize>| FacePatchSpec {
+            id: FaceId(id),
+            group_id: FaceId(id),
+            carrier,
+            outer,
+            holes: Vec::new(),
+            provenance: None,
+        };
+
+        // 1. 2-vertex planar cap sharing curved edge (3, 4) with cylinder -> KEPT.
+        let cap_2gon = make_spec(10, plane_z(1.0), vec![3, 4]);
+        // 2. Collinear 3-vertex planar cap sharing curved edge (2, 0) with cylinder -> KEPT.
+        let cap_collinear = make_spec(11, plane_z(0.0), vec![0, 1, 2]);
+        // 3. Adjacent cylinder wall (curved top/bottom arcs, straight rulings (0,3) and (2,4)).
+        let cyl_wall = make_spec(12, cyl, vec![0, 2, 4, 3]);
+        // 4. Truly planar vanishing sliver (bounded only by planes) -> COLLAPSED.
+        let planar_sliver = make_spec(13, plane_z(0.0), vec![5, 7, 6]);
+        // 5. Planar sliver sharing only a straight cylinder ruling (0, 3) -> COLLAPSED.
+        let ruling_sliver = make_spec(14, plane_z(0.0), vec![0, 3]);
+
+        let (kept, _, _) = collapse_vanishing_faces(
+            &pool,
+            vec![
+                cap_2gon,
+                cap_collinear,
+                cyl_wall,
+                planar_sliver,
+                ruling_sliver,
+            ],
+            &BTreeSet::new(),
+        );
+        let kept_ids: Vec<u64> = kept.iter().map(|f| f.id.0).collect();
+        assert_eq!(kept_ids, vec![10, 11, 12]);
     }
 }
