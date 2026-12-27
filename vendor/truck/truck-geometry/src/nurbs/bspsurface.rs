@@ -1905,7 +1905,7 @@ impl IncludeCurve<BSplineCurve<Point2>> for BSplineSurface<Point2> {
             .iter()
             .flat_map(|row| row.iter())
             .chain(curve.control_points.iter())
-            .map(|p| p.to_vec().magnitude())
+            .map(|p| EuclideanSpace::to_vec(*p).magnitude())
             .filter(|s| s.is_finite() && *s > 0.0)
             .fold(1.0_f64, f64::max);
         let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
@@ -1966,7 +1966,7 @@ impl IncludeCurve<BSplineCurve<Point3>> for BSplineSurface<Point3> {
             .iter()
             .flat_map(|row| row.iter())
             .chain(curve.control_points.iter())
-            .map(|p| p.to_vec().magnitude())
+            .map(|p| EuclideanSpace::to_vec(*p).magnitude())
             .filter(|s| s.is_finite() && *s > 0.0)
             .fold(1.0_f64, f64::max);
         let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
@@ -2026,12 +2026,12 @@ impl IncludeCurve<NurbsCurve<Vector4>> for BSplineSurface<Point3> {
             .control_points
             .iter()
             .flat_map(|row| row.iter())
-            .map(|p| p.to_vec().magnitude())
+            .map(|p| EuclideanSpace::to_vec(*p).magnitude())
             .chain(
                 curve
                     .control_points()
                     .iter()
-                    .map(|p| p.to_point().to_vec().magnitude()),
+                    .map(|p| EuclideanSpace::to_vec(p.to_point()).magnitude()),
             )
             .filter(|s| s.is_finite() && *s > 0.0)
             .fold(1.0_f64, f64::max);

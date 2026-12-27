@@ -1231,7 +1231,7 @@ where
             .control_points
             .iter()
             .chain(curve.control_points.iter())
-            .map(|p| p.to_vec().magnitude())
+            .map(|p| EuclideanSpace::to_vec(*p).magnitude())
             .filter(|s| s.is_finite() && *s > 0.0)
             .fold(1.0_f64, f64::max);
         let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
