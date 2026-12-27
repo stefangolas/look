@@ -21,6 +21,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
         Command::Run(args) => look::cli::execute_job(args),
         Command::Inspect(args) => look::cli::execute_inspect(args),
         Command::Doctor(args) => look::cli::execute_doctor(args),
+        Command::Presets(args) => look::cli::execute_presets(args),
         Command::Persist(args) => look::cli::execute_persist(args),
         Command::Sessions(args) => look::cli::execute_sessions(args),
         Command::Close(args) => look::cli::execute_close(args),
