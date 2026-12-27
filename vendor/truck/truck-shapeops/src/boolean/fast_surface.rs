@@ -75,7 +75,6 @@ impl UvDomain {
     }
 
     /// Clamps `uv` into this rectangular domain.
-    #[allow(dead_code)]
     #[inline]
     pub(super) fn clamp(self, uv: [f64; 2]) -> [f64; 2] {
         [
