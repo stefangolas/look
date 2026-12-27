@@ -13,7 +13,10 @@ use wgpu::util::DeviceExt;
 
 use crate::{
     camera::PreparedCamera,
-    config::{LightingConfig, LightingPreset, MaterialMode, RenderConfig, parse_hex_color},
+    config::{
+        LightingConfig, LightingPreset, MaterialMode, RenderConfig, parse_background_color,
+        parse_hex_color,
+    },
     renderer::{HardwareFingerprint, RenderBatch, RenderedImage, RenderedTile, Renderer},
     scene::{
         AlphaMode, CompiledScene, SourceMaterial, SourceVertexAttributes, TextureWrap, Vertex,
@@ -806,7 +809,7 @@ impl WgpuRenderer {
         }
 
         let sample_count = if render.antialias { 4 } else { 1 };
-        let background = parse_hex_color(&render.background)?;
+        let background = parse_background_color(&render.background)?;
         let base_color = parse_hex_color(&render.base_color)?;
         let light_color = parse_hex_color(&lighting.color)?;
         let target_started = Instant::now();
@@ -922,7 +925,7 @@ impl WgpuRenderer {
                             r: f64::from(background[0]),
                             g: f64::from(background[1]),
                             b: f64::from(background[2]),
-                            a: 1.0,
+                            a: f64::from(background[3]),
                         }),
                         store: wgpu::StoreOp::Store,
                     },
@@ -1611,7 +1614,7 @@ impl Renderer for WgpuRenderer {
 
         let padded_bytes_per_row = align_to(width * 4, COPY_ALIGNMENT);
         let readback_size = u64::from(padded_bytes_per_row) * u64::from(height);
-        let background = parse_hex_color(&render.background)?;
+        let background = parse_background_color(&render.background)?;
         let base_color = parse_hex_color(&render.base_color)?;
         let light_color = parse_hex_color(&lighting.color)?;
         let target_started = Instant::now();
@@ -1757,7 +1760,7 @@ impl Renderer for WgpuRenderer {
                                 r: f64::from(background[0]),
                                 g: f64::from(background[1]),
                                 b: f64::from(background[2]),
-                                a: 1.0,
+                                a: f64::from(background[3]),
                             }),
                             store: wgpu::StoreOp::Store,
                         },

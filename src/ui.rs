@@ -1,6 +1,6 @@
 use anyhow::Result;
 
-use crate::config::{LightingConfig, parse_hex_color};
+use crate::config::{LightingConfig, parse_background_color, parse_hex_color};
 use crate::scene::{CompiledScene, SceneStatistics};
 
 fn base64_encode(data: &[u8]) -> String {
@@ -123,7 +123,7 @@ pub fn generate_html_viewer(
     let fill_direction =
         glam::Vec3::new(-direction.x * 0.4, 0.5, -direction.z * 0.4).normalize_or_zero();
     let light_color = parse_hex_color(&lighting.color)?;
-    let bg = parse_hex_color(background)?;
+    let bg = parse_background_color(background)?;
 
     let fs_source = format!(
         r#"#version 300 es

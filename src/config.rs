@@ -574,7 +574,7 @@ impl NormalizedConfig {
         if !self.lighting.intensity.is_finite() || self.lighting.intensity < 0.0 {
             bail!("lighting intensity must be finite and non-negative");
         }
-        parse_hex_color(&self.render.background)?;
+        parse_background_color(&self.render.background)?;
         parse_hex_color(&self.render.base_color)?;
         parse_hex_color(&self.lighting.color)?;
         Ok(())
@@ -619,6 +619,56 @@ pub fn parse_hex_color(value: &str) -> anyhow::Result<[f32; 4]> {
         Ok(srgb_to_linear(f32::from(byte) / 255.0))
     };
     Ok([channel(0..2)?, channel(2..4)?, channel(4..6)?, 1.0])
+}
+
+/// Resolves a named art background palette to its canonical `#RRGGBB` hex string.
+pub fn resolve_background_palette(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "studio" => Some("#1f2329"),
+        "slate" => Some("#334155"),
+        "paper" => Some("#f7f5f0"),
+        "blueprint" => Some("#0c2340"),
+        "charcoal" => Some("#252525"),
+        _ => None,
+    }
+}
+
+/// Parses a background color string accepted by `--background` and YAML
+/// `render.background`: named art palettes (`studio`, `slate`, `paper`,
+/// `blueprint`, `charcoal`), standard names (`transparent`, `white`, `black`),
+/// `#RRGGBB`, or `#RRGGBBAA`. RGB channels are returned in linear space; alpha
+/// is linear in `0.0..=1.0`.
+pub fn parse_background_color(value: &str) -> anyhow::Result<[f32; 4]> {
+    let trimmed = value.trim();
+    if let Some(hex) = resolve_background_palette(trimmed) {
+        return parse_hex_color(hex);
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "transparent" => return Ok([0.0, 0.0, 0.0, 0.0]),
+        "white" => return parse_hex_color("#ffffff"),
+        "black" => return parse_hex_color("#000000"),
+        _ => {}
+    }
+    let hex = trimmed.strip_prefix('#').unwrap_or(trimmed);
+    if hex.len() == 8 {
+        let srgb_channel = |range| -> anyhow::Result<f32> {
+            let byte = u8::from_str_radix(&hex[range], 16).context("invalid hexadecimal color")?;
+            Ok(srgb_to_linear(f32::from(byte) / 255.0))
+        };
+        let alpha = u8::from_str_radix(&hex[6..8], 16).context("invalid hexadecimal color")?;
+        return Ok([
+            srgb_channel(0..2)?,
+            srgb_channel(2..4)?,
+            srgb_channel(4..6)?,
+            f32::from(alpha) / 255.0,
+        ]);
+    }
+    if hex.len() == 6 {
+        return parse_hex_color(trimmed);
+    }
+    bail!(
+        "invalid background '{trimmed}'; expected a palette (studio, slate, paper, blueprint, charcoal), named color (transparent, white, black), #RRGGBB, or #RRGGBBAA"
+    );
 }
 
 fn srgb_to_linear(value: f32) -> f32 {
@@ -1043,5 +1093,74 @@ mod tests {
         .unwrap();
         assert_eq!(wide[0].id, "turntable_000");
         assert_eq!(wide[100].id, "turntable_100");
+    }
+
+    #[test]
+    fn background_palettes_parse_case_insensitively_and_deterministically() {
+        let cases = [
+            ("studio", "STUDIO", "#1f2329"),
+            ("slate", "Slate", "#334155"),
+            ("paper", "PAPER", "#f7f5f0"),
+            ("blueprint", "BluePrint", "#0c2340"),
+            ("charcoal", "  Charcoal  ", "#252525"),
+        ];
+        for (lower, mixed, hex) in cases {
+            assert_eq!(resolve_background_palette(lower), Some(hex));
+            assert_eq!(resolve_background_palette(mixed), Some(hex));
+            let expected = parse_hex_color(hex).unwrap();
+            let got_lower = parse_background_color(lower).unwrap();
+            let got_mixed = parse_background_color(mixed).unwrap();
+            assert_eq!(got_lower, expected);
+            assert_eq!(got_mixed, expected);
+            assert_eq!(got_lower[3], 1.0);
+        }
+        assert_eq!(
+            parse_background_color("TRANSPARENT").unwrap(),
+            [0.0, 0.0, 0.0, 0.0]
+        );
+        assert_eq!(
+            parse_background_color("white").unwrap(),
+            [1.0, 1.0, 1.0, 1.0]
+        );
+        assert_eq!(
+            parse_background_color("Black").unwrap(),
+            [0.0, 0.0, 0.0, 1.0]
+        );
+        let rgba = parse_background_color("#ff000080").unwrap();
+        assert!((rgba[0] - 1.0).abs() < 1.0e-6);
+        assert_eq!(rgba[1], 0.0);
+        assert_eq!(rgba[2], 0.0);
+        assert!((rgba[3] - (128.0 / 255.0)).abs() < 1.0e-6);
+        assert_eq!(
+            parse_background_color("#112233").unwrap(),
+            parse_hex_color("#112233").unwrap()
+        );
+    }
+
+    #[test]
+    fn background_palette_yaml_round_trip_and_invalid_rejected() {
+        for palette in ["studio", "slate", "paper", "blueprint", "charcoal"] {
+            let yaml = format!(
+                "version: 1\nscene:\n  source: part.glb\nrender:\n  background: {palette}\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n"
+            );
+            let job: JobFile = serde_yaml::from_str(&yaml).unwrap();
+            let cfg = job.into_normalized(Path::new(".")).unwrap();
+            assert_eq!(cfg.render.background, palette);
+            let round_tripped = serde_yaml::to_string(&cfg.render).unwrap();
+            let decoded: RenderConfig = serde_yaml::from_str(&round_tripped).unwrap();
+            assert_eq!(decoded.background, palette);
+        }
+        assert!(parse_background_color("neon_purple").is_err());
+        assert!(parse_background_color("#12345").is_err());
+        assert!(parse_background_color("#1234567").is_err());
+        assert!(resolve_background_palette("unknown").is_none());
+
+        let invalid_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  background: invalid_palette\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(invalid_yaml)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
     }
 }

@@ -126,6 +126,7 @@ pub struct RenderArgs {
     #[arg(long, value_enum, default_value = "technical")]
     pub preset: LightingPreset,
 
+    /// Background color: palette (studio, slate, paper, blueprint, charcoal), named (transparent, white, black), #RRGGBB, or #RRGGBBAA.
     #[arg(long)]
     pub background: Option<String>,
 
