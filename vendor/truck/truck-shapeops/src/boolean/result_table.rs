@@ -4669,8 +4669,11 @@ fn point_in_poly_2d(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
 ///
 /// Two rational faces of the same source leaf that are tangent-continuous
 /// across their shared edge are one smooth face (a loft side authored as
-/// several spans or halves). Faces of different leaves, or without a source
-/// leaf (authored blends), stay apart even when tangent.
+/// several spans or halves). Likewise, two coplanar planar patches of the same
+/// source leaf that `merge_coplanar_planar_faces` kept separate (e.g. O-grid
+/// cap wings preserving curved-boundary nets) share one logical `group_id`.
+/// Faces of different leaves, or without a source leaf (authored blends), stay
+/// apart.
 fn assign_smooth_face_groups(
     faces: &[super::nary::LeafFace],
     vertices: &[[f64; 3]],
@@ -4707,8 +4710,6 @@ fn assign_smooth_face_groups(
         if fi == fj {
             continue;
         }
-        // Only merge curved smooth analytic surfaces (cylinders/spheres/tori/cones);
-        // keep distinct coplanar faces separate unless they are explicitly grouped.
         let is_curved = matches!(
             carriers[fi],
             FaceCarrier::Cylinder { .. }
@@ -4720,6 +4721,12 @@ fn assign_smooth_face_groups(
             (source_leaves.get(fi), source_leaves.get(fj)),
             (Some(Some(x)), Some(Some(y))) if x == y
         );
+        let same_plane = same_leaf
+            && matches!(
+                (&carriers[fi], &carriers[fj]),
+                (FaceCarrier::Plane { .. }, FaceCarrier::Plane { .. })
+            )
+            && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref);
         let rational_g1 = same_leaf
             && matches!(
                 (&carriers[fi], &carriers[fj]),
@@ -4733,7 +4740,9 @@ fn assign_smooth_face_groups(
                 &carriers[fj],
                 &[a, b],
             );
-        if rational_g1 || (is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref))
+        if rational_g1
+            || same_plane
+            || (is_curved && carriers[fi].same_smooth_surface(&carriers[fj], scale_ref))
         {
             let ri = find(&mut parent, fi);
             let rj = find(&mut parent, fj);
@@ -6494,6 +6503,103 @@ mod cylinder_sliver_tests {
                 "c={c:.16}: exact={exact:.15e} id={vol_id:.15e} ({rel_id:.2e}) far={vol_far:.15e} ({rel_far:.2e}) inv={inv_rel:.2e}"
             );
         }
+        Ok(())
+    }
+
+    #[test]
+    fn assign_smooth_face_groups_unifies_same_leaf_coplanar_planes_and_separates_cross_leaf(
+    ) -> Result<(), String> {
+        let verts = vec![
+            [0.0, 0.0, 0.0], // 0
+            [1.0, 0.0, 0.0], // 1
+            [2.0, 0.0, 0.0], // 2
+            [2.0, 1.0, 0.0], // 3
+            [1.0, 1.0, 0.0], // 4
+            [0.0, 1.0, 0.0], // 5
+            [0.0, 0.0, 1.0], // 6
+            [1.0, 0.0, 1.0], // 7
+            [2.0, 0.0, 1.0], // 8
+            [2.0, 1.0, 1.0], // 9
+            [1.0, 1.0, 1.0], // 10
+            [0.0, 1.0, 1.0], // 11
+        ];
+        let faces = vec![
+            (vec![6, 7, 10, 11], vec![CarrierClass::Line; 4]), // 0: top-left
+            (vec![7, 8, 9, 10], vec![CarrierClass::Line; 4]),  // 1: top-right
+            (vec![0, 5, 4, 3, 2, 1], vec![CarrierClass::Line; 6]), // 2: bottom
+            (vec![0, 1, 7, 6], vec![CarrierClass::Line; 4]),   // 3: front-left
+            (vec![1, 2, 8, 7], vec![CarrierClass::Line; 4]),   // 4: front-right
+            (vec![2, 3, 9, 8], vec![CarrierClass::Line; 4]),   // 5: right
+            (vec![3, 4, 10, 9], vec![CarrierClass::Line; 4]),  // 6: back-right
+            (vec![4, 5, 11, 10], vec![CarrierClass::Line; 4]), // 7: back-left
+            (vec![5, 0, 6, 11], vec![CarrierClass::Line; 4]),  // 8: left
+        ];
+        let bnd = LeafBoundary::from_parts(verts, faces)
+            .ok_or_else(|| "split-top prism boundary invalid".to_string())?;
+        let top_plane = FaceCarrier::Plane {
+            origin: [0.0, 0.0, 1.0],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        };
+        let mut carriers = vec![FaceCarrier::Faceted; 9];
+        carriers[0] = top_plane.clone();
+        carriers[1] = top_plane;
+        let face_ids: Vec<FaceId> = (1..=9).map(FaceId).collect();
+
+        // Coplanar patches from the same leaf unify into one logical group_id.
+        let same_leaf_sources = vec![Some(0); 9];
+        let same_groups = assign_smooth_face_groups(
+            bnd.faces(),
+            bnd.vertices(),
+            &carriers,
+            &face_ids,
+            &same_leaf_sources,
+            2.0,
+        );
+        assert_eq!(same_groups[0], FaceId(1));
+        assert_eq!(same_groups[1], same_groups[0]);
+
+        // Coplanar patches from distinct leaves or without source leaf stay distinct.
+        let cross_leaf_sources = vec![
+            Some(0),
+            Some(1),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+            Some(0),
+        ];
+        let cross_groups = assign_smooth_face_groups(
+            bnd.faces(),
+            bnd.vertices(),
+            &carriers,
+            &face_ids,
+            &cross_leaf_sources,
+            2.0,
+        );
+        assert_eq!(cross_groups[0], FaceId(1));
+        assert_eq!(cross_groups[1], FaceId(2));
+
+        // Same-leaf planar patches that are NOT coplanar also stay distinct.
+        carriers[1] = FaceCarrier::Plane {
+            origin: [0.0, 0.0, 2.0],
+            normal: [0.0, 0.0, 1.0],
+            u_axis: [1.0, 0.0, 0.0],
+            v_axis: [0.0, 1.0, 0.0],
+        };
+        let offset_groups = assign_smooth_face_groups(
+            bnd.faces(),
+            bnd.vertices(),
+            &carriers,
+            &face_ids,
+            &same_leaf_sources,
+            2.0,
+        );
+        assert_eq!(offset_groups[0], FaceId(1));
+        assert_eq!(offset_groups[1], FaceId(2));
         Ok(())
     }
 }
