@@ -648,23 +648,27 @@ pub(super) fn canonical_cell_identity(
 /// no area, so the canonical cell drops the two retraced edges and rebuilds the
 /// loop from the surviving directed edges.
 #[cfg(test)]
-#[allow(clippy::too_many_arguments)]
 pub(super) fn remap_float_cell(
     cell: &RegularLeaf,
-    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
-    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
-    canonical: &BTreeMap<usize, (u64, [f64; 3])>,
-    partners: &BTreeMap<u64, usize>,
-    face_partner: Option<usize>,
-    on_boundary: &[bool],
-    reverse: bool,
-    leaf: usize,
-    face: u32,
+    maps: (
+        &BTreeMap<[u64; 3], (u64, [f64; 3])>,
+        &BTreeMap<[u64; 3], usize>,
+        &BTreeMap<usize, (u64, [f64; 3])>,
+        &BTreeMap<u64, usize>,
+    ),
+    boundary: (Option<usize>, &[bool], bool),
+    owner: (usize, u32),
     conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
-    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
+    traces: (
+        Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
+        &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
+    ),
     shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
+    let (authored, bits_to_vertex, canonical, partners) = maps;
+    let (face_partner, on_boundary, reverse) = boundary;
+    let (leaf, face) = owner;
+    let (edge_traces, also_by_pair) = traces;
     let mut ids = Vec::with_capacity(cell.vertices().len());
     let mut vertices = Vec::with_capacity(cell.vertices().len());
     let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());

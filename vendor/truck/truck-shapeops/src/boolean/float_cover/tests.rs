@@ -1693,18 +1693,16 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
     let certified = triangle_cell([10, 20, 30], P2Grade::Certified);
     let _ = remap_float_cell(
         &certified,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        None,
-        &[],
-        false,
-        0,
-        0,
+        (
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        ),
+        (None, &[], false),
+        (0, 0),
         &mut SeedConformity::default(),
-        None,
-        &BTreeMap::new(),
+        (None, &BTreeMap::new()),
         None,
     );
 
@@ -1717,18 +1715,16 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
     authored.insert(bits3([0.0, 1.0, 0.0]), (1, [0.0, 0.0, 0.0])); // H-3: collapse tail onto head
     let _ = remap_float_cell(
         &slit,
-        &authored,
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        &BTreeMap::new(),
-        None,
-        &[],
-        false,
-        0,
-        0,
+        (
+            &authored,
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+            &BTreeMap::new(),
+        ),
+        (None, &[], false),
+        (0, 0),
         &mut SeedConformity::default(),
-        None,
-        &BTreeMap::new(),
+        (None, &BTreeMap::new()),
         None,
     );
 
