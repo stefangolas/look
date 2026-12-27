@@ -3,7 +3,7 @@
 
 #![cfg_attr(not(debug_assertions), deny(warnings))]
 #![deny(clippy::all, rust_2018_idioms)]
-#![deny(clippy::unwrap_used)]
+#![cfg_attr(not(test), deny(clippy::unwrap_used))]
 #![allow(
     clippy::neg_cmp_op_on_partial_ord,
     clippy::clone_on_copy,
