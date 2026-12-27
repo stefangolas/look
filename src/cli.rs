@@ -12,10 +12,11 @@ use crate::{
     cache::MetadataCache,
     camera::{PreparedCamera, prepare_camera},
     config::{
-        CameraKind, DEFAULT_ORBIT_AZIMUTH_DEGREES, DEFAULT_TURNTABLE_ELEVATION_DEGREES,
-        LightingConfig, LightingPreset, MaterialMode, NamedView, NormalizedConfig, OrbitConfig,
-        OutputConfig, RenderConfig, SceneConfig, TurntableConfig, UpAxis, ViewConfig, ViewSheet,
-        apply_framing_padding, expand_view_tokens, parse_resolution, parse_vec3, preset_catalog,
+        CONFIG_VERSION, CameraKind, DEFAULT_ORBIT_AZIMUTH_DEGREES,
+        DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset, MAX_ATLAS_GAP,
+        MaterialMode, NamedView, NormalizedConfig, OrbitConfig, OutputConfig, RenderConfig,
+        SceneConfig, TurntableConfig, UpAxis, ViewConfig, ViewSheet, apply_framing_padding,
+        expand_view_tokens, parse_background_color, parse_resolution, parse_vec3, preset_catalog,
         resolve_view_source,
     },
     output::{output_path, write_png},
@@ -52,6 +53,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
             "render"
                 | "run"
                 | "validate"
+                | "init-config"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -76,6 +78,8 @@ pub enum Command {
     Run(RunArgs),
     /// Validate a declarative YAML render job without initializing the GPU or opening the model file.
     Validate(ValidateArgs),
+    /// Generate a deterministic, schema-valid YAML starter config without initializing the GPU.
+    InitConfig(InitConfigArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -240,6 +244,36 @@ pub struct RunArgs {
 #[derive(Debug, Args)]
 pub struct ValidateArgs {
     pub config: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct InitConfigArgs {
+    /// Model path placeholder written into `scene.source`.
+    #[arg(long, default_value = "model.glb")]
+    pub scene: PathBuf,
+
+    /// Lighting profile: technical, f3d-match, studio, gallery, cad-art, blueprint, clay, anodized, or paper.
+    #[arg(long, value_enum, default_value = "studio")]
+    pub preset: LightingPreset,
+
+    /// Comma-separated view names or group presets (turnaround, ortho6, hero4, cardinal).
+    #[arg(long = "views", alias = "view", value_delimiter = ',')]
+    pub views: Vec<String>,
+
+    /// Optional atlas column count.
+    #[arg(long)]
+    pub atlas: Option<u32>,
+
+    /// Uniform pixel gutter between adjacent atlas tiles (0..=64).
+    #[arg(long, default_value_t = 0)]
+    pub atlas_gap: u32,
+
+    /// Background color override (palette name, named color, #RRGGBB, or #RRGGBBAA).
+    #[arg(long)]
+    pub background: Option<String>,
 
     #[arg(long)]
     pub json: bool,
@@ -611,6 +645,82 @@ pub fn execute_validate(args: ValidateArgs) -> anyhow::Result<()> {
             Err(error)
         }
     }
+}
+
+#[derive(Debug, Serialize)]
+struct StarterJobFile {
+    version: u32,
+    scene: SceneConfig,
+    render: RenderConfig,
+    lighting: LightingConfig,
+    views: Vec<ViewConfig>,
+    output: OutputConfig,
+}
+
+fn build_init_config(args: &InitConfigArgs) -> anyhow::Result<(String, RenderPlan)> {
+    if args.atlas == Some(0) {
+        anyhow::bail!("atlas column count must be positive");
+    }
+    if args.atlas_gap > MAX_ATLAS_GAP {
+        anyhow::bail!("atlas gap must be between 0 and {MAX_ATLAS_GAP} pixels");
+    }
+    let tokens: Vec<String> = if args.views.is_empty() {
+        vec!["hero4".to_owned()]
+    } else {
+        args.views.clone()
+    };
+    let views: Vec<ViewConfig> = expand_view_tokens(&tokens)
+        .map_err(anyhow::Error::msg)?
+        .into_iter()
+        .map(|view| ViewConfig::named(view, CameraKind::Perspective))
+        .collect();
+    let background = args
+        .background
+        .clone()
+        .unwrap_or_else(|| args.preset.default_background().to_owned());
+    parse_background_color(&background)?;
+    let starter = StarterJobFile {
+        version: CONFIG_VERSION,
+        scene: SceneConfig {
+            source: args.scene.clone(),
+            up_axis: UpAxis::Y,
+            units: None,
+        },
+        render: RenderConfig {
+            background,
+            material_mode: args.preset.default_material_mode(),
+            atlas_columns: args.atlas,
+            atlas_gap: args.atlas_gap,
+            ..RenderConfig::default()
+        },
+        lighting: LightingConfig {
+            preset: args.preset,
+            ambient: args.preset.default_ambient(),
+            intensity: args.preset.default_intensity(),
+            ..LightingConfig::default()
+        },
+        views,
+        output: OutputConfig::default(),
+    };
+    let yaml = serde_yaml::to_string(&starter)?;
+    let validated = NormalizedConfig::from_yaml_bytes(yaml.as_bytes(), Path::new("."))?;
+    let plan = build_render_plan(&validated)?;
+    Ok((yaml, plan))
+}
+
+pub fn execute_init_config(args: InitConfigArgs) -> anyhow::Result<()> {
+    let (yaml, plan) = build_init_config(&args)?;
+    if args.json {
+        let payload = serde_json::json!({
+            "status": "ok",
+            "yaml": yaml,
+            "plan": plan,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        print!("{yaml}");
+    }
+    Ok(())
 }
 
 pub fn execute_inspect(args: InspectArgs) -> anyhow::Result<()> {
@@ -1463,5 +1573,96 @@ views:
     direction: [1.0, 1.0, 1.0]
 "#;
         assert!(NormalizedConfig::from_yaml_bytes(bad_padding, Path::new(".")).is_err());
+    }
+
+    #[test]
+    fn init_config_generates_deterministic_schema_valid_yaml() {
+        let args = vec![OsString::from("look"), OsString::from("init-config")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from([
+            "look",
+            "init-config",
+            "--preset",
+            "blueprint",
+            "--views",
+            "turnaround",
+            "--atlas",
+            "2",
+            "--atlas-gap",
+            "12",
+            "--background",
+            "slate",
+            "--json",
+        ])
+        .unwrap();
+        let init_args = match parsed.command {
+            Command::InitConfig(init) => init,
+            _ => panic!("expected init-config command"),
+        };
+        assert_eq!(init_args.preset, LightingPreset::Blueprint);
+        assert_eq!(init_args.atlas, Some(2));
+        assert_eq!(init_args.atlas_gap, 12);
+        assert_eq!(init_args.background.as_deref(), Some("slate"));
+        assert!(init_args.json);
+
+        let (yaml_a, plan_a) = build_init_config(&init_args).unwrap();
+        let (yaml_b, plan_b) = build_init_config(&init_args).unwrap();
+        assert_eq!(yaml_a, yaml_b);
+        assert_eq!(
+            serde_json::to_string_pretty(&plan_a).unwrap(),
+            serde_json::to_string_pretty(&plan_b).unwrap()
+        );
+        let round_tripped =
+            NormalizedConfig::from_yaml_bytes(yaml_a.as_bytes(), Path::new(".")).unwrap();
+        assert_eq!(round_tripped.render.background, "slate");
+        assert_eq!(round_tripped.render.atlas_columns, Some(2));
+        assert_eq!(round_tripped.render.atlas_gap, 12);
+        assert_eq!(round_tripped.lighting.preset, LightingPreset::Blueprint);
+        assert_eq!(plan_a.views, vec!["front", "right", "rear", "left"]);
+
+        let bad_gap = InitConfigArgs {
+            atlas_gap: MAX_ATLAS_GAP + 1,
+            scene: PathBuf::from("model.glb"),
+            preset: LightingPreset::Studio,
+            views: Vec::new(),
+            atlas: None,
+            background: None,
+            json: false,
+        };
+        assert!(build_init_config(&bad_gap).is_err());
+
+        let bad_bg = InitConfigArgs {
+            background: Some("not_a_palette".to_owned()),
+            scene: PathBuf::from("model.glb"),
+            preset: LightingPreset::Studio,
+            views: Vec::new(),
+            atlas: None,
+            atlas_gap: 0,
+            json: false,
+        };
+        assert!(build_init_config(&bad_bg).is_err());
+
+        let bad_view = InitConfigArgs {
+            views: vec!["bogus_view".to_owned()],
+            scene: PathBuf::from("model.glb"),
+            preset: LightingPreset::Studio,
+            atlas: None,
+            atlas_gap: 0,
+            background: None,
+            json: false,
+        };
+        assert!(build_init_config(&bad_view).is_err());
+
+        let zero_atlas = InitConfigArgs {
+            atlas: Some(0),
+            scene: PathBuf::from("model.glb"),
+            preset: LightingPreset::Studio,
+            views: Vec::new(),
+            atlas_gap: 0,
+            background: None,
+            json: false,
+        };
+        assert!(build_init_config(&zero_atlas).is_err());
     }
 }
