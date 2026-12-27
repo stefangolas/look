@@ -226,6 +226,40 @@ impl ViewSheet {
     }
 }
 
+/// Expands a single `--views` token: either a named multi-view group preset
+/// (`turnaround`, `ortho6`, `hero4`, `cardinal`) or a single `NamedView` name.
+pub fn expand_view_token(token: &str) -> Result<Vec<NamedView>, String> {
+    let trimmed = token.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
+        "turnaround" => Ok(ViewSheet::Turnaround.views().to_vec()),
+        "ortho6" => Ok(ViewSheet::Ortho6.views().to_vec()),
+        "hero4" => Ok(vec![
+            NamedView::Iso,
+            NamedView::Front,
+            NamedView::Right,
+            NamedView::Top,
+        ]),
+        "cardinal" => Ok(vec![
+            NamedView::Front,
+            NamedView::Right,
+            NamedView::Rear,
+            NamedView::Left,
+            NamedView::Iso,
+        ]),
+        _ => trimmed.parse::<NamedView>().map(|view| vec![view]),
+    }
+}
+
+/// Expands a list of `--views` tokens in deterministic user order, preserving
+/// explicit duplicates and rejecting any unknown token.
+pub fn expand_view_tokens<S: AsRef<str>>(tokens: &[S]) -> Result<Vec<NamedView>, String> {
+    let mut expanded = Vec::new();
+    for token in tokens {
+        expanded.extend(expand_view_token(token.as_ref())?);
+    }
+    Ok(expanded)
+}
+
 /// Default elevation angle (degrees above the XZ plane) for turntable sweeps.
 pub const DEFAULT_TURNTABLE_ELEVATION_DEGREES: f32 = 20.0;
 
@@ -1602,5 +1636,58 @@ mod tests {
                 .into_normalized(Path::new("."))
                 .is_err()
         );
+    }
+
+    #[test]
+    fn view_sheet_preset_tokens_expand_deterministically() {
+        let cases = [
+            ("turnaround", &["front", "right", "rear", "left"][..]),
+            (
+                "ortho6",
+                &["front", "rear", "left", "right", "top", "bottom"][..],
+            ),
+            ("hero4", &["iso", "front", "right", "top"][..]),
+            ("cardinal", &["front", "right", "rear", "left", "iso"][..]),
+        ];
+        for (token, expected) in cases {
+            let first: Vec<&str> = expand_view_token(token)
+                .unwrap()
+                .into_iter()
+                .map(NamedView::id)
+                .collect();
+            let second: Vec<&str> = expand_view_token(&token.to_ascii_uppercase())
+                .unwrap()
+                .into_iter()
+                .map(NamedView::id)
+                .collect();
+            assert_eq!(first, expected);
+            assert_eq!(second, expected);
+        }
+        let single = expand_view_token(" back ").unwrap();
+        assert_eq!(single, vec![NamedView::Rear]);
+    }
+
+    #[test]
+    fn view_sheet_preset_tokens_mix_duplicates_and_unknown_rejected() {
+        let mixed: Vec<&str> = expand_view_tokens(&["front", "hero4", "front"])
+            .unwrap()
+            .into_iter()
+            .map(NamedView::id)
+            .collect();
+        assert_eq!(
+            mixed,
+            vec!["front", "iso", "front", "right", "top", "front"]
+        );
+
+        let dup_group: Vec<&str> = expand_view_tokens(&["turnaround", "turnaround"])
+            .unwrap()
+            .into_iter()
+            .map(NamedView::id)
+            .collect();
+        assert_eq!(dup_group.len(), 8);
+        assert_eq!(&dup_group[0..4], &dup_group[4..8]);
+
+        assert!(expand_view_tokens(&["front", "not_a_view"]).is_err());
+        assert!(expand_view_token("unknown_sheet").is_err());
     }
 }
