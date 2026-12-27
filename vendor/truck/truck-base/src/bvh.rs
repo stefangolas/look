@@ -559,7 +559,6 @@ fn build_range(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -653,8 +652,9 @@ mod tests {
         let want = brute_pairs(&a, &b);
         assert_eq!(got, want);
         for &(i, j) in got.iter() {
-            let pa = a.get(i).unwrap();
-            let pb = b.get(j).unwrap();
+            let (Some(pa), Some(pb)) = (a.get(i), b.get(j)) else {
+                panic!("pair index out of range: ({i}, {j})");
+            };
             assert!(pa.bbox().intersects(&pb.bbox()));
         }
     }
@@ -669,8 +669,9 @@ mod tests {
         assert_eq!(got, want);
         for &(i, j) in got.iter() {
             assert!(i < j);
-            let pa = pieces.get(i).unwrap();
-            let pb = pieces.get(j).unwrap();
+            let (Some(pa), Some(pb)) = (pieces.get(i), pieces.get(j)) else {
+                panic!("pair index out of range: ({i}, {j})");
+            };
             assert!(pa.bbox().intersects(&pb.bbox()));
         }
     }

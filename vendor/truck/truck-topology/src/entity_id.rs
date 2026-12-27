@@ -382,10 +382,6 @@ pub enum Selector {
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect on paths reachable from untrusted
-// geometry. Unit-test assertions on hand-built witnesses are not such a path;
-// these unwraps cannot fire for the values constructed below.
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use std::collections::HashSet;
 
@@ -512,8 +508,14 @@ mod tests {
             ),
         ];
         for id in &corpus {
-            let text = serde_json::to_string(id).unwrap();
-            let back: EntityId = serde_json::from_str(&text).unwrap();
+            let text = match serde_json::to_string(id) {
+                Ok(text) => text,
+                Err(e) => panic!("serialize EntityId failed: {e}"),
+            };
+            let back: EntityId = match serde_json::from_str(&text) {
+                Ok(back) => back,
+                Err(e) => panic!("deserialize EntityId failed: {e}"),
+            };
             assert_eq!(id, &back);
         }
     }
@@ -530,8 +532,14 @@ mod tests {
         assert_ne!(a.replaced(&p1), b.replaced(&p1));
 
         let replaced = a.replaced(&p1);
-        let text = serde_json::to_string(&replaced).unwrap();
-        let back: EntityId = serde_json::from_str(&text).unwrap();
+        let text = match serde_json::to_string(&replaced) {
+            Ok(text) => text,
+            Err(e) => panic!("serialize EntityId failed: {e}"),
+        };
+        let back: EntityId = match serde_json::from_str(&text) {
+            Ok(back) => back,
+            Err(e) => panic!("deserialize EntityId failed: {e}"),
+        };
         assert_eq!(replaced, back);
 
         let expected = Op {
@@ -638,8 +646,14 @@ mod tests {
         assert_eq!(path, rebuilt);
         assert_ne!(path, other);
 
-        let text = serde_json::to_string(&path).unwrap();
-        let back: EntityId = serde_json::from_str(&text).unwrap();
+        let text = match serde_json::to_string(&path) {
+            Ok(text) => text,
+            Err(e) => panic!("serialize EntityId failed: {e}"),
+        };
+        let back: EntityId = match serde_json::from_str(&text) {
+            Ok(back) => back,
+            Err(e) => panic!("deserialize EntityId failed: {e}"),
+        };
         assert_eq!(path, back);
     }
 
