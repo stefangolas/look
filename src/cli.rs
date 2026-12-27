@@ -275,6 +275,14 @@ pub struct InitConfigArgs {
     #[arg(long)]
     pub background: Option<String>,
 
+    /// Write the starter YAML atomically to this file instead of stdout.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+
+    /// Allow `--output` to overwrite an existing file.
+    #[arg(long, requires = "output")]
+    pub force: bool,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -708,8 +716,75 @@ fn build_init_config(args: &InitConfigArgs) -> anyhow::Result<(String, RenderPla
     Ok((yaml, plan))
 }
 
+fn write_file_atomic(path: &Path, contents: &[u8], force: bool) -> anyhow::Result<()> {
+    use std::io::Write;
+
+    if path.exists() && !force {
+        anyhow::bail!(
+            "refusing to overwrite existing file '{}' without --force",
+            path.display()
+        );
+    }
+    let parent = path
+        .parent()
+        .filter(|dir| !dir.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    std::fs::create_dir_all(parent)
+        .with_context(|| format!("failed to create directory '{}'", parent.display()))?;
+    let file_name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .unwrap_or("look_config");
+    let tmp_path = parent.join(format!(".{file_name}.tmp.{}", std::process::id()));
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&tmp_path)
+        .with_context(|| format!("failed to create temp file '{}'", tmp_path.display()))?;
+    if let Err(err) = file.write_all(contents).and_then(|()| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err)
+            .with_context(|| format!("failed to write temp file '{}'", tmp_path.display()));
+    }
+    drop(file);
+    if !force && path.exists() {
+        let _ = std::fs::remove_file(&tmp_path);
+        anyhow::bail!(
+            "refusing to overwrite existing file '{}' without --force",
+            path.display()
+        );
+    }
+    if let Err(err) = std::fs::rename(&tmp_path, path) {
+        let _ = std::fs::remove_file(&tmp_path);
+        return Err(err).with_context(|| {
+            format!(
+                "failed to move '{}' into '{}'",
+                tmp_path.display(),
+                path.display()
+            )
+        });
+    }
+    Ok(())
+}
+
 pub fn execute_init_config(args: InitConfigArgs) -> anyhow::Result<()> {
     let (yaml, plan) = build_init_config(&args)?;
+    if let Some(output_path) = &args.output {
+        write_file_atomic(output_path, yaml.as_bytes(), args.force)?;
+        if args.json {
+            let payload = serde_json::json!({
+                "status": "ok",
+                "output": output_path,
+                "bytes": yaml.len(),
+                "plan": plan,
+            });
+            println!("{}", serde_json::to_string_pretty(&payload)?);
+        } else {
+            println!("wrote {} ({} bytes)", output_path.display(), yaml.len());
+        }
+        return Ok(());
+    }
     if args.json {
         let payload = serde_json::json!({
             "status": "ok",
@@ -1628,6 +1703,8 @@ views:
             views: Vec::new(),
             atlas: None,
             background: None,
+            output: None,
+            force: false,
             json: false,
         };
         assert!(build_init_config(&bad_gap).is_err());
@@ -1639,6 +1716,8 @@ views:
             views: Vec::new(),
             atlas: None,
             atlas_gap: 0,
+            output: None,
+            force: false,
             json: false,
         };
         assert!(build_init_config(&bad_bg).is_err());
@@ -1650,6 +1729,8 @@ views:
             atlas: None,
             atlas_gap: 0,
             background: None,
+            output: None,
+            force: false,
             json: false,
         };
         assert!(build_init_config(&bad_view).is_err());
@@ -1661,8 +1742,53 @@ views:
             views: Vec::new(),
             atlas_gap: 0,
             background: None,
+            output: None,
+            force: false,
             json: false,
         };
         assert!(build_init_config(&zero_atlas).is_err());
+    }
+
+    #[test]
+    fn init_config_output_writes_atomically_and_guards_overwrite() {
+        let parsed =
+            Cli::try_parse_from(["look", "init-config", "-o", "job.yaml", "--force", "--json"])
+                .unwrap();
+        match parsed.command {
+            Command::InitConfig(args) => {
+                assert_eq!(args.output, Some(PathBuf::from("job.yaml")));
+                assert!(args.force);
+                assert!(args.json);
+            }
+            _ => panic!("expected init-config command"),
+        }
+        assert!(Cli::try_parse_from(["look", "init-config", "--force"]).is_err());
+
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("starter.yaml");
+        let first = InitConfigArgs {
+            scene: PathBuf::from("part.glb"),
+            preset: LightingPreset::Studio,
+            views: vec!["hero4".to_owned()],
+            atlas: Some(2),
+            atlas_gap: 4,
+            background: None,
+            output: Some(target.clone()),
+            force: false,
+            json: false,
+        };
+        let (yaml_first, _) = build_init_config(&first).unwrap();
+        write_file_atomic(&target, yaml_first.as_bytes(), false).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_first);
+        let validated = NormalizedConfig::from_yaml(&target).unwrap();
+        assert_eq!(validated.render.atlas_gap, 4);
+
+        // Refuses overwrite without --force and keeps original file intact.
+        assert!(write_file_atomic(&target, b"replacement", false).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_first);
+
+        // Overwrites cleanly when --force is true.
+        write_file_atomic(&target, b"replacement", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "replacement");
     }
 }
