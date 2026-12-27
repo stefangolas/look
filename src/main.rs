@@ -39,6 +39,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         Command::MergeConfig(args) => {
             look::cli::execute_merge_config(args).map(|()| ExitCode::SUCCESS)
         }
+        Command::NormalizeConfig(args) => {
+            look::cli::execute_normalize_config(args).map(|()| ExitCode::SUCCESS)
+        }
         Command::Inspect(args) => look::cli::execute_inspect(args).map(|()| ExitCode::SUCCESS),
         Command::Doctor(args) => look::cli::execute_doctor(args).map(|()| ExitCode::SUCCESS),
         Command::Presets(args) => look::cli::execute_presets(args).map(|()| ExitCode::SUCCESS),

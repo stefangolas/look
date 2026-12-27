@@ -58,6 +58,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "diff-config"
                 | "explain-config"
                 | "merge-config"
+                | "normalize-config"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -96,6 +97,8 @@ pub enum Command {
     ExplainConfig(ExplainConfigArgs),
     /// Recursively merge a base YAML config with an override YAML config and validate the result.
     MergeConfig(MergeConfigArgs),
+    /// Parse, validate, and emit a canonical fully-resolved YAML render config (zero GPU).
+    NormalizeConfig(NormalizeConfigArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -340,6 +343,22 @@ pub struct MergeConfigArgs {
     pub override_config: PathBuf,
 
     /// Write the merged YAML atomically to this file instead of stdout.
+    #[arg(short, long)]
+    pub output: Option<PathBuf>,
+
+    /// Allow `--output` to overwrite an existing file.
+    #[arg(long, requires = "output")]
+    pub force: bool,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct NormalizeConfigArgs {
+    pub config: PathBuf,
+
+    /// Write the canonical normalized YAML atomically to this file instead of stdout.
     #[arg(short, long)]
     pub output: Option<PathBuf>,
 
@@ -1276,6 +1295,72 @@ pub fn execute_merge_config(args: MergeConfigArgs) -> anyhow::Result<()> {
                     "status": "error",
                     "base": args.base,
                     "override_config": args.override_config,
+                    "error": format!("{error:#}"),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+            Err(error)
+        }
+    }
+}
+
+fn normalize_config_bytes(bytes: &[u8], base_dir: &Path) -> anyhow::Result<(String, RenderPlan)> {
+    let config = NormalizedConfig::from_yaml_bytes(bytes, base_dir)?;
+    let plan = build_render_plan(&config)?;
+    let canonical = StarterJobFile {
+        version: CONFIG_VERSION,
+        scene: config.scene,
+        render: config.render,
+        lighting: config.lighting,
+        views: config.views,
+        output: config.output,
+    };
+    let yaml = serde_yaml::to_string(&canonical)?;
+    Ok((yaml, plan))
+}
+
+pub fn execute_normalize_config(args: NormalizeConfigArgs) -> anyhow::Result<()> {
+    let result = (|| -> anyhow::Result<(String, RenderPlan)> {
+        let bytes = std::fs::read(&args.config)
+            .with_context(|| format!("failed to read configuration '{}'", args.config.display()))?;
+        let base_dir = args.config.parent().unwrap_or_else(|| Path::new("."));
+        let (yaml, plan) = normalize_config_bytes(&bytes, base_dir)?;
+        if let Some(output_path) = &args.output {
+            write_file_atomic(output_path, yaml.as_bytes(), args.force)?;
+        }
+        Ok((yaml, plan))
+    })();
+    match result {
+        Ok((yaml, plan)) => {
+            if let Some(output_path) = &args.output {
+                if args.json {
+                    let payload = serde_json::json!({
+                        "status": "ok",
+                        "output": output_path,
+                        "bytes": yaml.len(),
+                        "plan": plan,
+                    });
+                    println!("{}", serde_json::to_string_pretty(&payload)?);
+                } else {
+                    println!("wrote {} ({} bytes)", output_path.display(), yaml.len());
+                }
+            } else if args.json {
+                let payload = serde_json::json!({
+                    "status": "ok",
+                    "yaml": yaml,
+                    "plan": plan,
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            } else {
+                print!("{yaml}");
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if args.json {
+                let payload = serde_json::json!({
+                    "status": "error",
+                    "config": args.config,
                     "error": format!("{error:#}"),
                 });
                 println!("{}", serde_json::to_string_pretty(&payload)?);
@@ -2955,5 +3040,74 @@ lighting:
         assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_a);
         write_file_atomic(&target, b"new", true).unwrap();
         assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+    }
+
+    #[test]
+    fn normalize_config_canonicalizes_validates_and_writes_atomically() {
+        let args = vec![
+            OsString::from("look"),
+            OsString::from("normalize-config"),
+            OsString::from("job.yaml"),
+        ];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from([
+            "look",
+            "normalize-config",
+            "job.yaml",
+            "-o",
+            "out.yaml",
+            "--force",
+            "--json",
+        ])
+        .unwrap();
+        match parsed.command {
+            Command::NormalizeConfig(nc) => {
+                assert_eq!(nc.config, PathBuf::from("job.yaml"));
+                assert_eq!(nc.output, Some(PathBuf::from("out.yaml")));
+                assert!(nc.force);
+                assert!(nc.json);
+            }
+            _ => panic!("expected normalize-config command"),
+        }
+        assert!(Cli::try_parse_from(["look", "normalize-config", "job.yaml", "--force"]).is_err());
+
+        let raw = br#"
+version: 1
+scene:
+  source: model.glb
+sheet: contact
+render:
+  atlas_gap: 8
+  padding: 0.2
+"#;
+        let (yaml_a, plan_a) = normalize_config_bytes(raw, Path::new(".")).unwrap();
+        let (yaml_b, plan_b) = normalize_config_bytes(raw, Path::new(".")).unwrap();
+        assert_eq!(yaml_a, yaml_b);
+        assert_eq!(
+            serde_json::to_string_pretty(&plan_a).unwrap(),
+            serde_json::to_string_pretty(&plan_b).unwrap()
+        );
+        // Round-trips cleanly with defaults filled and sheet expanded.
+        let rt = NormalizedConfig::from_yaml_bytes(yaml_a.as_bytes(), Path::new(".")).unwrap();
+        assert_eq!(rt.views.len(), 4);
+        assert_eq!(rt.render.atlas_columns, Some(2));
+        assert_eq!(rt.render.atlas_gap, 8);
+        assert_eq!(rt.render.padding, 0.2);
+        assert_eq!(rt.render.resolution, [1024, 1024]);
+
+        // Rejects unknown fields cleanly.
+        let bad = b"version: 1\nscene:\n  source: model.glb\nunknown_field: 1\n";
+        assert!(normalize_config_bytes(bad, Path::new(".")).is_err());
+
+        // Atomic write + overwrite guard.
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("normalized.yaml");
+        write_file_atomic(&target, yaml_a.as_bytes(), false).unwrap();
+        assert!(NormalizedConfig::from_yaml(&target).is_ok());
+        assert!(write_file_atomic(&target, b"overwrite", false).is_err());
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), yaml_a);
+        write_file_atomic(&target, b"overwrite", true).unwrap();
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "overwrite");
     }
 }
