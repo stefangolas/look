@@ -83,7 +83,10 @@ where
 {
     type Point = P;
     fn parameter_division(&self, range: (f64, f64), tol: f64) -> (Vec<f64>, Vec<P>) {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return (Vec::new(), Vec::new());
+        };
+        let ctx = ctx.value;
         let tol = tol.max(ctx.ratio_margin()); // BG-TOL-001: param
         nonpositive_tolerance!(tol);
         let tol = f64::min(tol, 0.8);
@@ -108,7 +111,9 @@ impl SearchNearestParameter<D1> for UnitCircle<Point2> {
         hint: H,
         _: usize,
     ) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let v = pt.to_vec();
         if ctx.is_small_ratio(v.magnitude()) {
             // BG-TOL-001: param
@@ -127,7 +132,9 @@ impl SearchNearestParameter<D1> for UnitCircle<Point2> {
 impl SearchParameter<D1> for UnitCircle<Point2> {
     type Point = Point2;
     fn search_parameter<H: Into<SPHint1D>>(&self, pt: Point2, hint: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let v = pt.to_vec();
         if !ctx.is_small_ratio(v.magnitude() - 1.0) {
             // BG-TOL-001: param
@@ -190,7 +197,9 @@ impl SearchNearestParameter<D1> for UnitCircle<Point3> {
 impl SearchParameter<D1> for UnitCircle<Point3> {
     type Point = Point3;
     fn search_parameter<H: Into<SPHint1D>>(&self, pt: Point3, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         if !ctx.is_small_ratio(pt.z) {
             // BG-TOL-001: param
             return None;

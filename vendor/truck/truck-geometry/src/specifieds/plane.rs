@@ -199,7 +199,15 @@ impl IncludeCurve<Line<Point3>> for Plane {
 impl IncludeCurve<BSplineCurve<Point3>> for Plane {
     #[inline(always)]
     fn include(&self, curve: &BSplineCurve<Point3>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = (self.p - self.o)
+            .magnitude()
+            .max((self.q - self.o).magnitude());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let origin = self.origin();
         let normal = self.normal();
         Ok(Certified::new(
@@ -220,7 +228,15 @@ impl IncludeCurve<BSplineCurve<Point3>> for Plane {
 
 impl IncludeCurve<NurbsCurve<Vector4>> for Plane {
     fn include(&self, curve: &NurbsCurve<Vector4>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = (self.p - self.o)
+            .magnitude()
+            .max((self.q - self.o).magnitude());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let origin = self.origin();
             let normal = self.normal();
@@ -287,7 +303,17 @@ impl SearchParameter<D2> for Plane {
         _: H,
         _: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = (self.p - self.o)
+            .magnitude()
+            .max((self.q - self.o).magnitude());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let v = self.get_parameter(point);
         match ctx.is_small_len(v[2]) {
             // BG-TOL-001: model

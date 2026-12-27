@@ -139,7 +139,15 @@ impl SearchParameter<D2> for Torus {
         _: H,
         _: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.large_radius() + self.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let r = point - self.center();
         let rxy = Vector2::new(r.x, r.y);
         let v = f64::asin(f64::clamp(r.z / self.small_radius(), -1.0, 1.0));
@@ -171,7 +179,15 @@ impl SearchNearestParameter<D2> for Torus {
         _: H,
         _: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.large_radius() + self.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let r = point - self.center();
         let rxy = Vector2::new(r.x, r.y);
         if ctx.is_small_len(rxy.magnitude()) {

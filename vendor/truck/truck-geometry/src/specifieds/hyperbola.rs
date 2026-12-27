@@ -75,7 +75,9 @@ impl SearchNearestParameter<D1> for UnitHyperbola<Point2> {
         _: H,
         _: usize,
     ) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let a = -p.y;
         let b = (p.y * p.y - p.x * p.x) / 4.0 + 1.0;
         let c = -p.y;
@@ -115,7 +117,9 @@ impl SearchNearestParameter<D1> for UnitHyperbola<Point3> {
 impl SearchParameter<D1> for UnitHyperbola<Point2> {
     type Point = Point2;
     fn search_parameter<H: Into<SPHint1D>>(&self, p: Point2, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let t = f64::asinh(p.y);
         match ctx.is_small_len((p - self.subs(t)).magnitude()) {
             // BG-TOL-001: model
@@ -128,7 +132,9 @@ impl SearchParameter<D1> for UnitHyperbola<Point2> {
 impl SearchParameter<D1> for UnitHyperbola<Point3> {
     type Point = Point3;
     fn search_parameter<H: Into<SPHint1D>>(&self, p: Point3, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let t = f64::asinh(p.y);
         match ctx.is_small_len((p - self.subs(t)).magnitude()) {
             // BG-TOL-001: model

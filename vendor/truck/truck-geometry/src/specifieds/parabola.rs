@@ -79,7 +79,9 @@ impl SearchNearestParameter<D1> for UnitParabola<Point2> {
         _: H,
         _: usize,
     ) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let p = 2.0 - pt.x;
         let q = -pt.y;
         solver::pre_solve_cubic(p, q)
@@ -118,7 +120,9 @@ impl SearchParameter<D1> for UnitParabola<Point2> {
     type Point = Point2;
     #[inline]
     fn search_parameter<H: Into<SPHint1D>>(&self, pt: Point2, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let t = pt.y / 2.0;
         let pt0 = self.subs(t);
         match ctx.is_small_len((pt - pt0).magnitude()) {
@@ -138,7 +142,9 @@ impl SearchParameter<D1> for UnitParabola<Point3> {
         _hint: H,
         _trials: usize,
     ) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         match ctx.is_small_ratio(pt.z) {
             // BG-TOL-001: param
             true => UnitParabola::<Point2>::new().search_parameter(
