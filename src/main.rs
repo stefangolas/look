@@ -33,6 +33,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
                 Ok(ExitCode::from(1))
             }
         }
+        Command::ExplainConfig(args) => {
+            look::cli::execute_explain_config(args).map(|()| ExitCode::SUCCESS)
+        }
         Command::Inspect(args) => look::cli::execute_inspect(args).map(|()| ExitCode::SUCCESS),
         Command::Doctor(args) => look::cli::execute_doctor(args).map(|()| ExitCode::SUCCESS),
         Command::Presets(args) => look::cli::execute_presets(args).map(|()| ExitCode::SUCCESS),
