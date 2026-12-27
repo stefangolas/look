@@ -109,8 +109,7 @@ fn add_vertex_edge(
 
 #[derive(Clone, Copy, Debug)]
 enum VertexBoundaryCondition {
-    #[allow(dead_code)]
-    Corner(usize, usize),
+    Corner,
     Boundary(usize, usize),
     Inner,
 }
@@ -127,7 +126,7 @@ impl VertexBoundaryCondition {
         });
         if let (Some(x), Some(y)) = binfo {
             if adjacency.len() == 2 {
-                Self::Corner(x, y)
+                Self::Corner
             } else {
                 Self::Boundary(x, y)
             }
@@ -146,7 +145,7 @@ fn calc_new_position(
     use VertexBoundaryCondition::*;
     let point = positions[v];
     match VertexBoundaryCondition::new(v, adjacency, edges) {
-        Corner(_, _) => point,
+        Corner => point,
         Boundary(w0, w1) => point + ((positions[w0] - point) + (positions[w1] - point)) / 8.0,
         Inner => {
             let alpha = 3.0 / 8.0 + f64::cos(2.0 * PI / adjacency.len() as f64) / 4.0;
@@ -187,9 +186,9 @@ fn edge_positions(
                             3.0 / 8.0 + f64::cos(PI / vertex_adjacency[v1].len() as f64) / 4.0
                         }
                         Inner => 0.5,
-                        Corner(_, _) => unreachable!(),
+                        Corner => unreachable!(),
                     },
-                    Corner(_, _) => unreachable!(),
+                    Corner => unreachable!(),
                 };
                 positions[v0]
                     + (positions[v1] - positions[v0]) * gamma
