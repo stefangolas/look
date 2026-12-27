@@ -17,6 +17,13 @@ use proc_macro_error::proc_macro_error;
 use quote::*;
 use syn::*;
 
+fn first_enum_variant<'a>(variants: impl IntoIterator<Item = &'a Variant>) -> &'a Variant {
+    match variants.into_iter().next() {
+        Some(variant) => variant,
+        None => panic!("empty enum!"),
+    }
+}
+
 fn enumerate_impl_return_something<'a>(
     variants: impl IntoIterator<Item = &'a Variant> + 'a,
     method: TokenStream2,
@@ -194,7 +201,7 @@ pub fn derive_bounded_curve(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant
                 .fields
                 .iter()
@@ -262,7 +269,7 @@ pub fn derive_bounded_surface(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods! {
                 variants, trait_name,
@@ -316,7 +323,7 @@ pub fn derive_cut(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods! {
                 variants, trait_name,
@@ -364,7 +371,7 @@ pub fn derive_invertible(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods! {
                 variants, trait_name,
@@ -416,7 +423,7 @@ pub fn derive_parameter_division_1d(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = match tys.len() {
                 0 => panic!("empty field!"),
@@ -475,7 +482,7 @@ pub fn derive_parameter_division_2d(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods! {
                 variants, trait_name,
@@ -525,7 +532,7 @@ pub fn derive_parametric_curve(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let methods = methods!(
@@ -591,7 +598,7 @@ pub fn derive_parametric_surface(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let methods = methods!(
@@ -685,7 +692,7 @@ pub fn derive_parametric_surface3d(input: TokenStream) -> TokenStream {
         .collect::<Vec<_>>();
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods0 = methods!(
                 variants,
@@ -782,7 +789,7 @@ pub fn derive_snp_d1(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let methods = methods!(
@@ -846,7 +853,7 @@ pub fn derive_snp_d2(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let methods = methods!(
@@ -910,7 +917,7 @@ pub fn derive_sp_d1(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let tys = &tys[1..];
@@ -976,7 +983,7 @@ pub fn derive_sp_d2(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let top_ty = &tys[0];
             let methods = methods!(
@@ -1056,7 +1063,7 @@ pub fn derive_transform_m3(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,
@@ -1111,7 +1118,7 @@ pub fn derive_transform_m4(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,
@@ -1165,7 +1172,7 @@ pub fn derive_step_length(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,
@@ -1214,7 +1221,7 @@ pub fn derive_display_by_step(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,
@@ -1265,7 +1272,7 @@ pub fn derive_step_curve(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,
@@ -1314,7 +1321,7 @@ pub fn derive_step_surface(input: TokenStream) -> TokenStream {
     let where_predicates = gen.where_clause.iter().flat_map(|x| &x.predicates);
     match input.data {
         Data::Enum(DataEnum { ref variants, .. }) => {
-            let variant = variants.into_iter().next().expect("empty enum!");
+            let variant = first_enum_variant(variants);
             let tys: Vec<_> = variant.fields.iter().map(|field| &field.ty).collect();
             let methods = methods!(
                 variants,

@@ -376,15 +376,16 @@ impl Plan {
                     }
                 }
                 if seeds.len() == 1 {
-                    let old = *seeds.first().expect("one seed class");
-                    if node.id & 0xff00_0000_0000_0000 == CROSSING_CLASS_BASE {
-                        if let Some(&p) = first_model_by_id.get(&old) {
-                            node.id = old;
-                            node.point = p;
-                            node.grade = P2Grade::FloatDecided;
+                    if let Some(&old) = seeds.first() {
+                        if node.id & 0xff00_0000_0000_0000 == CROSSING_CLASS_BASE {
+                            if let Some(&p) = first_model_by_id.get(&old) {
+                                node.id = old;
+                                node.point = p;
+                                node.grade = P2Grade::FloatDecided;
+                            }
+                        } else {
+                            aliases.insert(old, (node.id, node.point));
                         }
-                    } else {
-                        aliases.insert(old, (node.id, node.point));
                     }
                     continue;
                 }
@@ -402,8 +403,12 @@ impl Plan {
                         near.insert(sid, mp);
                     }
                 }
-                if near.len() == 1 {
-                    let (id, p) = near.into_iter().next().expect("one seed class");
+                let single_near = if near.len() == 1 {
+                    near.iter().next().map(|(&id, &p)| (id, p))
+                } else {
+                    None
+                };
+                if let Some((id, p)) = single_near {
                     node.id = id;
                     node.point = p;
                     node.grade = P2Grade::FloatDecided;
