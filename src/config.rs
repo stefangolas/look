@@ -226,6 +226,9 @@ impl ViewSheet {
     }
 }
 
+/// Canonical named multi-view group tokens accepted in `--views`.
+pub const VIEW_GROUP_NAMES: &[&str] = &["turnaround", "ortho6", "hero4", "cardinal"];
+
 /// Expands a single `--views` token: either a named multi-view group preset
 /// (`turnaround`, `ortho6`, `hero4`, `cardinal`) or a single `NamedView` name.
 pub fn expand_view_token(token: &str) -> Result<Vec<NamedView>, String> {
@@ -901,6 +904,13 @@ pub struct ViewSheetSpec {
     pub atlas_columns: u32,
 }
 
+/// Serializable catalog entry for a named multi-view group token in `--views`.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ViewGroupSpec {
+    pub id: &'static str,
+    pub views: Vec<&'static str>,
+}
+
 /// Serializable catalog entry for a named background palette.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct BackgroundPaletteSpec {
@@ -914,6 +924,7 @@ pub struct BackgroundPaletteSpec {
 pub struct PresetCatalog {
     pub lighting_presets: Vec<LightingPresetSpec>,
     pub views: Vec<NamedViewSpec>,
+    pub view_groups: Vec<ViewGroupSpec>,
     pub sheets: Vec<ViewSheetSpec>,
     pub background_palettes: Vec<BackgroundPaletteSpec>,
     pub named_backgrounds: Vec<&'static str>,
@@ -944,6 +955,16 @@ pub fn preset_catalog() -> PresetCatalog {
             .map(|view| NamedViewSpec {
                 id: view.id(),
                 direction: view.direction(),
+            })
+            .collect(),
+        view_groups: VIEW_GROUP_NAMES
+            .iter()
+            .copied()
+            .filter_map(|id| {
+                expand_view_token(id).ok().map(|views| ViewGroupSpec {
+                    id,
+                    views: views.into_iter().map(NamedView::id).collect(),
+                })
             })
             .collect(),
         sheets: ViewSheet::ALL
