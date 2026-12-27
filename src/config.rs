@@ -767,13 +767,19 @@ impl JobFile {
 }
 
 impl NormalizedConfig {
+    /// Parses, normalizes, and validates a YAML job configuration from raw bytes
+    /// relative to `base` without touching the filesystem or GPU.
+    pub fn from_yaml_bytes(bytes: &[u8], base: &Path) -> anyhow::Result<Self> {
+        let job: JobFile = serde_yaml::from_slice(bytes).context("invalid YAML configuration")?;
+        job.into_normalized(base)
+    }
+
     pub fn from_yaml(path: &Path) -> anyhow::Result<Self> {
         let bytes = fs::read(path)
             .with_context(|| format!("failed to read configuration '{}'", path.display()))?;
-        let job: JobFile = serde_yaml::from_slice(&bytes)
-            .with_context(|| format!("invalid YAML configuration '{}'", path.display()))?;
         let base = path.parent().unwrap_or_else(|| Path::new("."));
-        job.into_normalized(base)
+        Self::from_yaml_bytes(&bytes, base)
+            .with_context(|| format!("invalid YAML configuration '{}'", path.display()))
     }
 
     pub fn validate(&self) -> anyhow::Result<()> {

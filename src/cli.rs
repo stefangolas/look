@@ -51,6 +51,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
             first,
             "render"
                 | "run"
+                | "validate"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -73,6 +74,8 @@ pub enum Command {
     Ui(UiArgs),
     /// Execute a declarative YAML render job.
     Run(RunArgs),
+    /// Validate a declarative YAML render job without initializing the GPU or opening the model file.
+    Validate(ValidateArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -228,6 +231,14 @@ pub struct UiArgs {
 
 #[derive(Debug, Args)]
 pub struct RunArgs {
+    pub config: PathBuf,
+
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ValidateArgs {
     pub config: PathBuf,
 
     #[arg(long)]
@@ -574,6 +585,32 @@ pub fn execute_ui(args: UiArgs) -> anyhow::Result<()> {
 pub fn execute_job(args: RunArgs) -> anyhow::Result<()> {
     let config = NormalizedConfig::from_yaml(&args.config)?;
     execute_config(config, args.json)
+}
+
+pub fn execute_validate(args: ValidateArgs) -> anyhow::Result<()> {
+    let result =
+        NormalizedConfig::from_yaml(&args.config).and_then(|config| build_render_plan(&config));
+    match result {
+        Ok(plan) => {
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&plan)?);
+            } else {
+                print!("{}", format_render_plan_human(&plan));
+            }
+            Ok(())
+        }
+        Err(error) => {
+            if args.json {
+                let payload = serde_json::json!({
+                    "status": "error",
+                    "config": args.config,
+                    "error": format!("{error:#}"),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+            Err(error)
+        }
+    }
 }
 
 pub fn execute_inspect(args: InspectArgs) -> anyhow::Result<()> {
@@ -1345,5 +1382,86 @@ mod tests {
         let mut bad = config;
         bad.render.atlas_gap = 65;
         assert!(build_render_plan(&bad).is_err());
+    }
+
+    #[test]
+    fn validate_command_parses_and_validates_yaml_without_gpu() {
+        let args = vec![
+            OsString::from("look"),
+            OsString::from("validate"),
+            OsString::from("job.yaml"),
+        ];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "validate", "job.yaml", "--json"]).unwrap();
+        match parsed.command {
+            Command::Validate(v) => {
+                assert_eq!(v.config, PathBuf::from("job.yaml"));
+                assert!(v.json);
+            }
+            _ => panic!("expected validate command"),
+        }
+
+        let valid_yaml = br#"
+version: 1
+scene:
+  source: missing_model.glb
+render:
+  resolution: [128, 96]
+  background: studio
+  atlas_columns: 2
+  atlas_gap: 8
+  padding: 0.2
+sheet: contact
+"#;
+        let cfg_a = NormalizedConfig::from_yaml_bytes(valid_yaml, Path::new(".")).unwrap();
+        let cfg_b = NormalizedConfig::from_yaml_bytes(valid_yaml, Path::new(".")).unwrap();
+        let plan_a = build_render_plan(&cfg_a).unwrap();
+        let plan_b = build_render_plan(&cfg_b).unwrap();
+        assert_eq!(
+            serde_json::to_string_pretty(&plan_a).unwrap(),
+            serde_json::to_string_pretty(&plan_b).unwrap()
+        );
+        assert_eq!(
+            format_render_plan_human(&plan_a),
+            format_render_plan_human(&plan_b)
+        );
+        assert_eq!(plan_a.atlas.as_ref().unwrap().width, 264);
+        assert_eq!(plan_a.atlas.as_ref().unwrap().height, 200);
+
+        let unknown_field = br#"
+version: 1
+scene:
+  source: missing_model.glb
+extra_field: true
+views:
+  - id: iso
+    direction: [1.0, 1.0, 1.0]
+"#;
+        assert!(NormalizedConfig::from_yaml_bytes(unknown_field, Path::new(".")).is_err());
+
+        let bad_gap = br#"
+version: 1
+scene:
+  source: missing_model.glb
+render:
+  atlas_gap: 65
+views:
+  - id: iso
+    direction: [1.0, 1.0, 1.0]
+"#;
+        assert!(NormalizedConfig::from_yaml_bytes(bad_gap, Path::new(".")).is_err());
+
+        let bad_padding = br#"
+version: 1
+scene:
+  source: missing_model.glb
+render:
+  padding: 0.6
+views:
+  - id: iso
+    direction: [1.0, 1.0, 1.0]
+"#;
+        assert!(NormalizedConfig::from_yaml_bytes(bad_padding, Path::new(".")).is_err());
     }
 }
