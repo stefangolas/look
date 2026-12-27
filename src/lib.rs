@@ -2,6 +2,7 @@ pub mod cache;
 pub mod camera;
 pub mod cli;
 pub mod config;
+mod config_tools;
 pub mod ocrt;
 pub mod output;
 pub mod perf;
