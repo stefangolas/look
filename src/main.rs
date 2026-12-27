@@ -44,6 +44,9 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         Command::Inspect(args) => look::cli::execute_inspect(args).map(|()| ExitCode::SUCCESS),
         Command::Doctor(args) => look::cli::execute_doctor(args).map(|()| ExitCode::SUCCESS),
+        Command::Capabilities(args) => {
+            look::cli::execute_capabilities(args).map(|()| ExitCode::SUCCESS)
+        }
         Command::Presets(args) => look::cli::execute_presets(args).map(|()| ExitCode::SUCCESS),
         Command::ListViews(args) => look::cli::execute_list_views(args).map(|()| ExitCode::SUCCESS),
         Command::ListBackgrounds(args) => {
