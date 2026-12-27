@@ -208,6 +208,444 @@ fn cmp_face_arc_symmetric(lhs: &FaceArc, rhs: &FaceArc) -> std::cmp::Ordering {
         .then_with(|| lhs.partner.cmp(&rhs.partner))
 }
 
+#[inline]
+fn is_interior_arc_point(id: u64) -> bool {
+    let is_spike = ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
+    (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike
+}
+
+#[inline]
+fn merge_point_boxes(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> ([f64; 3], [f64; 3]) {
+    (
+        [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
+        [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
+    )
+}
+
+#[inline]
+fn point_box_diag(b: ([f64; 3], [f64; 3])) -> f64 {
+    ((b.1[0] - b.0[0]).powi(2) + (b.1[1] - b.0[1]).powi(2) + (b.1[2] - b.0[2]).powi(2)).sqrt()
+}
+
+fn point_segment_proj_3d(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> (f64, f64) {
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    let dz = b[2] - a[2];
+    let len2 = dx * dx + dy * dy + dz * dz;
+    let t = if len2 > 0.0 {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / len2).clamp(0.0, 1.0)
+    } else {
+        0.0
+    };
+    let ex = a[0] + t * dx - p[0];
+    let ey = a[1] + t * dy - p[1];
+    let ez = a[2] + t * dz - p[2];
+    (ex * ex + ey * ey + ez * ez, t)
+}
+
+fn polyline_gap_3d_within(points: &[[f64; 3]], other: &[[f64; 3]], max_gap: f64) -> bool {
+    if points.is_empty() {
+        return true;
+    }
+    if other.len() < 2 {
+        return false;
+    }
+    let max_gap2 = max_gap * max_gap;
+    points.iter().all(|&p| {
+        other
+            .windows(2)
+            .map(|w| point_segment_proj_3d(p, w[0], w[1]).0)
+            .fold(f64::INFINITY, f64::min)
+            <= max_gap2
+    })
+}
+
+fn interpolate_uv_on_3d_polyline(
+    canon: &[[f64; 3]],
+    uvs: &[[f64; 2]],
+    query: [f64; 3],
+) -> [f64; 2] {
+    let mut best_seg = 0usize;
+    let mut best_t = 0.0_f64;
+    let mut best_d2 = f64::INFINITY;
+    for s in 0..canon.len().saturating_sub(1) {
+        let (d2, t) = point_segment_proj_3d(query, canon[s], canon[s + 1]);
+        if d2 < best_d2 {
+            best_d2 = d2;
+            best_seg = s;
+            best_t = t;
+        }
+    }
+    let a = uvs[best_seg];
+    let b = uvs[(best_seg + 1).min(uvs.len().saturating_sub(1))];
+    [a[0] + best_t * (b[0] - a[0]), a[1] + best_t * (b[1] - a[1])]
+}
+
+fn cmp_ids_sym(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
+    let fa = a.iter().cmp(a.iter().rev()) != std::cmp::Ordering::Greater;
+    let fb = b.iter().cmp(b.iter().rev()) != std::cmp::Ordering::Greater;
+    let len_ord = a.len().cmp(&b.len());
+    if len_ord != std::cmp::Ordering::Equal {
+        return len_ord;
+    }
+    for i in 0..a.len() {
+        let va = a[if fa { i } else { a.len() - 1 - i }];
+        let vb = b[if fb { i } else { b.len() - 1 - i }];
+        let ord = va.cmp(&vb);
+        if ord != std::cmp::Ordering::Equal {
+            return ord;
+        }
+    }
+    std::cmp::Ordering::Equal
+}
+
+/// Synchronizes private `0x5...` interior stations across coincident runs of
+/// multi-arc (`k >= 3`) bundles so partner faces always carry identical edge
+/// decompositions before per-face deduplication drops redundant copies.
+fn synchronize_coincident_partner_runs(
+    out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
+    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+) {
+    let mut id_origin: rustc_hash::FxHashMap<u64, Option<usize>> = rustc_hash::FxHashMap::default();
+    for arcs in out.values() {
+        for arc in arcs {
+            let ord_opt = (!arc.is_border_split())
+                .then_some(arc.origin)
+                .flatten()
+                .map(|(ord, _)| ord);
+            for &id in &arc.ids {
+                if !is_interior_arc_point(id) {
+                    id_origin.insert(id, None);
+                    continue;
+                }
+                match id_origin.entry(id) {
+                    std::collections::hash_map::Entry::Vacant(v) => {
+                        v.insert(ord_opt);
+                    }
+                    std::collections::hash_map::Entry::Occupied(mut o) => {
+                        if *o.get() != ord_opt {
+                            *o.get_mut() = None;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    let is_private_id = |id: u64| id_origin.get(&id).copied().flatten().is_some();
+
+    let mut candidate_pairs: BTreeSet<(u64, u64)> = BTreeSet::new();
+    for arcs in out.values() {
+        if arcs.len() < 2 {
+            continue;
+        }
+        let mut sorted: Vec<&FaceArc> = arcs.iter().collect();
+        sorted.sort_by(|lhs, rhs| cmp_face_arc_symmetric(lhs, rhs));
+        let mut carriers: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
+        for (idx, arc) in sorted.iter().enumerate() {
+            for &id in &arc.ids {
+                let list = carriers.entry(id).or_default();
+                if list.last() != Some(&idx) {
+                    list.push(idx);
+                }
+            }
+        }
+        let mut hit_count = vec![0u32; sorted.len()];
+        let mut hit_stamp = vec![0u32; sorted.len()];
+        let mut stamp = 0u32;
+        for (ib, b) in sorted.iter().enumerate() {
+            stamp = stamp.wrapping_add(1);
+            let mut cands = Vec::new();
+            for &id in &b.ids {
+                for &ia in carriers.get(&id).into_iter().flatten() {
+                    if ia >= ib {
+                        continue;
+                    }
+                    if hit_stamp[ia] != stamp {
+                        hit_stamp[ia] = stamp;
+                        hit_count[ia] = 1;
+                    } else {
+                        hit_count[ia] += 1;
+                        if hit_count[ia] == 2 {
+                            cands.push(ia);
+                        }
+                    }
+                }
+            }
+            for ia in cands {
+                let a = sorted[ia];
+                let shared: Vec<usize> = b
+                    .ids
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(pos, id)| a.ids.contains(id).then_some(pos))
+                    .collect();
+                for pair in shared.windows(2) {
+                    let (from_b, to_b) = (pair[0], pair[1]);
+                    let (u, v) = (b.ids[from_b], b.ids[to_b]);
+                    if u == v {
+                        continue;
+                    }
+                    let (Some(from_a), Some(to_a)) = (
+                        a.ids.iter().position(|&x| x == u),
+                        a.ids.iter().position(|&x| x == v),
+                    ) else {
+                        continue;
+                    };
+                    let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
+                    if high_a == low_a
+                        || a.ids[low_a + 1..high_a].iter().any(|id| b.ids.contains(id))
+                    {
+                        continue;
+                    }
+                    let both_len_two = high_a == low_a + 1 && to_b == from_b + 1;
+                    if both_len_two {
+                        continue;
+                    }
+                    let a_priv = a.ids[low_a + 1..high_a].iter().all(|&id| is_private_id(id));
+                    let b_priv = b.ids[from_b + 1..to_b].iter().all(|&id| is_private_id(id));
+                    if !a_priv && !b_priv {
+                        continue;
+                    }
+                    let run_b = &b.points[from_b..=to_b];
+                    let run_a = &a.points[low_a..=high_a];
+                    let chord = (run_b[0][0] - run_b[run_b.len() - 1][0])
+                        .hypot(run_b[0][1] - run_b[run_b.len() - 1][1]);
+                    if !(chord > 0.0) {
+                        continue;
+                    }
+                    let limit = if partners_coplanar(coplanar, a, b) {
+                        COPLANAR_RUN_RATIO
+                    } else {
+                        COINCIDENT_RUN_RATIO
+                    };
+                    let max_gap = limit * chord;
+                    let canon_b = &b.canonical[from_b..=to_b];
+                    let canon_a = &a.canonical[low_a..=high_a];
+                    let tol_3d = canon_a
+                        .first()
+                        .zip(canon_a.last())
+                        .map_or(0.0, |(&p, &q)| super::incidence::exact_at(&[p, q]));
+                    if polyline_gap_uv_within(run_b, run_a, max_gap)
+                        && polyline_gap_uv_within(run_a, run_b, max_gap)
+                        && polyline_gap_3d_within(canon_b, canon_a, tol_3d)
+                        && polyline_gap_3d_within(canon_a, canon_b, tol_3d)
+                    {
+                        candidate_pairs.insert((u.min(v), u.max(v)));
+                    }
+                }
+            }
+        }
+    }
+    if candidate_pairs.is_empty() {
+        return;
+    }
+
+    #[derive(Clone)]
+    struct RunRef {
+        face: (usize, u32),
+        arc_idx: usize,
+        lo: usize,
+        hi: usize,
+        forward_uv: bool,
+        ids_uv: Vec<u64>,
+        canon_uv: Vec<[f64; 3]>,
+        all_private: bool,
+    }
+
+    let mut by_pair: BTreeMap<(u64, u64), Vec<RunRef>> = BTreeMap::new();
+    for (&face, arcs) in out.iter() {
+        for (arc_idx, arc) in arcs.iter().enumerate() {
+            if arc.is_border_split()
+                || arc.ids.len() < 2
+                || arc.points.len() != arc.ids.len()
+                || arc.canonical.len() != arc.ids.len()
+            {
+                continue;
+            }
+            for lo in 0..arc.ids.len() - 1 {
+                let u = arc.ids[lo];
+                for hi in lo + 1..arc.ids.len() {
+                    let v = arc.ids[hi];
+                    if u == v {
+                        break;
+                    }
+                    let key = (u.min(v), u.max(v));
+                    if !candidate_pairs.contains(&key) {
+                        continue;
+                    }
+                    if arc.ids[lo + 1..hi].iter().any(|&x| x == u || x == v) {
+                        continue;
+                    }
+                    let forward_uv = u < v;
+                    let (ids_uv, canon_uv): (Vec<u64>, Vec<[f64; 3]>) = if forward_uv {
+                        (arc.ids[lo..=hi].to_vec(), arc.canonical[lo..=hi].to_vec())
+                    } else {
+                        (
+                            arc.ids[lo..=hi].iter().copied().rev().collect(),
+                            arc.canonical[lo..=hi].iter().copied().rev().collect(),
+                        )
+                    };
+                    let all_private = arc.ids[lo + 1..hi].iter().all(|&id| is_private_id(id));
+                    by_pair.entry(key).or_default().push(RunRef {
+                        face,
+                        arc_idx,
+                        lo,
+                        hi,
+                        forward_uv,
+                        ids_uv,
+                        canon_uv,
+                        all_private,
+                    });
+                }
+            }
+        }
+    }
+
+    let mut rewrites: Vec<(RunRef, Vec<u64>, Vec<[f64; 3]>)> = Vec::new();
+    for runs in by_pair.into_values() {
+        if runs.len() < 2 {
+            continue;
+        }
+        let mut used = vec![false; runs.len()];
+        for i in 0..runs.len() {
+            if used[i] {
+                continue;
+            }
+            used[i] = true;
+            let mut cluster = vec![i];
+            let ci = &runs[i].canon_uv;
+            let chord_3d = {
+                let (p, q) = (ci[0], ci[ci.len() - 1]);
+                ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+            };
+            if !(chord_3d > 0.0) {
+                continue;
+            }
+            let tol_3d = ci
+                .first()
+                .zip(ci.last())
+                .map_or(0.0, |(&p, &q)| super::incidence::exact_at(&[p, q]));
+            for j in i + 1..runs.len() {
+                if used[j] {
+                    continue;
+                }
+                let cj = &runs[j].canon_uv;
+                if polyline_gap_3d_within(cj, ci, tol_3d) && polyline_gap_3d_within(ci, cj, tol_3d)
+                {
+                    used[j] = true;
+                    cluster.push(j);
+                }
+            }
+            if cluster.len() < 2 {
+                continue;
+            }
+            let has_diff = cluster
+                .iter()
+                .any(|&idx| runs[idx].ids_uv != runs[cluster[0]].ids_uv);
+            if !has_diff {
+                continue;
+            }
+            // Pick one symmetric winner (`W`) across the 3D bundle; if a run
+            // carries non-private interior stations, prefer keeping them only
+            // when all other synchronizable runs in the bundle are private.
+            let winner_idx = cluster.iter().copied().min_by(|&a, &b| {
+                let ra = &runs[a];
+                let rb = &runs[b];
+                ra.all_private
+                    .cmp(&rb.all_private)
+                    .then_with(|| rb.ids_uv.len().cmp(&ra.ids_uv.len()))
+                    .then_with(|| cmp_pts_sym(&ra.canon_uv, &rb.canon_uv))
+                    .then_with(|| cmp_ids_sym(&ra.ids_uv, &rb.ids_uv))
+            });
+            let Some(w_idx) = winner_idx else {
+                continue;
+            };
+            let w_ids = runs[w_idx].ids_uv.clone();
+            let w_canon = runs[w_idx].canon_uv.clone();
+            for &idx in &cluster {
+                let r = &runs[idx];
+                if r.all_private && r.ids_uv != w_ids {
+                    rewrites.push((r.clone(), w_ids.clone(), w_canon.clone()));
+                }
+            }
+        }
+    }
+
+    if rewrites.is_empty() {
+        return;
+    }
+    // Apply per-(face, arc_idx) edits in reverse `lo` order so spliced indices
+    // never shift earlier spans on the same arc.
+    rewrites.sort_by(|a, b| {
+        a.0.face
+            .cmp(&b.0.face)
+            .then_with(|| a.0.arc_idx.cmp(&b.0.arc_idx))
+            .then_with(|| b.0.lo.cmp(&a.0.lo))
+    });
+    for (r, w_ids_uv, w_canon_uv) in rewrites {
+        let Some(arc) = out.get_mut(&r.face).and_then(|v| v.get_mut(r.arc_idx)) else {
+            continue;
+        };
+        if r.hi >= arc.ids.len()
+            || arc.ids.len() != arc.points.len()
+            || arc.ids.len() != arc.canonical.len()
+        {
+            continue;
+        }
+        let (target_ids, target_canon): (Vec<u64>, Vec<[f64; 3]>) = if r.forward_uv {
+            (w_ids_uv, w_canon_uv)
+        } else {
+            (
+                w_ids_uv.into_iter().rev().collect(),
+                w_canon_uv.into_iter().rev().collect(),
+            )
+        };
+        if arc.ids[r.lo] != target_ids[0] || arc.ids[r.hi] != target_ids[target_ids.len() - 1] {
+            continue;
+        }
+        let old_canon = &arc.canonical[r.lo..=r.hi];
+        let old_uv = &arc.points[r.lo..=r.hi];
+        let mut target_uv = Vec::with_capacity(target_ids.len());
+        target_uv.push(old_uv[0]);
+        for &p in &target_canon[1..target_canon.len() - 1] {
+            target_uv.push(interpolate_uv_on_3d_polyline(old_canon, old_uv, p));
+        }
+        target_uv.push(old_uv[old_uv.len() - 1]);
+
+        let mut final_canon = Vec::with_capacity(target_canon.len());
+        final_canon.push(old_canon[0]);
+        final_canon.extend_from_slice(&target_canon[1..target_canon.len() - 1]);
+        final_canon.push(old_canon[old_canon.len() - 1]);
+
+        let span_pairs: BTreeSet<(u64, u64)> = arc.ids[r.lo..=r.hi]
+            .windows(2)
+            .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
+            .collect();
+        let mut transfer_leaves: BTreeSet<usize> = arc
+            .also
+            .iter()
+            .filter_map(|&(pair, leaf)| span_pairs.contains(&pair).then_some(leaf))
+            .collect();
+        if let Some(p) = arc.partner {
+            transfer_leaves.remove(&p);
+        }
+        arc.also.retain(|(pair, _)| !span_pairs.contains(pair));
+        arc.ids.splice(r.lo..=r.hi, target_ids.iter().copied());
+        arc.points.splice(r.lo..=r.hi, target_uv);
+        arc.canonical.splice(r.lo..=r.hi, final_canon);
+        if !transfer_leaves.is_empty() {
+            for w in target_ids.windows(2) {
+                let pair = (w[0].min(w[1]), w[0].max(w[1]));
+                for &leaf in &transfer_leaves {
+                    if !arc.also.contains(&(pair, leaf)) {
+                        arc.also.push((pair, leaf));
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(super) fn drop_coincident_runs_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
@@ -216,6 +654,7 @@ pub(super) fn drop_coincident_runs_with(
         super::witness::event_by("cover", "coincident_run_cut", 0); // @witness(cover.coincident_run_cut)
         return;
     }
+    synchronize_coincident_partner_runs(out, coplanar);
     // Snapshot station IDs per (face, curve_ordinal, partner_face) before
     // draining `out`, so we never drop `b[from_b..=to_b]` if `a[low_a..=high_a]`
     // introduces unshared interior stations missing on `b`'s partner face.
@@ -559,6 +998,7 @@ pub(super) fn unify_coincident_shared_points(
         coords.push(p);
     }
     let mut parent: Vec<usize> = (0..keys.len()).collect();
+    let mut cluster_box: Vec<([f64; 3], [f64; 3])> = coords.iter().map(|&p| (p, p)).collect();
     // Only exactly coincident names collapse (1e-9 of scale). Two names
     // within the band but not exact are two points the table kept apart;
     // merging them here would also move each without its uv.
@@ -614,7 +1054,14 @@ pub(super) fn unify_coincident_shared_points(
                 let a = census_root(&mut parent, i);
                 let b = census_root(&mut parent, j);
                 if a != b {
+                    let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
+                    let max_diag = 2.0 * super::incidence::exact_at(&[merged.0, merged.1]);
+                    if point_box_diag(merged) > max_diag {
+                        super::witness::event("cover", "shared_point_weld_chain_refused"); // @witness(cover.shared_point_weld_chain_refused)
+                        continue;
+                    }
                     parent[a] = b;
+                    cluster_box[b] = merged;
                 }
             }
         }
@@ -3337,9 +3784,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
     // are dropped as slits; two tips a fraction of gap_limit from one border point
     // on two faces are different points and never weld.
-    let is_spike = |id: u64| ((id >> 24) & 0x00ff_ffff) >= 0x00d0_0000;
-    let is_arc_point =
-        |id: u64| (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id) && !is_spike(id);
+    let is_arc_point = is_interior_arc_point;
     // An interior arc point within gap_limit of its own arc's end carries no
     // geometry (a trace's first or last micro-step). Left in place, two arcs
     // leaving one seed on two faces can weld such points into one identity,
@@ -3459,22 +3904,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         }
         i
     }
-    let merge_boxes = |a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])| {
-        (
-            [a.0[0].min(b.0[0]), a.0[1].min(b.0[1]), a.0[2].min(b.0[2])],
-            [a.1[0].max(b.1[0]), a.1[1].max(b.1[1]), a.1[2].max(b.1[2])],
-        )
-    };
-    let box_diag = |b: ([f64; 3], [f64; 3])| {
-        ((b.1[0] - b.0[0]).powi(2) + (b.1[1] - b.0[1]).powi(2) + (b.1[2] - b.0[2]).powi(2)).sqrt()
-    };
     let mut first_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
     for (index, (id, _)) in points.iter().enumerate() {
         let first = *first_of.entry(*id).or_insert(index);
         let (a, b) = (root(&mut parent, first), root(&mut parent, index));
         if a != b {
             parent[b] = a;
-            cluster_box[a] = merge_boxes(cluster_box[a], cluster_box[b]);
+            cluster_box[a] = merge_point_boxes(cluster_box[a], cluster_box[b]);
         }
     }
     for (index, other_index) in pairs {
@@ -3490,9 +3926,9 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         if gap <= pair_limit {
             let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
             if a != b {
-                let merged = merge_boxes(cluster_box[a], cluster_box[b]);
+                let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
                 let max_diag = 2.0 * super::incidence::exact_at(&[merged.0, merged.1]);
-                if box_diag(merged) > max_diag {
+                if point_box_diag(merged) > max_diag {
                     super::witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
                     continue;
                 }
@@ -4520,11 +4956,24 @@ mod tests {
 
         assert_eq!(
             out[&f0].len(),
-            2,
-            "must not drop arc when partner lacks unshared interior id"
+            1,
+            "coincident partner runs synchronize and collapse to one arc on f0"
         );
         assert_eq!(out[&f0][0].ids, out[&f1][0].ids);
-        assert_eq!(out[&f0][1].ids, out[&f2][0].ids);
+        assert_eq!(out[&f0][0].ids, out[&f2][0].ids);
+        let mid_id = out[&f0][0].ids[1];
+        assert!(
+            out[&f0][0]
+                .also
+                .contains(&((s0.min(mid_id), s0.max(mid_id)), 2)),
+            "kept arc on f0 carries partner leaf 2"
+        );
+        assert!(
+            out[&f0][0]
+                .also
+                .contains(&((mid_id.min(s1), mid_id.max(s1)), 2)),
+            "kept arc on f0 carries partner leaf 2 on second segment"
+        );
 
         // When no partner conflict exists, kept-arc choice must be identical across
         // operand reversal (`rev`) even when ordinals and point order reverse.
@@ -4592,5 +5041,182 @@ mod tests {
         assert_eq!(out[&(0, 1)][0].ids[1], a);
         assert_eq!(out[&(0, 1)][1].ids[1], b_far);
         assert_eq!(out[&(0, 1)][2].ids[1], a);
+    }
+
+    #[test]
+    fn drop_coincident_runs_k_way_junction_synchronizes_all_partners_and_is_rev_invariant() {
+        let (s0, s1) = (shared_seed_identity(1), shared_seed_identity(2));
+        let build = |rev: bool| -> BTreeMap<(usize, u32), Vec<FaceArc>> {
+            let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+            let faces: [(usize, u32); 4] = if rev {
+                [(3, 0), (2, 0), (1, 0), (0, 0)]
+            } else {
+                [(0, 0), (1, 0), (2, 0), (3, 0)]
+            };
+            let mut ord = 10usize;
+            for i in 0..4usize {
+                for j in i + 1..4usize {
+                    ord += 1;
+                    let fi = faces[i];
+                    let fj = faces[j];
+                    let mut ids = vec![s0];
+                    let mut canon = vec![[0.0, 0.0, 0.0]];
+                    let mut pts = vec![[0.2, 0.0]];
+                    // Mix 2-point runs and multi-station runs like k3/k6 junctions.
+                    if (i + j) % 2 == 1 {
+                        let m = shared_arc_identity(ord as u64, 1);
+                        let z = 6.0 + ((i * 3 + j) as f64);
+                        ids.push(m);
+                        canon.push([0.0, 0.0, z]);
+                        pts.push([0.2, z / 20.0]);
+                    }
+                    ids.push(s1);
+                    canon.push([0.0, 0.0, 20.0]);
+                    pts.push([0.2, 1.0]);
+                    if rev {
+                        ids.reverse();
+                        canon.reverse();
+                        pts.reverse();
+                    }
+                    out.entry(fi).or_default().push(FaceArc {
+                        points: pts.clone(),
+                        ids: ids.clone(),
+                        canonical: canon.clone(),
+                        partner: Some(fj.0),
+                        origin: Some((ord, fj)),
+                        also: Vec::new(),
+                    });
+                    out.entry(fj).or_default().push(FaceArc {
+                        points: pts,
+                        ids,
+                        canonical: canon,
+                        partner: Some(fi.0),
+                        origin: Some((ord, fi)),
+                        also: Vec::new(),
+                    });
+                }
+            }
+            out
+        };
+
+        let mut fwd = build(false);
+        let mut rev = build(true);
+        drop_coincident_runs_with(&mut fwd, &BTreeSet::new());
+        drop_coincident_runs_with(&mut rev, &BTreeSet::new());
+
+        let pair_crossing_count = |arc: &FaceArc, pair: (u64, u64)| -> usize {
+            let key = (pair.0.min(pair.1), pair.0.max(pair.1));
+            let mut leaves: BTreeSet<usize> = arc
+                .also
+                .iter()
+                .filter_map(|&(entry_pair, leaf)| (entry_pair == key).then_some(leaf))
+                .collect();
+            if let Some(leaf) = arc.partner {
+                leaves.insert(leaf);
+            }
+            leaves.len()
+        };
+
+        let expected_ids = fwd[&(0, 0)][0].ids.clone();
+        assert!(expected_ids.len() >= 3);
+        for leaf in 0..4usize {
+            assert_eq!(fwd[&(leaf, 0)].len(), 1);
+            assert_eq!(rev[&(leaf, 0)].len(), 1);
+            assert_eq!(fwd[&(leaf, 0)][0].ids, expected_ids);
+            assert_eq!(
+                fwd[&(leaf, 0)][0].canonical.len(),
+                rev[&(leaf, 0)][0].canonical.len()
+            );
+            for w in expected_ids.windows(2) {
+                assert_eq!(pair_crossing_count(&fwd[&(leaf, 0)][0], (w[0], w[1])), 3);
+                let rev_ids = &rev[&(leaf, 0)][0].ids;
+                for rw in rev_ids.windows(2) {
+                    assert_eq!(pair_crossing_count(&rev[&(leaf, 0)][0], (rw[0], rw[1])), 3);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unify_coincident_shared_points_bounds_transitive_chain_diameter() {
+        let base = [10.0_f64, 0.0, 0.0];
+        let step = 0.75 * crate::boolean::incidence::exact_at(&[base]);
+        let pts = [
+            base,
+            [base[0] + step, 0.0, 0.0],
+            [base[0] + 2.0 * step, 0.0, 0.0],
+            [base[0] + 3.0 * step, 0.0, 0.0],
+        ];
+        let ids: Vec<u64> = (10..14).map(shared_seed_identity).collect();
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        out.insert(
+            (0, 0),
+            ids.iter()
+                .zip(pts.iter())
+                .enumerate()
+                .map(|(i, (&id, &p))| FaceArc::border_split([0.1 * (i as f64 + 1.0), 0.5], id, p))
+                .collect(),
+        );
+        unify_coincident_shared_points(&rustc_hash::FxHashSet::default(), &mut out);
+        // s0..s2 spans 1.5*exact_at (<= 2.0*exact_at) and unifies; s3 pushes span
+        // to 2.25*exact_at (> 2.0*exact_at) and must stay distinct from s0.
+        assert_eq!(out[&(0, 0)][1].ids[0], ids[0]);
+        assert_ne!(
+            out[&(0, 0)][3].ids[0],
+            ids[0],
+            "transitive chain must not weld endpoints separated by > 2 * exact_at"
+        );
+    }
+
+    #[test]
+    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct() {
+        let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
+        let (s0, s1) = (shared_seed_identity(1), shared_seed_identity(2));
+        let a_mid = shared_arc_identity(11, 1);
+        let b_mid = shared_arc_identity(12, 1);
+        let delta_mm = 1.0e-6_f64; // H-3: junction/split2/d1e-06 physical arc separation
+        let du = delta_mm / 9.4;
+
+        let arc_01 = FaceArc {
+            points: vec![[0.2, 0.0], [0.2, 0.5], [0.2, 1.0]],
+            ids: vec![s0, a_mid, s1],
+            canonical: vec![[0.0, 0.0, 0.0], [0.0, 0.0, 10.0], [0.0, 0.0, 20.0]],
+            partner: Some(1),
+            origin: Some((11, f1)),
+            also: Vec::new(),
+        };
+        let arc_10 = FaceArc {
+            origin: Some((11, f0)),
+            partner: Some(0),
+            ..arc_01.clone()
+        };
+        let arc_02 = FaceArc {
+            points: vec![[0.2, 0.0], [0.2 + du, 0.5], [0.2, 1.0]],
+            ids: vec![s0, b_mid, s1],
+            canonical: vec![[0.0, 0.0, 0.0], [delta_mm, 0.0, 10.0], [0.0, 0.0, 20.0]],
+            partner: Some(2),
+            origin: Some((12, f2)),
+            also: Vec::new(),
+        };
+        let arc_20 = FaceArc {
+            origin: Some((12, f0)),
+            partner: Some(0),
+            ..arc_02.clone()
+        };
+
+        let mut out = BTreeMap::new();
+        out.insert(f0, vec![arc_01, arc_02]);
+        out.insert(f1, vec![arc_10]);
+        out.insert(f2, vec![arc_20]);
+        drop_coincident_runs_with(&mut out, &BTreeSet::new());
+
+        assert_eq!(
+            out[&f0].len(),
+            2,
+            "micrometre-separated split2 arcs exceed exact_at and must remain distinct"
+        );
+        assert_eq!(out[&f0][0].ids, vec![s0, a_mid, s1]);
+        assert_eq!(out[&f0][1].ids, vec![s0, b_mid, s1]);
+        assert_eq!(out[&f2][0].ids, vec![s0, b_mid, s1]);
     }
 }
