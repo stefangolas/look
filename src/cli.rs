@@ -15,7 +15,8 @@ use crate::{
         CameraKind, DEFAULT_ORBIT_AZIMUTH_DEGREES, DEFAULT_TURNTABLE_ELEVATION_DEGREES,
         LightingConfig, LightingPreset, MaterialMode, NamedView, NormalizedConfig, OrbitConfig,
         OutputConfig, RenderConfig, SceneConfig, TurntableConfig, UpAxis, ViewConfig, ViewSheet,
-        apply_framing_padding, parse_resolution, parse_vec3, preset_catalog, resolve_view_source,
+        apply_framing_padding, expand_view_tokens, parse_resolution, parse_vec3, preset_catalog,
+        resolve_view_source,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -99,13 +100,14 @@ pub struct RenderArgs {
     #[arg(long, conflicts_with = "scene")]
     pub session: Option<String>,
 
+    /// Comma-separated view names or group presets (turnaround, ortho6, hero4, cardinal).
     #[arg(
         long = "views",
         alias = "view",
         value_delimiter = ',',
         conflicts_with_all = ["sheet", "turntable", "azimuth", "elevation"]
     )]
-    pub views: Vec<NamedView>,
+    pub views: Vec<String>,
 
     /// Named multi-view contact sheet (contact, hero-quad, ortho6, turnaround).
     #[arg(long, value_enum, conflicts_with_all = ["views", "turntable", "azimuth", "elevation"])]
@@ -360,7 +362,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
     let named_views =
         if args.sheet.is_some() || turntable.is_some() || orbit.is_some() || !args.views.is_empty()
         {
-            args.views
+            expand_view_tokens(&args.views).map_err(anyhow::Error::msg)?
         } else {
             vec![NamedView::Iso]
         };
@@ -1129,5 +1131,19 @@ mod tests {
             ])
             .is_err()
         );
+    }
+
+    #[test]
+    fn views_flag_accepts_group_tokens_and_mixes() {
+        let cli = Cli::try_parse_from(["look", "render", "part.glb", "--views", "turnaround,top"])
+            .unwrap();
+        match cli.command {
+            Command::Render(args) => {
+                let expanded = expand_view_tokens(&args.views).unwrap();
+                let ids: Vec<&str> = expanded.into_iter().map(NamedView::id).collect();
+                assert_eq!(ids, vec!["front", "right", "rear", "left", "top"]);
+            }
+            _ => panic!("expected render command"),
+        }
     }
 }
