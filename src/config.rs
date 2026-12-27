@@ -265,14 +265,10 @@ impl TurntableConfig {
         let width = ((self.count.saturating_sub(1)).max(1).ilog10() as usize)
             .saturating_add(1)
             .max(2);
-        let elevation = self.elevation_degrees.to_radians();
-        let cos_e = elevation.cos();
-        let sin_e = elevation.sin();
-        let step = std::f32::consts::TAU / self.count as f32;
+        let step_deg = 360.0 / self.count as f32;
         let mut views = Vec::with_capacity(self.count as usize);
         for index in 0..self.count {
-            let azimuth = step * index as f32;
-            let direction = [cos_e * azimuth.sin(), sin_e, cos_e * azimuth.cos()];
+            let direction = orbit_direction(step_deg * index as f32, self.elevation_degrees);
             views.push(ViewConfig {
                 id: format!("turntable_{index:0width$}"),
                 kind: camera,
@@ -283,6 +279,60 @@ impl TurntableConfig {
             });
         }
         Ok(views)
+    }
+}
+
+/// Default azimuth angle (degrees around +Y from +Z) for custom orbit views.
+pub const DEFAULT_ORBIT_AZIMUTH_DEGREES: f32 = 0.0;
+
+/// Computes the unit Y-up direction from target toward camera for the given
+/// `(azimuth_degrees, elevation_degrees)` pair (azimuth 0° is +Z, +90° is +X).
+pub fn orbit_direction(azimuth_degrees: f32, elevation_degrees: f32) -> [f32; 3] {
+    let azimuth = azimuth_degrees.to_radians();
+    let elevation = elevation_degrees.to_radians();
+    let cos_e = elevation.cos();
+    [
+        cos_e * azimuth.sin(),
+        elevation.sin(),
+        cos_e * azimuth.cos(),
+    ]
+}
+
+/// Deterministic single custom orbit camera angle, expanded into a `ViewConfig`
+/// named `"orbit"` before camera fitting and rendering.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrbitConfig {
+    #[serde(default)]
+    pub azimuth_degrees: f32,
+    #[serde(default = "default_turntable_elevation")]
+    pub elevation_degrees: f32,
+}
+
+impl OrbitConfig {
+    /// Validates finite azimuth and finite elevation in `-89.0..=89.0`.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        if !self.azimuth_degrees.is_finite() {
+            bail!("orbit azimuth must be finite");
+        }
+        if !self.elevation_degrees.is_finite() || !(-89.0..=89.0).contains(&self.elevation_degrees)
+        {
+            bail!("orbit elevation must be finite and between -89 and 89 degrees");
+        }
+        Ok(())
+    }
+
+    /// Expands this orbit angle into a deterministic Y-up `ViewConfig`.
+    pub fn expand(&self, camera: CameraKind) -> anyhow::Result<Vec<ViewConfig>> {
+        self.validate()?;
+        Ok(vec![ViewConfig {
+            id: "orbit".to_owned(),
+            kind: camera,
+            direction: orbit_direction(self.azimuth_degrees, self.elevation_degrees),
+            up: None,
+            fov_degrees: default_fov(),
+            padding: default_padding(),
+        }])
     }
 }
 
@@ -362,6 +412,32 @@ pub fn resolve_turntable_or_sheet(
         }
         (sheet, None) => resolve_view_sheet(sheet, views, atlas_columns, camera),
     }
+}
+
+/// Resolves optional `sheet`, optional `turntable`, optional `orbit`, and
+/// explicit `views` into `(views, atlas_columns)`. Rejects combining more than
+/// one view source.
+pub fn resolve_view_source(
+    sheet: Option<ViewSheet>,
+    turntable: Option<TurntableConfig>,
+    orbit: Option<OrbitConfig>,
+    views: Vec<ViewConfig>,
+    atlas_columns: Option<u32>,
+    camera: CameraKind,
+) -> anyhow::Result<(Vec<ViewConfig>, Option<u32>)> {
+    if let Some(orbit) = orbit {
+        if let Some(sheet) = sheet {
+            bail!("cannot specify both sheet '{}' and orbit", sheet.id());
+        }
+        if turntable.is_some() {
+            bail!("cannot specify both turntable and orbit");
+        }
+        if !views.is_empty() {
+            bail!("cannot specify both orbit and explicit views");
+        }
+        return Ok((orbit.expand(camera)?, atlas_columns));
+    }
+    resolve_turntable_or_sheet(sheet, turntable, views, atlas_columns, camera)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -605,6 +681,8 @@ struct JobFile {
     #[serde(default)]
     turntable: Option<TurntableConfig>,
     #[serde(default)]
+    orbit: Option<OrbitConfig>,
+    #[serde(default)]
     views: Vec<ViewConfig>,
     #[serde(default)]
     output: OutputConfig,
@@ -622,9 +700,10 @@ impl JobFile {
         if self.scene.source.is_relative() {
             self.scene.source = base.join(&self.scene.source);
         }
-        let (mut views, atlas_columns) = resolve_turntable_or_sheet(
+        let (mut views, atlas_columns) = resolve_view_source(
             self.sheet,
             self.turntable,
+            self.orbit,
             self.views,
             self.render.atlas_columns,
             default_camera_kind(),
@@ -1407,5 +1486,93 @@ mod tests {
 
         let unknown_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  margin: 0.2\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
         assert!(serde_yaml::from_str::<JobFile>(unknown_yaml).is_err());
+    }
+
+    #[test]
+    fn orbit_direction_validation_and_yaml_conflicts() {
+        let front = orbit_direction(0.0, 0.0);
+        let right = orbit_direction(90.0, 0.0);
+        let rear = orbit_direction(180.0, 0.0);
+        let left = orbit_direction(-90.0, 0.0);
+        assert!((front[2] - 1.0).abs() < 1.0e-6);
+        assert!((right[0] - 1.0).abs() < 1.0e-6);
+        assert!((rear[2] + 1.0).abs() < 1.0e-6);
+        assert!((left[0] + 1.0).abs() < 1.0e-6);
+
+        let cfg = OrbitConfig {
+            azimuth_degrees: 37.5,
+            elevation_degrees: -18.0,
+        };
+        let a = cfg.expand(CameraKind::Perspective).unwrap();
+        let b = cfg.expand(CameraKind::Perspective).unwrap();
+        assert_eq!(a.len(), 1);
+        assert_eq!(a[0].id, "orbit");
+        assert_eq!(a[0].direction, b[0].direction);
+        let len = (a[0].direction[0] * a[0].direction[0]
+            + a[0].direction[1] * a[0].direction[1]
+            + a[0].direction[2] * a[0].direction[2])
+            .sqrt();
+        assert!((len - 1.0).abs() < 1.0e-6);
+
+        for bad in [
+            OrbitConfig {
+                azimuth_degrees: f32::NAN,
+                elevation_degrees: 20.0,
+            },
+            OrbitConfig {
+                azimuth_degrees: f32::INFINITY,
+                elevation_degrees: 20.0,
+            },
+            OrbitConfig {
+                azimuth_degrees: 0.0,
+                elevation_degrees: -90.0,
+            },
+            OrbitConfig {
+                azimuth_degrees: 0.0,
+                elevation_degrees: 90.0,
+            },
+            OrbitConfig {
+                azimuth_degrees: 0.0,
+                elevation_degrees: f32::NAN,
+            },
+        ] {
+            assert!(bad.validate().is_err());
+            assert!(bad.expand(CameraKind::Perspective).is_err());
+        }
+
+        let yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  padding: 0.2\norbit:\n  azimuth_degrees: 45.0\n  elevation_degrees: 30.0\n";
+        let job: JobFile = serde_yaml::from_str(yaml).unwrap();
+        let rt = serde_yaml::to_string(&job.orbit.unwrap()).unwrap();
+        let decoded: OrbitConfig = serde_yaml::from_str(&rt).unwrap();
+        assert_eq!(decoded, job.orbit.unwrap());
+        let normalized = job.into_normalized(Path::new(".")).unwrap();
+        assert_eq!(normalized.views.len(), 1);
+        assert_eq!(normalized.views[0].id, "orbit");
+        assert!((normalized.views[0].padding - 1.1 * 1.25).abs() < 1.0e-6);
+
+        let unknown = "version: 1\nscene:\n  source: part.glb\norbit:\n  azimuth_degrees: 45.0\n  roll: 10.0\n";
+        assert!(serde_yaml::from_str::<JobFile>(unknown).is_err());
+
+        let vs_views = "version: 1\nscene:\n  source: part.glb\norbit:\n  azimuth_degrees: 45.0\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(vs_views)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
+        let vs_sheet = "version: 1\nscene:\n  source: part.glb\nsheet: contact\norbit:\n  azimuth_degrees: 45.0\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(vs_sheet)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
+        let vs_turntable = "version: 1\nscene:\n  source: part.glb\nturntable:\n  count: 4\norbit:\n  azimuth_degrees: 45.0\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(vs_turntable)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
     }
 }

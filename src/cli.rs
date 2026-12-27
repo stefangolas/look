@@ -12,10 +12,10 @@ use crate::{
     cache::MetadataCache,
     camera::{PreparedCamera, prepare_camera},
     config::{
-        CameraKind, DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset,
-        MaterialMode, NamedView, NormalizedConfig, OutputConfig, RenderConfig, SceneConfig,
-        TurntableConfig, UpAxis, ViewConfig, ViewSheet, apply_framing_padding, parse_resolution,
-        parse_vec3, preset_catalog, resolve_turntable_or_sheet,
+        CameraKind, DEFAULT_ORBIT_AZIMUTH_DEGREES, DEFAULT_TURNTABLE_ELEVATION_DEGREES,
+        LightingConfig, LightingPreset, MaterialMode, NamedView, NormalizedConfig, OrbitConfig,
+        OutputConfig, RenderConfig, SceneConfig, TurntableConfig, UpAxis, ViewConfig, ViewSheet,
+        apply_framing_padding, parse_resolution, parse_vec3, preset_catalog, resolve_view_source,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -103,21 +103,29 @@ pub struct RenderArgs {
         long = "views",
         alias = "view",
         value_delimiter = ',',
-        conflicts_with_all = ["sheet", "turntable"]
+        conflicts_with_all = ["sheet", "turntable", "azimuth", "elevation"]
     )]
     pub views: Vec<NamedView>,
 
     /// Named multi-view contact sheet (contact, hero-quad, ortho6, turnaround).
-    #[arg(long, value_enum, conflicts_with_all = ["views", "turntable"])]
+    #[arg(long, value_enum, conflicts_with_all = ["views", "turntable", "azimuth", "elevation"])]
     pub sheet: Option<ViewSheet>,
 
     /// Generate N evenly spaced turntable sweep views around the Y axis.
-    #[arg(long, conflicts_with_all = ["views", "sheet"])]
+    #[arg(long, conflicts_with_all = ["views", "sheet", "azimuth", "elevation"])]
     pub turntable: Option<u32>,
 
     /// Elevation angle in degrees for `--turntable` views (default: 20).
     #[arg(long, allow_hyphen_values = true, requires = "turntable")]
     pub turntable_elevation: Option<f32>,
+
+    /// Custom orbit camera azimuth angle in degrees around +Y from +Z.
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["views", "sheet", "turntable"])]
+    pub azimuth: Option<f32>,
+
+    /// Custom orbit camera elevation angle in degrees (-89..=89).
+    #[arg(long, allow_hyphen_values = true, conflicts_with_all = ["views", "sheet", "turntable"])]
+    pub elevation: Option<f32>,
 
     #[arg(long, value_enum, default_value = "perspective")]
     pub camera: CameraKind,
@@ -335,11 +343,23 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
             .turntable_elevation
             .unwrap_or(DEFAULT_TURNTABLE_ELEVATION_DEGREES),
     });
-    let named_views = if args.sheet.is_some() || turntable.is_some() || !args.views.is_empty() {
-        args.views
+    let orbit = if args.azimuth.is_some() || args.elevation.is_some() {
+        Some(OrbitConfig {
+            azimuth_degrees: args.azimuth.unwrap_or(DEFAULT_ORBIT_AZIMUTH_DEGREES),
+            elevation_degrees: args
+                .elevation
+                .unwrap_or(DEFAULT_TURNTABLE_ELEVATION_DEGREES),
+        })
     } else {
-        vec![NamedView::Iso]
+        None
     };
+    let named_views =
+        if args.sheet.is_some() || turntable.is_some() || orbit.is_some() || !args.views.is_empty()
+        {
+            args.views
+        } else {
+            vec![NamedView::Iso]
+        };
     let raw_views = named_views
         .into_iter()
         .map(|view| ViewConfig::named(view, args.camera))
@@ -350,15 +370,17 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
                 .sheet
                 .map(|sheet| sheet.views().len())
                 .or_else(|| turntable.map(|cfg| cfg.count as usize))
+                .or_else(|| orbit.map(|_| 1))
                 .unwrap_or(raw_views.len());
             (count as f32).sqrt().ceil() as u32
         } else {
             columns
         }
     });
-    let (mut views, atlas_columns) = resolve_turntable_or_sheet(
+    let (mut views, atlas_columns) = resolve_view_source(
         args.sheet,
         turntable,
+        orbit,
         raw_views,
         requested_atlas,
         args.camera,
@@ -1025,5 +1047,65 @@ mod tests {
         let palette_ids: Vec<&str> = first.background_palettes.iter().map(|p| p.id).collect();
         let expected_palettes: Vec<&str> = BACKGROUND_PALETTES.iter().map(|(id, _)| *id).collect();
         assert_eq!(palette_ids, expected_palettes);
+    }
+
+    #[test]
+    fn orbit_flags_parse_negative_angles_and_conflict() {
+        let ok = Cli::try_parse_from([
+            "look",
+            "render",
+            "part.glb",
+            "--azimuth",
+            "-45.5",
+            "--elevation",
+            "-12.0",
+            "--padding",
+            "0.2",
+        ])
+        .unwrap();
+        match ok.command {
+            Command::Render(args) => {
+                assert_eq!(args.azimuth, Some(-45.5));
+                assert_eq!(args.elevation, Some(-12.0));
+                assert_eq!(args.padding, 0.2);
+            }
+            _ => panic!("expected render command"),
+        }
+        assert!(
+            Cli::try_parse_from([
+                "look",
+                "render",
+                "part.glb",
+                "--azimuth",
+                "30",
+                "--views",
+                "front"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "look",
+                "render",
+                "part.glb",
+                "--elevation",
+                "15",
+                "--sheet",
+                "contact"
+            ])
+            .is_err()
+        );
+        assert!(
+            Cli::try_parse_from([
+                "look",
+                "render",
+                "part.glb",
+                "--azimuth",
+                "30",
+                "--turntable",
+                "4"
+            ])
+            .is_err()
+        );
     }
 }

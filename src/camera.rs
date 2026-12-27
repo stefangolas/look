@@ -258,4 +258,25 @@ mod tests {
         let expected_ratio = 1.0 / (1.0 - 0.25_f32);
         assert!((d_padded / d_base - expected_ratio).abs() < 1.0e-5);
     }
+
+    #[test]
+    fn orbit_view_frames_deterministically() {
+        use crate::config::OrbitConfig;
+
+        let bounds = Bounds {
+            min: [-1.0; 3],
+            max: [1.0; 3],
+        };
+        let views = OrbitConfig {
+            azimuth_degrees: -40.0,
+            elevation_degrees: 22.0,
+        }
+        .expand(CameraKind::Perspective)
+        .unwrap();
+        let a = prepare_camera(&views[0], &bounds, [512, 512]);
+        let b = prepare_camera(&views[0], &bounds, [512, 512]);
+        assert!(a.view_projection.is_finite());
+        assert_eq!(a.view_projection, b.view_projection);
+        assert_eq!(a.position, b.position);
+    }
 }
