@@ -4141,6 +4141,160 @@ fn grazing_tangent_rim_on_borders(
     Some((proj_left, proj_right, proj_canonical))
 }
 
+/// Detects an arc hugging the border of ONE tangent face while that face
+/// moves strictly to one side of its partner inward from the border (e.g. a
+/// cone's lateral wall tangent to a sphere along its cap rim). Such an arc
+/// records a pure one-sided boundary tangency with no transversal crossing.
+fn is_one_sided_grazing_tangent_rim(
+    leaves: &[LeafSolid],
+    surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
+    pair: ((usize, u32), (usize, u32)),
+    left: &[[f64; 2]],
+    right: &[[f64; 2]],
+    canonical: &[[f64; 3]],
+) -> bool {
+    use truck_geometry::prelude::{ParametricSurface3D, SearchNearestParameter};
+    let count = canonical.len();
+    if count < 2 || left.len() != count || right.len() != count {
+        return false;
+    }
+    let left_chain = border_chain_for_grazing(leaves, pair.0, left);
+    let right_chain = border_chain_for_grazing(leaves, pair.1, right);
+    let (border_face, border_pts, border_chain, partner_face, partner_pts) =
+        match (left_chain, right_chain) {
+            (Some(chain), None) => (pair.0, left, chain, pair.1, right),
+            (None, Some(chain)) => (pair.1, right, chain, pair.0, left),
+            _ => return false,
+        };
+    for key in [border_face, partner_face] {
+        if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
+            let Some(leaf) = leaves.get(key.0) else {
+                return false;
+            };
+            if let Ok(found) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
+                slot.insert(found.surface);
+            }
+        }
+    }
+    let (Some(s_border), Some(s_partner)) =
+        (surfaces.get(&border_face), surfaces.get(&partner_face))
+    else {
+        return false;
+    };
+    let Some(border_leaf) = leaves.get(border_face.0) else {
+        return false;
+    };
+    let border_dom = face_uv_domain(leaves, border_face);
+    let dom_u = (border_dom.u[1] - border_dom.u[0]).abs();
+    let dom_v = (border_dom.v[1] - border_dom.v[0]).abs();
+    if !(dom_u > 0.0 && dom_v > 0.0) {
+        return false;
+    }
+    let border_trim =
+        face_trim(border_leaf, FaceRef::new(border_face.0, border_face.1)).map(|t| t.polygon);
+    let extent = super::incidence::current_model_extent()
+        .unwrap_or_else(|| super::incidence::local_span(canonical));
+    const TANGENT_SIN_TOL: f64 = 1.0e-3; // H-3: dimensionless sine of normal angle
+    let normals_tangent = |uv_b: [f64; 2], uv_p: [f64; 2]| -> bool {
+        let nb = s_border.normal(uv_b[0], uv_b[1]);
+        let np = s_partner.normal(uv_p[0], uv_p[1]);
+        let sin_a = nb.cross(np).magnitude();
+        sin_a.is_finite() && sin_a <= TANGENT_SIN_TOL
+    };
+
+    let mut side_sign: Option<bool> = None;
+    if count == 2 {
+        let mid_b = [
+            0.5 * (border_pts[0][0] + border_pts[1][0]),
+            0.5 * (border_pts[0][1] + border_pts[1][1]),
+        ];
+        let mid_p = [
+            0.5 * (partner_pts[0][0] + partner_pts[1][0]),
+            0.5 * (partner_pts[0][1] + partner_pts[1][1]),
+        ];
+        if !normals_tangent(mid_b, mid_p) {
+            return false;
+        }
+    }
+    for k in 0..count {
+        let uv_b = border_pts[k];
+        let uv_p = partner_pts[k];
+        if !normals_tangent(uv_b, uv_p) {
+            return false;
+        }
+        let c = canonical[k];
+        let c_pt = Point3::new(c[0], c[1], c[2]);
+        let Some((uv_chain, p_chain)) =
+            project_onto_border_chain(s_border, &border_chain, uv_b, c_pt)
+        else {
+            return false;
+        };
+        let p_chain_arr = [p_chain.x, p_chain.y, p_chain.z];
+        let exact = super::incidence::exact_at(&[c, p_chain_arr]);
+        let grazing_bound = (10.0 * (2.0 * extent * exact).sqrt())
+            .min(super::incidence::SAMPLE_SAG * extent)
+            .max(exact);
+        let arc_b = s_border.subs(uv_b[0], uv_b[1]);
+        if (arc_b - p_chain).magnitude() > grazing_bound {
+            return false;
+        }
+        let Some(seg) = pick_border_segment_with_tol(
+            &border_chain,
+            face_uv_tol(border_leaf, border_face.1).max(1.0e-4 * dom_u.max(dom_v)), // H-3: scaled UV border lookup
+            uv_chain,
+            None,
+        ) else {
+            return false;
+        };
+        const INWARD_STEPS: [f64; 4] = [0.0, 1.0e-3, 1.0e-2, 5.0e-2]; // H-3: dimensionless border + inward UV probe fractions
+        for step in INWARD_STEPS {
+            let uv_in = if step == 0.0 {
+                [
+                    uv_chain[0].clamp(border_dom.u[0], border_dom.u[1]),
+                    uv_chain[1].clamp(border_dom.v[0], border_dom.v[1]),
+                ]
+            } else {
+                let candidate = [
+                    uv_chain[0] + step * dom_u * seg.inward[0],
+                    uv_chain[1] + step * dom_v * seg.inward[1],
+                ];
+                if !border_dom.contains(candidate) {
+                    continue;
+                }
+                if border_trim
+                    .as_ref()
+                    .is_some_and(|poly| trim_side(candidate, poly) == TrimSide::Outside)
+                {
+                    continue;
+                }
+                candidate
+            };
+            let p_in = s_border.subs(uv_in[0], uv_in[1]);
+            let Some((pu, pv)) =
+                s_partner.search_nearest_parameter(p_in, Some((uv_p[0], uv_p[1])), 30)
+            else {
+                continue;
+            };
+            let foot = s_partner.subs(pu, pv);
+            let n_p = s_partner.normal(pu, pv);
+            let off = (p_in - foot).dot(n_p);
+            let probe_exact =
+                super::incidence::exact_at(&[[p_in.x, p_in.y, p_in.z], [foot.x, foot.y, foot.z]]);
+            if off.is_finite() && off.abs() > probe_exact {
+                let pos = off > 0.0;
+                if let Some(prev) = side_sign {
+                    if prev != pos {
+                        return false;
+                    }
+                } else {
+                    side_sign = Some(pos);
+                }
+            }
+        }
+    }
+    side_sign.is_some()
+}
+
 /// The point of the curve `left` x `right` near the middle of the chord
 /// between an arc's two ends, as its uv on each surface: the chord's model
 /// midpoint, alternately projected onto both surfaces until the two
@@ -5272,6 +5426,18 @@ pub(super) fn trace_face_arcs(
                 right_on_border = true;
                 super::witness::event("cover", "grazing_tangent_rim_both_border");
                 // @witness(cover.grazing_tangent_rim_both_border)
+            } else if is_one_sided_grazing_tangent_rim(
+                leaves,
+                surfaces,
+                arc.pair,
+                &left_points,
+                &right_points,
+                &canonical,
+            ) {
+                super::witness::event("cover", "one_sided_grazing_tangent_rim_dropped");
+                // @witness(cover.one_sided_grazing_tangent_rim_dropped)
+                arc_fate(ordinal, arc, "dropped:one_sided_grazing_rim");
+                continue;
             }
         }
         let edge_side = match (left_on_border, right_on_border) {
@@ -8464,6 +8630,204 @@ mod tests {
                 )
             }),
             "1 um separation at transverse curved crossing must remain distinct"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn one_sided_grazing_tangent_rim_probes_border_step_zero_before_dropping() -> Result<(), String>
+    {
+        use crate::boolean::incidence::with_leaves_extent;
+        use crate::boolean::nary::{CarrierClass, LeafBoundary, RationalNet};
+        use truck_geometry::prelude::SearchNearestParameter;
+
+        let mk_sector = |witness: u64,
+                         cx: f64,
+                         r_in: f64,
+                         r_out: f64,
+                         t0: f64,
+                         t1: f64|
+         -> Result<LeafSolid, String> {
+            let z0 = -5.0_f64;
+            let z1 = 5.0_f64;
+            let half = 0.5 * (t1 - t0);
+            let w_mid = half.cos();
+            let t_mid = 0.5 * (t0 + t1);
+            let r_mid_out = r_out / w_mid;
+            let r_mid_in = r_in / w_mid;
+            let verts = vec![
+                [cx + r_out * t0.cos(), r_out * t0.sin(), z0],
+                [cx + r_out * t1.cos(), r_out * t1.sin(), z0],
+                [cx + r_in * t1.cos(), r_in * t1.sin(), z0],
+                [cx + r_in * t0.cos(), r_in * t0.sin(), z0],
+                [cx + r_out * t0.cos(), r_out * t0.sin(), z1],
+                [cx + r_out * t1.cos(), r_out * t1.sin(), z1],
+                [cx + r_in * t1.cos(), r_in * t1.sin(), z1],
+                [cx + r_in * t0.cos(), r_in * t0.sin(), z1],
+            ];
+            let mid_out = [cx + r_mid_out * t_mid.cos(), r_mid_out * t_mid.sin()];
+            let mid_in = [cx + r_mid_in * t_mid.cos(), r_mid_in * t_mid.sin()];
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let uv_std = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+            let mk_net = |pts: [[f64; 3]; 6]| -> Result<RationalNet, String> {
+                RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    pts.to_vec(),
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    uv_std.clone(),
+                )
+                .ok_or_else(|| "sector net invalid".to_string())
+            };
+            let circ = vec![
+                CarrierClass::Circle,
+                CarrierClass::Line,
+                CarrierClass::Circle,
+                CarrierClass::Line,
+            ];
+            let faces = vec![
+                (
+                    vec![0, 1, 5, 4],
+                    circ.clone(),
+                    Some(mk_net([
+                        verts[0],
+                        [mid_out[0], mid_out[1], z0],
+                        verts[1],
+                        verts[4],
+                        [mid_out[0], mid_out[1], z1],
+                        verts[5],
+                    ])?),
+                ),
+                (
+                    vec![2, 3, 7, 6],
+                    circ.clone(),
+                    Some(mk_net([
+                        verts[2],
+                        [mid_in[0], mid_in[1], z0],
+                        verts[3],
+                        verts[6],
+                        [mid_in[0], mid_in[1], z1],
+                        verts[7],
+                    ])?),
+                ),
+                (vec![1, 2, 6, 5], vec![CarrierClass::Line; 4], None),
+                (vec![3, 0, 4, 7], vec![CarrierClass::Line; 4], None),
+                (
+                    vec![3, 2, 1, 0],
+                    circ.clone(),
+                    Some(mk_net([
+                        verts[3],
+                        [mid_in[0], mid_in[1], z0],
+                        verts[2],
+                        verts[0],
+                        [mid_out[0], mid_out[1], z0],
+                        verts[1],
+                    ])?),
+                ),
+                (
+                    vec![4, 5, 6, 7],
+                    circ,
+                    Some(mk_net([
+                        verts[4],
+                        [mid_out[0], mid_out[1], z1],
+                        verts[5],
+                        verts[7],
+                        [mid_in[0], mid_in[1], z1],
+                        verts[6],
+                    ])?),
+                ),
+            ];
+            let boundary = LeafBoundary::from_parts_with_nets(verts, faces)
+                .ok_or_else(|| "sector solid invalid".to_string())?;
+            Ok(LeafSolid::from_boundary(witness, boundary))
+        };
+
+        let delta = 1.0e-7_f64; // H-3: sub-micrometre axial crossing past step = 0.0 seam
+        let shell = mk_sector(
+            0x47a0_0001,
+            0.0,
+            45.0,
+            50.0,
+            -std::f64::consts::FRAC_PI_4,
+            std::f64::consts::FRAC_PI_4,
+        )?;
+        let t0_cut = std::f64::consts::PI;
+        let t1_cut = std::f64::consts::PI + 2.0 * std::f64::consts::FRAC_PI_3;
+
+        // Genuine crossing: at y = 0 seam (step = 0.0), cutter lies delta inside R = 50,
+        // crosses R = 50 inside MAX_NORM_UV_GAP, then moves outside at INWARD_STEPS[1].
+        let cx_cross = 50.0 + 10.0 - delta;
+        let x_cross = (cx_cross * cx_cross + 2400.0) / (2.0 * cx_cross);
+        let y_cross = -(2500.0 - x_cross * x_cross).sqrt();
+        let cutter_cross = mk_sector(0x47a0_0002, cx_cross, 5.0, 10.0, t0_cut, t1_cut)?;
+        let cross_leaves = [cutter_cross, shell.clone()];
+        let dropped_cross = with_leaves_extent(&cross_leaves, || -> Result<bool, String> {
+            let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
+            let s_cut = face_surface(&cross_leaves[0], FaceRef::new(0, 0))
+                .map_err(|e| format!("cutter surface: {e}"))?
+                .surface;
+            let s_sh = face_surface(&cross_leaves[1], FaceRef::new(1, 0))
+                .map_err(|e| format!("shell surface: {e}"))?
+                .surface;
+            surfaces.insert((0, 0), s_cut.clone());
+            surfaces.insert((1, 0), s_sh.clone());
+            let c0 = [x_cross, y_cross, -3.0];
+            let c1 = [x_cross, y_cross, 3.0];
+            let (u0, v0) = s_cut
+                .search_nearest_parameter(Point3::new(c0[0], c0[1], c0[2]), Some((0.0, 0.2)), 30)
+                .ok_or_else(|| "cutter uv0".to_string())?;
+            let (u1, v1) = s_cut
+                .search_nearest_parameter(Point3::new(c1[0], c1[1], c1[2]), Some((0.0, 0.8)), 30)
+                .ok_or_else(|| "cutter uv1".to_string())?;
+            let (p0, q0) = s_sh
+                .search_nearest_parameter(Point3::new(c0[0], c0[1], c0[2]), Some((0.5, 0.2)), 30)
+                .ok_or_else(|| "shell uv0".to_string())?;
+            let (p1, q1) = s_sh
+                .search_nearest_parameter(Point3::new(c1[0], c1[1], c1[2]), Some((0.5, 0.8)), 30)
+                .ok_or_else(|| "shell uv1".to_string())?;
+            Ok(is_one_sided_grazing_tangent_rim(
+                &cross_leaves,
+                &mut surfaces,
+                ((0, 0), (1, 0)),
+                &[[u0, v0], [u1, v1]],
+                &[[p0, q0], [p1, q1]],
+                &[c0, c1],
+            ))
+        })?;
+        assert!(
+            !dropped_cross,
+            "border step = 0.0 sign flip must keep genuine thin-wall axial crossing"
+        );
+
+        // True one-sided grazing rim: seam lies strictly on the same (+) side as inward probes.
+        let cx_graze = 50.0 + 10.0 + delta;
+        let cutter_graze = mk_sector(0x47a0_0003, cx_graze, 5.0, 10.0, t0_cut, t1_cut)?;
+        let graze_leaves = [cutter_graze, shell];
+        let dropped_graze = with_leaves_extent(&graze_leaves, || -> Result<bool, String> {
+            let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
+            let s_cut = face_surface(&graze_leaves[0], FaceRef::new(0, 0))
+                .map_err(|e| format!("cutter graze surface: {e}"))?
+                .surface;
+            let s_sh = face_surface(&graze_leaves[1], FaceRef::new(1, 0))
+                .map_err(|e| format!("shell graze surface: {e}"))?
+                .surface;
+            surfaces.insert((0, 0), s_cut);
+            surfaces.insert((1, 0), s_sh);
+            Ok(is_one_sided_grazing_tangent_rim(
+                &graze_leaves,
+                &mut surfaces,
+                ((0, 0), (1, 0)),
+                &[[0.0, 0.2], [0.0, 0.8]],
+                &[[0.5, 0.2], [0.5, 0.8]],
+                &[[50.0 + delta, 0.0, -3.0], [50.0 + delta, 0.0, 3.0]],
+            ))
+        })?;
+        assert!(
+            dropped_graze,
+            "true same-side grazing tangent rim must still drop"
         );
         Ok(())
     }
