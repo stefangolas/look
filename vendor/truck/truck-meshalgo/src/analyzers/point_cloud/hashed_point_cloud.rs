@@ -9,7 +9,6 @@ pub struct HashedPointCloud {
     num_points: usize,
 }
 
-#[allow(dead_code)]
 impl HashedPointCloud {
     #[inline(always)]
     pub fn new(size: [usize; 3], range: [[f64; 2]; 3]) -> Self {
@@ -45,18 +44,10 @@ impl HashedPointCloud {
         res
     }
     #[inline(always)]
-    pub fn size(&self) -> [usize; 3] {
-        self.size
-    }
-    #[inline(always)]
     pub fn push(&mut self, point: Point3) {
         self.num_points += 1;
         let idx = point.hash(self);
         self[idx].push(point);
-    }
-    #[inline(always)]
-    pub fn distance(&self, t: impl DistanceWithPointCloud) -> f64 {
-        t.distance(self)
     }
     #[inline(always)]
     pub fn distance2(&self, t: impl DistanceWithPointCloud) -> f64 {
@@ -113,9 +104,6 @@ impl SpaceHash for usize {
 
 pub trait DistanceWithPointCloud: Sized {
     fn distance2(&self, space: &HashedPointCloud) -> f64;
-    fn distance(&self, space: &HashedPointCloud) -> f64 {
-        f64::sqrt(self.distance2(space))
-    }
     fn is_colliding(&self, space: &HashedPointCloud, tol: f64) -> bool {
         nonpositive_tolerance!(tol, 0.0);
         self.distance2(space) < tol * tol

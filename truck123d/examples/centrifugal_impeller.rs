@@ -372,7 +372,6 @@ fn tessellate_fillet_strip(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn build_and_tessellate_blade(
     dag: &mut SurfaceDag,
     hub: SurfaceId,

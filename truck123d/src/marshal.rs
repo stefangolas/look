@@ -575,7 +575,7 @@ impl Marshaled {
 }
 
 /// The door case of a landed kernel-v2 refusal kind name.
-#[allow(dead_code)]
+#[cfg(feature = "test-internals")]
 pub fn door_case_of_kernel_refusal_name(name: &str) -> DoorCase {
     match name {
         "spine_not_c1"

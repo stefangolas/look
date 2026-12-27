@@ -772,7 +772,7 @@ fn realize_refusal_to_pyerr(py: Python<'_>, refusal: &truck_epistemics::realize:
 /// client and extension namespaces exist, so Python may write only `client.*`
 /// and unknown keys have a slot to survive in.
 // @check check_marshal_roundtrip
-#[allow(dead_code)] // registered by the G2 tag; the RZ-21 checker pins it
+#[cfg(feature = "test-internals")]
 pub fn check_marshal_roundtrip(python_payload: &serde_json::Value) -> bool {
     python_payload.get("kernel").is_some()
         && python_payload.get("client").is_some_and(|v| v.is_object())
