@@ -2533,7 +2533,7 @@ impl CurveGrid {
     }
 
     /// Whether `p` lies strictly inside any interacting foreign leaf's edge
-    /// (within the edge's band and farther than the band from both ends),
+    /// (within the edge's exact band and farther than `band` from both ends),
     /// without allocating a hit vector or projecting onto non-interacting/own
     /// edges.
     pub(super) fn on_foreign_edge_interior(
@@ -2557,7 +2557,7 @@ impl CurveGrid {
             if dist(p, curve.lo_point) <= band || dist(p, curve.hi_point) <= band {
                 continue;
             }
-            if curve.project(p).gap <= band {
+            if curve.project(p).gap <= curve.exact() {
                 return true;
             }
         }
@@ -2566,10 +2566,10 @@ impl CurveGrid {
 }
 
 /// The authored vertices that lie on ANOTHER leaf's boundary: strictly
-/// inside one of its edges (within the edge's band, farther than the band
+/// inside one of its edges (within the edge's exact band, farther than `band`
 /// from both of its ends: the rule [`EdgeLists::build`] names a foreign
 /// vertex by), or on one of its faces (membership's true surface and trim,
-/// within the same-point band: a trace seed there is this vertex). Such a
+/// within the exact band: a trace seed there is this vertex). Such a
 /// vertex is a two-leaf incidence, so its class id must be shared
 /// (`identity_table::authored_vertex_classes` promotes it); a singleton id
 /// `(leaf << 32) | v` is admitted on its own leaf's faces only (R3 I-ID).
@@ -2610,7 +2610,7 @@ pub(super) fn vertices_on_other_leaves(
                 continue;
             }
             let inside_foreign = grid.on_foreign_edge_interior(&incidence.curves, point, leaf);
-            if inside_foreign || surfaces.on_other_surface(point, leaf, band) {
+            if inside_foreign || surfaces.on_other_surface(point, leaf, exact_at(&[point])) {
                 found.insert((leaf, vertex));
             }
         }
@@ -7326,6 +7326,21 @@ mod tests {
         let found = vertices_on_other_leaves(&leaves);
         let expected: std::collections::BTreeSet<(usize, usize)> = (0..4).map(|v| (1, v)).collect();
         assert_eq!(found, expected);
+    }
+
+    #[test]
+    fn vertices_on_other_leaves_rejects_sub_band_offset_outside_face_and_edge() {
+        let gap = 1.0e-6_f64; // H-3: sub-band micron clearance matching rad+1e-06 / corner_through
+        let leaves = vec![
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
+            stacked_box(1, [0.25, 0.25, 10.0 + gap], [0.75, 0.75, 11.0]),
+            stacked_box(2, [10.0 + gap, 4.0, 0.0], [11.0, 6.0, 6.0]),
+        ];
+        let found = with_leaves_extent(&leaves, || vertices_on_other_leaves(&leaves));
+        assert!(
+            found.is_empty(),
+            "disjoint vertices at 1 um clearance must not be falsely promoted across band: {found:?}"
+        );
     }
 
     fn stacked_box(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
