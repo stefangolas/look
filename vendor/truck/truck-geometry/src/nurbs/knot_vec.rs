@@ -39,11 +39,10 @@ impl KnotVec {
     /// ```
     #[inline(always)]
     pub fn same_range(&self, other: &KnotVec) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
         match (self.is_empty(), other.is_empty()) {
             (false, false) => {
-                ctx.is_small_ratio(self[0] - other[0]) && // BG-TOL-001: param
-                    ctx.is_small_ratio(self.range_length() - other.range_length())
+                (self[0] - other[0]).abs() <= TOLERANCE && // BG-TOL-001: param
+                    (self.range_length() - other.range_length()).abs() <= TOLERANCE
                 // BG-TOL-001: param
             }
             (true, true) => true,
@@ -80,9 +79,8 @@ impl KnotVec {
     /// ```
     #[inline(always)]
     pub fn multiplicity(&self, i: usize) -> usize {
-        let ctx = ToleranceCtx::unscaled_legacy();
         self.iter()
-            .filter(|u| ctx.is_small_ratio(self[i] - *u)) // BG-TOL-001: param
+            .filter(|u| (self[i] - *u).abs() <= TOLERANCE) // BG-TOL-001: param
             .count()
     }
 
@@ -244,9 +242,8 @@ impl KnotVec {
         der_rank: usize,
         t: f64,
     ) -> Result<BasisWindow> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let n = self.len() - 1;
-        if ctx.is_small_ratio(self[0] - self[n]) {
+        if (self[0] - self[n]).abs() <= TOLERANCE {
             // BG-TOL-001: param
             return Err(Error::ZeroRange);
         } else if n < degree {
@@ -362,9 +359,8 @@ impl KnotVec {
     /// assert_eq!(res, vec![0.0, 0.0, 0.25, 0.5, 0.75, 1.0, 1.0]);
     /// ```
     pub fn try_normalize(&mut self) -> Result<&mut Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let range = self.range_length();
-        if ctx.is_small_ratio(range) {
+        if range.abs() <= TOLERANCE {
             // BG-TOL-001: param
             return Err(Error::ZeroRange);
         }
@@ -452,13 +448,12 @@ impl KnotVec {
     /// - If at least one of `self` or `other` is not clamped, returns [`Error::NotClampedKnotVector`]
     /// - If the last knot of `self` and the first knot of `other` are different, returns [`Error::DifferentBackFront`].
     pub fn try_concat(&mut self, other: &KnotVec, degree: usize) -> Result<&mut Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if !self.is_clamped(degree) || !other.is_clamped(degree) {
             return Err(Error::NotClampedKnotVector);
         }
         let back = self.0.last().unwrap();
         let front = other.0.first().unwrap();
-        if front < back || !ctx.is_small_ratio(front - back) {
+        if front < back || (front - back).abs() > TOLERANCE {
             // BG-TOL-001: param
             return Err(Error::DifferentBackFront(*back, *front));
         }
@@ -512,7 +507,6 @@ impl KnotVec {
     /// assert_eq!(mults, vec![3, 1, 4, 2]);
     /// ```
     pub fn to_single_multi(&self) -> (Vec<f64>, Vec<usize>) {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let mut knots = Vec::new();
         let mut mults = Vec::new();
 
@@ -520,7 +514,7 @@ impl KnotVec {
         let mut mult = 1;
         while let Some(knot) = iter.next() {
             if let Some(next) = iter.peek() {
-                if ctx.is_small_ratio(knot - *next) {
+                if (knot - *next).abs() <= TOLERANCE {
                     // BG-TOL-001: param
                     mult += 1;
                 } else {

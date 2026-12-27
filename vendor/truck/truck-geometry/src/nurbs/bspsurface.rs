@@ -36,7 +36,6 @@ impl<P> BSplineSurface<P> {
         knot_vecs: (KnotVec, KnotVec),
         control_points: Vec<Vec<P>>,
     ) -> Result<BSplineSurface<P>> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if control_points.is_empty() || control_points[0].is_empty() {
             Err(Error::EmptyControlPoints)
         } else if knot_vecs.0.len() <= control_points.len() {
@@ -49,8 +48,8 @@ impl<P> BSplineSurface<P> {
                 knot_vecs.1.len(),
                 control_points[0].len(),
             ))
-        } else if ctx.is_small_ratio(knot_vecs.0.range_length()) // BG-TOL-001: param
-            || ctx.is_small_ratio(knot_vecs.1.range_length())
+        } else if knot_vecs.0.range_length().abs() <= TOLERANCE // BG-TOL-001: param
+            || knot_vecs.1.range_length().abs() <= TOLERANCE
         // BG-TOL-001: param
         {
             Err(Error::ZeroRange)
@@ -510,7 +509,6 @@ impl<P: ControlPoint<f64>> BSplineSurface<P> {
         div_coef: usize,
         ord: F,
     ) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if !self.knot_vecs.0.same_range(&other.knot_vecs.0) {
             return false;
         }
@@ -525,7 +523,7 @@ impl<P: ControlPoint<f64>> BSplineSurface<P> {
 
         for i0 in 1..self.knot_vecs.0.len() {
             let delta0 = self.knot_vecs.0[i0] - self.knot_vecs.0[i0 - 1];
-            if ctx.is_small_ratio(delta0) {
+            if delta0.abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 continue;
             }
@@ -533,7 +531,7 @@ impl<P: ControlPoint<f64>> BSplineSurface<P> {
                 let u = self.knot_vecs.0[i0 - 1] + delta0 * (j0 as f64) / (division0 as f64);
                 for i1 in 1..self.knot_vecs.1.len() {
                     let delta1 = self.knot_vecs.1[i1] - self.knot_vecs.1[i1 - 1];
-                    if ctx.is_small_ratio(delta1) {
+                    if delta1.abs() <= TOLERANCE {
                         // BG-TOL-001: param
                         continue;
                     }
@@ -795,7 +793,6 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
     /// assert!(bspsurface.near2_as_surface(&org_surface));
     /// ```
     pub fn try_remove_uknot(&mut self, idx: usize) -> Result<&mut Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let k = self.udegree();
         let knot_vec = self.uknot_vec();
         let n = self.control_points.len();
@@ -813,7 +810,7 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
         for i in (idx - k)..idx {
             let delta = knot_vec[i + k + 1] - knot_vec[i];
             let a = inv_or_zero(delta) * (knot_vec[idx] - knot_vec[i]);
-            if ctx.is_small_ratio(a) {
+            if a.abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 break;
             } else {
@@ -896,7 +893,6 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
     /// assert_eq!(bspsurface.vknot_vec().len(), org_surface.vknot_vec().len() + 1);
     /// ```
     pub fn try_remove_vknot(&mut self, idx: usize) -> Result<&mut Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let (_, k) = self.degrees();
         let knot_vec = self.vknot_vec();
         let n = self.control_points[0].len();
@@ -914,7 +910,7 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
         for i in (idx - k)..idx {
             let delta = knot_vec[i + k + 1] - knot_vec[i];
             let a = inv_or_zero(delta) * (knot_vec[idx] - knot_vec[i]);
-            if ctx.is_small_ratio(a) {
+            if a.abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 break;
             } else {
@@ -1089,16 +1085,15 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
     /// assert!(bspsurface.near2_as_surface(&org_surface));
     /// ```
     pub fn syncro_uvknots(&mut self) -> &mut Self {
-        let ctx = ToleranceCtx::unscaled_legacy();
         self.knot_vecs.0.normalize();
         self.knot_vecs.1.normalize();
         let mut i = 0;
         let mut j = 0;
         while !self.uknot(i).near2(&1.0) || !self.vknot(j).near2(&1.0) {
-            if self.uknot(i) - self.vknot(j) > ctx.ratio_margin() {
+            if self.uknot(i) - self.vknot(j) > TOLERANCE {
                 // BG-TOL-001: param
                 self.add_uknot(self.vknot(j));
-            } else if self.vknot(j) - self.uknot(i) > ctx.ratio_margin() {
+            } else if self.vknot(j) - self.uknot(i) > TOLERANCE {
                 // BG-TOL-001: param
                 self.add_vknot(self.uknot(i));
             }
@@ -1166,7 +1161,6 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
     /// }
     /// ```
     pub fn ucut(&mut self, mut u: f64) -> BSplineSurface<P> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let degree = self.udegree();
 
         let idx = match self.uknot_vec().floor(u) {
@@ -1180,7 +1174,7 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
                 return bspline;
             }
         };
-        let s = if ctx.is_small_ratio(u - self.uknot_vec()[idx]) {
+        let s = if (u - self.uknot_vec()[idx]).abs() <= TOLERANCE {
             // BG-TOL-001: param
             u = self.uknot_vec()[idx];
             self.uknot_vec().multiplicity(idx)
@@ -1284,23 +1278,22 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineSurface<P> {
     /// }
     /// ```
     pub fn sectional_curve(&self, bnd_box: BoundingBox<Vector2>) -> BSplineCurve<P> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let p = bnd_box.min();
         let q = bnd_box.max();
         let mut bspsurface = self.clone();
-        if !ctx.is_small_ratio(p[0] - bspsurface.uknot(0)) {
+        if (p[0] - bspsurface.uknot(0)).abs() > TOLERANCE {
             // BG-TOL-001: param
             bspsurface = bspsurface.ucut(p[0]);
         }
-        if !ctx.is_small_ratio(q[0] - bspsurface.uknot(bspsurface.uknot_vec().len() - 1)) {
+        if (q[0] - bspsurface.uknot(bspsurface.uknot_vec().len() - 1)).abs() > TOLERANCE {
             // BG-TOL-001: param
             bspsurface.ucut(q[0]);
         }
-        if !ctx.is_small_ratio(p[1] - bspsurface.vknot(0)) {
+        if (p[1] - bspsurface.vknot(0)).abs() > TOLERANCE {
             // BG-TOL-001: param
             bspsurface = bspsurface.vcut(p[1]);
         }
-        if !ctx.is_small_ratio(q[1] - bspsurface.vknot(bspsurface.vknot_vec().len() - 1)) {
+        if (q[1] - bspsurface.vknot(bspsurface.vknot_vec().len() - 1)).abs() > TOLERANCE {
             // BG-TOL-001: param
             bspsurface.vcut(q[1]);
         }
@@ -1907,7 +1900,15 @@ where
 
 impl IncludeCurve<BSplineCurve<Point2>> for BSplineSurface<Point2> {
     fn include(&self, curve: &BSplineCurve<Point2>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points
+            .iter()
+            .flat_map(|row| row.iter())
+            .chain(curve.control_points.iter())
+            .map(|p| p.to_vec().magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.front();
             let mut hint =
@@ -1960,7 +1961,15 @@ impl IncludeCurve<BSplineCurve<Point2>> for BSplineSurface<Point2> {
 
 impl IncludeCurve<BSplineCurve<Point3>> for BSplineSurface<Point3> {
     fn include(&self, curve: &BSplineCurve<Point3>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points
+            .iter()
+            .flat_map(|row| row.iter())
+            .chain(curve.control_points.iter())
+            .map(|p| p.to_vec().magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.front();
             let mut hint =
@@ -2013,7 +2022,20 @@ impl IncludeCurve<BSplineCurve<Point3>> for BSplineSurface<Point3> {
 
 impl IncludeCurve<NurbsCurve<Vector4>> for BSplineSurface<Point3> {
     fn include(&self, curve: &NurbsCurve<Vector4>) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points
+            .iter()
+            .flat_map(|row| row.iter())
+            .map(|p| p.to_vec().magnitude())
+            .chain(
+                curve
+                    .control_points()
+                    .iter()
+                    .map(|p| p.to_point().to_vec().magnitude()),
+            )
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let value = (|| {
             let pt = curve.subs(curve.knot_vec()[0]);
             let mut hint =
