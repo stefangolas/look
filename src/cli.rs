@@ -19,7 +19,7 @@ use crate::{
         resolve_view_source,
     },
     output::{output_path, write_png},
-    renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
+    renderer::{HardwareFingerprint, Renderer, WgpuRenderer, compute_atlas_layout},
     scene::{SceneStatistics, compile_scene, compile_scene_for_render, prepare_source_textures},
     server,
     timing::Timings,
@@ -197,6 +197,11 @@ pub struct RenderArgs {
     /// memory in the JSON output (the CI performance booking).
     #[arg(long)]
     pub performance: bool,
+
+    /// Validate config, expand views, and print the render plan without
+    /// initializing the GPU or opening the scene file.
+    #[arg(long)]
+    pub dry_run: bool,
 
     #[arg(long)]
     pub json: bool,
@@ -436,6 +441,15 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         views,
         output,
     };
+    if args.dry_run {
+        let plan = build_render_plan(&config)?;
+        if args.json {
+            println!("{}", serde_json::to_string_pretty(&plan)?);
+        } else {
+            print!("{}", format_render_plan_human(&plan));
+        }
+        return Ok(());
+    }
     if let Some(html_path) = args.html {
         let mut timings = Timings::default();
         let mut compiled = compile_scene(&config.scene.source, config.scene.up_axis, &mut timings)?;
@@ -733,6 +747,89 @@ fn format_presets_human(catalog: &crate::config::PresetCatalog) -> String {
     out.push_str("background palettes:\n");
     for palette in &catalog.background_palettes {
         let _ = writeln!(out, "  {} ({})", palette.id, palette.hex);
+    }
+    out
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AtlasPlan {
+    columns: u32,
+    rows: u32,
+    width: u32,
+    height: u32,
+    gap: u32,
+    tiles: Vec<crate::renderer::RenderedTile>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct RenderPlan {
+    status: &'static str,
+    dry_run: bool,
+    scene: PathBuf,
+    resolution: [u32; 2],
+    background: String,
+    material_mode: MaterialMode,
+    preset: LightingPreset,
+    padding: f32,
+    views: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    atlas: Option<AtlasPlan>,
+}
+
+fn build_render_plan(config: &NormalizedConfig) -> anyhow::Result<RenderPlan> {
+    config.validate()?;
+    let atlas = match config.render.atlas_columns {
+        Some(requested_columns) => {
+            let view_ids: Vec<&str> = config.views.iter().map(|v| v.id.as_str()).collect();
+            let layout = compute_atlas_layout(
+                &view_ids,
+                config.render.resolution[0],
+                config.render.resolution[1],
+                requested_columns,
+                config.render.atlas_gap,
+            )?;
+            Some(AtlasPlan {
+                columns: layout.columns,
+                rows: layout.rows,
+                width: layout.width,
+                height: layout.height,
+                gap: config.render.atlas_gap,
+                tiles: layout.tiles,
+            })
+        }
+        None => None,
+    };
+    Ok(RenderPlan {
+        status: "ok",
+        dry_run: true,
+        scene: config.scene.source.clone(),
+        resolution: config.render.resolution,
+        background: config.render.background.clone(),
+        material_mode: config.render.material_mode,
+        preset: config.lighting.preset,
+        padding: config.render.padding,
+        views: config.views.iter().map(|v| v.id.clone()).collect(),
+        atlas,
+    })
+}
+
+fn format_render_plan_human(plan: &RenderPlan) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    let _ = writeln!(out, "dry-run: {}", plan.scene.display());
+    let _ = writeln!(
+        out,
+        "resolution: {}x{}",
+        plan.resolution[0], plan.resolution[1]
+    );
+    let _ = writeln!(out, "views: {}", plan.views.join(","));
+    if let Some(atlas) = &plan.atlas {
+        let _ = writeln!(
+            out,
+            "atlas: {}x{} ({}x{} grid, gap={})",
+            atlas.width, atlas.height, atlas.columns, atlas.rows, atlas.gap
+        );
     }
     out
 }
@@ -1176,5 +1273,77 @@ mod tests {
             }
             _ => panic!("expected render command"),
         }
+    }
+
+    #[test]
+    fn dry_run_flag_parses_and_builds_deterministic_atlas_plan() {
+        let cli = Cli::try_parse_from([
+            "look",
+            "render",
+            "nonexistent.glb",
+            "--views",
+            "hero4",
+            "--resolution",
+            "100x80",
+            "--atlas",
+            "2",
+            "--atlas-gap",
+            "8",
+            "--dry-run",
+            "--json",
+        ])
+        .unwrap();
+        let args = match cli.command {
+            Command::Render(args) => *args,
+            _ => panic!("expected render command"),
+        };
+        assert!(args.dry_run);
+        assert!(args.json);
+        let views = expand_view_tokens(&args.views)
+            .unwrap()
+            .into_iter()
+            .map(|view| ViewConfig::named(view, args.camera))
+            .collect();
+        let config = NormalizedConfig {
+            scene: SceneConfig {
+                source: args.scene.unwrap(),
+                up_axis: args.up_axis,
+                units: None,
+            },
+            render: RenderConfig {
+                resolution: args.resolution,
+                atlas_columns: args.atlas,
+                atlas_gap: args.atlas_gap,
+                ..RenderConfig::default()
+            },
+            lighting: LightingConfig::default(),
+            views,
+            output: OutputConfig::default(),
+        };
+        let plan_a = build_render_plan(&config).unwrap();
+        let plan_b = build_render_plan(&config).unwrap();
+        let json_a = serde_json::to_string_pretty(&plan_a).unwrap();
+        let json_b = serde_json::to_string_pretty(&plan_b).unwrap();
+        assert_eq!(json_a, json_b);
+
+        let parsed: serde_json::Value = serde_json::from_str(&json_a).unwrap();
+        assert_eq!(parsed["dry_run"], true);
+        assert_eq!(parsed["status"], "ok");
+        assert_eq!(
+            parsed["views"],
+            serde_json::json!(["iso", "front", "right", "top"])
+        );
+        assert_eq!(parsed["atlas"]["columns"], 2);
+        assert_eq!(parsed["atlas"]["rows"], 2);
+        assert_eq!(parsed["atlas"]["gap"], 8);
+        assert_eq!(parsed["atlas"]["width"], 208);
+        assert_eq!(parsed["atlas"]["height"], 168);
+        assert_eq!(parsed["atlas"]["tiles"][1]["x"], 108);
+        assert_eq!(parsed["atlas"]["tiles"][2]["y"], 88);
+        assert!(format_render_plan_human(&plan_a).contains("atlas: 208x168 (2x2 grid, gap=8)"));
+
+        let mut bad = config;
+        bad.render.atlas_gap = 65;
+        assert!(build_render_plan(&bad).is_err());
     }
 }
