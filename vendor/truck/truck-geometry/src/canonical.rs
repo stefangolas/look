@@ -241,6 +241,7 @@ impl ToSameGeometry<Curve> for BSplineCurve<Point3> {
 
 impl Curve {
     /// Into non-ratinalized 4-dimensional B-spline curve
+    #[allow(clippy::unimplemented)]
     pub fn lift_up(&self) -> BSplineCurve<Vector4> {
         match self {
             Curve::Line(curve) => Curve::BSplineCurve((*curve).into()).lift_up(),
@@ -262,7 +263,6 @@ impl Curve {
             // ISC carrier still has no homotopy lift, and `lift_up` has no
             // error channel to refuse through. The `#[allow]` keeps the moved
             // behaviour while the mandatory module lint denies the macro.
-            #[allow(clippy::unimplemented)]
             Curve::IntersectionCurve(_) => {
                 unimplemented!("intersection curve cannot connect by homotopy")
             }
@@ -271,7 +271,6 @@ impl Curve {
             // and `lift_up` has no error channel. Follow the ISC precedent
             // verbatim; every certified include path routes the variant away
             // before reaching here.
-            #[allow(clippy::unimplemented)]
             Curve::SpineFrameCurve(_) => {
                 unimplemented!("spine-frame trajectory cannot connect by homotopy")
             }
@@ -280,7 +279,6 @@ impl Curve {
             // control-point curve) and `lift_up` has no error channel. Follow
             // the ISC/SpineFrameCurve precedent verbatim; every certified
             // include path routes the variant away before reaching here.
-            #[allow(clippy::unimplemented)]
             Curve::CertifiedImplicitIntersectionCurve(_) => {
                 unimplemented!("certified implicit intersection curve cannot connect by homotopy")
             }
