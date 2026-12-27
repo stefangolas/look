@@ -3658,9 +3658,17 @@ impl EdgeLists {
             // predicate puts it on that edge. Near is not incident: a root near the
             // common vertex of a fan of edges lies within the band of all of them.
             let own = EdgeKey::new(seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
+            let promoted = at_vertex.is_some_and(|map| map.contains_key(&id));
             for (index, t) in grid.on_edges(curves, point) {
                 let curve = &curves[index];
-                let evidence = if curve.key == own {
+                // Construction provenance holds when the identity table promoted
+                // this seed class to a shared vertex (`par_int_tan_seam` border
+                // split propagation) or when `point` actually lies on `own`.
+                let on_own = curve.key == own
+                    && (promoted
+                        || (!curve.is_straight() && dist(point, seed.model) <= curve.exact())
+                        || curve.project(point).gap <= curve.exact().max(curve.agreement()));
+                let evidence = if on_own {
                     Evidence::Construction
                 } else {
                     match incident_elsewhere(curve, point) {
@@ -8750,6 +8758,168 @@ mod tests {
             "place_on_edge must still snap an on-rim point whose UV drifted across thin wall"
         );
         assert_eq!(drifted[0].points[0], rim_uv);
+        Ok(())
+    }
+
+    #[test]
+    fn edge_lists_rejects_displaced_straight_own_seed_off_meridian() -> Result<(), String> {
+        use super::super::float_trace::{EdgeFaceSeed, SeedId};
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafSolid, RationalNet};
+
+        let quarter_cyl = |leaf_id: u64, cx: f64, z0: f64, z1: f64| -> Result<LeafSolid, String> {
+            let r = 5.0_f64;
+            let verts = vec![
+                [cx + r, 0.0, z0],
+                [cx, r, z0],
+                [cx - r, 0.0, z0],
+                [cx, -r, z0],
+                [cx + r, 0.0, z1],
+                [cx, r, z1],
+                [cx - r, 0.0, z1],
+                [cx, -r, z1],
+            ];
+            let mid_xy = [[r, r], [-r, r], [-r, -r], [r, -r]];
+            let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+            let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+            let kv = vec![0.0, 0.0, 1.0, 1.0];
+            let mut faces = Vec::with_capacity(6);
+            for k in 0..4 {
+                let a = k;
+                let b = (k + 1) % 4;
+                let c = b + 4;
+                let d = a + 4;
+                let mx = cx + mid_xy[k][0];
+                let my = mid_xy[k][1];
+                let net = RationalNet::from_parts(
+                    2,
+                    1,
+                    ku.clone(),
+                    kv.clone(),
+                    vec![
+                        verts[a],
+                        [mx, my, z0],
+                        verts[b],
+                        verts[d],
+                        [mx, my, z1],
+                        verts[c],
+                    ],
+                    vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                    vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
+                )
+                .ok_or_else(|| "quarter cylinder rational net failed".to_string())?;
+                faces.push((
+                    vec![a, b, c, d],
+                    vec![
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                        CarrierClass::Circle,
+                        CarrierClass::Line,
+                    ],
+                    Some(net),
+                ));
+            }
+            faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
+            faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
+            let boundary = LeafBoundary::from_parts_with_nets(verts, faces)
+                .ok_or_else(|| "cylinder boundary failed".to_string())?;
+            Ok(LeafSolid::from_boundary(leaf_id, boundary))
+        };
+
+        let shift = 1.0e-6_f64; // H-3: test fixture radial shift matching coaxial_equal
+        let leaves = vec![
+            quarter_cyl(0, 0.0, -8.0, 8.0)?,
+            quarter_cyl(1, shift, -12.0, 12.0)?,
+        ];
+        let incidence = Incidence::build(&leaves);
+        let mer_key = EdgeKey::new(1, 1, 5);
+        let mer_curve = incidence
+            .edge(mer_key)
+            .ok_or_else(|| "meridian curve missing".to_string())?;
+        assert!(mer_curve.is_straight());
+
+        let mer_seed_id = SeedId {
+            edge_leaf: 1,
+            edge_lo: 1,
+            edge_hi: 5,
+            other_leaf: 0,
+            other_face: 5,
+            root: 0,
+        };
+        let mer_pt = [shift, 5.0, 8.0];
+        let sx = 0.5 * shift;
+        let sy = (25.0_f64 - sx * sx).sqrt();
+        let displaced_rep = [sx, sy, 8.0];
+        let seed_class = 0x4000_0000_0000_000e_u64;
+        let seeds = vec![EdgeFaceSeed {
+            id: mer_seed_id,
+            tau: mer_curve.project(mer_pt).t,
+            model: mer_pt,
+            uv_incident: vec![((1, 0), [1.0, 20.0 / 24.0])],
+            uv_other: [0.5, 0.5],
+            edge_side_gap: 0.0,
+            broadphase_miss: false,
+            other_crossed: true,
+        }];
+        let seed_ids = BTreeMap::from([(mer_seed_id, seed_class)]);
+        let (vertex_ids, vertex_points) =
+            super::super::identity_table::authored_vertex_classes(&leaves);
+
+        // Displaced class representative half-micrometre off straight meridian 1:1-5 must not list on 1:1-5.
+        let displaced_models = BTreeMap::from([(mer_seed_id, displaced_rep)]);
+        let displaced_lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &seeds,
+            &seed_ids,
+            &displaced_models,
+            &vertex_ids,
+            &vertex_points,
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+        );
+        assert!(
+            displaced_lists.points(mer_key).is_empty(),
+            "displaced multi-member seed must not be listed on straight own meridian: {:?}",
+            displaced_lists.points(mer_key)
+        );
+
+        // When the class representative sits on the straight meridian, listing stays intact.
+        let exact_models = BTreeMap::from([(mer_seed_id, mer_pt)]);
+        let exact_lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &seeds,
+            &seed_ids,
+            &exact_models,
+            &vertex_ids,
+            &vertex_points,
+            &BTreeMap::new(),
+            None,
+            None,
+            None,
+        );
+        assert_eq!(exact_lists.points(mer_key).len(), 1);
+
+        // A seed class promoted to a shared vertex by the identity table (`at_vertex`)
+        // keeps construction provenance on its own edge even with a displaced model.
+        let promoted_class = 0x7600_0000_0000_0099_u64;
+        let at_vertex = BTreeMap::from([(seed_class, promoted_class)]);
+        let promoted_lists = EdgeLists::build(
+            &incidence,
+            &leaves,
+            &seeds,
+            &seed_ids,
+            &displaced_models,
+            &vertex_ids,
+            &vertex_points,
+            &BTreeMap::new(),
+            None,
+            None,
+            Some(&at_vertex),
+        );
+        assert_eq!(promoted_lists.points(mer_key).len(), 1);
         Ok(())
     }
 }
