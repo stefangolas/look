@@ -6209,12 +6209,38 @@ pub(super) fn split_own_faces(
                 let on: Vec<Option<f64>> = arc
                     .canonical
                     .iter()
-                    .map(|p| {
+                    .enumerate()
+                    .map(|(k, p)| {
                         let projection = curve.project(*p);
-                        (projection.gap <= exact
+                        if !(projection.gap <= exact
                             && projection.t > 1.0e-9
                             && projection.t < 1.0 - 1.0e-9)
-                            .then_some(projection.t)
+                        {
+                            return None;
+                        }
+                        let skip_thin_tangent = !curve.is_straight()
+                            && arc.points.get(k).is_some_and(|&at| {
+                                curve
+                                    .sides()
+                                    .iter()
+                                    .filter(|s| s.face == face.1)
+                                    .map(|s| s.uv(projection.t))
+                                    .min_by(|a, b| {
+                                        let da = (a[0] - at[0]).hypot(a[1] - at[1]);
+                                        let db = (b[0] - at[0]).hypot(b[1] - at[1]);
+                                        da.total_cmp(&db)
+                                    })
+                                    .is_some_and(|edge_uv| {
+                                        off_edge_across_thin_metric(
+                                            region,
+                                            at,
+                                            edge_uv,
+                                            *p,
+                                            curve.band(),
+                                        )
+                                    })
+                            });
+                        (!skip_thin_tangent).then_some(projection.t)
                     })
                     .collect();
                 for (k, t) in on.iter().enumerate() {
@@ -6295,8 +6321,11 @@ pub(super) fn split_own_faces(
                         side.uv(q.t),
                         q.point,
                         region,
-                        surface_band,
-                        placed_band,
+                        PlaceEdgeBands {
+                            surface: surface_band,
+                            placed: placed_band,
+                            curved: !curve.is_straight(),
+                        },
                     );
                 }
             }
@@ -6747,22 +6776,7 @@ fn drop_border_arcs(
     dropped
 }
 
-/// Moves every arc point named `id` on one face onto the edge position `uv`
-/// (3D `point`) when it is the same place: within `surface_band` of the edge
-/// point in 3D, nearer than a quarter of the face's uv diagonal (so the twin of
-/// a seam vertex, the same 3D point at the other side of the chart, stays), and
-/// whose destination edge uv evaluates within `placed_band` of `point`.
-/// Returns the number of points moved.
-fn place_on_edge(
-    arcs: &mut [super::float_cover::FaceArc],
-    face: (usize, u32),
-    id: u64,
-    uv: [f64; 2],
-    point: [f64; 3],
-    region: &FaceRegion,
-    surface_band: f64,
-    placed_band: f64,
-) -> usize {
+fn region_uv_box(region: &FaceRegion) -> Option<([f64; 2], [f64; 2], f64)> {
     let corners = region.corners_uv();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
     for c in corners {
@@ -6772,9 +6786,95 @@ fn place_on_edge(
         }
     }
     let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2)).sqrt();
-    if !(diag > 0.0) {
-        return 0;
+    (diag > 0.0 && diag.is_finite()).then_some((lo, hi, diag))
+}
+
+/// Returns `true` when `at` lies significantly inside `region` along a
+/// sub-band thin direction relative to `edge_uv` (`||∂S/∂v|| <= edge_band`)
+/// while `edge_uv` is strictly farther from `point` than `at` (e.g. a
+/// tangent-graze sample diverging across an anisotropic thin wall).
+fn off_edge_across_thin_metric(
+    region: &FaceRegion,
+    at: [f64; 2],
+    edge_uv: [f64; 2],
+    point: [f64; 3],
+    edge_band: f64,
+) -> bool {
+    const REL_UV_GUARD: f64 = 1.0e-3; // H-3: dimensionless chart-width fraction guard
+    const METRIC_PROBE_FRAC: f64 = 0.125; // H-3: dimensionless central-difference half-step
+    let Some((lo, hi, _)) = region_uv_box(region) else {
+        return false;
+    };
+    let span = [hi[0] - lo[0], hi[1] - lo[1]];
+    let rel_u = if span[0] > 0.0 {
+        (at[0] - edge_uv[0]).abs() / span[0]
+    } else {
+        0.0
+    };
+    let rel_v = if span[1] > 0.0 {
+        (at[1] - edge_uv[1]).abs() / span[1]
+    } else {
+        0.0
+    };
+    let rel_step = rel_u.hypot(rel_v);
+    if !(rel_step > REL_UV_GUARD) {
+        return false;
     }
+    let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
+    let step_scale = 0.5 / METRIC_PROBE_FRAC;
+    let chord_u = step_scale
+        * dist(
+            arr(region
+                .surface()
+                .subs(mid[0] - METRIC_PROBE_FRAC * span[0], mid[1])),
+            arr(region
+                .surface()
+                .subs(mid[0] + METRIC_PROBE_FRAC * span[0], mid[1])),
+        );
+    let chord_v = step_scale
+        * dist(
+            arr(region
+                .surface()
+                .subs(mid[0], mid[1] - METRIC_PROBE_FRAC * span[1])),
+            arr(region
+                .surface()
+                .subs(mid[0], mid[1] + METRIC_PROBE_FRAC * span[1])),
+        );
+    let dir_span = (rel_u * chord_u).hypot(rel_v * chord_v) / rel_step;
+    if !(dir_span <= edge_band) {
+        return false;
+    }
+    let at_gap = dist(arr(region.surface().subs(at[0], at[1])), point);
+    let edge_gap = dist(arr(region.surface().subs(edge_uv[0], edge_uv[1])), point);
+    edge_gap > at_gap
+}
+
+/// Distance and curvature bands used by [`place_on_edge`].
+#[derive(Clone, Copy)]
+struct PlaceEdgeBands {
+    surface: f64,
+    placed: f64,
+    curved: bool,
+}
+
+/// Moves every arc point named `id` on one face onto the edge position `uv`
+/// (3D `point`) when it is the same place: within `bands.surface` of the edge
+/// point in 3D, nearer than a quarter of the face's uv diagonal (so the twin of
+/// a seam vertex, the same 3D point at the other side of the chart, stays), and
+/// whose destination edge uv evaluates within `bands.placed` of `point`.
+/// Returns the number of points moved.
+fn place_on_edge(
+    arcs: &mut [super::float_cover::FaceArc],
+    face: (usize, u32),
+    id: u64,
+    uv: [f64; 2],
+    point: [f64; 3],
+    region: &FaceRegion,
+    bands: PlaceEdgeBands,
+) -> usize {
+    let Some((_, _, diag)) = region_uv_box(region) else {
+        return 0;
+    };
     let mut moved = 0;
     for arc in arcs.iter_mut() {
         for k in 0..arc.ids.len() {
@@ -6784,14 +6884,17 @@ fn place_on_edge(
             let at = arc.points[k];
             let gap = ((at[0] - uv[0]).powi(2) + (at[1] - uv[1]).powi(2)).sqrt();
             let surface_gap = dist(arr(region.surface().subs(at[0], at[1])), point);
-            if gap > 0.25 * diag || surface_gap > surface_band {
+            if gap > 0.25 * diag || surface_gap > bands.surface {
                 continue;
             }
-            // Also verify the destination edge uv evaluates within `placed_band`
+            // Also verify the destination edge uv evaluates within `bands.placed`
             // of `point` so a non-incident list point is never pulled onto an
             // unrelated straight edge or across an exact planar cap boundary.
             let placed_gap = dist(arr(region.surface().subs(uv[0], uv[1])), point);
-            if placed_gap > placed_band {
+            if placed_gap > bands.placed {
+                continue;
+            }
+            if bands.curved && off_edge_across_thin_metric(region, at, uv, point, bands.surface) {
                 continue;
             }
             if super::dlog::on() || super::provenance::on() {
@@ -6799,7 +6902,7 @@ fn place_on_edge(
                     .outcome("moved")
                     .id(id)
                     .face(face)
-                    .gap(placed_gap, "band", placed_band)
+                    .gap(placed_gap, "band", bands.placed)
                     .point(point)
                     .text(|| {
                         format!(
@@ -8396,8 +8499,11 @@ mod tests {
             uv_edge,
             pt_off,
             region,
-            mer_curve.band(),
-            mer_curve.exact(),
+            PlaceEdgeBands {
+                surface: mer_curve.band(),
+                placed: mer_curve.exact(),
+                curved: !mer_curve.is_straight(),
+            },
         );
         assert_eq!(
             moved_direct, 0,
@@ -8444,13 +8550,206 @@ mod tests {
             uv_edge,
             pt_edge,
             region,
-            mer_curve.band(),
-            mer_curve.exact(),
+            PlaceEdgeBands {
+                surface: mer_curve.band(),
+                placed: mer_curve.exact(),
+                curved: !mer_curve.is_straight(),
+            },
         );
         assert_eq!(
             moved_valid, 1,
             "place_on_edge must still snap drifted trace uv when target edge uv matches point"
         );
         assert_eq!(drifted_arcs[0].points[0], uv_edge);
+    }
+
+    #[test]
+    fn thin_wall_anisotropic_annulus_keeps_tangent_graze_samples_off_curved_rim(
+    ) -> Result<(), String> {
+        use super::super::float_cover::FaceArc;
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafSolid, RationalNet};
+
+        let r_out = 50.0_f64;
+        let eps = 1.0e-6_f64; // H-3: sub-band wall thickness matching thin_wall/axial.sub.eps1e-06
+        let r_in = r_out - eps;
+        let z0 = -20.0_f64;
+        let z1 = 20.0_f64;
+        let dir = [[1.0_f64, 0.0], [0.0, 1.0], [-1.0, 0.0], [0.0, -1.0]];
+        let mid_dir = [[1.0_f64, 1.0], [-1.0, 1.0], [-1.0, -1.0], [1.0, -1.0]];
+        let w_mid = std::f64::consts::FRAC_1_SQRT_2;
+
+        let mut verts = Vec::with_capacity(16);
+        for [dx, dy] in dir {
+            verts.push([r_in * dx, r_in * dy, z0]);
+        }
+        for [dx, dy] in dir {
+            verts.push([r_out * dx, r_out * dy, z0]);
+        }
+        for [dx, dy] in dir {
+            verts.push([r_out * dx, r_out * dy, z1]);
+        }
+        for [dx, dy] in dir {
+            verts.push([r_in * dx, r_in * dy, z1]);
+        }
+
+        let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
+        let kv = vec![0.0, 0.0, 1.0, 1.0];
+        let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
+        let make_net = |ra: f64, za: f64, rb: f64, zb: f64, k: usize| {
+            let a = k;
+            let b = (k + 1) % 4;
+            let [mx, my] = mid_dir[k];
+            RationalNet::from_parts(
+                2,
+                1,
+                ku.clone(),
+                kv.clone(),
+                vec![
+                    [ra * dir[a][0], ra * dir[a][1], za],
+                    [ra * mx, ra * my, za],
+                    [ra * dir[b][0], ra * dir[b][1], za],
+                    [rb * dir[a][0], rb * dir[a][1], zb],
+                    [rb * mx, rb * my, zb],
+                    [rb * dir[b][0], rb * dir[b][1], zb],
+                ],
+                vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
+                loop_uv.clone(),
+            )
+        };
+
+        let mut faces = Vec::with_capacity(16);
+        for k in 0..4 {
+            let a = k;
+            let b = (k + 1) % 4;
+            let mut push_quad =
+                |lp: Vec<usize>, ra: f64, za: f64, rb: f64, zb: f64| -> Result<(), String> {
+                    let net = make_net(ra, za, rb, zb, k)
+                        .ok_or_else(|| "annulus ring rational net failed".to_string())?;
+                    faces.push((
+                        lp,
+                        vec![
+                            CarrierClass::Circle,
+                            CarrierClass::Line,
+                            CarrierClass::Circle,
+                            CarrierClass::Line,
+                        ],
+                        Some(net),
+                    ));
+                    Ok(())
+                };
+            // Bottom annulus (face 0 is k=0): u azimuthal (~78.5 mm), v radial (eps).
+            push_quad(vec![a, b, 4 + b, 4 + a], r_in, z0, r_out, z0)?;
+            push_quad(vec![4 + a, 4 + b, 8 + b, 8 + a], r_out, z0, r_out, z1)?;
+            push_quad(vec![8 + a, 8 + b, 12 + b, 12 + a], r_out, z1, r_in, z1)?;
+            push_quad(vec![12 + a, 12 + b, b, a], r_in, z1, r_in, z0)?;
+        }
+
+        let boundary = LeafBoundary::from_parts_with_nets(verts, faces)
+            .ok_or_else(|| "thin-wall ring boundary failed".to_string())?;
+        let leaves = vec![LeafSolid::from_boundary(0, boundary)];
+        let incidence = Incidence::build(&leaves);
+
+        let annulus_face = (0, 0);
+        let region = incidence
+            .region(annulus_face)
+            .ok_or_else(|| "annulus region missing".to_string())?;
+        let rim_key = EdgeKey::new(0, 0, 1);
+        let rim_curve = incidence
+            .edge(rim_key)
+            .ok_or_else(|| "rim curve missing".to_string())?;
+        assert!(!rim_curve.is_straight());
+
+        // Tangent-graze interior points at v=0.02481 and v=0.03062 lie
+        // within curve.exact() of v=0 across the sub-band wall.
+        let at_9 = [9.09e-6_f64, 0.02481_f64];
+        let at_10 = [1.01e-5_f64, 0.03062_f64];
+        let at_11 = [2.0e-5_f64, 0.12_f64];
+        let u_end = 1.0e-4_f64; // H-3: dimensionless UV exit coordinate
+        let pt_start = arr(region.surface().subs(0.0, 0.0));
+        let pt_9 = arr(region.surface().subs(at_9[0], at_9[1]));
+        let pt_10 = arr(region.surface().subs(at_10[0], at_10[1]));
+        let pt_11 = arr(region.surface().subs(at_11[0], at_11[1]));
+        let pt_end = arr(region.surface().subs(u_end, 1.0));
+        let id_9 = 0x4000_0000_0000_0009_u64;
+        let id_10 = 0x4000_0000_0000_000a_u64;
+
+        let mut direct = vec![FaceArc {
+            points: vec![[0.0, 0.0], at_9, at_10, at_11, [u_end, 1.0]],
+            ids: vec![
+                0x7600_0000_0000_0001_u64,
+                id_9,
+                id_10,
+                0x4000_0000_0000_000b_u64,
+                0x4000_0000_0000_000c_u64,
+            ],
+            canonical: vec![pt_start, pt_9, pt_10, pt_11, pt_end],
+            partner: Some(1),
+            origin: Some((0, (1, 0))),
+            also: Vec::new(),
+        }];
+        let moved = place_on_edge(
+            &mut direct,
+            annulus_face,
+            id_10,
+            [1.01e-5_f64, 0.0],
+            pt_10,
+            region,
+            PlaceEdgeBands {
+                surface: rim_curve.band(),
+                placed: rim_curve.band(),
+                curved: !rim_curve.is_straight(),
+            },
+        );
+        assert_eq!(
+            moved, 0,
+            "place_on_edge must not pull interior tangent-graze point across thin annulus"
+        );
+        assert_eq!(direct[0].points[2], at_10);
+
+        let mut lists = EdgeLists::default();
+        let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
+        out.insert(annulus_face, direct);
+        out.insert((0, 3), Vec::new());
+        let _ = split_own_faces(&incidence, &mut lists, &mut out);
+        assert!(
+            !lists
+                .points(rim_key)
+                .iter()
+                .any(|q| q.id == id_9 || q.id == id_10),
+            "border_run_listed must not list diverging tangent-graze samples onto curved rim"
+        );
+        assert_eq!(out[&annulus_face][0].points[1], at_9);
+        assert_eq!(out[&annulus_face][0].points[2], at_10);
+
+        // A genuinely drifted rim vertex (canonical point ON v=0) still snaps back cleanly.
+        let rim_uv = [0.5_f64, 0.0];
+        let rim_pt = arr(region.surface().subs(rim_uv[0], rim_uv[1]));
+        let mut drifted = vec![FaceArc {
+            points: vec![[0.5_f64, 0.02_f64], [0.5_f64, 1.0]],
+            ids: vec![0x7600_0000_0000_0002_u64, 0x4000_0000_0000_000d_u64],
+            canonical: vec![rim_pt, arr(region.surface().subs(0.5, 1.0))],
+            partner: Some(1),
+            origin: Some((0, (1, 0))),
+            also: Vec::new(),
+        }];
+        let snapped = place_on_edge(
+            &mut drifted,
+            annulus_face,
+            0x7600_0000_0000_0002_u64,
+            rim_uv,
+            rim_pt,
+            region,
+            PlaceEdgeBands {
+                surface: rim_curve.band(),
+                placed: rim_curve.band(),
+                curved: !rim_curve.is_straight(),
+            },
+        );
+        assert_eq!(
+            snapped, 1,
+            "place_on_edge must still snap an on-rim point whose UV drifted across thin wall"
+        );
+        assert_eq!(drifted[0].points[0], rim_uv);
+        Ok(())
     }
 }
