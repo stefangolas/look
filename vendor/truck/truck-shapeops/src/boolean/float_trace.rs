@@ -1025,6 +1025,24 @@ where
         samples.push((tau, other_uv, phi, dist_k));
     }
 
+    let mid_uv = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] {
+        let mid_axis = |x0: f64, x1: f64, period: Option<f64>| {
+            let mut d = x1 - x0;
+            if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
+                if d > 0.5 * p {
+                    d -= p;
+                } else if d < -0.5 * p {
+                    d += p;
+                }
+            }
+            x0 + 0.5 * d
+        };
+        [
+            mid_axis(a[0], b[0], other.u_period()),
+            mid_axis(a[1], b[1], other.v_period()),
+        ]
+    };
+
     let mut roots: Vec<EdgeFaceRoot> = Vec::new();
     for index in 0..EDGE_SAMPLES {
         let (tau0, uv0, phi0, _) = samples[index];
@@ -1037,25 +1055,8 @@ where
         }
         if phi0 == 0.0 || phi1 == 0.0 || phi0.signum() != phi1.signum() {
             let hint_tau = 0.5 * (tau0 + tau1);
-            let unwrap_mid = |a: [f64; 2], b: [f64; 2]| -> [f64; 2] {
-                let mid_axis = |x0: f64, x1: f64, period: Option<f64>| {
-                    let mut d = x1 - x0;
-                    if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
-                        if d > 0.5 * p {
-                            d -= p;
-                        } else if d < -0.5 * p {
-                            d += p;
-                        }
-                    }
-                    x0 + 0.5 * d
-                };
-                [
-                    mid_axis(a[0], b[0], other.u_period()),
-                    mid_axis(a[1], b[1], other.v_period()),
-                ]
-            };
             let hint_uv = match (uv0, uv1) {
-                (Some(a), Some(b)) => unwrap_mid(a, b),
+                (Some(a), Some(b)) => mid_uv(a, b),
                 (Some(a), None) => a,
                 (None, Some(b)) => b,
                 (None, None) => continue,
@@ -1072,11 +1073,157 @@ where
     } else {
         super::incidence::exact_at(&[])
     };
+    let edge_coord_mag = if p_lo[0].is_finite() {
+        [
+            p_lo[0].abs(),
+            p_lo[1].abs(),
+            p_lo[2].abs(),
+            p_hi[0].abs(),
+            p_hi[1].abs(),
+            p_hi[2].abs(),
+        ]
+        .into_iter()
+        .fold(edge_diag, f64::max)
+    } else {
+        edge_diag
+    };
+    let root_machine_floor = 16.0 * f64::EPSILON * edge_coord_mag.max(1.0e-12); // H-3: non-zero coordinate scale floor for machine-precision root check
+    let edge_dd_mag = |tau: f64| -> f64 {
+        let uv = edge_point(tau);
+        let d2 = edge.ders(2, uv[0], uv[1]);
+        let dd = d2[2][0] * (delta[0] * delta[0])
+            + d2[1][1] * (2.0 * delta[0] * delta[1])
+            + d2[0][2] * (delta[1] * delta[1]);
+        let m = dd.magnitude();
+        if m.is_finite() {
+            m
+        } else {
+            0.0
+        }
+    };
+    let edge_is_curved = [0.25_f64, 0.5, 0.75]
+        .into_iter()
+        .any(|tau| edge_dd_mag(tau) > root_machine_floor);
     // Two crossings between neighbouring samples leave the signed gap with
     // one sign at both, and Newton from either sample finds only the nearer
     // crossing. Where both samples lie within a chord of the other surface a
-    // dip across it fits between them: subdivide and bracket again. Samples
-    // on the other surface (a coincident run) are left to the run logic.
+    // dip across it fits between them: subdivide, refine any sub-step dip
+    // toward zero by golden-section minimization, and bracket both flanks.
+    // Samples on the other surface (a coincident run) are left to run logic.
+    let eval_phi = |tau: f64| -> Option<(f64, [f64; 2], f64)> {
+        let point = surface_point(edge, edge_point(tau))?;
+        let other_uv = project_hinted(point, None)?;
+        let other_point = surface_point(other, other_uv)?;
+        let n = normal(other, other_uv);
+        (n.magnitude().is_finite() && n.magnitude() >= 1.0e-12) // H-3: degenerate surface normal guard
+            .then(|| (tau, other_uv, n.normalize().dot(point - other_point)))
+    };
+    let refine_and_solve = |mut left: (f64, [f64; 2], f64),
+                            mut right: (f64, [f64; 2], f64),
+                            roots: &mut Vec<EdgeFaceRoot>| {
+        for _ in 0..16 {
+            if left.2.abs().min(right.2.abs()) <= 0.1 * coincident_edge_gap {
+                break;
+            }
+            let mid_tau = 0.5 * (left.0 + right.0);
+            if mid_tau == left.0 || mid_tau == right.0 {
+                break;
+            }
+            let Some(mid) = eval_phi(mid_tau) else {
+                break;
+            };
+            if !mid.2.is_finite() {
+                break;
+            }
+            if mid.2 == 0.0 {
+                left = mid;
+                right = mid;
+                break;
+            }
+            if mid.2.signum() == left.2.signum() {
+                left = mid;
+            } else {
+                right = mid;
+            }
+        }
+        let denom = left.2.abs() + right.2.abs();
+        let hint_tau = if denom > 0.0 {
+            left.0 + (right.0 - left.0) * (left.2.abs() / denom)
+        } else {
+            0.5 * (left.0 + right.0)
+        };
+        let hint_uv = mid_uv(left.1, right.1);
+        if let Some(root) = solve(hint_tau, hint_uv) {
+            roots.push(root);
+        }
+    };
+    let search_dip = |a: (f64, [f64; 2], f64),
+                      b: (f64, [f64; 2], f64),
+                      base_sign: f64,
+                      roots: &mut Vec<EdgeFaceRoot>| {
+        const PHI: f64 = 0.618_033_988_749_894_9;
+        let mut lo = a.0;
+        let mut hi = b.0;
+        let mut c = hi - PHI * (hi - lo);
+        let mut d = lo + PHI * (hi - lo);
+        let mut best_opp: Option<(f64, [f64; 2], f64)> = None;
+        let mut best_pos = if base_sign * a.2 <= base_sign * b.2 {
+            a
+        } else {
+            b
+        };
+        let probe = |tau: f64,
+                     best_opp: &mut Option<(f64, [f64; 2], f64)>,
+                     best_pos: &mut (f64, [f64; 2], f64)|
+         -> f64 {
+            let Some((t, uv, phi)) = eval_phi(tau) else {
+                return f64::INFINITY;
+            };
+            if !phi.is_finite() {
+                return f64::INFINITY;
+            }
+            let g = base_sign * phi;
+            if g < 0.0 {
+                if best_opp.is_none_or(|(_, _, bp)| g < base_sign * bp) {
+                    *best_opp = Some((t, uv, phi));
+                }
+            } else if g < base_sign * best_pos.2 {
+                *best_pos = (t, uv, phi);
+            }
+            g
+        };
+        let mut fc = probe(c, &mut best_opp, &mut best_pos);
+        let mut fd = probe(d, &mut best_opp, &mut best_pos);
+        let tol_tau = 1.0e-12 * (b.0 - a.0).max(1.0); // H-3: dimensionless golden-section stop tolerance
+        for _ in 0..32 {
+            if best_opp.is_some() || hi - lo <= tol_tau {
+                break;
+            }
+            if fc <= fd {
+                hi = d;
+                d = c;
+                fd = fc;
+                c = hi - PHI * (hi - lo);
+                fc = probe(c, &mut best_opp, &mut best_pos);
+            } else {
+                lo = c;
+                c = d;
+                fc = fd;
+                d = lo + PHI * (hi - lo);
+                fd = probe(d, &mut best_opp, &mut best_pos);
+            }
+        }
+        if let Some(opp) = best_opp {
+            crate::boolean::witness::event("trace", "edge_root_between_samples"); // @witness(trace.edge_root_between_samples)
+            refine_and_solve(a, opp, roots);
+            refine_and_solve(opp, b, roots);
+        } else if (base_sign * best_pos.2) <= coincident_edge_gap {
+            if let Some(root) = solve(best_pos.0, best_pos.1) {
+                roots.push(root);
+            }
+        }
+    };
+
     for index in 0..EDGE_SAMPLES {
         let (tau0, uv0, phi0, _) = samples[index];
         let (tau1, uv1, phi1, _) = samples[index + 1];
@@ -1094,45 +1241,72 @@ where
         {
             continue;
         }
+        let base_sign = phi0.signum();
+        let mut sub: [Option<(f64, [f64; 2], f64)>; SUBSAMPLES + 1] = [None; SUBSAMPLES + 1];
+        let mut flipped = [false; SUBSAMPLES];
+        sub[0] = Some((tau0, uv0, phi0));
+        let mut prev_idx = 0usize;
         let mut prev = (tau0, uv0, phi0);
         for step in 1..=SUBSAMPLES {
             let tau = tau0 + (tau1 - tau0) * step as f64 / SUBSAMPLES as f64;
             let next = if step == SUBSAMPLES {
                 Some((tau1, uv1, phi1))
             } else {
-                surface_point(edge, edge_point(tau)).and_then(|point| {
-                    let other_uv = project_hinted(point, None)?;
-                    let other_point = surface_point(other, other_uv)?;
-                    let n = normal(other, other_uv);
-                    (n.magnitude().is_finite() && n.magnitude() >= 1.0e-12)
-                        .then(|| (tau, other_uv, n.normalize().dot(point - other_point)))
-                })
+                eval_phi(tau)
             };
+            sub[step] = next;
             let Some(next) = next else {
                 continue;
             };
             if next.2.is_finite() && next.2.signum() != prev.2.signum() {
                 crate::boolean::witness::event("trace", "edge_root_between_samples"); // @witness(trace.edge_root_between_samples)
-                let mid_axis = |x0: f64, x1: f64, period: Option<f64>| {
-                    let mut d = x1 - x0;
-                    if let Some(p) = period.filter(|p| *p > 0.0 && p.is_finite()) {
-                        if d > 0.5 * p {
-                            d -= p;
-                        } else if d < -0.5 * p {
-                            d += p;
-                        }
-                    }
-                    x0 + 0.5 * d
-                };
-                let hint_uv = [
-                    mid_axis(prev.1[0], next.1[0], other.u_period()),
-                    mid_axis(prev.1[1], next.1[1], other.v_period()),
-                ];
+                let hint_uv = mid_uv(prev.1, next.1);
                 if let Some(root) = solve(0.5 * (prev.0 + next.0), hint_uv) {
                     roots.push(root);
                 }
+                for flag in &mut flipped[prev_idx..step] {
+                    *flag = true;
+                }
             }
             prev = next;
+            prev_idx = step;
+        }
+        let mut searched = [false; SUBSAMPLES];
+        for k in 1..SUBSAMPLES {
+            if flipped[k - 1] || flipped[k] {
+                continue;
+            }
+            let (Some(a), Some(mid), Some(b)) = (sub[k - 1], sub[k], sub[k + 1]) else {
+                continue;
+            };
+            let (ga, gm, gb) = (base_sign * a.2, base_sign * mid.2, base_sign * b.2);
+            if gm <= ga && gm <= gb {
+                searched[k - 1] = true;
+                searched[k] = true;
+                search_dip(a, b, base_sign, &mut roots);
+            }
+        }
+        if edge_is_curved {
+            let edge_dd_max = edge_dd_mag(tau0)
+                .max(edge_dd_mag(0.5 * (tau0 + tau1)))
+                .max(edge_dd_mag(tau1));
+            if edge_dd_max > root_machine_floor {
+                let dt = (tau1 - tau0) / SUBSAMPLES as f64;
+                let dip_gate = (0.5 * edge_dd_max * dt * dt).max(4.0 * coincident_edge_gap);
+                for k in 0..SUBSAMPLES {
+                    if flipped[k] || searched[k] {
+                        continue;
+                    }
+                    let (Some(a), Some(b)) = (sub[k], sub[k + 1]) else {
+                        continue;
+                    };
+                    let (ga, gb) = (base_sign * a.2, base_sign * b.2);
+                    if ga.min(gb) <= dip_gate {
+                        searched[k] = true;
+                        search_dip(a, b, base_sign, &mut roots);
+                    }
+                }
+            }
         }
     }
     // Multi-start Newton at every candidate sample. The signed-gap bracket can
@@ -7447,6 +7621,85 @@ mod tests {
             roots[0].3 <= root_tol,
             "residual gap {:e} exceeds {root_tol:e}",
             roots[0].3
+        );
+    }
+
+    #[test]
+    fn edge_face_roots_isolates_shallow_wave_crest_inside_subsample_step() {
+        // 0.1 mm cubic Bezier span with a 5.0e-8 mm / 120 nm crest centered at
+        // u_c = 0.5019, strictly between SUBSAMPLES = 8 stations 0.500000 and
+        // 0.503788 (379 nm step), evaluated through edge_face_roots without
+        // 1-D Bernstein hints.
+        let h = 5.0e-8_f64; // H-3: wave crest height at d1e-06 above band_at=1.6e-8
+        let u_c = 0.5019_f64;
+        let half_w_u = 6.0e-4_f64; // H-3: 120 nm crest width across 0.1 mm span
+        let c = h / (half_w_u * half_w_u);
+        let a_quad = -c;
+        let b_quad = 2.0 * c * u_c;
+        let d_quad = h - c * u_c * u_c;
+        let q0 = d_quad;
+        let q1 = d_quad + 0.5 * b_quad;
+        let q2 = d_quad + b_quad + a_quad;
+        let yb = [q0, (q0 + 2.0 * q1) / 3.0, (2.0 * q1 + q2) / 3.0, q2];
+        let xb = [-0.05, -0.05 + 0.1 / 3.0, -0.05 + 0.2 / 3.0, 0.05];
+        let edge_patch = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(3), KnotVec::bezier_knot(1)),
+            xb.iter()
+                .zip(yb.iter())
+                .map(|(&x, &y)| vec![Vector4::new(x, y, 0.0, 1.0), Vector4::new(x, y, 5.0, 1.0)])
+                .collect(),
+        ));
+        let plane_patch = NurbsSurface::new(BSplineSurface::new(
+            (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
+            vec![
+                vec![
+                    Vector4::new(-1.0, 0.0, -1.0, 1.0),
+                    Vector4::new(-1.0, 0.0, 6.0, 1.0),
+                ],
+                vec![
+                    Vector4::new(1.0, 0.0, -1.0, 1.0),
+                    Vector4::new(1.0, 0.0, 6.0, 1.0),
+                ],
+            ],
+        ));
+        let roots = super::super::incidence::with_optional_model_extent(Some(15.0), || {
+            edge_face_roots(
+                &edge_patch,
+                [0.0, 0.0],
+                [1.0, 0.0],
+                &plane_patch,
+                |uv| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]),
+                |p| {
+                    plane_patch
+                        .search_nearest_parameter(p, None, 20)
+                        .map(|(u, v)| [u, v])
+                },
+                0.1,
+            )
+        });
+        assert_eq!(
+            roots.len(),
+            2,
+            "120 nm / 50 nm shallow wave crest inside one SUBSAMPLES=8 step must yield 2 roots, got {roots:?}"
+        );
+        let root_tau_tol = 1.0e-9_f64; // H-3: dimensionless parameter convergence tolerance
+        let gap_tol = 1.0e-12_f64; // H-3: exact model-space residual tolerance
+        assert!(
+            (roots[0].0 - (u_c - half_w_u)).abs() <= root_tau_tol,
+            "left root tau={} vs exact={}",
+            roots[0].0,
+            u_c - half_w_u
+        );
+        assert!(
+            (roots[1].0 - (u_c + half_w_u)).abs() <= root_tau_tol,
+            "right root tau={} vs exact={}",
+            roots[1].0,
+            u_c + half_w_u
+        );
+        assert!(
+            roots[0].3 <= gap_tol && roots[1].3 <= gap_tol,
+            "residual gaps exceed {gap_tol:e}: {:?}",
+            [roots[0].3, roots[1].3]
         );
     }
 }
