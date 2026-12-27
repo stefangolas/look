@@ -411,11 +411,9 @@ fn build_and_tessellate_blade(
 
             let sections = build_variable_radius_canal(
                 dag,
-                hub,
-                blade_id,
+                (hub, blade_id),
                 (1.0, blade_sign),
-                2,
-                &ts,
+                (2, &ts),
                 [theta_guess, phi0, u0, v_blade_guess, r0],
                 |s| {
                     let (rv, dr) = r_law(s[2]);

@@ -1093,7 +1093,6 @@ pub fn lift_float_leaves(
 /// Lifts every bounded DCEL face using pre-evaluated 3D DCEL vertices and an
 /// existing [`RingIndex`], returning `(raw_cell, dcel_vertex_per_cell_vertex, face_seed_uv)`
 /// so `float_cover` avoids re-evaluating `patch.eval` and rebuilding coordinate maps.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn lift_float_leaves_with_precomputed(
     certificate: &FaceArrangementCertificate,
     face: FaceRef,

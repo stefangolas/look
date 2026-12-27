@@ -2475,18 +2475,17 @@ pub mod procedural {
 
     impl ConstantRadiusOffsetBlend {
         /// Builds a constant-radius rolling-ball blend directly as `SSI(O_0, O_1)`
-        /// inside `dag` from a seed parameter tuple `seed_q = [u_0, v_0, u_1, v_1]`.
-        #[allow(clippy::too_many_arguments)]
+        /// inside `dag` from a seed `(seed_q, direction_sign)` where `seed_q = [u_0, v_0, u_1, v_1]`.
         pub fn build(
             arc_id: ArcId,
             dag: &mut SurfaceDag,
             supports: (SurfaceId, SurfaceId),
             signs: (f64, f64),
             radius: f64,
-            seed_q: [f64; 4],
-            direction_sign: f64,
+            seed: ([f64; 4], f64),
             cfg: &ProceduralMarchConfig,
         ) -> Result<Self, ProceduralBlendError> {
+            let (seed_q, direction_sign) = seed;
             if !(radius > 0.0 && radius.is_finite()) {
                 return Err(ProceduralBlendError::InvalidInput(
                     "fillet radius must be positive",
@@ -2723,17 +2722,14 @@ pub mod procedural {
     }
 
     /// Builds an ordered chain of exact variable-radius canal cross-sections
-    /// over `(left, right)` in `dag` using C2's `5 × 4` station solver and the
-    /// direct contact-vector characteristic circle formula (zero arc-length
-    /// quadrature, zero RMF transport).
-    #[allow(clippy::too_many_arguments)]
+    /// over `supports = (left, right)` in `dag` using C2's `5 × 4` station solver
+    /// and the direct contact-vector characteristic circle formula (zero arc-length
+    /// quadrature, zero RMF transport). `schedule = (fixed_idx, t_values)`.
     pub fn build_variable_radius_canal<L>(
         dag: &SurfaceDag,
-        left: SurfaceId,
-        right: SurfaceId,
+        supports: (SurfaceId, SurfaceId),
         signs: (f64, f64),
-        fixed_idx: usize,
-        t_values: &[f64],
+        schedule: (usize, &[f64]),
         initial_state: [f64; 5],
         radius_law: L,
         tol: f64,
@@ -2741,6 +2737,8 @@ pub mod procedural {
     where
         L: Fn([f64; 5]) -> (f64, [f64; 5]),
     {
+        let left = supports.0;
+        let (fixed_idx, t_values) = schedule;
         if t_values.is_empty() {
             return Err(ProceduralBlendError::InvalidInput("empty station schedule"));
         }
@@ -2750,10 +2748,8 @@ pub mod procedural {
             guess[fixed_idx] = t;
             let st = solve_variable_radius_step_5x4(
                 dag,
-                left,
-                right,
-                signs.0,
-                signs.1,
+                supports,
+                signs,
                 fixed_idx,
                 guess,
                 &radius_law,
@@ -2846,8 +2842,7 @@ pub mod procedural {
                 (pl, cyl),
                 (1.0, 1.0),
                 2.0,
-                [12.0, 0.0, 0.0, 2.0],
-                1.0,
+                ([12.0, 0.0, 0.0, 2.0], 1.0),
                 &cfg,
             )
             .expect("offset SSI blend");
@@ -2928,8 +2923,7 @@ pub mod procedural {
                 (pl_z, cyl),
                 (-1.0, -1.0),
                 2.0,
-                triple.inherited_spine_seeds[0],
-                1.0,
+                (triple.inherited_spine_seeds[0], 1.0),
                 &cfg,
             )
             .expect("inherited spine 0-1");
@@ -2960,11 +2954,9 @@ pub mod procedural {
             let ts = [0.0, 0.25, 0.5, 0.75, 1.0];
             let sections = build_variable_radius_canal(
                 &dag,
-                pl,
-                cyl,
+                (pl, cyl),
                 (1.0, 1.0),
-                2,
-                &ts,
+                (2, &ts),
                 [11.0, 0.0, 0.0, 1.0, 1.0],
                 |s| (s[4] - (1.0 + 0.4 * s[2]), [0.0, 0.0, -0.4, 0.0, 1.0]),
                 1.0e-12,
@@ -3033,8 +3025,7 @@ pub mod procedural {
                 (canal1, wall),
                 (1.0, 1.0),
                 0.5,
-                [0.2, v_seed, 1.8, z_seed],
-                1.0,
+                ([0.2, v_seed, 1.8, z_seed], 1.0),
                 &cfg,
             )
             .expect("second ordered blend on procedural canal");

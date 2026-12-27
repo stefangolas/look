@@ -217,11 +217,9 @@ pub(super) fn solve(raw: &str) -> Result<Value, String> {
     let right = req.right.insert(&mut dag)?;
     let sections = build_variable_radius_canal(
         &dag,
-        left,
-        right,
+        (left, right),
         (req.signs[0], req.signs[1]),
-        i,
-        &req.stations,
+        (i, &req.stations),
         req.seed,
         |state| {
             let (mut r, mut dr) = (0., 0.);
