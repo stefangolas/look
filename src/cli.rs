@@ -55,6 +55,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "validate"
                 | "init-config"
                 | "config-schema"
+                | "diff-config"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -83,6 +84,8 @@ pub enum Command {
     InitConfig(InitConfigArgs),
     /// Emit the deterministic schema of supported YAML config sections, bounds, and enums.
     ConfigSchema(ConfigSchemaArgs),
+    /// Compare two YAML render configs and emit deterministic field-level differences.
+    DiffConfig(DiffConfigArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -292,6 +295,15 @@ pub struct InitConfigArgs {
 
 #[derive(Debug, Args)]
 pub struct ConfigSchemaArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct DiffConfigArgs {
+    pub left: PathBuf,
+    pub right: PathBuf,
+
     #[arg(long)]
     pub json: bool,
 }
@@ -869,6 +881,125 @@ pub fn execute_config_schema(args: ConfigSchemaArgs) -> anyhow::Result<()> {
         print!("{}", format_config_schema_human(&schema));
     }
     Ok(())
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ConfigDiffEntry {
+    field: String,
+    left: serde_json::Value,
+    right: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+struct ConfigDiffReport {
+    status: &'static str,
+    identical: bool,
+    left: PathBuf,
+    right: PathBuf,
+    differences: Vec<ConfigDiffEntry>,
+}
+
+fn collect_json_diffs(
+    prefix: &str,
+    left: &serde_json::Value,
+    right: &serde_json::Value,
+    out: &mut Vec<ConfigDiffEntry>,
+) {
+    if left == right {
+        return;
+    }
+    if let (serde_json::Value::Object(lmap), serde_json::Value::Object(rmap)) = (left, right) {
+        let mut keys = std::collections::BTreeSet::new();
+        for key in lmap.keys().chain(rmap.keys()) {
+            keys.insert(key.as_str());
+        }
+        for key in keys {
+            let field = if prefix.is_empty() {
+                key.to_owned()
+            } else {
+                format!("{prefix}.{key}")
+            };
+            let lv = lmap.get(key).unwrap_or(&serde_json::Value::Null);
+            let rv = rmap.get(key).unwrap_or(&serde_json::Value::Null);
+            collect_json_diffs(&field, lv, rv, out);
+        }
+        return;
+    }
+    out.push(ConfigDiffEntry {
+        field: prefix.to_owned(),
+        left: left.clone(),
+        right: right.clone(),
+    });
+}
+
+fn diff_render_plans(
+    left_path: &Path,
+    left: &RenderPlan,
+    right_path: &Path,
+    right: &RenderPlan,
+) -> anyhow::Result<ConfigDiffReport> {
+    let lv = serde_json::to_value(left)?;
+    let rv = serde_json::to_value(right)?;
+    let mut differences = Vec::new();
+    collect_json_diffs("", &lv, &rv, &mut differences);
+    Ok(ConfigDiffReport {
+        status: "ok",
+        identical: differences.is_empty(),
+        left: left_path.to_path_buf(),
+        right: right_path.to_path_buf(),
+        differences,
+    })
+}
+
+fn format_config_diff_human(report: &ConfigDiffReport) -> String {
+    use std::fmt::Write;
+
+    if report.identical {
+        return "identical\n".to_owned();
+    }
+    let mut out = String::new();
+    for entry in &report.differences {
+        let _ = writeln!(
+            out,
+            "diff {}: {} -> {}",
+            entry.field, entry.left, entry.right
+        );
+    }
+    out
+}
+
+/// Returns `Ok(true)` when the two configs are identical (exit 0) and
+/// `Ok(false)` when differences were found (exit 1 without stderr error).
+pub fn execute_diff_config(args: DiffConfigArgs) -> anyhow::Result<bool> {
+    let result = (|| -> anyhow::Result<ConfigDiffReport> {
+        let left_cfg = NormalizedConfig::from_yaml(&args.left)?;
+        let left_plan = build_render_plan(&left_cfg)?;
+        let right_cfg = NormalizedConfig::from_yaml(&args.right)?;
+        let right_plan = build_render_plan(&right_cfg)?;
+        diff_render_plans(&args.left, &left_plan, &args.right, &right_plan)
+    })();
+    match result {
+        Ok(report) => {
+            if args.json {
+                println!("{}", serde_json::to_string_pretty(&report)?);
+            } else {
+                print!("{}", format_config_diff_human(&report));
+            }
+            Ok(report.identical)
+        }
+        Err(error) => {
+            if args.json {
+                let payload = serde_json::json!({
+                    "status": "error",
+                    "left": args.left,
+                    "right": args.right,
+                    "error": format!("{error:#}"),
+                });
+                println!("{}", serde_json::to_string_pretty(&payload)?);
+            }
+            Err(error)
+        }
+    }
 }
 
 pub fn execute_inspect(args: InspectArgs) -> anyhow::Result<()> {
@@ -2098,5 +2229,80 @@ views:
             assert!(section.deny_unknown_fields);
             assert!(human_a.contains(&format!("  {} (deny_unknown_fields=true):", section.name)));
         }
+    }
+
+    #[test]
+    fn diff_config_detects_exact_field_differences_and_identical_configs() {
+        let args = vec![
+            OsString::from("look"),
+            OsString::from("diff-config"),
+            OsString::from("a.yaml"),
+            OsString::from("b.yaml"),
+        ];
+        assert!(!should_imply_render(&args));
+
+        let parsed =
+            Cli::try_parse_from(["look", "diff-config", "a.yaml", "b.yaml", "--json"]).unwrap();
+        match parsed.command {
+            Command::DiffConfig(diff) => {
+                assert_eq!(diff.left, PathBuf::from("a.yaml"));
+                assert_eq!(diff.right, PathBuf::from("b.yaml"));
+                assert!(diff.json);
+            }
+            _ => panic!("expected diff-config command"),
+        }
+
+        let yaml_a = br#"
+version: 1
+scene:
+  source: model.glb
+render:
+  background: studio
+  atlas_columns: 2
+  atlas_gap: 4
+sheet: contact
+"#;
+        let yaml_b = br#"
+version: 1
+scene:
+  source: model.glb
+render:
+  background: paper
+  atlas_columns: 2
+  atlas_gap: 12
+sheet: contact
+"#;
+        let plan_a =
+            build_render_plan(&NormalizedConfig::from_yaml_bytes(yaml_a, Path::new(".")).unwrap())
+                .unwrap();
+        let plan_b =
+            build_render_plan(&NormalizedConfig::from_yaml_bytes(yaml_b, Path::new(".")).unwrap())
+                .unwrap();
+
+        let same =
+            diff_render_plans(Path::new("a.yaml"), &plan_a, Path::new("a.yaml"), &plan_a).unwrap();
+        assert!(same.identical);
+        assert!(same.differences.is_empty());
+        assert_eq!(format_config_diff_human(&same), "identical\n");
+
+        let diff_a =
+            diff_render_plans(Path::new("a.yaml"), &plan_a, Path::new("b.yaml"), &plan_b).unwrap();
+        let diff_b =
+            diff_render_plans(Path::new("a.yaml"), &plan_a, Path::new("b.yaml"), &plan_b).unwrap();
+        assert!(!diff_a.identical);
+        assert_eq!(diff_a, diff_b);
+        let fields: Vec<&str> = diff_a
+            .differences
+            .iter()
+            .map(|entry| entry.field.as_str())
+            .collect();
+        assert!(fields.contains(&"background"));
+        assert!(fields.contains(&"atlas.gap"));
+        assert!(fields.contains(&"atlas.width"));
+        assert!(fields.contains(&"atlas.height"));
+        assert!(format_config_diff_human(&diff_a).contains("diff background:"));
+
+        let bad_yaml = b"version: 99\n";
+        assert!(NormalizedConfig::from_yaml_bytes(bad_yaml, Path::new(".")).is_err());
     }
 }
