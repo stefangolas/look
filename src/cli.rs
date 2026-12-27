@@ -16,8 +16,8 @@ use crate::{
         DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset, MAX_ATLAS_GAP,
         MaterialMode, NamedView, NormalizedConfig, OrbitConfig, OutputConfig, RenderConfig,
         SceneConfig, TurntableConfig, UpAxis, ViewConfig, ViewSheet, apply_framing_padding,
-        expand_view_tokens, parse_background_color, parse_resolution, parse_vec3, preset_catalog,
-        resolve_view_source,
+        config_schema, expand_view_tokens, parse_background_color, parse_resolution, parse_vec3,
+        preset_catalog, resolve_view_source,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer, compute_atlas_layout},
@@ -54,6 +54,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "run"
                 | "validate"
                 | "init-config"
+                | "config-schema"
                 | "inspect"
                 | "doctor"
                 | "presets"
@@ -80,6 +81,8 @@ pub enum Command {
     Validate(ValidateArgs),
     /// Generate a deterministic, schema-valid YAML starter config without initializing the GPU.
     InitConfig(InitConfigArgs),
+    /// Emit the deterministic schema of supported YAML config sections, bounds, and enums.
+    ConfigSchema(ConfigSchemaArgs),
     /// Inspect geometry and scene statistics without initializing the GPU.
     Inspect(InspectArgs),
     /// Report the selected GPU backend and adapter.
@@ -283,6 +286,12 @@ pub struct InitConfigArgs {
     #[arg(long, requires = "output")]
     pub force: bool,
 
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ConfigSchemaArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -798,6 +807,66 @@ pub fn execute_init_config(args: InitConfigArgs) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&payload)?);
     } else {
         print!("{yaml}");
+    }
+    Ok(())
+}
+
+fn format_config_schema_human(schema: &crate::config::ConfigSchema) -> String {
+    use std::fmt::Write;
+
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "config_version: {} (deny_unknown_fields={})",
+        schema.config_version, schema.deny_unknown_fields
+    );
+    let _ = writeln!(
+        out,
+        "bounds: max_resolution={}, max_atlas_gap={}, padding={}..={}, max_turntable_count={}, elevation={}..={}",
+        schema.bounds.max_resolution,
+        schema.bounds.max_atlas_gap,
+        schema.bounds.min_framing_padding,
+        schema.bounds.max_framing_padding,
+        schema.bounds.max_turntable_count,
+        schema.bounds.min_elevation_degrees,
+        schema.bounds.max_elevation_degrees,
+    );
+    let _ = writeln!(
+        out,
+        "lighting_presets: {}",
+        schema.enums.lighting_presets.join(",")
+    );
+    let _ = writeln!(out, "view_groups: {}", schema.enums.view_groups.join(","));
+    let _ = writeln!(out, "sheets: {}", schema.enums.sheets.join(","));
+    let _ = writeln!(
+        out,
+        "background_palettes: {}",
+        schema.enums.background_palettes.join(",")
+    );
+    out.push_str("sections:\n");
+    for section in &schema.sections {
+        let field_names: Vec<&str> = section.fields.iter().map(|f| f.name).collect();
+        let _ = writeln!(
+            out,
+            "  {} (deny_unknown_fields={}): {}",
+            section.name,
+            section.deny_unknown_fields,
+            field_names.join(", ")
+        );
+    }
+    out
+}
+
+pub fn execute_config_schema(args: ConfigSchemaArgs) -> anyhow::Result<()> {
+    let schema = config_schema();
+    if args.json {
+        let payload = serde_json::json!({
+            "status": "ok",
+            "schema": schema,
+        });
+        println!("{}", serde_json::to_string_pretty(&payload)?);
+    } else {
+        print!("{}", format_config_schema_human(&schema));
     }
     Ok(())
 }
@@ -1989,5 +2058,45 @@ views:
         assert!(full.contains("view groups:\n"));
         assert!(full.contains("sheets:\n"));
         assert!(full.contains("background palettes:\n"));
+    }
+
+    #[test]
+    fn config_schema_is_deterministic_and_matches_single_owner_constants() {
+        use crate::config::{
+            BACKGROUND_PALETTES, MAX_FRAMING_PADDING, MAX_TURNTABLE_COUNT, VIEW_GROUP_NAMES,
+        };
+
+        let args = vec![OsString::from("look"), OsString::from("config-schema")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "config-schema", "--json"]).unwrap();
+        match parsed.command {
+            Command::ConfigSchema(schema_args) => assert!(schema_args.json),
+            _ => panic!("expected config-schema command"),
+        }
+
+        let first = config_schema();
+        let second = config_schema();
+        let json_a = serde_json::to_string_pretty(&first).unwrap();
+        let json_b = serde_json::to_string_pretty(&second).unwrap();
+        assert_eq!(json_a, json_b);
+        let human_a = format_config_schema_human(&first);
+        let human_b = format_config_schema_human(&second);
+        assert_eq!(human_a, human_b);
+
+        assert_eq!(first.config_version, CONFIG_VERSION);
+        assert!(first.deny_unknown_fields);
+        assert_eq!(first.bounds.max_atlas_gap, MAX_ATLAS_GAP);
+        assert_eq!(first.bounds.max_framing_padding, MAX_FRAMING_PADDING);
+        assert_eq!(first.bounds.max_turntable_count, MAX_TURNTABLE_COUNT);
+        assert_eq!(first.enums.view_groups, VIEW_GROUP_NAMES);
+        let expected_palettes: Vec<&str> = BACKGROUND_PALETTES.iter().map(|(id, _)| *id).collect();
+        assert_eq!(first.enums.background_palettes, expected_palettes);
+        assert!(human_a.contains(&format!("max_atlas_gap={MAX_ATLAS_GAP}")));
+        assert!(human_a.contains("view_groups: turnaround,ortho6,hero4,cardinal"));
+        for section in &first.sections {
+            assert!(section.deny_unknown_fields);
+            assert!(human_a.contains(&format!("  {} (deny_unknown_fields=true):", section.name)));
+        }
     }
 }

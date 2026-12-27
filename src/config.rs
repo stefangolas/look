@@ -994,6 +994,360 @@ pub fn preset_catalog() -> PresetCatalog {
     }
 }
 
+/// Serializable schema metadata for a single YAML configuration field.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigFieldSchema {
+    pub name: &'static str,
+    pub field_type: &'static str,
+    pub required: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bounds: Option<&'static str>,
+}
+
+/// Serializable schema metadata for a top-level YAML configuration section.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigSectionSchema {
+    pub name: &'static str,
+    pub deny_unknown_fields: bool,
+    pub fields: Vec<ConfigFieldSchema>,
+}
+
+/// Serializable numeric bounds referenced by `NormalizedConfig::validate()` and
+/// view-source validators.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigBoundsSchema {
+    pub config_version: u32,
+    pub max_resolution: u32,
+    pub max_atlas_gap: u32,
+    pub min_framing_padding: f32,
+    pub max_framing_padding: f32,
+    pub max_turntable_count: u32,
+    pub turntable_default_elevation_degrees: f32,
+    pub orbit_default_azimuth_degrees: f32,
+    pub min_elevation_degrees: f32,
+    pub max_elevation_degrees: f32,
+    pub min_fov_degrees_exclusive: f32,
+    pub max_fov_degrees_exclusive: f32,
+}
+
+/// Serializable valid enum/token values for YAML job configurations.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigEnumsSchema {
+    pub lighting_presets: Vec<&'static str>,
+    pub views: Vec<&'static str>,
+    pub view_groups: Vec<&'static str>,
+    pub sheets: Vec<&'static str>,
+    pub background_palettes: Vec<&'static str>,
+    pub named_backgrounds: Vec<&'static str>,
+    pub camera_kinds: Vec<&'static str>,
+    pub material_modes: Vec<&'static str>,
+    pub up_axes: Vec<&'static str>,
+}
+
+/// Deterministic machine-readable schema for `look` YAML configuration files.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ConfigSchema {
+    pub config_version: u32,
+    pub deny_unknown_fields: bool,
+    pub bounds: ConfigBoundsSchema,
+    pub enums: ConfigEnumsSchema,
+    pub sections: Vec<ConfigSectionSchema>,
+}
+
+/// Builds the canonical deterministic `ConfigSchema` directly from the
+/// single-owner constants and enums in `config.rs` (zero GPU initialization).
+pub fn config_schema() -> ConfigSchema {
+    ConfigSchema {
+        config_version: CONFIG_VERSION,
+        deny_unknown_fields: true,
+        bounds: ConfigBoundsSchema {
+            config_version: CONFIG_VERSION,
+            max_resolution: 16_384,
+            max_atlas_gap: MAX_ATLAS_GAP,
+            min_framing_padding: 0.0,
+            max_framing_padding: MAX_FRAMING_PADDING,
+            max_turntable_count: MAX_TURNTABLE_COUNT,
+            turntable_default_elevation_degrees: DEFAULT_TURNTABLE_ELEVATION_DEGREES,
+            orbit_default_azimuth_degrees: DEFAULT_ORBIT_AZIMUTH_DEGREES,
+            min_elevation_degrees: -89.0,
+            max_elevation_degrees: 89.0,
+            min_fov_degrees_exclusive: 1.0,
+            max_fov_degrees_exclusive: 179.0,
+        },
+        enums: ConfigEnumsSchema {
+            lighting_presets: LightingPreset::ALL.iter().map(|p| p.id()).collect(),
+            views: NamedView::ALL.iter().map(|v| v.id()).collect(),
+            view_groups: VIEW_GROUP_NAMES.to_vec(),
+            sheets: ViewSheet::ALL.iter().map(|s| s.id()).collect(),
+            background_palettes: BACKGROUND_PALETTES.iter().map(|(id, _)| *id).collect(),
+            named_backgrounds: NAMED_BACKGROUNDS.to_vec(),
+            camera_kinds: vec!["perspective", "orthographic"],
+            material_modes: vec!["technical", "source"],
+            up_axes: vec!["x", "y", "z"],
+        },
+        sections: vec![
+            ConfigSectionSchema {
+                name: "scene",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "source",
+                        field_type: "path",
+                        required: true,
+                        default: None,
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "up_axis",
+                        field_type: "enum",
+                        required: false,
+                        default: Some("y"),
+                        bounds: Some("x|y|z"),
+                    },
+                    ConfigFieldSchema {
+                        name: "units",
+                        field_type: "string?",
+                        required: false,
+                        default: None,
+                        bounds: None,
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "render",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "resolution",
+                        field_type: "[u32; 2]",
+                        required: false,
+                        default: Some("[1024, 1024]"),
+                        bounds: Some("1..=16384 per axis"),
+                    },
+                    ConfigFieldSchema {
+                        name: "background",
+                        field_type: "string",
+                        required: false,
+                        default: Some("#252525"),
+                        bounds: Some("palette|named|#RRGGBB|#RRGGBBAA"),
+                    },
+                    ConfigFieldSchema {
+                        name: "base_color",
+                        field_type: "string",
+                        required: false,
+                        default: Some("#b8c0c8"),
+                        bounds: Some("#RRGGBB"),
+                    },
+                    ConfigFieldSchema {
+                        name: "material_mode",
+                        field_type: "enum",
+                        required: false,
+                        default: Some("technical"),
+                        bounds: Some("technical|source"),
+                    },
+                    ConfigFieldSchema {
+                        name: "antialias",
+                        field_type: "bool",
+                        required: false,
+                        default: Some("false"),
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "atlas_columns",
+                        field_type: "u32?",
+                        required: false,
+                        default: None,
+                        bounds: Some(">= 1"),
+                    },
+                    ConfigFieldSchema {
+                        name: "atlas_gap",
+                        field_type: "u32",
+                        required: false,
+                        default: Some("0"),
+                        bounds: Some("0..=64"),
+                    },
+                    ConfigFieldSchema {
+                        name: "padding",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("0.0"),
+                        bounds: Some("0.0..=0.45"),
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "lighting",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "preset",
+                        field_type: "enum",
+                        required: false,
+                        default: Some("technical"),
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "ambient",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("0.35"),
+                        bounds: Some(">= 0.0, finite"),
+                    },
+                    ConfigFieldSchema {
+                        name: "direction",
+                        field_type: "[f32; 3]",
+                        required: false,
+                        default: Some("[-1.0, -2.0, -3.0]"),
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "intensity",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("0.85"),
+                        bounds: Some(">= 0.0, finite"),
+                    },
+                    ConfigFieldSchema {
+                        name: "color",
+                        field_type: "string",
+                        required: false,
+                        default: Some("#ffffff"),
+                        bounds: Some("#RRGGBB"),
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "sheet",
+                deny_unknown_fields: true,
+                fields: vec![ConfigFieldSchema {
+                    name: "sheet",
+                    field_type: "enum?",
+                    required: false,
+                    default: None,
+                    bounds: Some("mutually exclusive with views/turntable/orbit"),
+                }],
+            },
+            ConfigSectionSchema {
+                name: "turntable",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "count",
+                        field_type: "u32",
+                        required: true,
+                        default: None,
+                        bounds: Some("1..=360"),
+                    },
+                    ConfigFieldSchema {
+                        name: "elevation_degrees",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("20.0"),
+                        bounds: Some("-89.0..=89.0, finite"),
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "orbit",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "azimuth_degrees",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("0.0"),
+                        bounds: Some("finite"),
+                    },
+                    ConfigFieldSchema {
+                        name: "elevation_degrees",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("20.0"),
+                        bounds: Some("-89.0..=89.0, finite"),
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "views",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "id",
+                        field_type: "string",
+                        required: true,
+                        default: None,
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "type",
+                        field_type: "enum",
+                        required: false,
+                        default: Some("perspective"),
+                        bounds: Some("perspective|orthographic"),
+                    },
+                    ConfigFieldSchema {
+                        name: "direction",
+                        field_type: "[f32; 3]",
+                        required: true,
+                        default: None,
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "up",
+                        field_type: "[f32; 3]?",
+                        required: false,
+                        default: None,
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "fov_degrees",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("35.0"),
+                        bounds: Some("1.0 < fov < 179.0"),
+                    },
+                    ConfigFieldSchema {
+                        name: "padding",
+                        field_type: "f32",
+                        required: false,
+                        default: Some("1.1"),
+                        bounds: Some("> 0.0"),
+                    },
+                ],
+            },
+            ConfigSectionSchema {
+                name: "output",
+                deny_unknown_fields: true,
+                fields: vec![
+                    ConfigFieldSchema {
+                        name: "directory",
+                        field_type: "path",
+                        required: false,
+                        default: Some("renders"),
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "naming",
+                        field_type: "string",
+                        required: false,
+                        default: Some("{view}.png"),
+                        bounds: None,
+                    },
+                    ConfigFieldSchema {
+                        name: "single_file",
+                        field_type: "path?",
+                        required: false,
+                        default: None,
+                        bounds: None,
+                    },
+                ],
+            },
+        ],
+    }
+}
+
 /// Parses a background color string accepted by `--background` and YAML
 /// `render.background`: named art palettes (`studio`, `slate`, `paper`,
 /// `blueprint`, `charcoal`), standard names (`transparent`, `white`, `black`),
