@@ -788,7 +788,13 @@ impl WgpuRenderer {
         let tile_width = render.resolution[0];
         let tile_height = render.resolution[1];
         let view_ids: Vec<&str> = cameras.iter().map(|camera| camera.id.as_str()).collect();
-        let layout = compute_atlas_layout(&view_ids, tile_width, tile_height, columns)?;
+        let layout = compute_atlas_layout(
+            &view_ids,
+            tile_width,
+            tile_height,
+            columns,
+            render.atlas_gap,
+        )?;
         let columns = layout.columns;
         let width = layout.width;
         let height = layout.height;

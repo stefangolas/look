@@ -365,6 +365,9 @@ pub fn resolve_view_sheet(
     }
 }
 
+/// Maximum allowed uniform pixel gutter between atlas tiles (`render.atlas_gap` / `--atlas-gap`).
+pub const MAX_ATLAS_GAP: u32 = 64;
+
 /// Maximum allowed fractional framing padding (`render.padding` / `--padding`).
 pub const MAX_FRAMING_PADDING: f32 = 0.45;
 
@@ -571,6 +574,9 @@ pub struct RenderConfig {
     /// many tile columns. Resolution remains the per-view tile size.
     #[serde(default)]
     pub atlas_columns: Option<u32>,
+    /// Uniform pixel gutter between adjacent atlas tiles (`0..=64`, default `0`).
+    #[serde(default)]
+    pub atlas_gap: u32,
     /// Extra fractional framing margin around the fitted subject (`0.0..=0.45`).
     /// Scales camera fit distance by `1.0 / (1.0 - padding)`; `0.0` is identity.
     #[serde(default)]
@@ -586,6 +592,7 @@ impl Default for RenderConfig {
             material_mode: default_material_mode(),
             antialias: false,
             atlas_columns: None,
+            atlas_gap: 0,
             padding: 0.0,
         }
     }
@@ -744,6 +751,9 @@ impl NormalizedConfig {
         }
         if self.render.atlas_columns == Some(0) {
             bail!("atlas column count must be positive");
+        }
+        if self.render.atlas_gap > MAX_ATLAS_GAP {
+            bail!("atlas gap must be between 0 and {MAX_ATLAS_GAP} pixels");
         }
         framing_padding_scale(self.render.padding)?;
         if self
@@ -1486,6 +1496,24 @@ mod tests {
 
         let unknown_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  margin: 0.2\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
         assert!(serde_yaml::from_str::<JobFile>(unknown_yaml).is_err());
+
+        let gap_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  atlas_columns: 2\n  atlas_gap: 12\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        let gap_cfg = serde_yaml::from_str::<JobFile>(gap_yaml)
+            .unwrap()
+            .into_normalized(Path::new("."))
+            .unwrap();
+        assert_eq!(gap_cfg.render.atlas_gap, 12);
+        let gap_rt = serde_yaml::to_string(&gap_cfg.render).unwrap();
+        let gap_decoded: RenderConfig = serde_yaml::from_str(&gap_rt).unwrap();
+        assert_eq!(gap_decoded.atlas_gap, 12);
+
+        let bad_gap_yaml = "version: 1\nscene:\n  source: part.glb\nrender:\n  atlas_gap: 65\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(
+            serde_yaml::from_str::<JobFile>(bad_gap_yaml)
+                .unwrap()
+                .into_normalized(Path::new("."))
+                .is_err()
+        );
     }
 
     #[test]

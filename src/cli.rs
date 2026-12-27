@@ -170,6 +170,10 @@ pub struct RenderArgs {
     #[arg(long, num_args = 0..=1, default_missing_value = "0")]
     pub atlas: Option<u32>,
 
+    /// Uniform pixel gutter between adjacent atlas tiles (0..=64).
+    #[arg(long, default_value_t = 0)]
+    pub atlas_gap: u32,
+
     #[arg(long)]
     pub output: Option<PathBuf>,
 
@@ -401,6 +405,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         material_mode,
         antialias: args.antialias,
         atlas_columns,
+        atlas_gap: args.atlas_gap,
         padding: args.padding,
     };
     let lighting = LightingConfig {
@@ -995,6 +1000,23 @@ mod tests {
             Cli::try_parse_from(["look", "render", "part.glb", "--padding", "0.25"]).unwrap();
         match padded_cli.command {
             Command::Render(args) => assert_eq!(args.padding, 0.25),
+            _ => panic!("expected render command"),
+        }
+        let gap_cli = Cli::try_parse_from([
+            "look",
+            "render",
+            "part.glb",
+            "--atlas",
+            "2",
+            "--atlas-gap",
+            "16",
+        ])
+        .unwrap();
+        match gap_cli.command {
+            Command::Render(args) => {
+                assert_eq!(args.atlas, Some(2));
+                assert_eq!(args.atlas_gap, 16);
+            }
             _ => panic!("expected render command"),
         }
     }

@@ -1,11 +1,11 @@
 mod wgpu_renderer;
 
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::Serialize;
 
 use crate::{
     camera::PreparedCamera,
-    config::{LightingConfig, RenderConfig},
+    config::{LightingConfig, MAX_ATLAS_GAP, RenderConfig},
     scene::CompiledScene,
     timing::Timings,
 };
@@ -56,22 +56,35 @@ pub struct AtlasLayout {
     pub tiles: Vec<RenderedTile>,
 }
 
-/// Computes deterministic row-major atlas dimensions and per-tile pixel rects.
+/// Computes deterministic row-major atlas dimensions and per-tile pixel rects
+/// with an optional uniform pixel gutter (`0..=MAX_ATLAS_GAP`) between tiles.
 pub fn compute_atlas_layout(
     view_ids: &[&str],
     tile_width: u32,
     tile_height: u32,
     requested_columns: u32,
+    gap: u32,
 ) -> anyhow::Result<AtlasLayout> {
+    if gap > MAX_ATLAS_GAP {
+        bail!("atlas gap must be between 0 and {MAX_ATLAS_GAP} pixels");
+    }
     let count = view_ids.len() as u32;
     let columns = requested_columns.min(count).max(1);
     let rows = count.div_ceil(columns);
     let width = tile_width
         .checked_mul(columns)
+        .and_then(|w| w.checked_add(gap.saturating_mul(columns.saturating_sub(1))))
         .context("atlas width overflowed")?;
     let height = tile_height
         .checked_mul(rows)
+        .and_then(|h| h.checked_add(gap.saturating_mul(rows.saturating_sub(1))))
         .context("atlas height overflowed")?;
+    let stride_x = tile_width
+        .checked_add(gap)
+        .context("atlas horizontal stride overflowed")?;
+    let stride_y = tile_height
+        .checked_add(gap)
+        .context("atlas vertical stride overflowed")?;
     let tiles = view_ids
         .iter()
         .enumerate()
@@ -83,8 +96,8 @@ pub fn compute_atlas_layout(
                 view: view.to_owned(),
                 column,
                 row,
-                x: column * tile_width,
-                y: row * tile_height,
+                x: column * stride_x,
+                y: row * stride_y,
                 width: tile_width,
                 height: tile_height,
             }
@@ -124,7 +137,7 @@ mod tests {
     #[test]
     fn atlas_layout_assigns_deterministic_row_major_tiles() {
         let views = ["front", "right", "top", "iso"];
-        let layout = compute_atlas_layout(&views, 512, 256, 2).unwrap();
+        let layout = compute_atlas_layout(&views, 512, 256, 2, 0).unwrap();
         assert_eq!(layout.columns, 2);
         assert_eq!(layout.rows, 2);
         assert_eq!(layout.width, 1024);
@@ -179,19 +192,19 @@ mod tests {
     #[test]
     fn atlas_layout_clamps_columns_and_serializes_deterministically() {
         let views = ["a", "b", "c"];
-        let wide = compute_atlas_layout(&views, 64, 64, 10).unwrap();
+        let wide = compute_atlas_layout(&views, 64, 64, 10, 0).unwrap();
         assert_eq!(wide.columns, 3);
         assert_eq!(wide.rows, 1);
         assert_eq!(wide.width, 192);
         assert_eq!(wide.height, 64);
 
-        let zero_cols = compute_atlas_layout(&views, 64, 64, 0).unwrap();
+        let zero_cols = compute_atlas_layout(&views, 64, 64, 0, 0).unwrap();
         assert_eq!(zero_cols.columns, 1);
         assert_eq!(zero_cols.rows, 3);
 
         let json_a = serde_json::to_string(&wide.tiles).unwrap();
         let json_b =
-            serde_json::to_string(&compute_atlas_layout(&views, 64, 64, 10).unwrap().tiles)
+            serde_json::to_string(&compute_atlas_layout(&views, 64, 64, 10, 0).unwrap().tiles)
                 .unwrap();
         assert_eq!(json_a, json_b);
         let parsed: serde_json::Value = serde_json::from_str(&json_a).unwrap();
@@ -208,7 +221,22 @@ mod tests {
     #[test]
     fn atlas_layout_rejects_dimension_overflow() {
         let views = ["a", "b"];
-        assert!(compute_atlas_layout(&views, u32::MAX, 16, 2).is_err());
-        assert!(compute_atlas_layout(&views, 16, u32::MAX, 1).is_err());
+        assert!(compute_atlas_layout(&views, u32::MAX, 16, 2, 0).is_err());
+        assert!(compute_atlas_layout(&views, 16, u32::MAX, 1, 0).is_err());
+        assert!(compute_atlas_layout(&views, 16, 16, 2, MAX_ATLAS_GAP + 1).is_err());
+    }
+
+    #[test]
+    fn atlas_layout_applies_uniform_gutter_gap() {
+        let views = ["front", "right", "top", "iso"];
+        let layout = compute_atlas_layout(&views, 100, 80, 2, 10).unwrap();
+        assert_eq!(layout.columns, 2);
+        assert_eq!(layout.rows, 2);
+        assert_eq!(layout.width, 210);
+        assert_eq!(layout.height, 170);
+        assert_eq!((layout.tiles[0].x, layout.tiles[0].y), (0, 0));
+        assert_eq!((layout.tiles[1].x, layout.tiles[1].y), (110, 0));
+        assert_eq!((layout.tiles[2].x, layout.tiles[2].y), (0, 90));
+        assert_eq!((layout.tiles[3].x, layout.tiles[3].y), (110, 90));
     }
 }
