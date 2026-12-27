@@ -61,6 +61,7 @@ fn should_imply_render(arguments: &[OsString]) -> bool {
                 | "doctor"
                 | "presets"
                 | "list-views"
+                | "list-backgrounds"
                 | "persist"
                 | "sessions"
                 | "close"
@@ -98,6 +99,8 @@ pub enum Command {
     Presets(PresetsArgs),
     /// List all built-in named views and named view-group tokens (zero GPU).
     ListViews(ListViewsArgs),
+    /// List all built-in background palettes and named backgrounds (zero GPU).
+    ListBackgrounds(ListBackgroundsArgs),
     /// Load and GPU-warm a scene in the local session server.
     Persist(PersistArgs),
     /// List live persisted sessions.
@@ -355,6 +358,12 @@ pub struct PresetsArgs {
 
 #[derive(Debug, Args)]
 pub struct ListViewsArgs {
+    #[arg(long)]
+    pub json: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct ListBackgroundsArgs {
     #[arg(long)]
     pub json: bool,
 }
@@ -1430,6 +1439,27 @@ pub fn execute_list_views(args: ListViewsArgs) -> anyhow::Result<()> {
         );
     } else {
         print!("{}", format_list_views_human(&catalog));
+    }
+    Ok(())
+}
+
+fn list_backgrounds_json(catalog: &crate::config::PresetCatalog) -> serde_json::Value {
+    presets_section_json(catalog, PresetSection::Backgrounds)
+}
+
+fn format_list_backgrounds_human(catalog: &crate::config::PresetCatalog) -> String {
+    format_presets_section_human(catalog, PresetSection::Backgrounds)
+}
+
+pub fn execute_list_backgrounds(args: ListBackgroundsArgs) -> anyhow::Result<()> {
+    let catalog = preset_catalog();
+    if args.json {
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&list_backgrounds_json(&catalog))?
+        );
+    } else {
+        print!("{}", format_list_backgrounds_human(&catalog));
     }
     Ok(())
 }
@@ -2566,6 +2596,43 @@ sheet: contact
         for group in &catalog.view_groups {
             let line = format!("  {} (views={})", group.id, group.views.join(","));
             assert!(human_a.contains(&line));
+        }
+    }
+
+    #[test]
+    fn list_backgrounds_is_deterministic_and_matches_single_owner_tables() {
+        use crate::config::{BACKGROUND_PALETTES, NAMED_BACKGROUNDS};
+
+        let args = vec![OsString::from("look"), OsString::from("list-backgrounds")];
+        assert!(!should_imply_render(&args));
+
+        let parsed = Cli::try_parse_from(["look", "list-backgrounds", "--json"]).unwrap();
+        match parsed.command {
+            Command::ListBackgrounds(lb) => assert!(lb.json),
+            _ => panic!("expected list-backgrounds command"),
+        }
+
+        let catalog = preset_catalog();
+        let json_a = list_backgrounds_json(&catalog);
+        let json_b = list_backgrounds_json(&preset_catalog());
+        assert_eq!(json_a, json_b);
+        assert_eq!(json_a["status"], "ok");
+        assert_eq!(json_a["section"], "backgrounds");
+        assert_eq!(
+            json_a["background_palettes"].as_array().unwrap().len(),
+            BACKGROUND_PALETTES.len()
+        );
+        assert_eq!(
+            json_a["named_backgrounds"].as_array().unwrap().len(),
+            NAMED_BACKGROUNDS.len()
+        );
+
+        let human_a = format_list_backgrounds_human(&catalog);
+        let human_b = format_list_backgrounds_human(&catalog);
+        assert_eq!(human_a, human_b);
+        assert!(human_a.contains("background palettes:\n"));
+        for &(id, hex) in BACKGROUND_PALETTES {
+            assert!(human_a.contains(&format!("  {id} ({hex})")));
         }
     }
 }
