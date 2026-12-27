@@ -484,6 +484,7 @@ pub(crate) enum PresetSection {
 }
 
 impl PresetSection {
+    #[cfg(test)]
     pub(crate) const ALL: &'static [Self] = &[
         Self::Views,
         Self::ViewGroups,
