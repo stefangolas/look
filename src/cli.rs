@@ -14,8 +14,8 @@ use crate::{
     config::{
         CameraKind, DEFAULT_TURNTABLE_ELEVATION_DEGREES, LightingConfig, LightingPreset,
         MaterialMode, NamedView, NormalizedConfig, OutputConfig, RenderConfig, SceneConfig,
-        TurntableConfig, UpAxis, ViewConfig, ViewSheet, parse_resolution, parse_vec3,
-        resolve_turntable_or_sheet,
+        TurntableConfig, UpAxis, ViewConfig, ViewSheet, apply_framing_padding, parse_resolution,
+        parse_vec3, resolve_turntable_or_sheet,
     },
     output::{output_path, write_png},
     renderer::{HardwareFingerprint, Renderer, WgpuRenderer},
@@ -147,6 +147,10 @@ pub struct RenderArgs {
 
     #[arg(long, default_value = "#ffffff")]
     pub light_color: String,
+
+    /// Extra fractional framing margin around the fitted subject (0.0..=0.45).
+    #[arg(long, default_value_t = 0.0)]
+    pub padding: f32,
 
     #[arg(long)]
     pub antialias: bool,
@@ -356,6 +360,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
             view.padding = 1.0 / 0.9;
         }
     }
+    apply_framing_padding(&mut views, args.padding)?;
     let render = RenderConfig {
         resolution: args.resolution,
         background: args
@@ -365,6 +370,7 @@ pub fn execute_render(args: RenderArgs) -> anyhow::Result<()> {
         material_mode,
         antialias: args.antialias,
         atlas_columns,
+        padding: args.padding,
     };
     let lighting = LightingConfig {
         preset,
@@ -903,5 +909,20 @@ mod tests {
             Cli::try_parse_from(["look", "render", "part.glb", "--turntable-elevation", "15"])
                 .is_err()
         );
+    }
+
+    #[test]
+    fn padding_flag_parses_default_and_explicit() {
+        let default_cli = Cli::try_parse_from(["look", "render", "part.glb"]).unwrap();
+        match default_cli.command {
+            Command::Render(args) => assert_eq!(args.padding, 0.0),
+            _ => panic!("expected render command"),
+        }
+        let padded_cli =
+            Cli::try_parse_from(["look", "render", "part.glb", "--padding", "0.25"]).unwrap();
+        match padded_cli.command {
+            Command::Render(args) => assert_eq!(args.padding, 0.25),
+            _ => panic!("expected render command"),
+        }
     }
 }
