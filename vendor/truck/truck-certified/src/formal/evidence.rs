@@ -819,7 +819,6 @@ pub struct Evidence<T> {
 /// Private. The variants are the authority model; exposing them would let a
 /// consumer pattern-match past the requirement check.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)]
 enum EvidenceInner<T> {
     // `Declared` and `CertifiedNumerical` are constructible and not yet
     // constructed. Step 1's only authoritative propositions are ambient period
@@ -857,7 +856,6 @@ impl<T> Evidence<T> {
     /// `pub(super)`: only introduction rules inside the `formal` subtree may
     /// mint declared authority, and [`SourceDeclaredProvenance`] makes an
     /// accessor result unable to reach it in the first place.
-    #[allow(dead_code)]
     pub(super) fn declared(value: T, provenance: SourceDeclaredProvenance) -> Self {
         Self {
             inner: EvidenceInner::Declared { value, provenance },
@@ -876,7 +874,6 @@ impl<T> Evidence<T> {
     /// A value produced by a self-bounding numerical procedure.
     ///
     /// `pub(super)`; see [`Self::declared`].
-    #[allow(dead_code)]
     pub(super) fn certified_numerical(value: T, certificate: NumericalCertificate) -> Self {
         Self {
             inner: EvidenceInner::CertifiedNumerical { value, certificate },

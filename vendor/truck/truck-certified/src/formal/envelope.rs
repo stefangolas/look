@@ -174,7 +174,6 @@ impl FeatureExclusionWitness {
     /// exclusion with forged grounds is a forged one. The certifier module
     /// that can actually prove these does not exist yet; when it does, it
     /// constructs them here. Unused until then.
-    #[allow(dead_code)]
     pub(super) fn new(exclusion: FeatureExclusion, grounds: NonEmptyVec<ExclusionGround>) -> Self {
         Self { exclusion, grounds }
     }
@@ -340,7 +339,6 @@ impl CertifiedLowerBoundCount {
     /// Unused: no Step 1 procedure halts an enumeration, because Step 1
     /// enumerates nothing. The rule is defined so the first stage that does
     /// has a checked way to report a partial count.
-    #[allow(dead_code)]
     pub(super) fn from_certificate(
         value: u128,
         subject: MeasurementSubject,
@@ -600,7 +598,6 @@ impl std::error::Error for PolicyConstructionError {}
 impl FormalEnvelope {
     /// The only constructor. Every bound is stated by the caller; nothing is
     /// defaulted, and zero is accepted wherever it denotes a coherent policy.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         instance: PolicyInstanceId,
         max_lattice_rank: u8,

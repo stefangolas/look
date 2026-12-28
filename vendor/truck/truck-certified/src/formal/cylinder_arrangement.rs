@@ -158,8 +158,10 @@ pub fn placed_occurrences(
                 end_vertex: SourceVertexKey::Absent,
                 points: vec![start, end],
                 route: CertificateRoute::AnalyticCylinderDevelopment,
-                endpoint_reconciliation: NonNegativeFinite::new(0.0)
-                    .expect("zero is a valid nonnegative bound"),
+                endpoint_reconciliation: match NonNegativeFinite::new(0.0) {
+                    Ok(v) => v,
+                    Err(_) => unreachable!("zero is a valid nonnegative bound"),
+                },
             }
         })
         .collect()
@@ -299,15 +301,16 @@ mod tests {
         let (edge_uses, witnesses) = quad_witnesses(&schema);
         let placements = vec![0i64, 0, 0, 0];
 
-        let disk = certify_cylinder_disk(
+        let Ok(disk) = certify_cylinder_disk(
             &edge_uses,
             &witnesses,
             &placements,
             schema.deck_generator(),
             declared_outer(),
             &[0],
-        )
-        .expect("a narrow quad is a valid disk with only the identity copy in its cover");
+        ) else {
+            panic!("a narrow quad is a valid disk with only the identity copy in its cover");
+        };
         assert!(disk.translates_checked.is_empty());
         assert!(disk.material.signed_area.abs() > 0.0);
     }

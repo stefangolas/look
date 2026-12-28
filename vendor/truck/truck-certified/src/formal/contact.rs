@@ -872,7 +872,7 @@ mod tests {
             arc.certificate.boundaries_certified_distinct,
             "boundaries are certified distinct"
         );
-        arc.validate().expect("the certified CommonArc validates");
+        assert!(arc.validate().is_ok(), "the certified CommonArc validates");
     }
 
     #[test]

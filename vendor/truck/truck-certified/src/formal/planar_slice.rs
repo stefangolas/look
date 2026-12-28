@@ -1666,7 +1666,6 @@ impl SliceRecord {
 /// `lattice` is Step 1's product. The caller has already established the
 /// support schema; a face reaching here with anything but a plane and a
 /// certified rank-0 lattice exits at the first stage.
-#[allow(clippy::too_many_arguments)]
 pub fn run_planar_slice(
     input: &SourceFaceInput,
     plane: &PlaneSchema,

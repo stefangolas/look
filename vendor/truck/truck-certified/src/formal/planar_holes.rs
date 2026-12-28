@@ -1330,7 +1330,6 @@ impl HoleSliceRecord {
 /// A face with no inner bounds returns `delegated`, having attempted nothing:
 /// it belongs to [`super::planar_slice`], and running both paths on it would
 /// make two modules answerable for one population.
-#[allow(clippy::too_many_arguments)]
 pub fn run_planar_holes_slice(
     input: &SourceFaceInput,
     plane: &PlaneSchema,

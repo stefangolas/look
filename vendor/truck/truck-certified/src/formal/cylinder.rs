@@ -235,7 +235,6 @@ impl CylinderSchema {
 /// only producer is the identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CylinderValidityCertificate {
-    #[allow(dead_code)]
     discharged: bool,
 }
 
