@@ -674,6 +674,30 @@ mod tests {
     use crate::boolean::proc_geom::AnalyticSurface;
     use crate::boolean::result_table::norm;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn morse_a1_isolated_sphere_plane_touch_and_honest_unresolved_without_witness() {
         let mut dag = SurfaceDag::new();
@@ -705,7 +729,7 @@ mod tests {
             1.0e-9,
             0.05,
         )
-        .expect("oracle run");
+        .must("oracle run");
         assert!(matches!(
             uncert,
             RelativeContactOutcome::UnresolvedContact { .. }
@@ -721,7 +745,7 @@ mod tests {
             1.0e-9,
             0.05,
         )
-        .expect("touch");
+        .must("touch");
         match touch {
             RelativeContactOutcome::MorseTouch {
                 point,
@@ -769,7 +793,7 @@ mod tests {
             1.0e-9,
             0.2,
         )
-        .expect("saddle");
+        .must("saddle");
         match res {
             RelativeContactOutcome::MorseSaddle {
                 point,
@@ -785,7 +809,7 @@ mod tests {
                 for exit in &exits {
                     let p_tor = dag
                         .eval_jet1(tor, [exit.seed_q[2], exit.seed_q[3]])
-                        .expect("tor exit")
+                        .must("tor exit")
                         .p;
                     // On asymptotic curve at distance 0.2, |x - 7| is O(step^3) < 5e-3!
                     assert!((p_tor[0] - 7.0).abs() < 5.0e-3, "exit x={}", p_tor[0]);
@@ -826,7 +850,7 @@ mod tests {
             ZeroRelationWitness::None,
             1.0e-9,
         )
-        .expect("ridge uncert");
+        .must("ridge uncert");
         assert!(matches!(
             uncert,
             RelativeContactOutcome::UnresolvedContact { .. }
@@ -843,7 +867,7 @@ mod tests {
             ZeroRelationWitness::AnalyticIdentity,
             1.0e-9,
         )
-        .expect("ridge");
+        .must("ridge");
         match ridge {
             RelativeContactOutcome::RollingRidge {
                 stations,

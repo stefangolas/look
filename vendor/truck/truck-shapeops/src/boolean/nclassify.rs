@@ -2772,6 +2772,30 @@ mod tests {
 
     use super::trace1_tests::box_boundary;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn a_cell_seed_in_its_own_hole_is_not_used() {
         let leaf = LeafSolid::from_boundary(40, box_boundary([0.0, 0.0, -1.0], [10.0, 10.0, 0.0]));
@@ -2792,7 +2816,7 @@ mod tests {
             vec![vec![0, 1, 2, 3], vec![4, 5, 6, 7]],
             (1..=8).collect(),
         )
-        .expect("a cell with a hole")
+        .must("a cell with a hole")
         .with_seed(Some([5.0, 5.0, 0.0]));
         let candidates = super::seed_candidates(&leaf, &geometry, true);
         let in_hole = |p: &[f64; 3]| (4.0..=6.0).contains(&p[0]) && (4.0..=6.0).contains(&p[1]);
@@ -2963,7 +2987,7 @@ mod tests {
 
         let fragments =
             Fragments::new(vec![bottom, side, ring, inside, top, upper, lower, bottom1]);
-        let signatures = nary_classify(&fragments, &leaves).expect("the notch cut classifies");
+        let signatures = nary_classify(&fragments, &leaves).must("the notch cut classifies");
 
         let points = [
             [0.0, 0.0, 0.0],
@@ -2979,8 +3003,8 @@ mod tests {
             let owner = usize::from(index >= 4);
             let other = 1 - owner;
             let inside = leaf_membership(point, &leaves[other])
-                .expect("the sample point is off the other leaf's boundary");
-            let signature = signatures.get(index).expect("one signature per fragment");
+                .must("the sample point is off the other leaf's boundary");
+            let signature = signatures.get(index).must("one signature per fragment");
             assert!(
                 signature.minus().bit(owner),
                 "fragment {index} owns its leaf"
@@ -3035,9 +3059,9 @@ mod tests {
             ]),
         );
         let fragments = Fragments::new(vec![far, near]);
-        let signatures = nary_classify(&fragments, &leaves).expect("the arc pair classifies");
-        let first = signatures.get(0).expect("first signature");
-        let second = signatures.get(1).expect("second signature");
+        let signatures = nary_classify(&fragments, &leaves).must("the arc pair classifies");
+        let first = signatures.get(0).must("first signature");
+        let second = signatures.get(1).must("second signature");
         assert!(first.minus().bit(0));
         assert!(second.minus().bit(0));
         assert!(!first.minus().bit(1));
@@ -3287,7 +3311,7 @@ mod tests {
         assert!(cells.contains(&(0, 1, 2)));
         let set = flips
             .get(&(0, 1, 2))
-            .expect("the shared trace cell has a partner set");
+            .must("the shared trace cell has a partner set");
         assert_eq!(set.iter().collect::<Vec<_>>(), vec![1, 150, 200]);
     }
 
@@ -3347,7 +3371,7 @@ mod tests {
             vec![vec![0, 1, 2, 3]],
             vec![1, 2, 3, 4],
         )
-        .expect("top face fragment");
+        .must("top face fragment");
         let frags = Fragments::new(vec![Fragment::certified(
             Signature::from_bits(&[true, false]),
             geom,

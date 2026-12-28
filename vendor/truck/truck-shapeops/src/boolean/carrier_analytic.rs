@@ -1732,6 +1732,30 @@ mod tests {
 
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn box_boundary(center: [f64; 3], a: f64, b: f64, c: f64) -> LeafBoundary {
         let vertex = |x: f64, y: f64, z: f64| [center[0] + x, center[1] + y, center[2] + z];
         let vertices = vec![
@@ -1756,7 +1780,7 @@ mod tests {
             .iter()
             .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
             .collect();
-        LeafBoundary::from_parts(vertices, faces).expect("a box boundary is closed and oriented")
+        LeafBoundary::from_parts(vertices, faces).must("a box boundary is closed and oriented")
     }
 
     fn tetra_boundary() -> LeafBoundary {
@@ -1774,7 +1798,7 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("a tetrahedron boundary is closed and oriented")
+        .must("a tetrahedron boundary is closed and oriented")
     }
 
     #[test]
@@ -1784,14 +1808,14 @@ mod tests {
         let face = FaceRef::new(0, 0);
         let point = carrier
             .eval(&leaf, face, [0.5, 0.5])
-            .expect("a box face evaluates");
+            .must("a box face evaluates");
         assert!((point[0]).abs() < 1.0e-12);
         assert!((point[1]).abs() < 1.0e-12);
         assert!((point[2] + 3.0).abs() < 1.0e-12);
 
         let jet = carrier
             .jet(&leaf, face, [0.5, 0.5])
-            .expect("a box face has a jet");
+            .must("a box face has a jet");
         assert_eq!(jet.point(), point);
         assert!(jet
             .du()
@@ -1801,12 +1825,12 @@ mod tests {
 
         let [lo, hi] = carrier
             .enclose(&leaf, face, [[0.0, 0.0], [1.0, 1.0]])
-            .expect("a box face encloses");
+            .must("a box face encloses");
         for u in [0.0, 0.5, 1.0] {
             for v in [0.0, 0.5, 1.0] {
                 let p = carrier
                     .eval(&leaf, face, [u, v])
-                    .expect("a box face evaluates");
+                    .must("a box face evaluates");
                 for axis in 0..3 {
                     assert!(lo[axis] - 1.0e-9 <= p[axis]);
                     assert!(p[axis] <= hi[axis] + 1.0e-9);
@@ -1821,9 +1845,9 @@ mod tests {
             LeafSolid::from_boundary(11, box_boundary([0.0; 3], 1.0, 1.0, 1.0)),
             LeafSolid::from_boundary(12, box_boundary([1.5, 0.0, 0.0], 1.0, 1.0, 1.0)),
         ];
-        let carrier = super::super::carrier_for(CarrierClass::Line).expect("the analytic dispatch");
+        let carrier = super::super::carrier_for(CarrierClass::Line).must("the analytic dispatch");
         assert_eq!(carrier.class(), CarrierFamily::Analytic);
-        let contacts = super::super::nary_contact(&leaves).expect("analytic leaves reach R2");
+        let contacts = super::super::nary_contact(&leaves).must("analytic leaves reach R2");
         let mut charts = 0usize;
         for pair in contacts.pairs() {
             let incidence = FaceIncidencePair::new(pair.left(), pair.right());

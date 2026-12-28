@@ -722,6 +722,30 @@ mod tests {
     };
     use truck_epistemics::realize::CauseInfo;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
         let corners = [
             [lo[0], lo[1], lo[2]],
@@ -748,7 +772,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the synthetic box is closed and oriented")
+        .must("the synthetic box is closed and oriented")
     }
 
     fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
@@ -770,7 +794,7 @@ mod tests {
     /// The six regular-chart certificates of the unit box, indexed by face.
     fn box_charts() -> Vec<RegularChart> {
         let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
         (0..6)
             .map(|face| {
                 base.cover()
@@ -778,7 +802,7 @@ mod tests {
                     .iter()
                     .find(|cell| cell.face() == face)
                     .map(|cell| cell.chart().clone())
-                    .expect("every authored box face certifies")
+                    .must("every authored box face certifies")
             })
             .collect()
     }
@@ -823,7 +847,7 @@ mod tests {
                     (vertices, loops, ids),
                     (charts[face].clone(), CellSide::Minus, segments),
                 )
-                .expect("the authored face is a structurally audited cell")
+                .must("the authored face is a structurally audited cell")
             })
             .collect()
     }
@@ -831,19 +855,19 @@ mod tests {
     #[test]
     fn r3_refuses_a_foreign_identity_naming_the_face() {
         let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
         let cell = base
             .cover()
             .regular()
             .iter()
             .find(|cell| cell.face() == 0 && cell.ids().contains(&0))
-            .expect("face 0 names authored vertex 0")
+            .must("face 0 names authored vertex 0")
             .clone();
         let position = cell
             .ids()
             .iter()
             .position(|id| *id == 0)
-            .expect("the cell names vertex 0");
+            .must("the cell names vertex 0");
         let mut vertices = cell.vertices().to_vec();
         vertices[position] = [7.0, 8.0, 9.0];
         let tampered = RegularLeaf::certified_with_cell(
@@ -851,7 +875,7 @@ mod tests {
             (vertices, cell.loops().to_vec(), cell.ids().to_vec()),
             (cell.chart().clone(), cell.side(), cell.segments().to_vec()),
         )
-        .expect("the tampered cell is still structurally audited");
+        .must("the tampered cell is still structurally audited");
         let contacts = cover_with(vec![tampered]);
         let cause = nary_split(&leaves, &contacts).expect_err("a foreign id refuses at R3");
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
@@ -863,13 +887,13 @@ mod tests {
     #[test]
     fn r3_refuses_an_unpaired_cell_naming_the_cell() {
         let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).expect("the analytic box certifies at R2");
+        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
         let cell = base
             .cover()
             .regular()
             .iter()
             .find(|cell| cell.face() == 0)
-            .expect("face 0 certifies")
+            .must("face 0 certifies")
             .clone();
         let contacts = cover_with(vec![cell]);
         let cause = nary_split(&leaves, &contacts).expect_err("an unpaired cell refuses at R3");
@@ -896,7 +920,7 @@ mod tests {
             box_leaf(1, [0.5, -10.0, -10.0], [10.0, 10.0, 10.0]),
         ];
         let contacts = cover_with(regular);
-        let fragments = nary_split(&leaves, &contacts).expect("a paired plane-cut box splits");
+        let fragments = nary_split(&leaves, &contacts).must("a paired plane-cut box splits");
         assert_eq!(fragments.len(), 12);
         assert!(check_r3_identities(&leaves, fragments.fragments()).is_ok());
     }

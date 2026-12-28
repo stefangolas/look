@@ -1843,6 +1843,31 @@ mod tests {
     use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
 
     /// An axis-aligned box leaf from two corners.
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
         let corners = [
             [lo[0], lo[1], lo[2]],
@@ -1869,7 +1894,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the test box is closed and oriented");
+        .must("the test box is closed and oriented");
         LeafSolid::from_boundary(leaf, boundary)
     }
 
@@ -1878,7 +1903,7 @@ mod tests {
     fn adaptive_samples_keep_a_line_whole() {
         let f = |t: f64| Some([t * 10.0, 2.0 * t, 0.0]);
         let curve_tol = crate::boolean::incidence::coplanar_curve_tol(&[]);
-        let points = adaptive_samples(&f, curve_tol, 512).expect("a line samples");
+        let points = adaptive_samples(&f, curve_tol, 512).must("a line samples");
         assert_eq!(points.len(), 2);
     }
 
@@ -1893,7 +1918,7 @@ mod tests {
             Some([radius * angle.cos(), radius * angle.sin(), 0.0])
         };
         let curve_tol = crate::boolean::incidence::coplanar_curve_tol(&[]);
-        let points = adaptive_samples(&f, curve_tol, 512).expect("an arc samples");
+        let points = adaptive_samples(&f, curve_tol, 512).must("an arc samples");
         let n = points.len() - 1;
         let sagitta = |segments: usize| radius * (1.0 - (sweep / (2.0 * segments as f64)).cos());
         assert!(sagitta(n) <= curve_tol, "n={n} sagitta={}", sagitta(n));
@@ -1920,7 +1945,7 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .expect("one two-leaf plane group");
+            .must("one two-leaf plane group");
         assert_eq!(
             group.events.len(),
             2,
@@ -1956,7 +1981,7 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .expect("one two-leaf plane group");
+            .must("one two-leaf plane group");
         assert_eq!(
             group
                 .events
@@ -1997,7 +2022,7 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .expect("one two-leaf plane group with the table");
+            .must("one two-leaf plane group with the table");
         assert_eq!(group.coincident_pairs, 4);
         assert_eq!(group.coincident_disagree, 0);
         // The corner references the table put in one cross-leaf class carry
@@ -2024,18 +2049,18 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .expect("one two-leaf plane group");
+            .must("one two-leaf plane group");
         assert!(group.events.is_empty(), "{:?}", group.events);
         let outer = group
             .regions
             .iter()
             .find(|region| region.faces.iter().any(|face| face.0 == 0))
-            .expect("the outer region");
+            .must("the outer region");
         let inner = group
             .regions
             .iter()
             .find(|region| region.faces.iter().any(|face| face.0 == 1))
-            .expect("the inner region");
+            .must("the inner region");
         assert!(outer.contains(group.project([1.5, 1.5, 1.0])));
         assert!(inner.contains(group.project([1.5, 1.5, 1.0])));
         assert!(!inner.contains(group.project([0.5, 0.5, 1.0])));
@@ -2055,7 +2080,7 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .expect("one two-leaf plane group");
+            .must("one two-leaf plane group");
         let hit = group
             .regions
             .iter()

@@ -7235,6 +7235,30 @@ fn l5_section(
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn cube_vertices() -> Vec<[f64; 3]> {
         vec![
             [0.0, 0.0, 0.0],
@@ -7265,7 +7289,7 @@ mod tests {
             .map(|loop_| (loop_, vec![CarrierClass::Line; 4]))
             .collect();
         let boundary = LeafBoundary::from_parts(cube_vertices(), faces)
-            .expect("the outward unit cube is closed and oriented");
+            .must("the outward unit cube is closed and oriented");
         LeafSolid::from_boundary(1, boundary)
     }
 
@@ -7296,11 +7320,11 @@ mod tests {
                 vec![1.0; 4],
                 loop_uv,
             )
-            .expect("the planar net is well formed");
+            .must("the planar net is well formed");
             faces.push((loop_, vec![CarrierClass::Line; 4], Some(net)));
         }
         let boundary = LeafBoundary::from_parts_with_nets(vertices, faces)
-            .expect("the netted cube is closed and oriented");
+            .must("the netted cube is closed and oriented");
         LeafSolid::from_boundary(2, boundary)
     }
 
@@ -7326,7 +7350,7 @@ mod tests {
             ));
         }
         let boundary = LeafBoundary::from_parts(vertices, faces)
-            .expect("the faceted cylinder is closed and oriented");
+            .must("the faceted cylinder is closed and oriented");
         LeafSolid::from_boundary(3, boundary)
     }
 
@@ -7371,7 +7395,7 @@ mod tests {
             .map(|loop_| (loop_, vec![CarrierClass::Line; 4]))
             .collect();
         let boundary = LeafBoundary::from_parts(vertices, faces)
-            .expect("the outward translated cube is closed and oriented");
+            .must("the outward translated cube is closed and oriented");
         LeafSolid::from_boundary(2, boundary)
     }
 
@@ -7455,7 +7479,7 @@ mod tests {
         );
         let fragments = Fragments::new(vec![first, second, third]);
         let conflict =
-            r4_conflict_site(&leaves, &fragments, &[]).expect("the synthetic cycle conflicts");
+            r4_conflict_site(&leaves, &fragments, &[]).must("the synthetic cycle conflicts");
         assert_eq!(conflict.site.kind, "trace");
         assert_eq!(conflict.site.cell, (2, 100));
         assert!(matches!(conflict.row, "C1" | "C2" | "C3" | "C4" | "C5"));
@@ -7499,7 +7523,7 @@ mod tests {
     fn path<'a>(root: &'a Value, keys: &[&str]) -> &'a Value {
         let mut current = root;
         for key in keys {
-            current = current.get(key).expect("the control path exists");
+            current = current.get(key).must("the control path exists");
         }
         current
     }
@@ -7519,17 +7543,17 @@ mod tests {
         assert_eq!(count_map(&faces["orientation"], "agree"), 30);
         let jacobian = path(&faces, &["min_jacobian", "stats", "min"])
             .as_f64()
-            .expect("a jacobian minimum");
+            .must("a jacobian minimum");
         assert!(jacobian > 0.0, "a unit box patch is regular: {jacobian}");
 
         let edges = edges_section(&leaves);
         let gap = path(&edges, &["side_gap", "stats", "max"])
             .as_f64()
-            .expect("a side gap maximum");
+            .must("a side gap maximum");
         assert!(gap < 1.0e-9, "the unit-box shared edges coincide: {gap}");
         let raw = path(&edges, &["raw_side_gap", "stats", "max"])
             .as_f64()
-            .expect("a raw side gap maximum");
+            .must("a raw side gap maximum");
         assert!(
             raw < 1.0e-9,
             "the unit-box loop_uv is not transposed: {raw}"
@@ -7537,7 +7561,7 @@ mod tests {
         assert_eq!(count_map(&edges["orientation_agrees"], "false"), 0);
 
         let section = leaves_section(&leaves);
-        let row = &section.as_array().expect("a leaf array")[0];
+        let row = &section.as_array().must("a leaf array")[0];
         assert_eq!(row["closed"].as_bool(), Some(true));
         assert_eq!(row["euler_characteristic"].as_usize(), Some(2));
     }
@@ -7546,7 +7570,7 @@ mod tests {
     fn cylinder_reads_its_known_answers() {
         let leaves = [cylinder()];
         let section = leaves_section(&leaves);
-        let row = &section.as_array().expect("a leaf array")[0];
+        let row = &section.as_array().must("a leaf array")[0];
         assert_eq!(row["closed"].as_bool(), Some(true));
         assert_eq!(row["euler_characteristic"].as_usize(), Some(2));
         let faces = faces_section(&leaves, 0.1);
@@ -7555,7 +7579,7 @@ mod tests {
         let edges = edges_section(&leaves);
         let gap = path(&edges, &["side_gap", "stats", "max"])
             .as_f64()
-            .expect("a side gap maximum");
+            .must("a side gap maximum");
         assert!(
             gap < 1.0e-9,
             "the cylinder side quads share their edges: {gap}"
@@ -7565,10 +7589,10 @@ mod tests {
     #[test]
     fn a_plane_cut_box_has_ninety_degree_contact_normals() {
         let leaves = [plain_cube()];
-        let bottom = surface_of(&leaves, (0, 0)).expect("the cut-plane face surface");
-        let side = surface_of(&leaves, (0, 2)).expect("the side face surface");
-        let a = surface_normal(&bottom, [0.5, 0.5]).expect("a bottom normal");
-        let b = surface_normal(&side, [0.5, 0.5]).expect("a side normal");
+        let bottom = surface_of(&leaves, (0, 0)).must("the cut-plane face surface");
+        let side = surface_of(&leaves, (0, 2)).must("the side face surface");
+        let a = surface_normal(&bottom, [0.5, 0.5]).must("a bottom normal");
+        let b = surface_normal(&side, [0.5, 0.5]).must("a side normal");
         let angle = a.cross(b).magnitude().atan2(a.dot(b)).to_degrees();
         assert!(
             (angle - 90.0).abs() < 1.0e-9,
@@ -7582,7 +7606,7 @@ mod tests {
         let faces = faces_section(&leaves, 0.1);
         let corner = path(&faces, &["trim_surface_corner_gap", "stats", "max"])
             .as_f64()
-            .expect("a corner gap maximum");
+            .must("a corner gap maximum");
         assert!(
             corner > 0.1,
             "the transposed loop reads a large gap: {corner}"
@@ -7590,14 +7614,14 @@ mod tests {
         let edges = edges_section(&leaves);
         let raw = path(&edges, &["raw_side_gap", "stats", "max"])
             .as_f64()
-            .expect("a raw side gap maximum");
+            .must("a raw side gap maximum");
         assert!(
             raw > 0.1,
             "the raw shared edge reads the transposition: {raw}"
         );
         let corrected = path(&edges, &["side_gap", "stats", "max"])
             .as_f64()
-            .expect("a corrected side gap maximum");
+            .must("a corrected side gap maximum");
         assert!(
             corrected < 1.0e-9,
             "the corrected shared edge still coincides: {corrected}"
