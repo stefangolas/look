@@ -2555,13 +2555,29 @@ mod tests {
     use truck_shapeops::boolean::contact::nary_contact;
     use truck_shapeops::boolean::trace_census::{EndpointClass, census};
 
-    fn placement() -> Placement {
+    trait TestResultExt<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String>;
+    }
+
+    impl<T> TestResultExt<T> for Option<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestResultExt<T> for Result<T, E> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
+        }
+    }
+
+    fn placement() -> Result<Placement, String> {
         let value = serde_json::json!({
             "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
                             [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         });
-        serde_json::from_value(value).expect("identity placement")
+        serde_json::from_value(value).or_fail("identity placement")
     }
 
     fn square(z: f64, side: f64) -> Vec<ProfileEdge> {
@@ -2633,26 +2649,27 @@ mod tests {
     }
 
     #[test]
-    fn a_two_station_square_loft_is_closed_oriented_and_checked() {
-        let built = build(&square_loft()).expect("loft builds");
+    fn a_two_station_square_loft_is_closed_oriented_and_checked() -> Result<(), String> {
+        let built = build(&square_loft()).or_fail("loft builds")?;
         assert_eq!(built.chi, 2);
         assert!(
             built.k.validate().is_ok(),
             "grid adjacency is a closed ring"
         );
-        assert!((built.k.signed_volume() - 4.0).abs() < 1e-6);
+        assert!((built.k.signed_volume() - 4.0).abs() < 1e-6); // H-3: unit-test tolerance
         assert_eq!(contains(&square_loft(), [0.0, 0.0, 0.5]), Some(true));
         assert_eq!(contains(&square_loft(), [0.0, 0.0, 5.0]), Some(false));
+        Ok(())
     }
 
     #[test]
-    fn a_reversed_recorded_run_is_reoriented_and_the_loft_checks_green() {
+    fn a_reversed_recorded_run_is_reoriented_and_the_loft_checks_green() -> Result<(), String> {
         let spec = SolidSpec::Loft {
             sections: vec![reversed_run_station(0.0), reversed_run_station(1.0)],
             closed: false,
             reconcile: true,
         };
-        let built = build(&spec).expect("the reversed run reorients into a ring");
+        let built = build(&spec).or_fail("the reversed run reorients into a ring")?;
         assert_eq!(built.chi, 2);
         assert!(built.k.validate().is_ok());
         assert_eq!(
@@ -2675,30 +2692,36 @@ mod tests {
         assert_eq!(built.k.vertices.len(), 10);
 
         let recipe = Recipe::Solid(spec);
-        let leaf = super::super::build_leaf(&recipe, &placement()).expect("leaf builds");
-        let verdict = super::super::check_leaf(&leaf, (&recipe, &placement()));
+        let place = placement()?;
+        let leaf = super::super::build_leaf(&recipe, &place).or_fail("leaf builds")?;
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())), "{verdict:?}");
+        Ok(())
     }
 
     #[test]
-    fn a_three_station_loft_builds_and_checks() {
+    fn a_three_station_loft_builds_and_checks() -> Result<(), String> {
         let spec = SolidSpec::Loft {
             sections: vec![square(0.0, 2.0), square(1.0, 2.0), square(2.0, 2.0)],
             closed: false,
             reconcile: true,
         };
         let recipe = Recipe::Solid(spec);
-        let leaf = super::super::build_leaf(&recipe, &placement()).expect("leaf builds");
-        let verdict = super::super::check_leaf(&leaf, (&recipe, &placement()));
+        let place = placement()?;
+        let leaf = super::super::build_leaf(&recipe, &place).or_fail("leaf builds")?;
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
+        Ok(())
     }
 
     #[test]
-    fn the_checker_proves_a_clean_loft() {
+    fn the_checker_proves_a_clean_loft() -> Result<(), String> {
         let recipe = Recipe::Solid(square_loft());
-        let leaf = super::super::build_leaf(&recipe, &placement()).expect("leaf builds");
-        let verdict = super::super::check_leaf(&leaf, (&recipe, &placement()));
+        let place = placement()?;
+        let leaf = super::super::build_leaf(&recipe, &place).or_fail("leaf builds")?;
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
+        Ok(())
     }
 
     #[test]
@@ -2795,7 +2818,7 @@ mod tests {
     }
 
     #[test]
-    fn an_open_section_is_ring_closed_by_the_authored_chord() {
+    fn an_open_section_is_ring_closed_by_the_authored_chord() -> Result<(), String> {
         // The recorded edges of the RZ-00 open sheet do not chain; the authored
         // ring closure is the straight floor chord (D5), never a resample.
         let open = vec![ProfileEdge::Spline {
@@ -2821,9 +2844,10 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let built = build(&spec).expect("an open sheet is closed by its authored chord");
+        let built = build(&spec).or_fail("an open sheet is closed by its authored chord")?;
         assert!(built.k.validate().is_ok());
         assert_eq!(built.chi, 2);
+        Ok(())
     }
 
     #[test]
@@ -2870,20 +2894,20 @@ mod tests {
         );
     }
 
-    fn fixture_part(name: &str) -> PartSpec {
+    fn fixture_part(name: &str) -> Result<PartSpec, String> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("fixtures")
             .join(name);
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        match serde_json::from_str::<TreeNode>(&text).expect("a recorded tree parses") {
-            TreeNode::Part { part } => part,
+        match serde_json::from_str::<TreeNode>(&text).or_fail("a recorded tree parses")? {
+            TreeNode::Part { part } => Ok(part),
             other => panic!("{name} is not a single part: {other:?}"),
         }
     }
 
-    fn leaf_fixture(name: &str) -> SolidSpec {
+    fn leaf_fixture(name: &str) -> Result<SolidSpec, String> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("loop")
@@ -2894,13 +2918,13 @@ mod tests {
             .join(name);
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        serde_json::from_str(&text).expect("a banked leaf SolidSpec parses")
+        serde_json::from_str(&text).or_fail("a banked leaf SolidSpec parses")
     }
 
     /// A real corpus fixture (the RZ-44 recordings, which carry the OCC spline
     /// nets). The banked `tests/fixtures` trees predate the net and stay the
     /// no-net witnesses.
-    fn corpus_part(name: &str) -> PartSpec {
+    fn corpus_part(name: &str) -> Result<PartSpec, String> {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
             .join("corpus")
@@ -2911,23 +2935,23 @@ mod tests {
             .join(name);
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-        match serde_json::from_str::<TreeNode>(&text).expect("a recorded corpus tree parses") {
-            TreeNode::Part { part } => part,
+        match serde_json::from_str::<TreeNode>(&text).or_fail("a recorded corpus tree parses")? {
+            TreeNode::Part { part } => Ok(part),
             other => panic!("{name} is not a single part: {other:?}"),
         }
     }
 
     #[test]
-    fn a_recorded_closed_section_with_a_line_chord_keeps_the_spline_nets() {
+    fn a_recorded_closed_section_with_a_line_chord_keeps_the_spline_nets() -> Result<(), String> {
         // The live tub recording writes each station as an open spline plus
         // the straight closing chord (D5). The authored ring is closed by that
         // chord; the spline wrapper segment must still carry the recorded net.
-        let mut spec = corpus_part("mono_skin.json").solid;
+        let mut spec = corpus_part("mono_skin.json")?.solid;
         if let SolidSpec::Loft { sections, .. } = &mut spec {
             for section in sections {
                 let (first, last) = match section.first() {
                     Some(ProfileEdge::Spline { points, .. }) => {
-                        (points[0], *points.last().expect("points"))
+                        (points[0], *points.last().or_fail("points")?)
                     }
                     _ => continue,
                 };
@@ -2936,7 +2960,8 @@ mod tests {
         } else {
             panic!("the fixture is a loft");
         }
-        let leaf = super::super::build_leaf(&Recipe::Solid(spec), &placement()).expect("leaf");
+        let place = placement()?;
+        let leaf = super::super::build_leaf(&Recipe::Solid(spec), &place).or_fail("leaf")?;
         for (index, face) in leaf.boundary().faces().iter().enumerate() {
             if face
                 .carriers()
@@ -2950,19 +2975,21 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn the_recorded_mono_nets_reach_the_carrier() {
+    fn the_recorded_mono_nets_reach_the_carrier() -> Result<(), String> {
         // RZ-45: the RZ-44 recordings carry the real multi-span OCC nets; the
         // loft admits them (the multi-span knot vector is decomposed span-wise
         // into Bernstein pieces) and every spline band carries the resulting
         // net to R2. No missing-field refusal remains on this pair.
-        let skin = corpus_part("mono_skin.json").solid;
-        let cavity = corpus_part("mono_cavity.json").solid;
+        let skin = corpus_part("mono_skin.json")?.solid;
+        let cavity = corpus_part("mono_cavity.json")?.solid;
+        let place = placement()?;
         let leaves = vec![
-            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
-            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+            super::super::build_leaf(&Recipe::Solid(skin), &place).or_fail("skin leaf")?,
+            super::super::build_leaf(&Recipe::Solid(cavity), &place).or_fail("cavity leaf")?,
         ];
         let carried = leaves[0]
             .boundary()
@@ -3001,14 +3028,14 @@ mod tests {
             .faces()
             .iter()
             .find_map(|face| face.net())
-            .expect("at least one carried net");
+            .or_fail("at least one carried net")?;
         assert!(
             first.degrees().0 >= 3,
             "the recorded cubic span is carried: {:?}",
             first.degrees()
         );
 
-        let contacts = nary_contact(&leaves).expect("the recorded-net pair reaches R2");
+        let contacts = nary_contact(&leaves).or_fail("the recorded-net pair reaches R2")?;
         let mut certified = 0usize;
         let mut refused = 0usize;
         let mut unresolved = 0usize;
@@ -3037,12 +3064,11 @@ mod tests {
         );
         // The authored identity includes the real recorded net (the digest
         // carries the span's degree/knots/controls/weights) and is stable.
-        let again = super::super::build_leaf(
-            &Recipe::Solid(corpus_part("mono_skin.json").solid),
-            &placement(),
-        )
-        .expect("the second skin build");
+        let again =
+            super::super::build_leaf(&Recipe::Solid(corpus_part("mono_skin.json")?.solid), &place)
+                .or_fail("the second skin build")?;
         assert_eq!(again.witness(), leaves[0].witness());
+        Ok(())
     }
 
     /// Reverses the recorded traversal of one profile edge. Used only to derive
@@ -3237,54 +3263,58 @@ mod tests {
         assert!(inside > 0, "the dense membership sample must hit the solid");
     }
 
-    fn proves_on(spec: SolidSpec) {
+    fn proves_on(spec: SolidSpec) -> Result<(), String> {
         let recipe = Recipe::Solid(spec);
-        let leaf = super::super::build_leaf(&recipe, &placement()).expect("loft leaf builds");
-        let verdict = super::super::check_leaf(&leaf, (&recipe, &placement()));
+        let place = placement()?;
+        let leaf = super::super::build_leaf(&recipe, &place).or_fail("loft leaf builds")?;
+        let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())), "{verdict:?}");
+        Ok(())
     }
 
     #[test]
-    fn the_real_closed_mono_skin_leaf_checks_green() {
+    fn the_real_closed_mono_skin_leaf_checks_green() -> Result<(), String> {
         // The D5 acceptance fixture: every section ring is closed by its
         // recorded floor chord.
-        proves_on(fixture_part("mono_skin_closed.json").solid);
+        proves_on(fixture_part("mono_skin_closed.json")?.solid)
     }
 
     #[test]
-    fn the_real_mono_tub_closed_leaf_fixture_checks_green() {
-        proves_on(leaf_fixture("Loft_mono_tub_closed.json"));
+    fn the_real_mono_tub_closed_leaf_fixture_checks_green() -> Result<(), String> {
+        proves_on(leaf_fixture("Loft_mono_tub_closed.json")?)
     }
 
     #[test]
-    fn the_real_open_sheet_fixture_builds_with_the_authored_floor_chord() {
+    fn the_real_open_sheet_fixture_builds_with_the_authored_floor_chord() -> Result<(), String> {
         // RZ-00's diagnosed open sheet: its rings do not chain, so the authored
         // chord is the ruled flat floor. The build succeeds and the certificate
         // is green; nothing is resampled.
-        let spec = leaf_fixture("Loft_001f4e0d8657375f.json");
-        let built = build(&spec).expect("the open sheet builds with its authored chord");
+        let spec = leaf_fixture("Loft_001f4e0d8657375f.json")?;
+        let built = build(&spec).or_fail("the open sheet builds with its authored chord")?;
         assert_eq!(built.chi, 2);
         assert!(built.k.validate().is_ok());
+        Ok(())
     }
 
     #[test]
-    fn the_real_open_skin_and_cavity_fixtures_check_green() {
-        proves_on(fixture_part("mono_skin.json").solid);
-        proves_on(fixture_part("mono_cavity.json").solid);
+    fn the_real_open_skin_and_cavity_fixtures_check_green() -> Result<(), String> {
+        proves_on(fixture_part("mono_skin.json")?.solid)?;
+        proves_on(fixture_part("mono_cavity.json")?.solid)
     }
 
     #[test]
-    fn the_real_mono_pair_names_the_missing_rational_net_twice() {
+    fn the_real_mono_pair_names_the_missing_rational_net_twice() -> Result<(), String> {
         // RZ-39's real-data run: both mono leaves through R1, then the pair
         // through R2, twice. The loft recipes record their spline stations as
         // interpolation samples, not a rational control net, so R2 names that
         // missing field rather than re-deriving a net (D9). The refusal is
         // bit-identical across the two runs (G11).
-        let skin = fixture_part("mono_skin.json").solid;
-        let cavity = fixture_part("mono_cavity.json").solid;
+        let skin = fixture_part("mono_skin.json")?.solid;
+        let cavity = fixture_part("mono_cavity.json")?.solid;
+        let place = placement()?;
         let leaves = vec![
-            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
-            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+            super::super::build_leaf(&Recipe::Solid(skin), &place).or_fail("skin leaf")?,
+            super::super::build_leaf(&Recipe::Solid(cavity), &place).or_fail("cavity leaf")?,
         ];
         let first = nary_contact(&leaves).expect_err("the authored pair carries no net");
         let second = nary_contact(&leaves).expect_err("the second run must agree");
@@ -3299,18 +3329,19 @@ mod tests {
             predicate.contains("missing field") && predicate.contains("rational control net"),
             "the refusal names the missing field: {predicate}"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_reversed_real_station_is_reconciled_by_an_exact_flag() {
+    fn a_reversed_real_station_is_reconciled_by_an_exact_flag() -> Result<(), String> {
         // C1 on real recorded data: reverse one station of the closed mono tub
         // fixture. The authoring must record exactly that station's flag and
         // recover the reference geometry bit-for-bit (the oracle below).
-        let reference_spec = leaf_fixture("Loft_mono_tub_closed.json");
+        let reference_spec = leaf_fixture("Loft_mono_tub_closed.json")?;
         let reversed_spec = reverse_station(&reference_spec, 7);
-        let reference = build(&reference_spec).expect("the reference builds");
+        let reference = build(&reference_spec).or_fail("the reference builds")?;
 
-        let built = build(&reversed_spec).expect("a C1 station reverses by flag");
+        let built = build(&reversed_spec).or_fail("a C1 station reverses by flag")?;
         let flags = built.k.station_reversals();
         assert_eq!(flags.len(), reference.k.station_reversals().len());
         assert!(flags[7], "the reversed station is recorded");
@@ -3321,20 +3352,21 @@ mod tests {
         oracle(&reference, &reversed_spec, &built);
 
         // Idempotence: running the authoring twice changes nothing.
-        let again = build(&reversed_spec).expect("the second run builds");
+        let again = build(&reversed_spec).or_fail("the second run builds")?;
         assert_eq!(again.k.digest(), built.k.digest());
         assert_eq!(again.k.station_reversals(), built.k.station_reversals());
+        Ok(())
     }
 
     #[test]
-    fn the_real_hypercar_body_leaf_reconciles_its_mirrored_seam() {
+    fn the_real_hypercar_body_leaf_reconciles_its_mirrored_seam() -> Result<(), String> {
         // The C1 row's first leaf records each mirrored half in its own
         // traversal. RZ-37 searches the unused runs at each running end and
         // reverses the mirrored half -- the OCCT ThruSections
         // CheckCompatibility origin/edge-count class -- then proves the result
         // against the seam-owned reference construction.
-        let raw = leaf_fixture("Loft_hypercar_body_open_seam.json");
-        let built = build(&raw).expect("the raw body seam reconciles");
+        let raw = leaf_fixture("Loft_hypercar_body_open_seam.json")?;
+        let built = build(&raw).or_fail("the raw body seam reconciles")?;
         assert_eq!(built.chi, 2);
         assert!(built.k.validate().is_ok());
         assert!(built.k.reconciliation_fired());
@@ -3348,24 +3380,25 @@ mod tests {
         );
 
         let repaired = repair_mirror_seam(&raw);
-        let reference = build(&repaired).expect("the seam-owned reference builds");
+        let reference = build(&repaired).or_fail("the seam-owned reference builds")?;
         oracle(&reference, &raw, &built);
 
-        let again = build(&raw).expect("the second run builds");
+        let again = build(&raw).or_fail("the second run builds")?;
         assert_eq!(again.k.digest(), built.k.digest());
+        Ok(())
     }
 
     #[test]
-    fn the_hypercar_body_geometry_passes_the_oracle_once_the_seam_is_owned() {
+    fn the_hypercar_body_geometry_passes_the_oracle_once_the_seam_is_owned() -> Result<(), String> {
         // Real hypercar geometry with its seam-origin decision applied (the
         // owner's decision, not this packet's builder): reverse one station and
         // prove the flag reconciliation recovers the reference construction.
-        let raw = leaf_fixture("Loft_hypercar_body_open_seam.json");
+        let raw = leaf_fixture("Loft_hypercar_body_open_seam.json")?;
         let repaired = repair_mirror_seam(&raw);
-        let reference = build(&repaired).expect("the seam-repaired reference builds");
+        let reference = build(&repaired).or_fail("the seam-repaired reference builds")?;
 
         let reversed = reverse_station(&repaired, 5);
-        let built = build(&reversed).expect("the C1 body station reverses by flag");
+        let built = build(&reversed).or_fail("the C1 body station reverses by flag")?;
         let flags = built.k.station_reversals();
         assert!(flags[5], "the reversed body station is recorded");
         assert!(
@@ -3373,6 +3406,7 @@ mod tests {
             "no other body station is flagged: {flags:?}"
         );
         oracle(&reference, &reversed, &built);
+        Ok(())
     }
 
     /// The authored non-spline faces of one leaf as `(face, loop length, net
@@ -3397,7 +3431,7 @@ mod tests {
     fn measure_bilinear_invariant(
         leaf: &truck_shapeops::boolean::nary::LeafSolid,
         chord_faces: &[usize],
-    ) -> (f64, f64) {
+    ) -> Result<(f64, f64), String> {
         use truck_shapeops::boolean::nary::CarrierClass;
         use truck_shapeops::boolean::nary::carrier_bspline::RationalPatch;
         let faces = leaf.boundary().faces();
@@ -3419,7 +3453,9 @@ mod tests {
                     scale = scale.max(coordinate.abs());
                 }
             }
-            let net = face.net().expect("the chord band carries its authored net");
+            let net = face
+                .net()
+                .or_fail("the chord band carries its authored net")?;
             assert_eq!(
                 net.degrees(),
                 (1, 1),
@@ -3450,12 +3486,12 @@ mod tests {
                 ordered_corners[slot] = *point;
             }
             let authored = RationalPatch::new(net.points().to_vec(), net.weights().to_vec(), 1, 1)
-                .expect("the authored bilinear net admits");
+                .or_fail("the authored bilinear net admits")?;
             let corner_bilinear = RationalPatch::new(ordered_corners.to_vec(), vec![1.0; 4], 1, 1)
-                .expect("the corner bilinear patch admits");
+                .or_fail("the corner bilinear patch admits")?;
             for &(u, v) in &[(0.1, 0.2), (0.25, 0.75), (0.5, 0.5), (0.8, 0.4), (0.9, 0.9)] {
-                let a = authored.eval(u, v).expect("authored sample");
-                let b = corner_bilinear.eval(u, v).expect("bilinear sample");
+                let a = authored.eval(u, v).or_fail("authored sample")?;
+                let b = corner_bilinear.eval(u, v).or_fail("bilinear sample")?;
                 let deviation = norm(sub(a, b));
                 max_deviation = max_deviation.max(deviation);
             }
@@ -3477,17 +3513,18 @@ mod tests {
                 );
             }
         }
-        (max_deviation, scale)
+        Ok((max_deviation, scale))
     }
 
     #[test]
-    fn the_recorded_mono_pair_certifies_every_chord_face() {
+    fn the_recorded_mono_pair_certifies_every_chord_face() -> Result<(), String> {
         use truck_shapeops::boolean::nary::ExhaustivenessTier;
-        let skin = corpus_part("mono_skin.json").solid;
-        let cavity = corpus_part("mono_cavity.json").solid;
+        let skin = corpus_part("mono_skin.json")?.solid;
+        let cavity = corpus_part("mono_cavity.json")?.solid;
+        let place = placement()?;
         let leaves = vec![
-            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
-            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+            super::super::build_leaf(&Recipe::Solid(skin), &place).or_fail("skin leaf")?,
+            super::super::build_leaf(&Recipe::Solid(cavity), &place).or_fail("cavity leaf")?,
         ];
 
         // The measured non-spline structure: 42 skin faces (41 closing-chord
@@ -3526,9 +3563,9 @@ mod tests {
 
         // Route (b): the authored chord net and the corner bilinear agree at
         // interior parameters, and the corner net has no fold.
-        let (skin_deviation, skin_scale) = measure_bilinear_invariant(&leaves[0], &skin_chords);
+        let (skin_deviation, skin_scale) = measure_bilinear_invariant(&leaves[0], &skin_chords)?;
         let (cavity_deviation, cavity_scale) =
-            measure_bilinear_invariant(&leaves[1], &cavity_chords);
+            measure_bilinear_invariant(&leaves[1], &cavity_chords)?;
         let max_deviation = skin_deviation.max(cavity_deviation);
         let scale = skin_scale.max(cavity_scale);
         let tolerance = 1.0e-9 * scale;
@@ -3541,7 +3578,7 @@ mod tests {
              (scale {scale}, tolerance {tolerance:e})"
         );
 
-        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+        let contacts = nary_contact(&leaves).or_fail("the mono pair reaches R2")?;
         let cover = contacts.cover();
         let carrier_refused = cover
             .excluded()
@@ -3601,7 +3638,7 @@ mod tests {
         }
 
         // G11: the real-data run is deterministic.
-        let again = nary_contact(&leaves).expect("the second mono run reaches R2");
+        let again = nary_contact(&leaves).or_fail("the second mono run reaches R2")?;
         assert_eq!(contacts, again, "the mono pair record is bit-identical");
 
         // R3 sees the recovered cells: it now refuses only on the remaining
@@ -3612,11 +3649,11 @@ mod tests {
         let counts = causes
             .iter()
             .find(|line| line.starts_with("exclusion_counts"))
-            .expect("R3 names the exclusion counts");
+            .or_fail("R3 names the exclusion counts")?;
         let tier = causes
             .iter()
             .find(|line| line.starts_with("cover_tier="))
-            .expect("R3 names the incomplete tier");
+            .or_fail("R3 names the incomplete tier")?;
         eprintln!("RZ-49 mono nary_split: {counts} <- {tier}");
         assert!(
             counts.contains("carrier-refused=0"),
@@ -3627,6 +3664,7 @@ mod tests {
             "R3 sees the 177 trace-crossed frontier: {counts}"
         );
         assert_eq!(tier, "cover_tier=incomplete");
+        Ok(())
     }
 
     /// RZ-56: the trace-topology face census on the recorded mono pair. The
@@ -3634,19 +3672,20 @@ mod tests {
     /// (the same 176 trace-crossed cells RZ-49 measured) and emits the per-face
     /// census plus the deterministic aggregate. Two runs must agree (G11).
     #[test]
-    fn the_recorded_mono_pair_trace_census_reads_the_176_crossed_faces() {
-        let skin = corpus_part("mono_skin.json").solid;
-        let cavity = corpus_part("mono_cavity.json").solid;
+    fn the_recorded_mono_pair_trace_census_reads_the_176_crossed_faces() -> Result<(), String> {
+        let skin = corpus_part("mono_skin.json")?.solid;
+        let cavity = corpus_part("mono_cavity.json")?.solid;
+        let place = placement()?;
         let leaves = vec![
-            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
-            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+            super::super::build_leaf(&Recipe::Solid(skin), &place).or_fail("skin leaf")?,
+            super::super::build_leaf(&Recipe::Solid(cavity), &place).or_fail("cavity leaf")?,
         ];
-        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+        let contacts = nary_contact(&leaves).or_fail("the mono pair reaches R2")?;
 
         let first = census(&leaves, &contacts);
         let second = census(&leaves, &contacts);
         assert_eq!(first, second, "G11: the census record is deterministic");
-        let repeated = nary_contact(&leaves).expect("the mono pair reaches R2 again");
+        let repeated = nary_contact(&leaves).or_fail("the mono pair reaches R2 again")?;
         assert_eq!(
             contacts.pairs(),
             repeated.pairs(),
@@ -3750,10 +3789,11 @@ mod tests {
         for (field, class) in first.field_evidence() {
             eprintln!("RZ-56 evidence {field}={}", class.label());
         }
+        Ok(())
     }
 
     #[test]
-    fn the_recorded_engine_cover_leaf_certifies_its_chord_faces() {
+    fn the_recorded_engine_cover_leaf_certifies_its_chord_faces() -> Result<(), String> {
         use truck_shapeops::boolean::nary::ExhaustivenessTier;
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("..")
@@ -3763,9 +3803,9 @@ mod tests {
             .join("f1")
             .join("fixtures")
             .join("engine_cover_sheets.json");
-        let text = std::fs::read_to_string(&path).expect("engine sheets fixture");
+        let text = std::fs::read_to_string(&path).or_fail("engine sheets fixture")?;
         let TreeNode::Boolean { boolean, .. } =
-            serde_json::from_str::<TreeNode>(&text).expect("a boolean tree")
+            serde_json::from_str::<TreeNode>(&text).or_fail("a boolean tree")?
         else {
             panic!("engine sheets is not a boolean");
         };
@@ -3777,8 +3817,8 @@ mod tests {
         };
         // Leaf 0 is the recorded engine-cover skin: 1616 faces with 25
         // non-spline closing-chord quads at 59 + 60k (the census's 25).
-        let leaf = super::super::build_leaf(&Recipe::Solid(operand(&boolean.a)), &placement())
-            .expect("engine sheet leaf");
+        let leaf = super::super::build_leaf(&Recipe::Solid(operand(&boolean.a)), &placement()?)
+            .or_fail("engine sheet leaf")?;
         let nonspline = non_spline_faces(&leaf);
         assert_eq!(nonspline.len(), 25);
         assert_eq!(
@@ -3795,13 +3835,13 @@ mod tests {
             "every engine chord face is a quad with its authored net"
         );
         let chord_faces: Vec<usize> = nonspline.iter().map(|(index, _, _)| *index).collect();
-        let (deviation, scale) = measure_bilinear_invariant(&leaf, &chord_faces);
+        let (deviation, scale) = measure_bilinear_invariant(&leaf, &chord_faces)?;
         assert!(
             deviation <= 1.0e-9 * scale,
             "engine chord bilinear deviation {deviation:e} exceeds tolerance"
         );
         let contacts =
-            nary_contact(std::slice::from_ref(&leaf)).expect("the engine leaf reaches R2");
+            nary_contact(std::slice::from_ref(&leaf)).or_fail("the engine leaf reaches R2")?;
         let cover = contacts.cover();
         let carrier_refused = cover
             .excluded()
@@ -3821,6 +3861,7 @@ mod tests {
                 "engine chord face {index} is a regular cell"
             );
         }
+        Ok(())
     }
 
     /// RZ-74 I4: the interning key is the authored `K` digest. Before interning
@@ -3828,11 +3869,13 @@ mod tests {
     /// change; these variants differ in exactly one mint input each. A collision
     /// would silently merge different leaves, so it is a stop condition.
     #[test]
-    fn the_interning_digest_covers_every_authored_field() {
+    fn the_interning_digest_covers_every_authored_field() -> Result<(), String> {
         use super::super::{CorrespondenceRecord, SplitParameter};
         use std::collections::BTreeSet;
 
-        let base = build(&square_loft()).expect("the digest fixture builds").k;
+        let base = build(&square_loft())
+            .or_fail("the digest fixture builds")?
+            .k;
         assert!(
             base.nets.iter().any(|net| net.is_some()),
             "the fixture carries an authored net"
@@ -3906,13 +3949,14 @@ mod tests {
                 "authored field variant {index} collides under the interning digest"
             );
         }
+        Ok(())
     }
 
     /// RZ-74 I4 (RZ-70 row): the recorded sill trim composition and the
     /// chord-prism form of the same profile are different leaves. Interning must
     /// not merge them, so their digests must differ.
     #[test]
-    fn the_interning_digest_separates_the_rz70_trim_composition() {
+    fn the_interning_digest_separates_the_rz70_trim_composition() -> Result<(), String> {
         use crate::bd_bridge::TreeNode;
 
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -3923,9 +3967,9 @@ mod tests {
             .join("f1")
             .join("fixtures")
             .join("engine_cover_sill_trimmed.json");
-        let text = std::fs::read_to_string(&path).expect("the trimmed sill fixture");
+        let text = std::fs::read_to_string(&path).or_fail("the trimmed sill fixture")?;
         let TreeNode::Part { part } =
-            serde_json::from_str::<TreeNode>(&text).expect("a recorded sill part")
+            serde_json::from_str::<TreeNode>(&text).or_fail("a recorded sill part")?
         else {
             panic!("the sill fixture is not a single part");
         };
@@ -3958,21 +4002,22 @@ mod tests {
             tolerance,
         };
         let trimmed = super::super::build_local(&Recipe::Solid(trimmed_spec.clone()))
-            .expect("the trimmed sill builds");
-        let chord =
-            super::super::build_local(&Recipe::Solid(chord_spec)).expect("the chord prism builds");
+            .or_fail("the trimmed sill builds")?;
+        let chord = super::super::build_local(&Recipe::Solid(chord_spec))
+            .or_fail("the chord prism builds")?;
         assert_ne!(
             trimmed.k.digest(),
             chord.k.digest(),
             "the RZ-70 trim composition must be digest-covered"
         );
         let again = super::super::build_local(&Recipe::Solid(trimmed_spec))
-            .expect("the trimmed sill rebuilds");
+            .or_fail("the trimmed sill rebuilds")?;
         assert_eq!(
             again.k.digest(),
             trimmed.k.digest(),
             "the trim composition digest is deterministic"
         );
+        Ok(())
     }
 
     /// TT-6: the restricted A3.3 transfer on the recorded smallest pair's left
@@ -3980,7 +4025,8 @@ mod tests {
     /// partition -> the planar arrangement -> the five-stage checker -> the
     /// R3-split seam values, twice (L5).
     #[test]
-    fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() {
+    fn the_recorded_mono_pair_left_face_arrangement_is_certified_with_holes() -> Result<(), String>
+    {
         use std::time::Instant;
         use truck_shapeops::boolean::arrangement::exclusion::ResidueCause;
         use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
@@ -3996,13 +4042,14 @@ mod tests {
             merge_pair_arrangements, resolve_pair_arrangement,
         };
 
-        let skin = corpus_part("mono_skin.json").solid;
-        let cavity = corpus_part("mono_cavity.json").solid;
+        let skin = corpus_part("mono_skin.json")?.solid;
+        let cavity = corpus_part("mono_cavity.json")?.solid;
+        let place = placement()?;
         let leaves = vec![
-            super::super::build_leaf(&Recipe::Solid(skin), &placement()).expect("skin leaf"),
-            super::super::build_leaf(&Recipe::Solid(cavity), &placement()).expect("cavity leaf"),
+            super::super::build_leaf(&Recipe::Solid(skin), &place).or_fail("skin leaf")?,
+            super::super::build_leaf(&Recipe::Solid(cavity), &place).or_fail("cavity leaf")?,
         ];
-        let contacts = nary_contact(&leaves).expect("the mono pair reaches R2");
+        let contacts = nary_contact(&leaves).or_fail("the mono pair reaches R2")?;
 
         // G-1 Stage 0: the cover R3 receives today, before any graded change.
         // The cover R3 consumes is the R2 tree cover until the TT-6B ladder
@@ -4100,7 +4147,7 @@ mod tests {
         let chain = pair
             .outcome()
             .chain()
-            .expect("the smallest pair carries a chain");
+            .or_fail("the smallest pair carries a chain")?;
         assert_eq!(chain.len(), 1);
         assert_eq!(chain.graph_cell_count(), 1);
         let incidence = FaceIncidencePair::new(pair.left(), pair.right());
@@ -4109,8 +4156,8 @@ mod tests {
         // escalates only this pair until the residue is a thin cause-labelled
         // excised band; no global budget pin is introduced.
         let first_ladder_started = Instant::now();
-        let ladder =
-            ladder_real_pair(&leaves, chain, incidence).expect("the per-pair budget ladder runs");
+        let ladder = ladder_real_pair(&leaves, chain, incidence)
+            .or_fail("the per-pair budget ladder runs")?;
         eprintln!(
             "TH-1 phase first_ladder_ms={:.1}",
             first_ladder_started.elapsed().as_secs_f64() * 1.0e3
@@ -4122,7 +4169,7 @@ mod tests {
         eprintln!("TT-6.1 L1 {}", ladder.summary_line());
         let selected = ladder
             .selected()
-            .expect("the ladder selects an honest rung");
+            .or_fail("the ladder selects an honest rung")?;
         assert_eq!(
             selected.budget(),
             REAL_PAIR_SUBDIVISIONS,
@@ -4162,7 +4209,7 @@ mod tests {
         let resolve_started = Instant::now();
         let pair_arrangement =
             resolve_pair_arrangement(census, chain, incidence, &leaves, selected.budget())
-                .expect("the planar arrangement assembles");
+                .or_fail("the planar arrangement assembles")?;
         eprintln!(
             "TH-1 phase resolve_ms={:.1}",
             resolve_started.elapsed().as_secs_f64() * 1.0e3
@@ -4272,7 +4319,7 @@ mod tests {
         // five-stage verdicts plus the cross-pair invariants).
         let merge_started = Instant::now();
         let merged = merge_pair_arrangements(vec![pair_arrangement.clone()])
-            .expect("the resolved pair merges into the global cover");
+            .or_fail("the resolved pair merges into the global cover")?;
         let merged_verdict = check_merged_face_arrangement(&merged);
         eprintln!(
             "TH-1 phase merge_ms={:.1}",
@@ -4452,7 +4499,7 @@ mod tests {
         // stop rule is exercised above, and census determinism is per rung.
         let determinism_started = Instant::now();
         let selected_census_again = census_real_pair(&leaves, chain, incidence, selected.budget())
-            .expect("the selected rung re-runs");
+            .or_fail("the selected rung re-runs")?;
         assert_eq!(
             selected.census(),
             &selected_census_again,
@@ -4461,10 +4508,10 @@ mod tests {
         let smallest = ladder
             .rungs()
             .first()
-            .expect("the ladder carries its smallest rung");
+            .or_fail("the ladder carries its smallest rung")?;
         assert_eq!(smallest.budget(), LADDER_BUDGETS[0]);
         let smallest_again = census_real_pair(&leaves, chain, incidence, LADDER_BUDGETS[0])
-            .expect("the smallest rung re-runs");
+            .or_fail("the smallest rung re-runs")?;
         assert_eq!(
             smallest.census(),
             &smallest_again,
@@ -4477,7 +4524,7 @@ mod tests {
             &leaves,
             selected.budget(),
         )
-        .expect("the second planar arrangement assembles");
+        .or_fail("the second planar arrangement assembles")?;
         assert_eq!(
             pair_arrangement, pair_again,
             "L5: the ladder-selected arrangement and its regular leaves are bit-identical"
@@ -4485,7 +4532,7 @@ mod tests {
         let verdict_again = check_face_arrangement(&pair_again.certificate);
         assert_eq!(verdict, verdict_again, "L5: the verdict is bit-identical");
         let merged_again =
-            merge_pair_arrangements(vec![pair_again]).expect("the second merge runs");
+            merge_pair_arrangements(vec![pair_again]).or_fail("the second merge runs")?;
         assert_eq!(
             merged, merged_again,
             "L5: the merged cover is bit-identical"
@@ -4512,14 +4559,16 @@ mod tests {
             certificate.record().len(),
             certificate.fingerprint()
         );
+        Ok(())
     }
 
     #[test]
-    fn reconciliation_is_idempotent_and_fires_on_zero_previously_passing_rows() {
+    fn reconciliation_is_idempotent_and_fires_on_zero_previously_passing_rows() -> Result<(), String>
+    {
         // The idempotence witness: every previously-passing loft still authors
         // exactly the same K and records no reversal, twice in a row.
         for name in ["Loft_mono_tub_closed.json", "Loft_001f4e0d8657375f.json"] {
-            let spec = leaf_fixture(name);
+            let spec = leaf_fixture(name)?;
             let first = build(&spec).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             let second = build(&spec).unwrap_or_else(|e| panic!("{name}: {e:?}"));
             assert!(
@@ -4532,6 +4581,7 @@ mod tests {
             );
             assert_eq!(first.k.digest(), second.k.digest(), "{name} is idempotent");
         }
+        Ok(())
     }
 }
 
