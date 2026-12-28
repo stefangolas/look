@@ -1136,8 +1136,7 @@ impl ResultTable {
             if !face.holes.is_empty() && matches!(face.carrier, FaceCarrier::Plane { .. }) {
                 if emit_holed_planar_circular_collars(
                     &mut pts,
-                    &face.outer,
-                    &face.holes,
+                    (&face.outer, &face.holes),
                     &face.carrier,
                     &self.edges,
                     &seg_circle_edge,
@@ -3217,17 +3216,16 @@ fn emit_planar_open_arc_wings(
 /// chamfered/filleted washer, flange, or bored plate), then triangulates only
 /// the remaining straight-edged inner annulus so circular rims have zero chord
 /// sagitta on coplanar Boolean re-entry.
-#[allow(clippy::too_many_arguments)]
 fn emit_holed_planar_circular_collars(
     pts: &mut Vec<[f64; 3]>,
-    outer: &[usize],
-    holes: &[Vec<usize>],
+    loops: (&[usize], &[Vec<usize>]),
     carrier: &FaceCarrier,
     edges: &[ResultEdge],
     seg_circle_edge: &HashMap<(usize, usize), usize>,
     twin_face: &HashMap<(usize, usize), usize>,
     face_inputs: &mut Vec<LeafFaceInput>,
 ) -> bool {
+    let (outer, holes) = loops;
     let FaceCarrier::Plane {
         origin,
         normal,

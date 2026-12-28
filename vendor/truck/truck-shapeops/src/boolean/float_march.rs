@@ -1446,11 +1446,8 @@ where
         right,
         start,
         direction,
-        inside_left,
-        inside_right,
-        met_arc,
-        tau_in,
-        MarchStepConfig::legacy(),
+        (inside_left, inside_right, met_arc),
+        (tau_in, MarchStepConfig::legacy()),
     )
 }
 
@@ -1512,22 +1509,23 @@ fn cofactor_predictor_4d(
 ///
 /// Uses Theorem 4.6 4-D cofactor tangent prediction feeding the orthogonal-plane
 /// corrector (with conditioned 3×3 monotone rescue on difficult crossings).
-#[allow(clippy::too_many_arguments)]
-pub fn march_intersection_with<S0, S1>(
+pub fn march_intersection_with<S0, S1, FL, FR, FM>(
     left: &S0,
     right: &S1,
     start: ([f64; 2], [f64; 2]),
     direction: Vector3,
-    inside_left: impl Fn([f64; 2]) -> bool,
-    inside_right: impl Fn([f64; 2]) -> bool,
-    met_arc: impl Fn(Point3) -> bool,
-    tau_in: f64,
-    config: MarchStepConfig,
+    predicates: (FL, FR, FM),
+    step: (f64, MarchStepConfig),
 ) -> MarchOutcome
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
+    FL: Fn([f64; 2]) -> bool,
+    FR: Fn([f64; 2]) -> bool,
+    FM: Fn(Point3) -> bool,
 {
+    let (inside_left, inside_right, met_arc) = predicates;
+    let (tau_in, config) = step;
     march_intersection_core(
         left,
         right,
@@ -2389,11 +2387,8 @@ mod tests {
             &plane,
             (start_uv0, start_uv1),
             dir,
-            cyl_domain,
-            unit_domain,
-            |_| false,
-            0.1,
-            MarchStepConfig::legacy(),
+            (cyl_domain, unit_domain, |_| false),
+            (0.1, MarchStepConfig::legacy()),
         );
         let sag_tol = 1.0e-2;
         let adaptive = march_intersection_with(
@@ -2401,18 +2396,18 @@ mod tests {
             &plane,
             (start_uv0, start_uv1),
             dir,
-            cyl_domain,
-            unit_domain,
-            |_| false,
-            0.1,
-            MarchStepConfig {
-                h_init: H_INIT,
-                h_max: 50.0,
-                sag_tol: Some(sag_tol),
-                left_uv_span: [FRAC_PI_2, 200.0],
-                right_uv_span: [1.0, 1.0],
-                start_on_boundary: false,
-            },
+            (cyl_domain, unit_domain, |_| false),
+            (
+                0.1,
+                MarchStepConfig {
+                    h_init: H_INIT,
+                    h_max: 50.0,
+                    sag_tol: Some(sag_tol),
+                    left_uv_span: [FRAC_PI_2, 200.0],
+                    right_uv_span: [1.0, 1.0],
+                    start_on_boundary: false,
+                },
+            ),
         );
         assert_eq!(legacy.stop, MarchStop::LeftDomain);
         assert_eq!(adaptive.stop, MarchStop::LeftDomain);
@@ -2455,18 +2450,22 @@ mod tests {
             &plane,
             ([0.0, 0.0], [0.5 * (radius + 1.0), 0.5]),
             Vector3::new(0.0, 1.0, 0.0),
-            |uv: [f64; 2]| !half_turn || (0.0..=PI).contains(&uv[0]),
-            unit_domain,
-            |_| false,
-            0.1,
-            MarchStepConfig {
-                h_init: H_INIT,
-                h_max: 50.0,
-                sag_tol: Some(1.0e-2),
-                left_uv_span: [2.0 * PI, 1.0],
-                right_uv_span: [1.0, 1.0],
-                start_on_boundary,
-            },
+            (
+                |uv: [f64; 2]| !half_turn || (0.0..=PI).contains(&uv[0]),
+                unit_domain,
+                |_| false,
+            ),
+            (
+                0.1,
+                MarchStepConfig {
+                    h_init: H_INIT,
+                    h_max: 50.0,
+                    sag_tol: Some(1.0e-2), // H-3: unit-test fixture
+                    left_uv_span: [2.0 * PI, 1.0],
+                    right_uv_span: [1.0, 1.0],
+                    start_on_boundary,
+                },
+            ),
         )
     }
 
@@ -2521,18 +2520,18 @@ mod tests {
             &plane,
             ([0.0, 0.0], [500.0 / 600.0, 300.0 / 600.0]),
             Vector3::new(0.0, 1.0, 0.0),
-            |_| true,
-            unit_domain,
-            |_| false,
-            0.1,
-            MarchStepConfig {
-                h_init: H_INIT,
-                h_max: 50.0,
-                sag_tol: Some(1.0e-2),
-                left_uv_span: [2.0 * PI, 100.0],
-                right_uv_span: [1.0, 1.0],
-                start_on_boundary: false,
-            },
+            (|_| true, unit_domain, |_| false),
+            (
+                0.1,
+                MarchStepConfig {
+                    h_init: H_INIT,
+                    h_max: 50.0,
+                    sag_tol: Some(1.0e-2), // H-3: unit-test fixture
+                    left_uv_span: [2.0 * PI, 100.0],
+                    right_uv_span: [1.0, 1.0],
+                    start_on_boundary: false,
+                },
+            ),
         );
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
         assert_on_both(&cyl, &plane, &outcome);

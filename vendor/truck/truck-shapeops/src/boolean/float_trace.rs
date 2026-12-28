@@ -56,7 +56,6 @@ fn march_step_config(left: &SharedSurface, right: &SharedSurface) -> MarchStepCo
 /// M3 scalar SSI fast path for curved-vs-affine-planar pairs (Theorem 4.3),
 /// falling back cleanly to general 4-D `march_intersection_with` on any
 /// singular/ambiguous exit.
-#[allow(clippy::too_many_arguments)]
 fn march_pair_with_scalar(
     left: &SharedSurface,
     right: &SharedSurface,
@@ -64,9 +63,9 @@ fn march_pair_with_scalar(
     direction: Vector3,
     inside_left: impl Fn([f64; 2]) -> bool,
     inside_right: impl Fn([f64; 2]) -> bool,
-    tau_in: f64,
-    march_cfg: MarchStepConfig,
+    step: (f64, MarchStepConfig),
 ) -> MarchOutcome {
+    let (tau_in, march_cfg) = step;
     let min_len = march_cfg.h_min();
     let left_planar = affine_planar(left);
     let right_planar = affine_planar(right);
@@ -76,14 +75,10 @@ fn march_pair_with_scalar(
             let out = super::scalar_ssi::march_scalar_ssi(
                 left,
                 &imp,
-                start.0,
-                start.1,
+                (start.0, start.1),
                 direction,
-                &inside_left,
-                &inside_right,
-                |p| right.project_planar(p),
-                tau_in,
-                march_cfg,
+                (&inside_left, &inside_right, |p| right.project_planar(p)),
+                (tau_in, march_cfg),
             );
             if out.points.len() >= 2
                 && out.length > min_len
@@ -106,14 +101,10 @@ fn march_pair_with_scalar(
             let out = super::scalar_ssi::march_scalar_ssi(
                 right,
                 &imp,
-                start.1,
-                start.0,
+                (start.1, start.0),
                 direction,
-                &inside_right,
-                &inside_left,
-                |p| left.project_planar(p),
-                tau_in,
-                swapped_cfg,
+                (&inside_right, &inside_left, |p| left.project_planar(p)),
+                (tau_in, swapped_cfg),
             );
             if out.points.len() >= 2
                 && out.length > min_len
@@ -151,11 +142,8 @@ fn march_pair_with_scalar(
         right,
         start,
         direction,
-        inside_left,
-        inside_right,
-        |_| false,
-        tau_in,
-        march_cfg,
+        (inside_left, inside_right, |_| false),
+        (tau_in, march_cfg),
     )
 }
 use super::nary::{FacePairContact, FaceRef, LeafSolid};
@@ -798,33 +786,30 @@ where
 {
     edge_face_roots_inner(
         edge,
-        from,
-        to,
+        (from, to),
         other,
         inside,
         |p, _| project(p),
         |_, _| true,
-        false,
-        tau_in,
+        (false, tau_in),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
 fn edge_face_roots_inner<S0, S1>(
     edge: &S0,
-    from: [f64; 2],
-    to: [f64; 2],
+    span: ([f64; 2], [f64; 2]),
     other: &S1,
     inside: impl Fn([f64; 2]) -> bool,
     project_hinted: impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]>,
     sample_near: impl Fn(Point3, f64) -> bool,
-    gate_solves: bool,
-    tau_in: f64,
+    config: (bool, f64),
 ) -> Vec<EdgeFaceRoot>
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
+    let (from, to) = span;
+    let (gate_solves, tau_in) = config;
     let other_domain = surface_domain_of(other);
     let other_u_span = (other_domain.u[1] - other_domain.u[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
     let other_v_span = (other_domain.v[1] - other_domain.v[0]).abs().max(1.0e-12); // H-3: non-zero UV domain span floor
@@ -3831,14 +3816,12 @@ fn edge_face_roots_fast(
     };
     edge_face_roots_inner(
         edge,
-        from,
-        to,
+        (from, to),
         other,
         inside,
         move |p, hint| project_hinted(p, hint),
         sample_near,
-        true,
-        tau_in,
+        (true, tau_in),
     )
 }
 
@@ -5292,8 +5275,7 @@ fn trace_operands_inner(
                     direction,
                     left_data.inside(),
                     right_data.inside(),
-                    tau_in,
-                    march_cfg,
+                    (tau_in, march_cfg),
                 )
             }))
         });
@@ -5597,8 +5579,7 @@ fn trace_operands_inner(
                         direction,
                         left_data.inside(),
                         right_data.inside(),
-                        tau_in,
-                        march_cfg,
+                        (tau_in, march_cfg),
                     )
                 }
             };
@@ -5658,10 +5639,8 @@ fn trace_operands_inner(
                     &pair,
                     stop,
                     &marched,
-                    &seeds,
-                    &seed_index,
-                    left_data,
-                    right_data,
+                    (&seeds, &seed_index),
+                    (left_data, right_data),
                     tau_in,
                     &mut fresh_exit,
                 );
@@ -6590,18 +6569,17 @@ impl SeedFaceIndex {
 /// identity band. Beyond the band the exit keeps a fresh name at its true
 /// position (the march point), and `beyond_band` is set so the caller does
 /// not report the end as an unmatched exit.
-#[allow(clippy::too_many_arguments)]
 fn match_exit_seed<'a>(
     pair: &(FaceKey, FaceKey),
     stop: MarchStop,
     marched: &MarchOutcome,
-    seeds: &'a [EdgeFaceSeed],
-    index: &SeedFaceIndex,
-    left_data: &FaceData,
-    right_data: &FaceData,
+    seed_set: (&'a [EdgeFaceSeed], &SeedFaceIndex),
+    surfaces: (&FaceData, &FaceData),
     tau_in: f64,
     beyond_band: &mut bool,
 ) -> Option<&'a EdgeFaceSeed> {
+    let (seeds, index) = seed_set;
+    let (left_data, right_data) = surfaces;
     super::witness::event("ran", "match_exit_seed"); // @witness(ran.match_exit_seed)
     *beyond_band = false;
     let exit_face = if stop == MarchStop::LeftDomain {
@@ -7156,10 +7134,8 @@ mod tests {
             &pair,
             MarchStop::LeftDomain,
             &exit,
-            &seeds,
-            &SeedFaceIndex::new(&seeds),
-            &data,
-            &data,
+            (&seeds, &SeedFaceIndex::new(&seeds)),
+            (&data, &data),
             tau_in,
             &mut false,
         );
@@ -7172,10 +7148,8 @@ mod tests {
             &pair,
             MarchStop::LeftDomain,
             &exit,
-            &changed,
-            &SeedFaceIndex::new(&changed),
-            &data,
-            &data,
+            (&changed, &SeedFaceIndex::new(&changed)),
+            (&data, &data),
             tau_in,
             &mut false,
         );
