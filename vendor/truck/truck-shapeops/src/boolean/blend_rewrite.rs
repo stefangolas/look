@@ -1,5 +1,4 @@
 #![deny(clippy::unwrap_used)]
-#![allow(missing_docs)]
 
 //! Step 3 P2–P5: Analytic Boundary Rewriting over [`ResultTable`].
 //!

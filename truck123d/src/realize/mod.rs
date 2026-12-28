@@ -736,8 +736,14 @@ pub fn first_not_built_link() -> Option<String> {
         .join("tests")
         .join("fixtures")
         .join("mono_skin.json");
-    let text = std::fs::read_to_string(&path).expect("mono_skin.json is readable");
-    let tree: TreeNode = serde_json::from_str(&text).expect("a recorded construction tree parses");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(err) => return Some(format!("mono_skin.json unreadable: {err}")),
+    };
+    let tree: TreeNode = match serde_json::from_str(&text) {
+        Ok(tree) => tree,
+        Err(err) => return Some(format!("mono_skin.json invalid: {err}")),
+    };
     match realize_tree(&tree) {
         Err(refusal) if refusal.backing() == Backing::NotBuilt => Some(
             refusal
