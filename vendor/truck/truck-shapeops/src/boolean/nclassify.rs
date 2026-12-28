@@ -156,13 +156,19 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
     let any_pruned = pruned.iter().any(|&flag| flag);
 
     lap("fragment_graph");
-    let (adjacency, authored_edges, trace_edges, unpaired_cells, also_cells, also_flips) =
-        fragment_graph_and_partner_sets(
-            fragments,
-            if any_pruned { &pruned } else { &[] },
-            true,
-            true,
-        );
+    let FragmentGraphOutput {
+        adjacency,
+        authored_edges,
+        trace_edges,
+        unpaired_cells,
+        also_cells,
+        also_flips,
+    } = fragment_graph_and_partner_sets(
+        fragments,
+        if any_pruned { &pruned } else { &[] },
+        true,
+        true,
+    );
     lap("partner_sets");
     let checked: Vec<Vec<GraphEdge>> = adjacency
         .iter()
@@ -1470,29 +1476,34 @@ pub(crate) fn crosses(
             .is_some_and(|set| set.contains(bit))
 }
 
+struct FragmentGraphOutput {
+    adjacency: Vec<Vec<GraphEdge>>,
+    authored_edges: usize,
+    trace_edges: usize,
+    unpaired_cells: usize,
+    also_cells: rustc_hash::FxHashSet<(usize, u64, u64)>,
+    also_flips: rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
+}
+
 pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
-    let (adjacency, authored, trace, unpaired, _, _) =
-        fragment_graph_and_partner_sets(fragments, &[], false, false);
-    (adjacency, authored, trace, unpaired)
+    let out = fragment_graph_and_partner_sets(fragments, &[], false, false);
+    (
+        out.adjacency,
+        out.authored_edges,
+        out.trace_edges,
+        out.unpaired_cells,
+    )
 }
 
 /// Single-pass builder for the fragment graph together with partner-set cells
 /// (`also_cells`, `also_flips`) and disagreeing-partner trace cells, avoiding
 /// repeated fragment edge allocations and redundant hash tables.
-#[allow(clippy::type_complexity)]
 fn fragment_graph_and_partner_sets(
     fragments: &Fragments,
     pruned: &[bool],
     check_partner_set: bool,
     check_partner_disagree: bool,
-) -> (
-    Vec<Vec<GraphEdge>>,
-    usize,
-    usize,
-    usize,
-    rustc_hash::FxHashSet<(usize, u64, u64)>,
-    rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
-) {
+) -> FragmentGraphOutput {
     type UseEntry = (usize, CellSegmentSource, Option<usize>);
     enum EdgeUse {
         One(UseEntry),
@@ -1614,14 +1625,14 @@ fn fragment_graph_and_partner_sets(
         }
         push_bidirectional(&mut adjacency, left, right, kind, (from, to), partner);
     }
-    (
+    FragmentGraphOutput {
         adjacency,
         authored_edges,
         trace_edges,
         unpaired_cells,
         also_cells,
         also_flips,
-    )
+    }
 }
 
 /// The union of every face enclosure of one leaf: a certified enclosure of the
@@ -2516,22 +2527,34 @@ fn conflict_face(fragments: &Fragments, index: usize) -> u32 {
         .map_or(0, |geometry| geometry.provenance().face())
 }
 
-#[allow(clippy::too_many_arguments)]
+struct PropagateInputs<'a> {
+    fragments: &'a Fragments,
+    leaves: &'a [LeafSolid],
+    owners: &'a [usize],
+    adjacency: &'a [Vec<GraphEdge>],
+    components: &'a [Vec<usize>],
+    enclosures: &'a [Option<[[f64; 3]; 2]>],
+    also_flips: &'a rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
+}
+
 fn propagate_with_parents(
-    fragments: &Fragments,
-    leaves: &[LeafSolid],
-    owners: &[usize],
-    adjacency: &[Vec<GraphEdge>],
-    components: &[Vec<usize>],
-    enclosures: &[Option<[[f64; 3]; 2]>],
+    inputs: &PropagateInputs<'_>,
     exclude: Option<(usize, u64, u64)>,
-    also_flips: &rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
 ) -> (
     Vec<Vec<Option<bool>>>,
     Vec<Option<ParentEdge>>,
     Vec<(usize, usize)>,
     Option<PendingConflict>,
 ) {
+    let PropagateInputs {
+        fragments,
+        leaves,
+        owners,
+        adjacency,
+        components,
+        enclosures,
+        also_flips,
+    } = *inputs;
     let leaf_count = leaves.len();
     let mut labels: Vec<Vec<Option<bool>>> = Vec::with_capacity(fragments.len());
     for &owner in owners {
@@ -2688,20 +2711,23 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
                 .map_or(0, |geometry| geometry.provenance().leaf()),
         );
     }
-    let (adjacency, _authored, _trace, _unpaired, _also_cells, also_flips) =
-        fragment_graph_and_partner_sets(fragments, &[], false, true);
+    let FragmentGraphOutput {
+        adjacency,
+        also_flips,
+        ..
+    } = fragment_graph_and_partner_sets(fragments, &[], false, true);
     let enclosures: Vec<Option<[[f64; 3]; 2]>> = leaves.iter().map(leaf_enclosure).collect();
     let components = fragment_components(&owners, &adjacency, leaf_count);
-    let (labels, parents, seeds, pending) = propagate_with_parents(
+    let propagate_inputs = PropagateInputs {
         fragments,
         leaves,
-        &owners,
-        &adjacency,
-        &components,
-        &enclosures,
-        None,
-        &also_flips,
-    );
+        owners: &owners,
+        adjacency: &adjacency,
+        components: &components,
+        enclosures: &enclosures,
+        also_flips: &also_flips,
+    };
+    let (labels, parents, seeds, pending) = propagate_with_parents(&propagate_inputs, None);
 
     let Some(pending) = pending else {
         return ConflictCensus {
@@ -2737,14 +2763,8 @@ pub fn nary_conflict_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Conf
         incoming_labels: pending.incoming,
     };
     let (alternate_labels, _parents, _seeds, _none) = propagate_with_parents(
-        fragments,
-        leaves,
-        &owners,
-        &adjacency,
-        &components,
-        &enclosures,
+        &propagate_inputs,
         Some((left_leaf, pending.cell.0, pending.cell.1)),
-        &also_flips,
     );
     ConflictCensus {
         conflict: Some(site),
@@ -3306,8 +3326,11 @@ mod tests {
             vec![],
         );
         let fragments = Fragments::new(vec![left, right]);
-        let (_, _, _, _, cells, flips) =
-            super::fragment_graph_and_partner_sets(&fragments, &[], true, true);
+        let super::FragmentGraphOutput {
+            also_cells: cells,
+            also_flips: flips,
+            ..
+        } = super::fragment_graph_and_partner_sets(&fragments, &[], true, true);
         assert!(cells.contains(&(0, 1, 2)));
         let set = flips
             .get(&(0, 1, 2))
