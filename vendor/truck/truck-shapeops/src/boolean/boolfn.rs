@@ -309,6 +309,27 @@ impl BoolFn {
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::{BoolFn, Expr, Signature};
     use crate::boolean::{BoolOp, State};
 
@@ -372,7 +393,7 @@ mod tests {
         ]);
         let f = BoolFn::new(expr);
         let falses: std::collections::BTreeSet<usize> = [2].into_iter().collect();
-        let (pruned, kept) = f.prune_false(&falses).expect("survives");
+        let (pruned, kept) = f.prune_false(&falses).must("survives");
         assert_eq!(kept, vec![0, 1, 3]);
         for bits in 0..8u8 {
             let b0 = bits & 1 != 0;

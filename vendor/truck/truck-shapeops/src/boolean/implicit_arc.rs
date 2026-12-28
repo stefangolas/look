@@ -737,15 +737,17 @@ impl ImplicitArc {
                 pts.push(p_start);
             }
             subdivide_chart_polyline(
-                chart,
-                dag,
-                self.surfaces,
+                &PolylineSubdivCtx {
+                    chart,
+                    dag,
+                    surfaces: self.surfaces,
+                    max_chord_err: max_chord_err.max(1.0e-9), // H-3: chord error floor
+                    newton_tol,
+                },
                 chart.domain[0],
                 chart.domain[1],
                 p_start,
                 p_end,
-                max_chord_err.max(1.0e-9),
-                newton_tol,
                 0,
                 &mut pts,
             )?;
@@ -754,51 +756,36 @@ impl ImplicitArc {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn subdivide_chart_polyline(
-    chart: &ImplicitChart,
-    dag: &SurfaceDag,
+struct PolylineSubdivCtx<'a> {
+    chart: &'a ImplicitChart,
+    dag: &'a SurfaceDag,
     surfaces: (SurfaceId, SurfaceId),
+    max_chord_err: f64,
+    newton_tol: f64,
+}
+
+fn subdivide_chart_polyline(
+    ctx: &PolylineSubdivCtx<'_>,
     t0: f64,
     t1: f64,
     p0: [f64; 3],
     p1: [f64; 3],
-    max_chord_err: f64,
-    newton_tol: f64,
     depth: usize,
     out: &mut Vec<[f64; 3]>,
 ) -> Result<(), ImplicitArcError> {
     let t_mid = 0.5 * (t0 + t1);
-    let mid = chart.eval1(dag, surfaces.0, surfaces.1, t_mid, newton_tol)?;
+    let mid = ctx.chart.eval1(
+        ctx.dag,
+        ctx.surfaces.0,
+        ctx.surfaces.1,
+        t_mid,
+        ctx.newton_tol,
+    )?;
     let chord_mid = scale(add(p0, p1), 0.5);
     let sag = norm(sub(mid.point, chord_mid));
-    if sag > max_chord_err && depth < 6 {
-        subdivide_chart_polyline(
-            chart,
-            dag,
-            surfaces,
-            t0,
-            t_mid,
-            p0,
-            mid.point,
-            max_chord_err,
-            newton_tol,
-            depth + 1,
-            out,
-        )?;
-        subdivide_chart_polyline(
-            chart,
-            dag,
-            surfaces,
-            t_mid,
-            t1,
-            mid.point,
-            p1,
-            max_chord_err,
-            newton_tol,
-            depth + 1,
-            out,
-        )?;
+    if sag > ctx.max_chord_err && depth < 6 {
+        subdivide_chart_polyline(ctx, t0, t_mid, p0, mid.point, depth + 1, out)?;
+        subdivide_chart_polyline(ctx, t_mid, t1, mid.point, p1, depth + 1, out)?;
     } else {
         out.push(p1);
     }

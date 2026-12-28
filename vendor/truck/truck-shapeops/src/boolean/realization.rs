@@ -394,6 +394,31 @@ mod tests {
     use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::{NurbsSurface, SearchNearestParameter};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     use crate::boolean::float_cover::{net_surface, quad_surface_from_corners};
     use crate::boolean::float_trace::clamp_overshoot;
     use crate::boolean::nary::RationalNet;
@@ -403,28 +428,28 @@ mod tests {
             .join("tests/fixtures/m017_realization_triangle.json");
         let text = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-        serde_json::from_str(&text).expect("the m017 realization fixture is JSON")
+        serde_json::from_str(&text).must("the m017 realization fixture is JSON")
     }
 
     fn uv(value: &Value) -> [f64; 2] {
         [
-            value[0].as_f64().expect("fixture u"),
-            value[1].as_f64().expect("fixture v"),
+            value[0].as_f64().must("fixture u"),
+            value[1].as_f64().must("fixture v"),
         ]
     }
 
     fn point(value: &Value) -> [f64; 3] {
         [
-            value[0].as_f64().expect("fixture x"),
-            value[1].as_f64().expect("fixture y"),
-            value[2].as_f64().expect("fixture z"),
+            value[0].as_f64().must("fixture x"),
+            value[1].as_f64().must("fixture y"),
+            value[2].as_f64().must("fixture z"),
         ]
     }
 
     fn face<'a>(fixture: &'a Value, leaf: usize, index: u32) -> &'a Value {
         fixture["faces"]
             .as_array()
-            .expect("fixture faces")
+            .must("fixture faces")
             .iter()
             .find(|face| {
                 face["leaf"].as_u64() == Some(leaf as u64)
@@ -435,38 +460,38 @@ mod tests {
 
     fn surface(face: &Value) -> NurbsSurface<Vector4> {
         if let Some(net) = face.get("net") {
-            let net_value = |key: &str| net[key].as_array().expect("fixture net array");
+            let net_value = |key: &str| net[key].as_array().must("fixture net array");
             let knots_u: Vec<f64> = net_value("knots_u")
                 .iter()
-                .map(|value| value.as_f64().expect("knot"))
+                .map(|value| value.as_f64().must("knot"))
                 .collect();
             let knots_v: Vec<f64> = net_value("knots_v")
                 .iter()
-                .map(|value| value.as_f64().expect("knot"))
+                .map(|value| value.as_f64().must("knot"))
                 .collect();
             let points: Vec<[f64; 3]> = net_value("points").iter().map(point).collect();
             let weights: Vec<f64> = net_value("weights")
                 .iter()
-                .map(|value| value.as_f64().expect("weight"))
+                .map(|value| value.as_f64().must("weight"))
                 .collect();
             let net = RationalNet::from_parts(
-                net["degree_u"].as_u64().expect("degree u") as usize,
-                net["degree_v"].as_u64().expect("degree v") as usize,
+                net["degree_u"].as_u64().must("degree u") as usize,
+                net["degree_v"].as_u64().must("degree v") as usize,
                 knots_u,
                 knots_v,
                 points,
                 weights,
                 face["trim"]
                     .as_array()
-                    .expect("trim")
+                    .must("trim")
                     .iter()
                     .map(uv)
                     .collect(),
             )
-            .expect("the fixture net admits");
-            net_surface(&net).expect("the fixture net converts")
+            .must("the fixture net admits");
+            net_surface(&net).must("the fixture net converts")
         } else {
-            let quad = face["quad"].as_array().expect("fixture quad");
+            let quad = face["quad"].as_array().must("fixture quad");
             quad_surface_from_corners([
                 point(&quad[0]),
                 point(&quad[1]),
@@ -479,7 +504,7 @@ mod tests {
     fn trim(face: &Value) -> Vec<[f64; 2]> {
         face["trim"]
             .as_array()
-            .expect("trim")
+            .must("trim")
             .iter()
             .map(uv)
             .collect()
@@ -489,10 +514,10 @@ mod tests {
         let key = fixture["measured"]["seed_key"].clone();
         let seed = fixture["seeds"]
             .as_array()
-            .expect("fixture seeds")
+            .must("fixture seeds")
             .iter()
             .find(|seed| seed["id"] == key)
-            .expect("the measured seed is present");
+            .must("the measured seed is present");
         (seed.clone(), point(&seed["model"]))
     }
 
@@ -529,7 +554,7 @@ mod tests {
         let stored_on = |leaf: u64, index: u64| {
             seed["uv_incident"]
                 .as_array()
-                .expect("incidents")
+                .must("incidents")
                 .iter()
                 .any(|incident| {
                     incident[0][0].as_u64() == Some(leaf) && incident[0][1].as_u64() == Some(index)
@@ -539,23 +564,23 @@ mod tests {
         assert!(stored_on(23, 28), "the seed is incident to 23:28");
         let incident_23_28 = seed["uv_incident"]
             .as_array()
-            .expect("incidents")
+            .must("incidents")
             .iter()
             .find(|incident| {
                 incident[0][0].as_u64() == Some(23) && incident[0][1].as_u64() == Some(28)
             })
             .map(|incident| uv(&incident[1]))
-            .expect("the 23:28 copy");
+            .must("the 23:28 copy");
         assert_close(incident_23_28[0], 2.0 / 3.0, 1.0e-15, "seed 23:28 u");
         assert_eq!(incident_23_28[1], 1.0);
         let (seed_21_39_image, seed_21_39_residual) =
             evaluate(&surface_21_39, uv(&measured["seed_21_39_uv"]), canonical)
-                .expect("the seed's own 21:39 placement evaluates");
+                .must("the seed's own 21:39 placement evaluates");
         assert_close(
             seed_21_39_residual,
             measured["seed_21_39_residual"]
                 .as_f64()
-                .expect("measured residual"),
+                .must("measured residual"),
             1.0e-12,
             "seed 21:39 residual",
         );
@@ -565,7 +590,7 @@ mod tests {
         // stored parameter there) and its image carries the full model gap.
         let (trace_image, trace_residual) =
             evaluate(&surface_21_7, uv(&measured["trace_21_7_raw_uv"]), canonical)
-                .expect("the traced 21:7 endpoint evaluates");
+                .must("the traced 21:7 endpoint evaluates");
         for axis in 0..3 {
             assert_close(
                 trace_image[axis],
@@ -578,7 +603,7 @@ mod tests {
             trace_residual,
             measured["trace_21_7_residual"]
                 .as_f64()
-                .expect("measured residual"),
+                .must("measured residual"),
             1.0e-12,
             "traced 21:7 residual",
         );
@@ -586,7 +611,7 @@ mod tests {
         // The same seed point realized exactly on its partner face.
         let (partner_image, partner_residual) =
             evaluate(&surface_23_28, [2.0 / 3.0, 1.0], canonical)
-                .expect("the partner placement evaluates");
+                .must("the partner placement evaluates");
         assert_close(partner_residual, 0.0, 1.0e-12, "partner residual");
         assert_close(partner_image[2], canonical[2], 1.0e-12, "partner z");
 
@@ -595,12 +620,12 @@ mod tests {
         // becomes the second independent placement gap.
         let (_, snap_residual) =
             evaluate(&surface_21_39, uv(&measured["snap_21_39_uv"]), canonical)
-                .expect("the snapped 21:39 placement evaluates");
+                .must("the snapped 21:39 placement evaluates");
         assert_close(
             snap_residual,
             measured["snap_21_39_residual"]
                 .as_f64()
-                .expect("measured residual"),
+                .must("measured residual"),
             1.0e-12,
             "snapped 21:39 residual",
         );
@@ -614,7 +639,7 @@ mod tests {
         let expected_clamped = uv(&measured["stay_uv_clamped"]);
         assert_eq!(clamped[0].to_bits(), expected_clamped[0].to_bits());
         assert_eq!(clamped[1].to_bits(), expected_clamped[1].to_bits());
-        let loop_23_28 = face_23_28["loop"].as_array().expect("loop");
+        let loop_23_28 = face_23_28["loop"].as_array().must("loop");
         let segment = |lo: u64, hi: u64| -> ([f64; 2], [f64; 2]) {
             let count = loop_23_28.len();
             (0..count)
@@ -731,14 +756,14 @@ mod tests {
                 Some((23, 59, 61)),
                 false,
             )
-            .expect("the observed placement evaluates");
+            .must("the observed placement evaluates");
         assert_eq!(record.grade, P2Grade::FloatDecided);
         assert_eq!(record.validity, RealizationValidity::Verified);
         assert_close(
-            record.residual.expect("observed residual"),
+            record.residual.must("observed residual"),
             fixture["measured"]["trace_21_7_residual"]
                 .as_f64()
-                .expect("measured residual"),
+                .must("measured residual"),
             1.0e-12,
             "observed residual",
         );
@@ -751,7 +776,7 @@ mod tests {
         // The accepted placement repeats the same UV: the record still
         // evaluates it and charges the residual.
         records.accept(0x14b6, (21, 7), record.clone());
-        let accepted = records.accepted(0x14b6, (21, 7)).expect("accepted");
+        let accepted = records.accepted(0x14b6, (21, 7)).must("accepted");
         assert_eq!(accepted.uv, raw);
         assert!(accepted.residual.is_some_and(|residual| residual > 7.0e-3));
         assert_eq!(records.uv(0x14b6, (21, 7)), Some(raw));
@@ -801,12 +826,12 @@ mod tests {
             [&x_plane, &y_plane, &z_plane],
             [[0.4, 0.8], [0.3, 0.7], [0.2, 0.6]],
         )
-        .expect("three transverse planes meet");
+        .must("three transverse planes meet");
         for (axis, expected) in [1.0, 2.0, 3.0].iter().enumerate() {
             assert!((point[axis] - expected).abs() <= 1.0e-12, "point {point:?}");
         }
         for (surface, uv) in [&x_plane, &y_plane, &z_plane].iter().zip(uvs) {
-            let (_, residual) = evaluate(surface, uv, point).expect("evaluates");
+            let (_, residual) = evaluate(surface, uv, point).must("evaluates");
             assert!(residual <= 1.0e-12, "a face misses the point by {residual}");
         }
         let parallel = quad_surface_from_corners([

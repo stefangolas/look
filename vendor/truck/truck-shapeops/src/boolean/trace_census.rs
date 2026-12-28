@@ -1336,6 +1336,27 @@ fn hull_box(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
     clippy::indexing_slicing
 )]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
     use crate::boolean::nary::{
         BoundaryIncidence, CarrierClass, ExcludedLeaf, ExhaustivenessTier, FacePairContact,
@@ -1358,14 +1379,13 @@ mod tests {
             (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
             (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
         ];
-        let boundary =
-            LeafBoundary::from_parts(vertices, faces).expect("the tetrahedron is closed");
+        let boundary = LeafBoundary::from_parts(vertices, faces).must("the tetrahedron is closed");
         LeafSolid::from_boundary(7, boundary)
     }
 
     fn witness() -> UniquenessWitness {
         UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0; 3], 0.0)
-            .expect("a finite witness is certified")
+            .must("a finite witness is certified")
     }
 
     fn chart(incidences: usize) -> RegularChart {
@@ -1374,7 +1394,7 @@ mod tests {
                 BoundaryIncidence::at((index % 3) as u8, if index % 2 == 0 { -1 } else { 1 })
             })
             .collect();
-        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).expect("the chart admits")
+        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).must("the chart admits")
     }
 
     fn trace_witness() -> TraceFailure {

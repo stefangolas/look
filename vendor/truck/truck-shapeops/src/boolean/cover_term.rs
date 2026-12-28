@@ -650,6 +650,27 @@ fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
 
@@ -679,7 +700,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("closed oriented box");
+        .must("closed oriented box");
         LeafSolid::from_boundary(leaf as u64, boundary)
     }
 
@@ -749,7 +770,7 @@ mod tests {
                     .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
                     .collect(),
             )
-            .expect("closed oriented prism");
+            .must("closed oriented prism");
             LeafSolid::from_boundary(1, boundary)
         };
         let touch = [cube(0, [0.0; 3], [1.0; 3]), diamond(0.0)];
