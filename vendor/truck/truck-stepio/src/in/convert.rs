@@ -1078,6 +1078,34 @@ enum FaceReference {
 }
 
 #[cfg(test)]
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+#[cfg(test)]
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
 mod provenance_tests {
     use super::*;
 
@@ -1114,7 +1142,7 @@ mod provenance_tests {
         let holder = table.oriented_face.get(&811).cloned().unwrap();
         let (orientation, reference, _) = table
             .face_any_resolved(Some(FaceAnyHolder::OrientedFace(holder)))
-            .expect("the oriented face resolves");
+            .must("the oriented face resolves");
 
         assert!(!orientation, "the use carries the orientation flag");
         match reference {
@@ -1136,7 +1164,7 @@ mod provenance_tests {
         let table = Table::default();
         let (orientation, reference, _) = table
             .face_any_resolved(Some(FaceAnyHolder::FaceSurface(face_surface())))
-            .expect("the face surface resolves");
+            .must("the face surface resolves");
 
         assert!(
             orientation,
@@ -1642,15 +1670,15 @@ END-ISO-10303-21;
         StepAssembly,
         Assembly<Vec<ProductShape>, PartAttrs, Matrix4, PartAttrs>,
     ) {
-        let table = Table::from_step(FIXTURE).expect("fixture must parse");
-        let assy = table.step_assy().expect("assembly must build");
+        let table = Table::from_step(FIXTURE).must("fixture must parse");
+        let assy = table.step_assy().must("assembly must build");
         let mapped = assy.map(
             |node: &NodeEntity<Vec<ProductShape>, PartAttrs>| NodeEntity {
                 shape: node.shape.clone(),
                 attrs: node.attrs.clone(),
             },
             |edge: &EdgeEntity<NodeMatrix, PartAttrs>| EdgeEntity {
-                matrix: Matrix4::try_from(&edge.matrix).expect("edge transform must convert"),
+                matrix: Matrix4::try_from(&edge.matrix).must("edge transform must convert"),
                 attrs: edge.attrs.clone(),
             },
         );
@@ -1664,7 +1692,7 @@ END-ISO-10303-21;
         mapped
             .all_nodes()
             .find(|node| node.entity().attrs.name == name)
-            .expect("node must exist")
+            .must("node must exist")
             .shape()
     }
 
@@ -1713,7 +1741,7 @@ END-ISO-10303-21;
                 ProductShape::Solid(solid, source) => Some((solid, source)),
                 _ => None,
             })
-            .expect("partA carries a solid");
+            .must("partA carries a solid");
         assert_eq!(
             source_ids,
             &vec![129],
@@ -1751,7 +1779,7 @@ END-ISO-10303-21;
     #[test]
     fn a_repeated_definition_produces_distinct_occurrences_sharing_one_node() {
         let (assy, mapped) = mapped_assembly();
-        let top = mapped.top_nodes().next().expect("a root must exist");
+        let top = mapped.top_nodes().next().must("a root must exist");
         let paths = mapped.paths_iter(top.index()).collect::<Vec<_>>();
         let occurrences = paths
             .iter()
@@ -1771,7 +1799,7 @@ END-ISO-10303-21;
         let b_index = mapped
             .all_nodes()
             .find(|node| node.entity().attrs.name == "partB")
-            .expect("partB must exist")
+            .must("partB must exist")
             .index();
         let b_paths = occurrences
             .iter()
@@ -1803,16 +1831,16 @@ END-ISO-10303-21;
     #[test]
     fn occurrence_world_transform_matches_the_source_frame() {
         let (_assy, mapped) = mapped_assembly();
-        let top = mapped.top_nodes().next().expect("a root must exist");
+        let top = mapped.top_nodes().next().must("a root must exist");
         let a_index = mapped
             .all_nodes()
             .find(|node| node.entity().attrs.name == "partA")
-            .expect("partA must exist")
+            .must("partA must exist")
             .index();
         let path = mapped
             .paths_iter(top.index())
             .find(|path| !path.edges().is_empty() && path.terminal_node().index() == a_index)
-            .expect("partA occurrence must exist");
+            .must("partA occurrence must exist");
         let world = path.matrix();
         assert!(
             (world.w.x - 1.0).abs() < 1.0e-9

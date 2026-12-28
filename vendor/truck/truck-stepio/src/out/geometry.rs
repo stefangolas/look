@@ -1051,6 +1051,31 @@ impl StepSurface for ModelingSurface {}
 mod stepio_out_emits_analytic_entities_tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     /// The radius of the test cylinder and sphere.
     const UNIT_RADIUS: f64 = 1.0;
     /// The test cone's half angle, in radians.
@@ -1069,12 +1094,12 @@ mod stepio_out_emits_analytic_entities_tests {
     fn stepio_out_emits_analytic_entities() {
         let cylinder = ModelingSurface::Cylinder(
             Cylinder::new(Point3::origin(), UNIT_RADIUS)
-                .expect("a unit radius is valid")
+                .must("a unit radius is valid")
                 .value,
         );
         let cone = ModelingSurface::Cone(
             Cone::new(Point3::origin(), CONE_HALF_ANGLE)
-                .expect("a small half angle is valid")
+                .must("a small half angle is valid")
                 .value,
         );
         let sphere = ModelingSurface::Sphere(Sphere::new(Point3::origin(), UNIT_RADIUS));
@@ -1099,7 +1124,7 @@ mod stepio_out_emits_analytic_entities_tests {
         // the placement, not the identity axis the bare carrier emits.
         let cylinder = ModelingSurface::Cylinder(
             Cylinder::new(Point3::origin(), UNIT_RADIUS)
-                .expect("a unit radius is valid")
+                .must("a unit radius is valid")
                 .value,
         );
         let rotation =
@@ -1133,7 +1158,7 @@ mod stepio_out_emits_analytic_entities_tests {
             Point2::new(1.0, 1.0),
             Point2::new(0.0, 1.0),
         ])
-        .expect("a valid profile");
+        .must("a valid profile");
         let recipe = SpineFrameRecipe::new(
             Box::new(Curve::Line(Line(
                 Point3::origin(),
@@ -1147,7 +1172,7 @@ mod stepio_out_emits_analytic_entities_tests {
         // The enum variant now carries the whole-sweep closed value, not the
         // windowed realization decorator (BG-KV2-501-C6).
         let sweep = SpineFrameSweep::try_new(recipe.clone(), 0.0, 1.0, 0.0, 0.25)
-            .expect("a valid stored sweep");
+            .must("a valid stored sweep");
         let surface = ModelingSurface::SpineFrameSurface(sweep);
         let mut buf = String::new();
         assert!(
@@ -1155,7 +1180,7 @@ mod stepio_out_emits_analytic_entities_tests {
             "STEP-out of a SpineFrameSurface must refuse typed"
         );
         let trajectory =
-            SpineFrameCurve::try_new(recipe, 0.0, 1.0, 0.0).expect("a valid stored trajectory");
+            SpineFrameCurve::try_new(recipe, 0.0, 1.0, 0.0).must("a valid stored trajectory");
         let curve = ModelingCurve::SpineFrameCurve(trajectory);
         let mut buf = String::new();
         assert!(
