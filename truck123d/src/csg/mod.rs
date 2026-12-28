@@ -53,6 +53,31 @@ mod tests {
     use super::{Csg, NotBuilt, eval, normalize_tree};
     use crate::bd_bridge::{PartSpec, SolidSpec, TreeNode};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn part(solid: SolidSpec) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
@@ -84,7 +109,7 @@ mod tests {
 
         // A supported leaf now evaluates; an unbuilt recipe refuses typed.
         let sphere =
-            normalize_tree(&part(SolidSpec::Sphere { radius: 1.0 })).expect("a sphere normalizes");
+            normalize_tree(&part(SolidSpec::Sphere { radius: 1.0 })).must("a sphere normalizes");
         assert!(matches!(sphere, Csg::Leaf { .. }));
         assert_eq!(eval(&sphere, [0.0, 0.0, 0.0]), Ok(true));
 
@@ -93,7 +118,7 @@ mod tests {
             closed: false,
             reconcile: true,
         }))
-        .expect("a loft part normalizes structurally");
+        .must("a loft part normalizes structurally");
         assert_eq!(
             eval(&loft, [0.0, 0.0, 0.0]).err(),
             Some(NotBuilt {
