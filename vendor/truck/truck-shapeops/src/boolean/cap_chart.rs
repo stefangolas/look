@@ -133,18 +133,12 @@ fn validated_edge(
 /// and end at its edge's vertices in traversal order, or the triangle is
 /// geometrically singular; a singular cap therefore stays a typed refusal
 /// rather than a fabricated chart.
-#[allow(clippy::too_many_arguments)]
 pub fn triangle_chart(
-    a: [f64; 3],
-    b: [f64; 3],
-    c: [f64; 3],
-    ab_controls: &[[f64; 3]],
-    ab_weights: &[f64],
-    bc_controls: &[[f64; 3]],
-    bc_weights: &[f64],
-    ca_controls: &[[f64; 3]],
-    ca_weights: &[f64],
+    corners: [[f64; 3]; 3],
+    edges: [(&[[f64; 3]], &[f64]); 3],
 ) -> Option<RationalNet> {
+    let [a, b, c] = corners;
+    let [(ab_controls, ab_weights), (bc_controls, bc_weights), (ca_controls, ca_weights)] = edges;
     if !finite_point(a) || !finite_point(b) || !finite_point(c) {
         return None;
     }

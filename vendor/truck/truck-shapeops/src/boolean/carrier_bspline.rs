@@ -741,7 +741,6 @@ impl RationalPatch {
     /// Restricts the patch to a parameter box, returning the Euclidean control
     /// net of the sub-patch. The rational surface over the box lies in this
     /// net's convex hull (the denominator is certified positive).
-    #[allow(dead_code)]
     fn restrict(&self, u: [f64; 2], v: [f64; 2]) -> Vec<[f64; 3]> {
         let degree_u = self.degree_u;
         let degree_v = self.degree_v;

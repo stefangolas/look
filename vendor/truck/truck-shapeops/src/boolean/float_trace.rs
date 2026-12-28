@@ -1801,11 +1801,6 @@ where
     found
 }
 
-#[allow(dead_code)]
-fn distance_to_square_boundary(uv: [f64; 2]) -> f64 {
-    UvDomain::UNIT.distance_to_boundary(uv)
-}
-
 /// The uv distance from a point to a segment.
 fn segment_distance_uv(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
     let ab = [b[0] - a[0], b[1] - a[1]];
@@ -6890,16 +6885,11 @@ fn match_exit_seed<'a>(
     best.map(|(_, seed)| seed)
 }
 
-#[allow(dead_code)]
-fn square_edge(uv: [f64; 2]) -> u8 {
-    UvDomain::UNIT.nearest_side(uv)
-}
-
 /// The mirror exit's overshoot clamp: a staying-face parameter just past a
 /// square side (within 1e-8) is the side itself. The decision tests this
 /// clamped value; diagnostics that print the raw parameter are not the
 /// decision.
-#[allow(dead_code)]
+#[cfg(test)]
 pub(super) fn clamp_overshoot(value: f64) -> f64 {
     UvDomain::clamp_axis_overshoot(value, [0.0, 1.0], 1.0e-8)
 }
