@@ -1493,6 +1493,30 @@ mod tests {
     use truck_base::cgmath64::{Point3, Vector3, Vector4};
     use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface, ParametricSurface};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn make_dome_net() -> RationalNet {
         // Biquadratic bump z = 2 * 4 u(1-u) * 4 v(1-v) over [-2, 2]^2 (max z = 2 at center).
         let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
@@ -1516,7 +1540,7 @@ mod tests {
             weights,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("valid dome net")
+        .must("valid dome net")
     }
 
     fn make_multispan_wave_net() -> RationalNet {
@@ -1543,16 +1567,16 @@ mod tests {
             weights,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("valid wave net")
+        .must("valid wave net")
     }
 
     #[test]
     fn bernstein_composition_matches_exact_homogenized_implicit_for_all_five_types() {
         let net = make_multispan_wave_net();
-        let ext = SeparableExtractor::from_net(&net).expect("extractor");
-        let (grid, all_pos) = ext.extract_net_span_fp(&net, 1, 1).expect("span (1,1)");
+        let ext = SeparableExtractor::from_net(&net).must("extractor");
+        let (grid, all_pos) = ext.extract_net_span_fp(&net, 1, 1).must("span (1,1)");
         assert!(all_pos);
-        let ((u0, u1), (v0, v1)) = ext.span_bounds(1, 1).expect("bounds");
+        let ((u0, u1), (v0, v1)) = ext.span_bounds(1, 1).must("bounds");
 
         let implicits = [
             ImplicitSurface::Plane {
@@ -1582,7 +1606,7 @@ mod tests {
         ];
 
         for imp in &implicits {
-            let span = compose_implicit_bernstein(&grid, imp).expect("compose");
+            let span = compose_implicit_bernstein(&grid, imp).must("compose");
             assert_eq!(span.g.du, 2 * imp.degree());
             assert_eq!(span.g.dv, 2 * imp.degree());
             for a in 0..=4 {
@@ -1599,7 +1623,7 @@ mod tests {
                     let w_val = w_bern.eval(xi, eta);
                     let u = u0 + xi * (u1 - u0);
                     let v = v0 + eta * (v1 - v0);
-                    let p = net.eval_uv([u, v]).expect("eval");
+                    let p = net.eval_uv([u, v]).must("eval");
                     let expected = w_val.powi(imp.degree() as i32) * imp.eval(p);
                     let got = span.g.eval(xi, eta);
                     let err = (got - expected).abs();
@@ -1615,8 +1639,8 @@ mod tests {
     #[test]
     fn cone_extraneous_nappe_is_excluded_by_valid_sheet_hull() {
         let net = make_dome_net();
-        let ext = SeparableExtractor::from_net(&net).expect("extractor");
-        let (grid, _) = ext.extract_net_span_fp(&net, 0, 0).expect("span");
+        let ext = SeparableExtractor::from_net(&net).must("extractor");
+        let (grid, _) = ext.extract_net_span_fp(&net, 0, 0).must("span");
         // Cone with apex at z = +5 pointing +Z: valid nappe is z >= 5, while
         // the dome lives in z in [0, 2] (it only intersects the negative nappe).
         let cone = ImplicitSurface::Cone {
@@ -1624,7 +1648,7 @@ mod tests {
             axis: [0.0, 0.0, 1.0],
             half_angle: 0.6,
         };
-        let span = compose_implicit_bernstein(&grid, &cone).expect("compose");
+        let span = compose_implicit_bernstein(&grid, &cone).must("compose");
         assert!(
             span.is_disjoint(0.0),
             "span lying strictly in extraneous cone nappe must be culled"
@@ -1640,7 +1664,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (active, culled, seeds) =
-            analyze_net_against_implicit(&net, &plane, 10).expect("analyze");
+            analyze_net_against_implicit(&net, &plane, 10).must("analyze");
         assert_eq!(active, 1);
         assert_eq!(culled, 0);
         assert!(
@@ -1648,7 +1672,7 @@ mod tests {
             "closed loop should produce top/bottom G_u=0 extrema, got {seeds:?}"
         );
         for s in &seeds {
-            let p = net.eval_uv(s.uv).expect("eval");
+            let p = net.eval_uv(s.uv).must("eval");
             assert!(
                 (p[2] - 1.0).abs() <= 1.0e-7,
                 "seed z should be 1.0, got {}",
@@ -1662,7 +1686,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (_, _, crit_seeds) =
-            analyze_net_against_implicit(&net, &tangent_plane, 10).expect("analyze tangent");
+            analyze_net_against_implicit(&net, &tangent_plane, 10).must("analyze tangent");
         assert!(
             crit_seeds.iter().any(|s| s.is_critical
                 && (s.uv[0] - 0.5).abs() < 1e-4
@@ -1677,7 +1701,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (_, _, seeds_mid) =
-            analyze_net_against_implicit(&net, &mid_plane, 10).expect("analyze mid");
+            analyze_net_against_implicit(&net, &mid_plane, 10).must("analyze mid");
         assert!(seeds_mid.is_empty());
 
         // Plane z = 9.0 is strictly above the Bernstein control hull [0, 8] -> culled immediately.
@@ -1686,7 +1710,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (active_hi, culled_hi, seeds_hi) =
-            analyze_net_against_implicit(&net, &high_plane, 10).expect("analyze high");
+            analyze_net_against_implicit(&net, &high_plane, 10).must("analyze high");
         assert_eq!(active_hi, 0);
         assert_eq!(culled_hi, 1);
         assert!(seeds_hi.is_empty());
@@ -1730,7 +1754,7 @@ mod tests {
         let p_start = dome.subs(u_start, 0.5);
         assert!((p_start.z - 1.0).abs() < 1e-12);
         let partner_uv = |p: Point3| Some([(p.x + 3.0) / 6.0, (p.y + 3.0) / 6.0]);
-        let start_p_uv = partner_uv(p_start).expect("start uv");
+        let start_p_uv = partner_uv(p_start).must("start uv");
 
         let cfg = MarchStepConfig::adaptive(6.0, 8.0, [1.0, 1.0], [1.0, 1.0]);
         let inside = |uv: [f64; 2]| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]);
@@ -1775,18 +1799,18 @@ mod tests {
     #[test]
     fn separable_extraction_caches_univariate_ops_across_2d_grid() {
         let net = make_multispan_wave_net();
-        let ext = SeparableExtractor::from_net(&net).expect("ext");
+        let ext = SeparableExtractor::from_net(&net).must("ext");
         assert_eq!(ext.span_counts(), (3, 3));
         assert_eq!(ext.computed_fp_op_counts(), (0, 0));
         // Extract all 9 spans: should compute only 3 u-ops and 3 v-ops!
         for iu in 0..3 {
             for iv in 0..3 {
-                let (grid, all_pos) = ext.extract_net_span_fp(&net, iu, iv).expect("span");
+                let (grid, all_pos) = ext.extract_net_span_fp(&net, iu, iv).must("span");
                 assert!(all_pos);
-                let ((u0, u1), (v0, v1)) = ext.span_bounds(iu, iv).expect("bounds");
+                let ((u0, u1), (v0, v1)) = ext.span_bounds(iu, iv).must("bounds");
                 let u_mid = 0.5 * (u0 + u1);
                 let v_mid = 0.5 * (v0 + v1);
-                let expected = net.eval_uv([u_mid, v_mid]).expect("eval");
+                let expected = net.eval_uv([u_mid, v_mid]).must("eval");
                 // Evaluate extracted Bezier grid at (0.5, 0.5).
                 let mut bx = Bernstein2D::zeros(2, 2);
                 let mut by = Bernstein2D::zeros(2, 2);
@@ -1821,12 +1845,12 @@ mod tests {
     fn rational_net_eval_jet2_matches_finite_differences() {
         let net = make_multispan_wave_net();
         let uv = [0.43, 0.61];
-        let jet = net.eval_jet2_uv(uv).expect("jet2");
+        let jet = net.eval_jet2_uv(uv).must("jet2");
         let h = 1.0e-5;
-        let (_, du_p, dv_p) = net.eval_jet_uv([uv[0] + h, uv[1]]).expect("du+");
-        let (_, du_m, dv_m) = net.eval_jet_uv([uv[0] - h, uv[1]]).expect("du-");
-        let (_, _, dv_vp) = net.eval_jet_uv([uv[0], uv[1] + h]).expect("dv+");
-        let (_, _, dv_vm) = net.eval_jet_uv([uv[0], uv[1] - h]).expect("dv-");
+        let (_, du_p, dv_p) = net.eval_jet_uv([uv[0] + h, uv[1]]).must("du+");
+        let (_, du_m, dv_m) = net.eval_jet_uv([uv[0] - h, uv[1]]).must("du-");
+        let (_, _, dv_vp) = net.eval_jet_uv([uv[0], uv[1] + h]).must("dv+");
+        let (_, _, dv_vm) = net.eval_jet_uv([uv[0], uv[1] - h]).must("dv-");
         for k in 0..3 {
             let fd_uu = (du_p[k] - du_m[k]) / (2.0 * h);
             let fd_uv = (dv_p[k] - dv_m[k]) / (2.0 * h);

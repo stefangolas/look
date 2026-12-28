@@ -1236,6 +1236,30 @@ mod tests {
     use crate::boolean::nary::{Carrier, LeafBoundary, RationalNet};
     use crate::boolean::nsplit::nary_split;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
         let [x, y, z] = origin;
         let vertices = vec![
@@ -1267,7 +1291,7 @@ mod tests {
                 (quad.to_vec(), carriers)
             })
             .collect();
-        LeafBoundary::from_parts(vertices, faces).expect("a box boundary is closed and oriented")
+        LeafBoundary::from_parts(vertices, faces).must("a box boundary is closed and oriented")
     }
 
     /// The same closed box with the authored bilinear net carried on its
@@ -1276,7 +1300,7 @@ mod tests {
         let plain = box_boundary(origin, true);
         let points = plain.vertices().to_vec();
         let net = {
-            let face = plain.faces().first().expect("face 0");
+            let face = plain.faces().first().must("face 0");
             let corner = |index: usize| points[face.loop_()[index]];
             RationalNet::from_parts(
                 1,
@@ -1287,7 +1311,7 @@ mod tests {
                 vec![1.0; 4],
                 vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             )
-            .expect("a unit-weight bilinear net admits")
+            .must("a unit-weight bilinear net admits")
         };
         let faces = plain
             .faces()
@@ -1301,7 +1325,7 @@ mod tests {
                 )
             })
             .collect();
-        LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
+        LeafBoundary::from_parts_with_nets(points, faces).must("a box boundary is closed")
     }
 
     fn bezier_knots(degree: usize) -> Vec<f64> {
@@ -1379,7 +1403,7 @@ mod tests {
             vec![1.0; (degree_u + 1) * (degree_v + 1)],
             vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
         )
-        .expect("the synthetic graph net admits")
+        .must("the synthetic graph net admits")
     }
 
     fn box_boundary_with_face_net(
@@ -1403,7 +1427,7 @@ mod tests {
                 }
             })
             .collect();
-        LeafBoundary::from_parts_with_nets(points, faces).expect("a box boundary is closed")
+        LeafBoundary::from_parts_with_nets(points, faces).must("a box boundary is closed")
     }
 
     /// A degree-`(2, 2)` net whose four corner controls are `corners` and whose
@@ -1436,7 +1460,7 @@ mod tests {
             vec![1.0; 9],
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("a raised unit-weight net admits")
+        .must("a raised unit-weight net admits")
     }
 
     fn two_loop_net() -> RationalNet {
@@ -1459,7 +1483,7 @@ mod tests {
             LeafSolid::from_boundary(11, box_boundary([0.0; 3], false)),
             LeafSolid::from_boundary(12, box_boundary([0.5, 0.0, 0.0], false)),
         ];
-        let contacts = nary_contact(&leaves).expect("analytic leaves reach R2");
+        let contacts = nary_contact(&leaves).must("analytic leaves reach R2");
         assert_eq!(
             contacts.pairs().len(),
             contacts.cover().face_incidence().len()
@@ -1494,12 +1518,12 @@ mod tests {
                     .map(|face| (face.loop_().to_vec(), vec![CarrierClass::Line; 4]))
                     .collect(),
             )
-            .expect("a scaled box boundary is closed and oriented");
+            .must("a scaled box boundary is closed and oriented");
             let leaves = vec![
                 LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
                 LeafSolid::from_boundary(22, upper),
             ];
-            let contacts = nary_contact(&leaves).expect("touching boxes reach R2");
+            let contacts = nary_contact(&leaves).must("touching boxes reach R2");
             let certified = contacts
                 .pairs()
                 .iter()
@@ -1515,7 +1539,7 @@ mod tests {
             LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
             LeafSolid::from_boundary(22, box_boundary([0.0, 0.0, 1.0 + 1.0e-6], false)),
         ];
-        let contacts = nary_contact(&leaves).expect("apart boxes reach R2");
+        let contacts = nary_contact(&leaves).must("apart boxes reach R2");
         assert!(contacts
             .pairs()
             .iter()
@@ -1528,7 +1552,7 @@ mod tests {
     #[test]
     fn a_raised_net_face_box_contains_the_evaluated_patch_centre() {
         let plain = box_boundary([0.0; 3], false);
-        let face = plain.faces().first().expect("face 0");
+        let face = plain.faces().first().must("face 0");
         let corner = |index: usize| plain.vertices()[face.loop_()[index]];
         let net = raised_net(
             [corner(0), corner(1), corner(2), corner(3)],
@@ -1537,12 +1561,12 @@ mod tests {
         let leaf = LeafSolid::from_boundary(901, box_boundary_with_face_net([0.0; 3], 0, net));
         let centre = BSplineCarrier
             .eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5])
-            .expect("the raised net evaluates");
+            .must("the raised net evaluates");
         assert!(
             (centre[2] - 0.25).abs() < 1.0e-12,
             "the raised-centre counterexample evaluates to z = 0.25: {centre:?}"
         );
-        let [lo, hi] = leaf.boundary().face_bbox(0).expect("face 0 has a box");
+        let [lo, hi] = leaf.boundary().face_bbox(0).must("face 0 has a box");
         for axis in 0..3 {
             assert!(
                 lo[axis] <= centre[axis] && centre[axis] <= hi[axis],
@@ -1561,7 +1585,7 @@ mod tests {
     #[test]
     fn a_net_bulge_admits_a_broadphase_pair_whose_corner_boxes_are_disjoint() {
         let plain = box_boundary([0.0; 3], false);
-        let top = plain.faces().get(1).expect("top face");
+        let top = plain.faces().get(1).must("top face");
         let corner = |index: usize| plain.vertices()[top.loop_()[index]];
         let net = raised_net(
             [corner(0), corner(1), corner(2), corner(3)],
@@ -1569,16 +1593,13 @@ mod tests {
         );
         let left = LeafSolid::from_boundary(911, box_boundary_with_face_net([0.0; 3], 1, net));
         let right = LeafSolid::from_boundary(912, box_boundary([0.0, 0.0, 1.25], false));
-        let left_corner = plain.face_bbox(1).expect("the top corner box");
-        let right_corner = right
-            .boundary()
-            .face_bbox(0)
-            .expect("the bottom corner box");
+        let left_corner = plain.face_bbox(1).must("the top corner box");
+        let right_corner = right.boundary().face_bbox(0).must("the bottom corner box");
         assert!(
             !boxes_touch(left_corner, right_corner, 0.0),
             "the authored corner boxes are disjoint: {left_corner:?} vs {right_corner:?}"
         );
-        let contacts = nary_contact(&[left, right]).expect("the bulged pair reaches R2");
+        let contacts = nary_contact(&[left, right]).must("the bulged pair reaches R2");
         assert!(
             contacts.pairs().iter().any(|pair| {
                 pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0)
@@ -1592,7 +1613,7 @@ mod tests {
     fn an_all_line_face_box_stays_bit_identical() {
         let boundary = box_boundary([0.0; 3], false);
         for (index, face) in boundary.faces().iter().enumerate() {
-            let [lo, hi] = boundary.face_bbox(index).expect("face box");
+            let [lo, hi] = boundary.face_bbox(index).must("face box");
             let mut corner_lo = [f64::INFINITY; 3];
             let mut corner_hi = [f64::NEG_INFINITY; 3];
             for &vertex in face.loop_() {
@@ -1640,7 +1661,7 @@ mod tests {
             LeafSolid::from_boundary(24, box_boundary_with_net([0.5, 0.0, 0.0])),
         ];
         let contacts = nary_contact(&leaves)
-            .expect("a carried rational net lets the spline family reach the carrier");
+            .must("a carried rational net lets the spline family reach the carrier");
         assert!(
             !contacts.pairs().is_empty(),
             "the offset boxes share broadphase pairs"
@@ -1660,7 +1681,7 @@ mod tests {
             if let Some(chain) = pair.outcome().chain() {
                 for cell in chain.cells() {
                     crate::boolean::cert_check::check_graph_cell(cell)
-                        .expect("a landed graph cell satisfies check_graph");
+                        .must("a landed graph cell satisfies check_graph");
                 }
             }
         }
@@ -1688,7 +1709,7 @@ mod tests {
             "a line face on a spline-bearing leaf routes to the B-spline family"
         );
 
-        let contacts = nary_contact(&leaves).expect("the mixed leaf reaches R2");
+        let contacts = nary_contact(&leaves).must("the mixed leaf reaches R2");
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert!(cover.excluded().is_empty());
@@ -1713,7 +1734,7 @@ mod tests {
                 Some(CarrierFamily::Analytic)
             );
         }
-        let contacts = nary_contact(&leaves).expect("the pure-line box reaches R2");
+        let contacts = nary_contact(&leaves).must("the pure-line box reaches R2");
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         assert_eq!(contacts.cover().regular().len(), 6);
     }
@@ -1723,7 +1744,7 @@ mod tests {
     #[test]
     fn r2_certifies_a_trace_free_analytic_box_complete() {
         let leaves = vec![LeafSolid::from_boundary(31, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert_eq!(cover.regular().len(), 6);
@@ -1767,7 +1788,7 @@ mod tests {
             vec![1.0; 6],
             vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0]],
         )
-        .expect("the folding net admits as data")
+        .must("the folding net admits as data")
     }
 
     fn zero_weight_net() -> RationalNet {
@@ -1785,7 +1806,7 @@ mod tests {
             vec![1.0, 1.0, 1.0, 0.0],
             vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
         )
-        .expect("a single zero weight is admissible data")
+        .must("a single zero weight is admissible data")
     }
 
     #[test]
@@ -1794,7 +1815,7 @@ mod tests {
             LeafSolid::from_boundary(101, box_boundary_with_net([0.0; 3])),
             LeafSolid::from_boundary(102, box_boundary_with_net([4.0, 0.0, 0.0])),
         ];
-        let contacts = nary_contact(&leaves).expect("disjoint spline shells still reach R2");
+        let contacts = nary_contact(&leaves).must("disjoint spline shells still reach R2");
         // A disconnected contact graph (no broadphase pair) is not a refusal:
         // every face is a whole cell decided by containment, FloatDecided at
         // best (owner directive 2026-10-28, build first, certify as coverage).
@@ -1802,7 +1823,7 @@ mod tests {
         assert!(contacts.cover().excluded().is_empty());
         assert_eq!(contacts.cover().regular().len(), 12);
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
-        nary_split(&leaves, &contacts).expect("disjoint shells split into whole faces");
+        nary_split(&leaves, &contacts).must("disjoint shells split into whole faces");
     }
 
     #[test]
@@ -1864,12 +1885,12 @@ mod tests {
             ),
             LeafSolid::from_boundary(202, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
         ];
-        let contacts = nary_contact(&leaves).expect("the two-loop pair reaches R2");
+        let contacts = nary_contact(&leaves).must("the two-loop pair reaches R2");
         let pair = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
-            .expect("the loop-crossed face pair is in the broadphase");
+            .must("the loop-crossed face pair is in the broadphase");
         // EXPECTED: certified charts on both loops, or the typed
         // incomplete-cover refusal naming BOTH loop-crossed faces.
         if pair.outcome().is_certified() {
@@ -1920,7 +1941,7 @@ mod tests {
         for delta in [1.0e-6, 1.0e-9] {
             let shifted = base
                 .map_points(|point| [point[0], point[1], point[2] + delta])
-                .expect("the offset net admits");
+                .must("the offset net admits");
             let leaves = vec![
                 LeafSolid::from_boundary(
                     301,
@@ -1928,14 +1949,14 @@ mod tests {
                 ),
                 LeafSolid::from_boundary(302, box_boundary_with_face_net([0.0; 3], 0, shifted)),
             ];
-            let contacts = nary_contact(&leaves).expect("the near-tangential pair reaches R2");
+            let contacts = nary_contact(&leaves).must("the near-tangential pair reaches R2");
             let pair = contacts
                 .pairs()
                 .iter()
                 .find(|pair| {
                     pair.left() == FaceRef::new(0, 0) && pair.right() == FaceRef::new(1, 0)
                 })
-                .expect("the near-tangential pair is in the broadphase");
+                .must("the near-tangential pair is in the broadphase");
             // EXPECTED: never a certified claim across the positive gap; the
             // outcome is the typed enclosure refutation, the search-budget
             // unresolved witness, or (build first) the pair deferred to R3's
@@ -1947,7 +1968,7 @@ mod tests {
             let failure = pair
                 .outcome()
                 .failure()
-                .expect("a non-certified pair carries a typed witness");
+                .must("a non-certified pair carries a typed witness");
             assert_eq!(failure.stage(), CARRIER_LINK);
             assert!(
                 failure
@@ -1975,12 +1996,12 @@ mod tests {
             ),
             LeafSolid::from_boundary(402, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
         ];
-        let contacts = nary_contact(&leaves).expect("the folded trace pair reaches R2");
+        let contacts = nary_contact(&leaves).must("the folded trace pair reaches R2");
         let pair = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
-            .expect("the folded-trace face pair is in the broadphase");
+            .must("the folded-trace face pair is in the broadphase");
         // EXPECTED: trace-crossed exclusion with the fold visible in the trace
         // evidence; no panic, no silent mis-arrangement.
         if let PairOutcome::Certified(charts) = pair.outcome() {
@@ -2034,7 +2055,7 @@ mod tests {
             LeafSolid::from_boundary(501, box_boundary([0.0, 0.0, 0.0], false)),
             LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)),
         ];
-        let contacts = nary_contact(&leaves).expect("the stacked boxes reach R2");
+        let contacts = nary_contact(&leaves).must("the stacked boxes reach R2");
         // OBSERVED: the cover is incomplete Ã¢â‚¬â€ the shared region is never a
         // complete regular cover.
         assert_eq!(
@@ -2048,7 +2069,7 @@ mod tests {
                 .excluded()
                 .iter()
                 .find(|cell| cell.leaf() == leaf && cell.face() == face)
-                .expect("the shared-region face is classified");
+                .must("the shared-region face is classified");
             // OBSERVED divergence: the shared-region faces are excluded as
             // trace-crossed (the pair refused) or by the G-2 float-cover
             // residual, NOT as the coincident class.
@@ -2096,11 +2117,11 @@ mod tests {
         );
         let boundary = box_boundary([0.0; 3], false);
         let leaves = vec![LeafSolid::from_boundary(601, boundary)];
-        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
         // EXPECTED: global incidence consistency; the cover's cell records and
         // the gluing checker agree on every shared vertex/edge.
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
-        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
         assert_eq!(check_fragments(&fragments), Ok(()));
         let mut edge_uses: BTreeMap<(u64, u64), Vec<bool>> = BTreeMap::new();
         let mut at_vertex_zero = 0usize;
@@ -2138,7 +2159,7 @@ mod tests {
             701,
             box_boundary_with_face_net([0.0; 3], 0, folding_net()),
         )];
-        let contacts = nary_contact(&leaves).expect("the folding face reaches R2");
+        let contacts = nary_contact(&leaves).must("the folding face reaches R2");
         // EXPECTED: the fold is singular-typed (or excluded), never a regular
         // cell silently certifying a self-overlapping parameterization.
         assert!(
@@ -2186,27 +2207,27 @@ mod tests {
             }
             other => panic!("a zero weight must refuse admission: {other:?}"),
         }
-        let contacts = nary_contact(&leaves).expect("a malformed net still reaches R2");
+        let contacts = nary_contact(&leaves).must("a malformed net still reaches R2");
         let outcome = contacts
             .pairs()
             .iter()
             .find(|candidate| {
                 candidate.left() == FaceRef::new(0, 0) && candidate.right() == FaceRef::new(1, 0)
             })
-            .expect("the malformed pair is in the broadphase")
+            .must("the malformed pair is in the broadphase")
             .outcome();
         assert!(
             !outcome.is_certified(),
             "the zero-weight net is not certified"
         );
-        let failure = outcome.failure().expect("the pair carries a typed witness");
+        let failure = outcome.failure().must("the pair carries a typed witness");
         assert!(failure.detail().contains("denominator"), "{:?}", failure);
     }
 
     #[test]
     fn check_contacts_rejects_a_corrupted_complete_cell_record() {
         let leaves = vec![LeafSolid::from_boundary(32, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
 
         let mut regular = contacts.cover().regular().to_vec();
@@ -2234,7 +2255,7 @@ mod tests {
     #[test]
     fn check_contacts_rejects_complete_with_an_unclassified_face() {
         let leaves = vec![LeafSolid::from_boundary(33, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
         let mut regular = contacts.cover().regular().to_vec();
         regular.remove(0);
         let cover = IntersectionCover::from_parts(
