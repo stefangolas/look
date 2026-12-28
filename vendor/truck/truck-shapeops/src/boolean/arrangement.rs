@@ -2344,18 +2344,19 @@ pub mod partition {
             .all(|(o, i)| o[0] <= i[0] && o[1] >= i[1])
     }
 
-    /// Subtracts the interior of `hole` from `cell`, returning closed pieces
-    /// that tile the remainder (shared boundary pieces are retained).
-    pub(super) fn subtract(cell: [[f64; 2]; 4], hole: [[f64; 2]; 4]) -> Vec<[[f64; 2]; 4]> {
+    /// Subtracts the interior of `hole` from `cell`, appending closed pieces
+    /// that tile the remainder (shared boundary pieces are retained) into `out`.
+    fn subtract_into(cell: [[f64; 2]; 4], hole: [[f64; 2]; 4], out: &mut Vec<[[f64; 2]; 4]>) {
         if covers(hole, cell) {
-            return Vec::new();
+            return;
         }
         let interiors_overlap = hole
             .iter()
             .zip(cell.iter())
             .all(|(h, c)| h[0] < c[1] && c[0] < h[1]);
         if !interiors_overlap {
-            return vec![cell];
+            out.push(cell);
+            return;
         }
         for (axis, (&h, &c)) in hole.iter().zip(cell.iter()).enumerate() {
             let lo = h[0];
@@ -2367,9 +2368,9 @@ pub mod partition {
                     *ls = [c[0], lo];
                     *us = [lo, c[1]];
                 }
-                let mut pieces = subtract(lower, hole);
-                pieces.extend(subtract(upper, hole));
-                return pieces;
+                subtract_into(lower, hole, out);
+                subtract_into(upper, hole, out);
+                return;
             }
             if hi > c[0] && hi < c[1] {
                 let mut lower = cell;
@@ -2378,12 +2379,20 @@ pub mod partition {
                     *ls = [c[0], hi];
                     *us = [hi, c[1]];
                 }
-                let mut pieces = subtract(lower, hole);
-                pieces.extend(subtract(upper, hole));
-                return pieces;
+                subtract_into(lower, hole, out);
+                subtract_into(upper, hole, out);
+                return;
             }
         }
-        vec![cell]
+        out.push(cell);
+    }
+
+    /// Subtracts the interior of `hole` from `cell`, returning closed pieces
+    /// that tile the remainder (shared boundary pieces are retained).
+    pub(super) fn subtract(cell: [[f64; 2]; 4], hole: [[f64; 2]; 4]) -> Vec<[[f64; 2]; 4]> {
+        let mut pieces = Vec::new();
+        subtract_into(cell, hole, &mut pieces);
+        pieces
     }
 
     pub(super) fn compare_box(left: &[[f64; 2]; 4], right: &[[f64; 2]; 4]) -> std::cmp::Ordering {
@@ -2453,24 +2462,42 @@ pub mod partition {
                 .then_with(|| compare_box(&left.1, &right.1))
         });
 
-        let mut pieces: Vec<(LeafKind, [[f64; 2]; 4])> = vec![(LeafKind::TypedU, domain)];
+        let mut typed_u: Vec<[[f64; 2]; 4]> = vec![domain];
+        let mut graph: Vec<[[f64; 2]; 4]> = Vec::new();
+        let mut exclude: Vec<[[f64; 2]; 4]> = Vec::new();
+        let mut scratch: Vec<[[f64; 2]; 4]> = Vec::new();
+        let subtract_tier = |tier: &mut Vec<[[f64; 2]; 4]>,
+                             hole: [[f64; 2]; 4],
+                             scratch: &mut Vec<[[f64; 2]; 4]>| {
+            scratch.clear();
+            for &piece in tier.iter() {
+                subtract_into(piece, hole, scratch);
+            }
+            std::mem::swap(tier, scratch);
+        };
         for (kind, hole) in classified {
-            let mut next: Vec<(LeafKind, [[f64; 2]; 4])> = Vec::new();
-            for (piece_kind, piece) in pieces {
-                if priority(piece_kind) >= priority(kind) {
-                    next.push((piece_kind, piece));
-                } else {
-                    for rest in subtract(piece, hole) {
-                        next.push((piece_kind, rest));
-                    }
+            match kind {
+                LeafKind::TypedU => typed_u.push(hole),
+                LeafKind::Graph => {
+                    subtract_tier(&mut typed_u, hole, &mut scratch);
+                    graph.push(hole);
+                }
+                LeafKind::Exclude => {
+                    subtract_tier(&mut typed_u, hole, &mut scratch);
+                    subtract_tier(&mut graph, hole, &mut scratch);
+                    exclude.push(hole);
                 }
             }
-            next.push((kind, hole));
-            pieces = next;
-            if pieces.len() > MAX_PIECES {
-                return Err(PartitionRefusal::DenseDomain(pieces.len()));
+            let total = typed_u.len() + graph.len() + exclude.len();
+            if total > MAX_PIECES {
+                return Err(PartitionRefusal::DenseDomain(total));
             }
         }
+        let mut pieces: Vec<(LeafKind, [[f64; 2]; 4])> =
+            Vec::with_capacity(typed_u.len() + graph.len() + exclude.len());
+        pieces.extend(typed_u.into_iter().map(|cell| (LeafKind::TypedU, cell)));
+        pieces.extend(graph.into_iter().map(|cell| (LeafKind::Graph, cell)));
+        pieces.extend(exclude.into_iter().map(|cell| (LeafKind::Exclude, cell)));
         pieces.sort_by(|left, right| {
             compare_box(&left.1, &right.1).then_with(|| priority(left.0).cmp(&priority(right.0)))
         });
