@@ -278,77 +278,37 @@ fn member_size(csg: &Csg) -> (usize, usize) {
 }
 
 fn member_map<T: Sync, R: Send>(items: &[T], f: impl Fn(&T) -> R + Sync) -> Vec<R> {
-    let threads = std::env::var("LOOK_MEMBER_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .unwrap_or_else(|| {
-            std::thread::available_parallelism()
-                .map(|count| count.get())
-                .unwrap_or(1)
-                .min(4)
-        })
-        .max(1);
-    if threads == 1 || items.len() < 2 {
-        return items.iter().map(&f).collect();
-    }
-    let next = std::sync::atomic::AtomicUsize::new(0);
-    let mat_ctx = super::materialize::current_ctx();
-    // The construction policy is thread-local: each worker decides under the
-    // caller's policy, not the default.
-    let policy = truck_epistemics::Policy::default_construction();
-    let mut indexed: Vec<(usize, R)> = std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..threads.min(items.len()))
-            .map(|_| {
-                let (next, f, mat_ctx, policy) = (&next, &f, mat_ctx.clone(), policy.clone());
-                std::thread::Builder::new()
-                    .stack_size(64 * 1024 * 1024)
-                    .spawn_scoped(scope, move || {
-                        truck_epistemics::with_construction_policy(policy, || {
-                            super::materialize::with_ctx(mat_ctx, || {
-                                let mut out = Vec::new();
-                                loop {
-                                    let index =
-                                        next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                                    let Some(item) = items.get(index) else {
-                                        break;
-                                    };
-                                    let started = std::time::Instant::now();
-                                    let result = f(item);
-                                    if std::env::var_os("LOOK_TABLE_TIMING").is_some() {
-                                        eprintln!(
-                                            "MEMBERTIME index={index} ms={:.1} thread={:?}",
-                                            started.elapsed().as_secs_f64() * 1e3,
-                                            std::thread::current().id()
-                                        );
-                                    }
-                                    out.push((index, result));
-                                }
-                                out
-                            })
-                        })
-                    })
-            })
-            .collect();
-        workers
-            .into_iter()
-            .flat_map(|worker| match worker.map(|handle| handle.join()) {
-                Ok(Ok(out)) => out,
-                Ok(Err(panic)) => std::panic::resume_unwind(panic),
-                Err(_) => Vec::new(),
-            })
-            .collect()
-    });
-    if indexed.len() != items.len() {
-        // a worker could not be spawned: finish serially in order
-        let done: std::collections::BTreeSet<usize> = indexed.iter().map(|(i, _)| *i).collect();
-        for (index, item) in items.iter().enumerate() {
-            if !done.contains(&index) {
-                indexed.push((index, f(item)));
+    let runtime = super::env::current();
+    let threads = runtime.look_member_threads;
+    let timing = runtime.table_timing && threads > 1 && items.len() >= 2;
+    truck_base::par::par_map_with_stack(
+        items,
+        threads,
+        Some(64 * 1024 * 1024),
+        || {
+            (
+                super::materialize::current_ctx(),
+                truck_epistemics::Policy::default_construction(),
+            )
+        },
+        |(mat_ctx, policy), work| {
+            truck_epistemics::with_construction_policy(policy, || {
+                super::materialize::with_ctx(mat_ctx, work)
+            });
+        },
+        |index, item| {
+            let started = timing.then(std::time::Instant::now);
+            let result = f(item);
+            if let Some(started) = started {
+                eprintln!(
+                    "MEMBERTIME index={index} ms={:.1} thread={:?}",
+                    started.elapsed().as_secs_f64() * 1e3,
+                    std::thread::current().id()
+                );
             }
-        }
-    }
-    indexed.sort_by_key(|(index, _)| *index);
-    indexed.into_iter().map(|(_, result)| result).collect()
+            result
+        },
+    )
 }
 
 /// The non-compound members of a compound, depth-first in recorded order.

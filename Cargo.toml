@@ -51,6 +51,13 @@ serde_yaml = "0.9"
 thiserror = "2.0"
 wgpu = "30.0"
 
+# STEP support. truck is vendored in-tree at vendor/truck (pinned rev
+# c5f4b6e9778e0721a1d446f10568eb5e5594e8ed) so agents can edit it and the
+# build is reproducible from a clean clone. ruststep remains a pinned git
+# fork: upstream publishes to crates.io roughly every two years, and the
+# released versions cannot read AP242 at all. Bump the ruststep rev
+# deliberately, never track a branch. truck-assembly is the graph resolver
+# `Table::step_assy` builds; it must move with the rest.
 ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
 truck-assembly = { path = "vendor/truck/truck-assembly" }
 truck-meshalgo = { path = "vendor/truck/truck-meshalgo" }
@@ -65,19 +72,38 @@ windows-sys = { version = "0.59", features = [
     "Win32_System_Threading",
 ] }
 
-# STEP support. truck is vendored in-tree at vendor/truck (pinned rev
-# c5f4b6e9778e0721a1d446f10568eb5e5594e8ed) so agents can edit it and the
-# build is reproducible from a clean clone. ruststep remains a pinned git
-# fork: upstream publishes to crates.io roughly every two years, and the
-# released versions cannot read AP242 at all. Bump the ruststep rev
-# deliberately, never track a branch. truck-assembly is the graph resolver
-# `Table::step_assy` builds; it must move with the rest.
-ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }
-truck-assembly = { path = "vendor/truck/truck-assembly" }
-truck-meshalgo = { path = "vendor/truck/truck-meshalgo" }
-truck-polymesh = { path = "vendor/truck/truck-polymesh" }
-truck-stepio = { path = "vendor/truck/truck-stepio" }
-truck-topology = { path = "vendor/truck/truck-topology" }
+[workspace.lints.clippy]
+# Unified Clippy baseline shared by workspace crates that inherit
+# `[lints] workspace = true` (eliminates per-crate allow drift).
+assign_op_pattern = "allow"
+clone_on_copy = "allow"
+collapsible_if = "allow"
+excessive_precision = "allow"
+field_reassign_with_default = "allow"
+for_kv_map = "allow"
+get_first = "allow"
+indexing_slicing = "allow"
+large_enum_variant = "allow"
+manual_clamp = "allow"
+manual_contains = "allow"
+manual_range_contains = "allow"
+map_flatten = "allow"
+needless_borrow = "allow"
+needless_borrows_for_generic_args = "allow"
+needless_range_loop = "allow"
+neg_cmp_op_on_partial_ord = "allow"
+new_without_default = "allow"
+ptr_arg = "allow"
+redundant_field_names = "allow"
+result_large_err = "allow"
+should_implement_trait = "allow"
+single_match = "allow"
+too_many_arguments = "allow"
+type_complexity = "allow"
+unnecessary_filter_map = "allow"
+unnecessary_lazy_evaluations = "allow"
+unnecessary_map_or = "allow"
+useless_conversion = "allow"
 
 [patch.crates-io]
 ruststep = { git = "https://github.com/stefangolas/ruststep", rev = "67f1f7c" }

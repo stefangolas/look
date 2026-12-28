@@ -89,6 +89,8 @@ pub mod distance_oracle;
 /// Structured decision log (`LOOK_DIAG=<path>`, diagnostic only).
 pub(crate) mod dlog;
 mod enclosure;
+/// Typed runtime environment configuration.
+mod env;
 /// Arc-backed preclassified surface evaluator (planar, bilinear, single-span
 /// degree <= 3x3 rational Bezier).
 mod fast_surface;
