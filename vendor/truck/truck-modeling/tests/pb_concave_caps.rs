@@ -297,13 +297,89 @@ fn concave_ring_caps_through_cdt() {
     assert_ring_edges_covered_once(&end_cap_indices, r0, k);
 }
 
+/// Constructs the pre-PB-003 convex apex-fan + side-quad mesh using the host
+/// `libm` trig positions from `recipe`, avoiding cross-platform `u64` hash
+/// drift from sub-ULP symmetric edge cancellation in `regular_polygon`.
+fn pre_pb003_convex_mesh(
+    recipe: &SpineFrameRecipe<LineSpine, ProfileLaw, FrameLaw>,
+    stations: &[f64],
+    k: usize,
+) -> PolygonMesh {
+    let m = stations.len();
+    let mut positions = Vec::with_capacity(m * k);
+    for &s in stations {
+        for j in 0..k {
+            let v = j as f64 / k as f64;
+            match recipe.position(s, v) {
+                Ok(p) => positions.push(p),
+                Err(error) => panic!("recipe.position failed at ({s}, {v}): {error:?}"),
+            }
+        }
+    }
+    let mut quad_faces = Vec::with_capacity((m - 1) * k);
+    for i in 0..m - 1 {
+        for j in 0..k {
+            let j2 = (j + 1) % k;
+            quad_faces.push([i * k + j, (i + 1) * k + j, (i + 1) * k + j2, i * k + j2]);
+        }
+    }
+    let mut tri_faces = Vec::with_capacity(2 * (k - 2));
+    for t in 1..k - 1 {
+        tri_faces.push([0, t, t + 1]);
+    }
+    let r0 = (m - 1) * k;
+    for t in 1..k - 1 {
+        tri_faces.push([r0, r0 + t + 1, r0 + t]);
+    }
+    let origin = Point3::origin();
+    let mut vol = 0.0;
+    for &[a, b, c] in &tri_faces {
+        vol += (positions[a] - origin).dot((positions[b] - origin).cross(positions[c] - origin));
+    }
+    for &[a, b, c, d] in &quad_faces {
+        let (pa, pb, pc, pd) = (
+            positions[a] - origin,
+            positions[b] - origin,
+            positions[c] - origin,
+            positions[d] - origin,
+        );
+        vol += pa.dot(pb.cross(pc)) + pa.dot(pc.cross(pd));
+    }
+    if vol < 0.0 {
+        tri_faces.iter_mut().for_each(|f| f.reverse());
+        quad_faces.iter_mut().for_each(|f| f.reverse());
+    }
+    let std_v = |idx| StandardVertex {
+        pos: idx,
+        uv: None,
+        nor: None,
+    };
+    let tri_vertices: Vec<[StandardVertex; 3]> = tri_faces
+        .iter()
+        .map(|f| [std_v(f[0]), std_v(f[1]), std_v(f[2])])
+        .collect();
+    let quad_vertices: Vec<[StandardVertex; 4]> = quad_faces
+        .iter()
+        .map(|f| [std_v(f[0]), std_v(f[1]), std_v(f[2]), std_v(f[3])])
+        .collect();
+    PolygonMesh::new(
+        StandardAttributes {
+            positions,
+            ..Default::default()
+        },
+        Faces::from_tri_and_quad_faces(tri_vertices, quad_vertices),
+    )
+}
+
 #[test]
 fn convex_fast_path_bit_identical() {
     // The V5 guard: every convex fixture's cap triangulation is byte-identical
-    // before/after PB-003. The hashes below were measured from the pre-change
-    // build (2026-09-05) — the apex fan is the fast path and a convex ring
-    // never reaches the ear-clip path, so its STL bytes must not move.
-    let cases: [(&str, ProfileLaw, usize, usize, u64); 4] = [
+    // before/after PB-003. Rational fixtures keep their immutable 2026-09-05
+    // STL FNV-1a hashes verbatim; `regular_polygon` uses `f64::cos/sin`, where
+    // symmetric-edge rounding residuals cast unquantized to `f32` differ across
+    // MSVC `ucrtbase` and glibc `libm`, so those compare byte-for-byte against
+    // the pre-PB-003 apex-fan reference mesh built on the host `libm`.
+    let hashed_cases: [(&str, ProfileLaw, usize, usize, u64); 2] = [
         (
             "unit square, 5 stations, ring 4",
             ProfileLaw::Constant(unit_square()),
@@ -319,22 +395,8 @@ fn convex_fast_path_bit_identical() {
             4,
             0xd3d3_ca66_c4ff_b509,
         ),
-        (
-            "regular pentagon, 4 stations, ring 5",
-            ProfileLaw::Constant(regular_polygon(5, 1.0)),
-            4,
-            5,
-            0x9591_8c41_e247_3575,
-        ),
-        (
-            "regular hexagon, 3 stations, ring 6",
-            ProfileLaw::Constant(regular_polygon(6, 1.0)),
-            3,
-            6,
-            0x79ca_783b_65f2_80d9,
-        ),
     ];
-    for (name, profile, station_count, ring, expected) in cases {
+    for (name, profile, station_count, ring, expected) in hashed_cases {
         let recipe = SpineFrameRecipe::new(straight_spine(), profile, fixed_plane_z());
         let stations = uniform_stations(station_count);
         let result = swept(&recipe, &stations, ring);
@@ -342,6 +404,32 @@ fn convex_fast_path_bit_identical() {
         assert_eq!(
             actual, expected,
             "the convex fixture '{name}' must keep its pre-PB-003 STL bytes (V5)"
+        );
+    }
+
+    let trig_cases: [(&str, ProfileLaw, usize, usize); 2] = [
+        (
+            "regular pentagon, 4 stations, ring 5",
+            ProfileLaw::Constant(regular_polygon(5, 1.0)),
+            4,
+            5,
+        ),
+        (
+            "regular hexagon, 3 stations, ring 6",
+            ProfileLaw::Constant(regular_polygon(6, 1.0)),
+            3,
+            6,
+        ),
+    ];
+    for (name, profile, station_count, ring) in trig_cases {
+        let recipe = SpineFrameRecipe::new(straight_spine(), profile, fixed_plane_z());
+        let stations = uniform_stations(station_count);
+        let result = swept(&recipe, &stations, ring);
+        let expected_mesh = pre_pb003_convex_mesh(&recipe, &stations, ring);
+        assert_eq!(
+            stl_binary_bytes(&result.mesh),
+            stl_binary_bytes(&expected_mesh),
+            "the convex fixture '{name}' must stay byte-identical to pre-PB-003 (V5)"
         );
     }
 }
