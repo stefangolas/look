@@ -3811,9 +3811,33 @@ mod tests {
         UniformKrawczykData, UniquenessWitness,
     };
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn witness() -> UniquenessWitness {
         UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0; 3], 0.0)
-            .expect("a finite witness is certified")
+            .must("a finite witness is certified")
     }
 
     fn chart(incidences: usize) -> RegularChart {
@@ -3822,7 +3846,7 @@ mod tests {
                 BoundaryIncidence::at((index % 3) as u8, if index % 2 == 0 { -1 } else { 1 })
             })
             .collect();
-        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).expect("the chart admits")
+        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).must("the chart admits")
     }
 
     fn box_(u: [f64; 2], v: [f64; 2], s: [f64; 2], t: [f64; 2]) -> [[f64; 2]; 4] {
@@ -3903,7 +3927,7 @@ mod tests {
             cover,
         );
 
-        let report = check_contacts(&contacts).expect("the landed witness is clean");
+        let report = check_contacts(&contacts).must("the landed witness is clean");
         assert!(report.is_clean());
         assert_eq!(
             report.family(CertFamily::Adjacency).map(|r| r.checked()),
@@ -4091,7 +4115,7 @@ mod tests {
             contraction: 0.0,
             determinant: (1.0, 1.0),
         })
-        .expect("the uniform witness is well formed")
+        .must("the uniform witness is well formed")
     }
 
     fn graph_cell() -> GraphCell {
@@ -4099,7 +4123,7 @@ mod tests {
     }
 
     fn graph_proof() -> GraphProof {
-        GraphProof::from_parts(graph_cell(), 0, vec![(0, -1)]).expect("the proof admits")
+        GraphProof::from_parts(graph_cell(), 0, vec![(0, -1)]).must("the proof admits")
     }
 
     #[test]
@@ -4112,9 +4136,9 @@ mod tests {
             1,
             0.1,
         )
-        .expect("the exclusion witness admits");
+        .must("the exclusion witness admits");
         assert_eq!(
-            check_exclude(&witness).expect("the lower bound recomputes"),
+            check_exclude(&witness).must("the lower bound recomputes"),
             0.1
         );
 
@@ -4126,7 +4150,7 @@ mod tests {
             1,
             0.9,
         )
-        .expect("the malformed claim still has structure");
+        .must("the malformed claim still has structure");
         let failure = check_exclude(&tampered).expect_err("a disagreeing bound is rejected");
         assert_eq!(failure.family(), CertFamily::Exclude);
         assert!(failure.detail().contains("disagrees"));
@@ -4158,7 +4182,7 @@ mod tests {
             1,
             vec![transition],
         )
-        .expect("the join witness admits");
+        .must("the join witness admits");
         assert!(check_join(&join).is_ok());
 
         let mut shifted = transition;
@@ -4173,7 +4197,7 @@ mod tests {
             1,
             vec![shifted],
         )
-        .expect("the structurally valid join admits");
+        .must("the structurally valid join admits");
         let failure =
             check_join(&broken).expect_err("a transition box without the root is rejected");
         assert_eq!(failure.family(), CertFamily::Join);
@@ -4184,12 +4208,12 @@ mod tests {
     fn a_margin_whose_stored_bound_disagrees_is_rejected() {
         let piece = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.2, 0.3);
         let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![piece])
-            .expect("the separator admits");
+            .must("the separator admits");
         assert!(check_margin(&separator).is_ok());
 
         let tampered = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.9, 0.3);
         let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![tampered])
-            .expect("the structurally valid separator admits");
+            .must("the structurally valid separator admits");
         let failure = check_margin(&separator).expect_err("a disagreeing margin is rejected");
         assert_eq!(failure.family(), CertFamily::Margin);
         assert!(failure.detail().contains("disagrees"));
@@ -4215,7 +4239,7 @@ mod tests {
                 partition_leaf(LeafKind::Exclude, 0.5, 1.0),
             ],
         )
-        .expect("the closed cover admits");
+        .must("the closed cover admits");
         assert!(check_partition(&closed).is_ok());
 
         let gapped = PartitionWitness::from_parts(
@@ -4225,7 +4249,7 @@ mod tests {
                 partition_leaf(LeafKind::Exclude, 0.6, 1.0),
             ],
         )
-        .expect("the structurally valid cover admits");
+        .must("the structurally valid cover admits");
         let failure = check_partition(&gapped).expect_err("an almost-everywhere cover is rejected");
         assert_eq!(failure.family(), CertFamily::Partition);
         assert!(failure.detail().contains("boundary gap"));
@@ -4236,7 +4260,7 @@ mod tests {
         let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
         let leaf = PartitionLeaf::from_parts(LeafKind::TypedU, domain, true, true, Vec::new());
         let partition = PartitionWitness::from_parts(domain, vec![leaf])
-            .expect("the structurally valid partition admits");
+            .must("the structurally valid partition admits");
         let failure = check_partition(&partition).expect_err("a TypedU leaf cannot be classified");
         assert_eq!(failure.family(), CertFamily::Partition);
         assert!(failure.detail().contains("typed-u"));
@@ -4251,7 +4275,7 @@ mod tests {
             1,
             0.2,
         )
-        .expect("the exclusion witness admits")
+        .must("the exclusion witness admits")
     }
 
     #[test]
@@ -4270,10 +4294,10 @@ mod tests {
                 ),
             ],
         )
-        .expect("the complete cover admits");
+        .must("the complete cover admits");
         let certificate =
             CompletenessCertificate::from_parts(partition, vec![exclude_witness(0.4, 1.0)])
-                .expect("zero TypedU emits the identity");
+                .must("zero TypedU emits the identity");
         assert_eq!(certificate.record().typed_u_leaves(), 0);
         assert_eq!(certificate.record().exclude_leaves(), 1);
         assert_eq!(certificate.rounding_policy(), "RN+ulp");
@@ -4290,7 +4314,7 @@ mod tests {
                 partition_leaf(LeafKind::TypedU, 0.4, 1.0),
             ],
         )
-        .expect("the partition admits");
+        .must("the partition admits");
         assert!(
             CompletenessCertificate::from_parts(partition, Vec::new()).is_none(),
             "any TypedU leaf forbids the completeness identity"
@@ -4318,6 +4342,30 @@ mod tt6_tests {
         FacePreimage, HoleDraft, PairArrangement, TrimProvenance,
     };
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn preimage(leaf: usize, kind: LeafKind, cell: [[f64; 2]; 4]) -> FacePreimage {
         FacePreimage {
             leaf,
@@ -4363,7 +4411,7 @@ mod tt6_tests {
     }
 
     fn crossing_certificate() -> FaceArrangementCertificate {
-        assemble(crossing_input(Vec::new())).expect("the synthetic crossing face assembles")
+        assemble(crossing_input(Vec::new())).must("the synthetic crossing face assembles")
     }
 
     #[test]
@@ -4386,10 +4434,7 @@ mod tt6_tests {
         assert_eq!(certificate.holes.len(), 0);
         assert_eq!(certificate.domain_covered_by_holes, false);
         assert!(certificate.certified_face_count > 0);
-        let cover = certificate
-            .cover
-            .as_ref()
-            .expect("the seam value constructs");
+        let cover = certificate.cover.as_ref().must("the seam value constructs");
         // The producer does not fabricate clipped regular-leaf geometry, so a
         // certified face keeps the seam Incomplete instead of an empty
         // complete cover.
@@ -4406,7 +4451,7 @@ mod tt6_tests {
             .crossings
             .iter_mut()
             .find(|crossing| matches!(crossing.verdict, CrossingVerdict::DoublePoint { .. }))
-            .expect("the synthetic face carries a DoublePoint");
+            .must("the synthetic face carries a DoublePoint");
         if let CrossingVerdict::DoublePoint { preimages } = &mut crossing.verdict {
             preimages[1] = preimages[0];
         }
@@ -4446,7 +4491,7 @@ mod tt6_tests {
                 tube_radius: 0.01,
             },
         ];
-        let certificate = assemble(input).expect("the overlapping pair still assembles");
+        let certificate = assemble(input).must("the overlapping pair still assembles");
         let verdict = check_face_arrangement(&certificate);
         assert!(!verdict.accepted);
         assert!(
@@ -4520,10 +4565,10 @@ mod tt6_tests {
             0,
             (1.0, 1.0),
             UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0.0)
-                .expect("the test chart witness is finite"),
+                .must("the test chart witness is finite"),
             Vec::new(),
         )
-        .expect("the test chart is non-singular");
+        .must("the test chart is non-singular");
         let mut out = Vec::new();
         for (face_index, face) in certificate.dcel.faces.iter().enumerate() {
             if !face.bounded {
@@ -4540,7 +4585,7 @@ mod tt6_tests {
                     .vertices
                     .get(vertex)
                     .copied()
-                    .expect("the face cycle names a DCEL vertex");
+                    .must("the face cycle names a DCEL vertex");
                 vertices.push([point[0], point[1], 0.0]);
             }
             let ids: Vec<u64> = (0..count as u64).collect();
@@ -4559,7 +4604,7 @@ mod tt6_tests {
                 (vertices, loops, ids),
                 (chart.clone(), CellSide::Minus, segments),
             )
-            .expect("the synthetic clipped cell is well formed");
+            .must("the synthetic clipped cell is well formed");
             let trim = (0..count)
                 .map(|position| {
                     let from = face.cycle[position];
@@ -4572,7 +4617,7 @@ mod tt6_tests {
                             (edge.from == from && edge.to == to)
                                 || (edge.from == to && edge.to == from)
                         })
-                        .expect("the face cycle is an edge sequence");
+                        .must("the face cycle is an edge sequence");
                     TrimProvenance {
                         dcel_edge: edge,
                         from,
@@ -4594,7 +4639,7 @@ mod tt6_tests {
     fn synthetic_pair(incidence: FaceIncidencePair) -> PairArrangement {
         let mut input = crossing_input(Vec::new());
         input.incidence = Some(incidence);
-        let certificate = assemble(input).expect("the synthetic pair assembles");
+        let certificate = assemble(input).must("the synthetic pair assembles");
         let regular = clipped_faces(&certificate, incidence.left());
         PairArrangement {
             incidence,
@@ -4619,7 +4664,7 @@ mod tt6_tests {
         ));
         let expected = first.regular.len() + second.regular.len();
         let merged = merge_pair_arrangements(vec![first, second])
-            .expect("the synthetic pairs merge into one global cover");
+            .must("the synthetic pairs merge into one global cover");
         let verdict = check_merged_face_arrangement(&merged);
         assert!(verdict.accepted, "{}", verdict.summary_line());
         assert!(verdict.pairs.iter().all(|pair| pair.accepted));
@@ -4637,7 +4682,7 @@ mod tt6_tests {
             FaceRef::new(1, 0),
         ));
         let merged =
-            merge_pair_arrangements(vec![pair]).expect("the synthetic pair merges into one cover");
+            merge_pair_arrangements(vec![pair]).must("the synthetic pair merges into one cover");
         assert!(check_merged_face_arrangement(&merged).accepted);
         let mut fabricated = merged.clone();
         fabricated.pairs[0].regular[0].trim[0].from_uv = [0.123_456, 0.654_321];
@@ -4664,7 +4709,7 @@ mod tt6_tests {
             FaceRef::new(1, 1),
         ));
         let merged = merge_pair_arrangements(vec![first, second])
-            .expect("the overlapping pairs still merge structurally");
+            .must("the overlapping pairs still merge structurally");
         let verdict = check_merged_face_arrangement(&merged);
         assert!(!verdict.accepted);
         assert!(
@@ -4689,7 +4734,7 @@ mod tt6_tests {
             LeafKind::TypedU,
             [[0.6, 0.7], [0.6, 0.7], [0.5, 0.6], [0.5, 0.6]],
         ));
-        let mut certificate = assemble(input).expect("the holed synthetic face assembles");
+        let mut certificate = assemble(input).must("the holed synthetic face assembles");
         assert!(
             check_face_arrangement(&certificate).accepted,
             "the holed synthetic face is accepted before tampering"

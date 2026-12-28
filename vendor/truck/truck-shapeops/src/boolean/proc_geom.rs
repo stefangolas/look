@@ -2915,6 +2915,31 @@ mod tests {
 
     /// Builds a collapsed-pole bilinear/biquadratic sphere-cap patch at `v = 1`
     /// where `v = 1` collapses to `(0, 0, R)` with unique vertical limit normal `(0, 0, 1)`.
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn collapsed_polar_cap_net(radius: f64) -> RationalNet {
         // Quadratic in u (quarter circle), quadratic in v (meridian from equator to north pole):
         // x(u,v) = R * (1-v^2) * cos(u*pi/2), y(u,v) = R * (1-v^2) * sin(u*pi/2), z(u,v) = R * v
@@ -2946,7 +2971,7 @@ mod tests {
             wts,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("valid polar cap net")
+        .must("valid polar cap net")
     }
 
     /// Builds an exact circular cone patch collapsed at `v = 1` (`apex = (0, 0, h)`),
@@ -2974,7 +2999,7 @@ mod tests {
             wts,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("valid cone apex net")
+        .must("valid cone apex net")
     }
 
     /// Builds a smooth bicubic polynomial surface patch `z = 0.25 (u² - v²) + 0.1 u³`.
@@ -2998,7 +3023,7 @@ mod tests {
             wts,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("valid bicubic net")
+        .must("valid bicubic net")
     }
 
     #[test]
@@ -3014,12 +3039,12 @@ mod tests {
         });
 
         // 1. O_0(S) = S
-        let o0 = dag.add_offset(cyl, 0.0, true).expect("zero offset");
+        let o0 = dag.add_offset(cyl, 0.0, true).must("zero offset");
         assert_eq!(o0, cyl);
 
         // 2. Analytic specialization: Cylinder(R=10) + 2.5 -> Cylinder(R=12.5)
-        let o1 = dag.add_offset(cyl, 2.5, true).expect("analytic offset");
-        match dag.get(o1).expect("node") {
+        let o1 = dag.add_offset(cyl, 2.5, true).must("analytic offset");
+        match dag.get(o1).must("node") {
             SurfaceDef::Analytic(AnalyticSurface::Cylinder { radius, .. }) => {
                 assert!((*radius - 12.5).abs() < 1.0e-12);
             }
@@ -3034,9 +3059,9 @@ mod tests {
 
         // 3. Regular parallel-chart composition on Rational: O_b(O_a(S)) = O_{a+b}(S)
         let rat = dag.add_rational(Arc::new(curved_bicubic_net()));
-        let off_a = dag.add_offset(rat, 0.3, true).expect("off a");
-        let off_ab = dag.add_offset(off_a, 0.4, true).expect("off ab");
-        match dag.get(off_ab).expect("composed") {
+        let off_a = dag.add_offset(rat, 0.3, true).must("off a");
+        let off_ab = dag.add_offset(off_a, 0.4, true).must("off ab");
+        match dag.get(off_ab).must("composed") {
             SurfaceDef::Offset {
                 base,
                 distance,
@@ -3050,8 +3075,8 @@ mod tests {
         }
 
         // Uncertified (focal_regular = false) MUST NOT fold!
-        let off_unreg = dag.add_offset(off_a, 0.4, false).expect("off unreg");
-        match dag.get(off_unreg).expect("unreg") {
+        let off_unreg = dag.add_offset(off_a, 0.4, false).must("off unreg");
+        match dag.get(off_unreg).must("unreg") {
             SurfaceDef::Offset { base, .. } => assert_eq!(*base, off_a),
             other => panic!("expected uncollapsed offset, got {other:?}"),
         }
@@ -3066,8 +3091,8 @@ mod tests {
             translation: [-2.0, 1.0, -3.0],
         };
         let (rt12, captured) = witness::capture(|| {
-            let rt1 = dag.add_transformed(rat, t1).expect("t1");
-            dag.add_transformed(rt1, t2).expect("t2")
+            let rt1 = dag.add_transformed(rat, t1).must("t1");
+            dag.add_transformed(rt1, t2).must("t2")
         });
         assert_eq!(rt12, rat, "T2 o T1 == I must collapse back to base");
         assert!(
@@ -3082,15 +3107,15 @@ mod tests {
     fn demand_driven_jet3_and_offset_jet2_match_finite_differences() {
         let mut dag = SurfaceDag::new();
         let rat = dag.add_rational(Arc::new(curved_bicubic_net()));
-        let off = dag.add_offset(rat, 0.25, true).expect("offset");
+        let off = dag.add_offset(rat, 0.25, true).must("offset");
 
         let uv = [0.37, 0.61];
-        let j3 = dag.eval_jet3(rat, uv).expect("jet3");
+        let j3 = dag.eval_jet3(rat, uv).must("jet3");
         let h = 1.0e-5_f64;
-        let jp_u = dag.eval_jet2(rat, [uv[0] + h, uv[1]]).expect("jp_u");
-        let jm_u = dag.eval_jet2(rat, [uv[0] - h, uv[1]]).expect("jm_u");
-        let jp_v = dag.eval_jet2(rat, [uv[0], uv[1] + h]).expect("jp_v");
-        let jm_v = dag.eval_jet2(rat, [uv[0], uv[1] - h]).expect("jm_v");
+        let jp_u = dag.eval_jet2(rat, [uv[0] + h, uv[1]]).must("jp_u");
+        let jm_u = dag.eval_jet2(rat, [uv[0] - h, uv[1]]).must("jm_u");
+        let jp_v = dag.eval_jet2(rat, [uv[0], uv[1] + h]).must("jp_v");
+        let jm_v = dag.eval_jet2(rat, [uv[0], uv[1] - h]).must("jm_v");
 
         let fd_uuu = scale(sub(jp_u.duu, jm_u.duu), 0.5 / h);
         let fd_uuv = scale(sub(jp_u.duv, jm_u.duv), 0.5 / h);
@@ -3102,11 +3127,11 @@ mod tests {
         assert!(norm(sub(j3.dvvv, fd_vvv)) < 1.0e-7);
 
         // Verify exact offset 2nd derivatives via 3-jet against central FD of offset 1-jet.
-        let oj2 = dag.eval_jet2(off, uv).expect("off jet2");
-        let op_u = dag.eval_jet1(off, [uv[0] + h, uv[1]]).expect("op_u");
-        let om_u = dag.eval_jet1(off, [uv[0] - h, uv[1]]).expect("om_u");
-        let op_v = dag.eval_jet1(off, [uv[0], uv[1] + h]).expect("op_v");
-        let om_v = dag.eval_jet1(off, [uv[0], uv[1] - h]).expect("om_v");
+        let oj2 = dag.eval_jet2(off, uv).must("off jet2");
+        let op_u = dag.eval_jet1(off, [uv[0] + h, uv[1]]).must("op_u");
+        let om_u = dag.eval_jet1(off, [uv[0] - h, uv[1]]).must("om_u");
+        let op_v = dag.eval_jet1(off, [uv[0], uv[1] + h]).must("op_v");
+        let om_v = dag.eval_jet1(off, [uv[0], uv[1] - h]).must("om_v");
         assert!(norm(sub(oj2.duu, scale(sub(op_u.du, om_u.du), 0.5 / h))) < 1.0e-6);
         assert!(norm(sub(oj2.duv, scale(sub(op_u.dv, om_u.dv), 0.5 / h))) < 1.0e-6);
         assert!(norm(sub(oj2.dvv, scale(sub(op_v.dv, om_v.dv), 0.5 / h))) < 1.0e-6);
@@ -3117,15 +3142,15 @@ mod tests {
         let mut dag = SurfaceDag::new();
         let rat = dag.add_rational(Arc::new(curved_bicubic_net()));
         let uv = [0.42, 0.58];
-        let j2 = dag.eval_jet2(rat, uv).expect("j2");
+        let j2 = dag.eval_jet2(rat, uv).must("j2");
         // Perturb normal slightly off unit normal to test full 3x5 Jacobian.
         let n = add(j2.normal, [0.03, -0.02, 0.01]);
         let sys = AuxNormalSystem::eval(&j2, n);
         let h = 1.0e-6_f64;
 
         // Check ∂/∂u and ∂/∂v columns.
-        let j2_up = dag.eval_jet2(rat, [uv[0] + h, uv[1]]).expect("up");
-        let j2_um = dag.eval_jet2(rat, [uv[0] - h, uv[1]]).expect("um");
+        let j2_up = dag.eval_jet2(rat, [uv[0] + h, uv[1]]).must("up");
+        let j2_um = dag.eval_jet2(rat, [uv[0] - h, uv[1]]).must("um");
         let s_up = AuxNormalSystem::eval(&j2_up, n);
         let s_um = AuxNormalSystem::eval(&j2_um, n);
         for row in 0..3 {
@@ -3133,8 +3158,8 @@ mod tests {
             assert!((sys.jacobian[row][0] - fd).abs() < 1.0e-7);
         }
 
-        let j2_vp = dag.eval_jet2(rat, [uv[0], uv[1] + h]).expect("vp");
-        let j2_vm = dag.eval_jet2(rat, [uv[0], uv[1] - h]).expect("vm");
+        let j2_vp = dag.eval_jet2(rat, [uv[0], uv[1] + h]).must("vp");
+        let j2_vm = dag.eval_jet2(rat, [uv[0], uv[1] - h]).must("vm");
         let s_vp = AuxNormalSystem::eval(&j2_vp, n);
         let s_vm = AuxNormalSystem::eval(&j2_vm, n);
         for row in 0..3 {
@@ -3178,7 +3203,7 @@ mod tests {
             other => panic!("expected CollapsedBoundary(removable_pole=true), got {other:?}"),
         }
         // Regularized normal right AT the collapsed pole v = 1 must be finite +z!
-        let n_pole = eval_regularized_normal(&cap, &reg_cap, [0.5, 1.0]).expect("pole normal");
+        let n_pole = eval_regularized_normal(&cap, &reg_cap, [0.5, 1.0]).must("pole normal");
         assert!(
             norm(sub(n_pole, [0.0, 0.0, 1.0])) < 1.0e-9,
             "got {n_pole:?}"
@@ -3217,15 +3242,15 @@ mod tests {
     fn exact_seam_identification_forward_reversed_and_misaligned() {
         let a = collapsed_cone_apex_net(4.0, 6.0);
         // Rotated 90° around Z shares the exact y-axis ruling (u=1 of a == u=0 of b).
-        let b = a.map_points(|p| [-p[1], p[0], p[2]]).expect("rotated cone");
-        let seam = seam_identified_nets(&a, &b).expect("seam check");
+        let b = a.map_points(|p| [-p[1], p[0], p[2]]).must("rotated cone");
+        let seam = seam_identified_nets(&a, &b).must("seam check");
         assert_eq!(seam, Some((PatchSide::UMax, PatchSide::UMin, false)));
 
         // Perturbing b by 1e-9 must NOT falsely identify a seam.
         let b_shifted = b
             .map_points(|p| [p[0] + 1.0e-9, p[1], p[2]])
-            .expect("shifted cone");
-        assert_eq!(seam_identified_nets(&a, &b_shifted).expect("no seam"), None);
+            .must("shifted cone");
+        assert_eq!(seam_identified_nets(&a, &b_shifted).must("no seam"), None);
     }
 
     #[test]
@@ -3244,7 +3269,7 @@ mod tests {
             ref_dir: [0.0, 0.0, 1.0],
             outward_radial: true,
         });
-        let j2 = dag.eval_jet2(canal, [0.4, FRAC_PI_4]).expect("canal jet2");
+        let j2 = dag.eval_jet2(canal, [0.4, FRAC_PI_4]).must("canal jet2");
         // Verify envelope orthogonality: normal is perpendicular to both S_u and S_v!
         assert!(
             dot(j2.normal, j2.du).abs() < 1.0e-7,
@@ -3270,7 +3295,7 @@ mod tests {
             pull_dir: [0.0, 0.0, 1.0],
             draft_angle: 5.0_f64.to_radians(),
         });
-        let dj2 = dag.eval_jet2(draft, [0.5, 2.0]).expect("draft jet2");
+        let dj2 = dag.eval_jet2(draft, [0.5, 2.0]).must("draft jet2");
         assert!(norm(dj2.dvv) < 1.0e-12, "ruled draft has zero S_vv");
         assert!(
             (dot(dj2.normal, [0.0, 0.0, 1.0]).abs() - 5.0_f64.to_radians().sin()).abs() < 1.0e-6
@@ -3283,25 +3308,19 @@ mod tests {
         let rat = dag.add_rational(Arc::new(curved_bicubic_net()));
         let mut cache = ChartCache::new();
         let d_full = DomainBox::UNIT;
-        let d_half = DomainBox::new([0.0, 0.5], [0.0, 0.5]).expect("half domain");
+        let d_half = DomainBox::new([0.0, 0.5], [0.0, 0.5]).must("half domain");
 
         let e1 = cache
             .get_or_build(&dag, rat, d_full, 1)
-            .expect("build")
+            .must("build")
             .clone();
-        let e2 = cache
-            .get_or_build(&dag, rat, d_full, 1)
-            .expect("hit")
-            .clone();
+        let e2 = cache.get_or_build(&dag, rat, d_full, 1).must("hit").clone();
         assert_eq!(e1, e2);
         assert_eq!(cache.len(), 1);
 
         // Domain restriction gets a new ActiveDomainVersion and distinct cache slot.
-        let r1 = dag.add_restricted(rat, d_half).expect("restrict");
-        let e_sub = cache
-            .get_or_build(&dag, r1, d_half, 1)
-            .expect("sub")
-            .clone();
+        let r1 = dag.add_restricted(rat, d_half).must("restrict");
+        let e_sub = cache.get_or_build(&dag, r1, d_half, 1).must("sub").clone();
         assert_eq!(cache.len(), 2);
         assert!(e_sub.approx_e0 <= e1.approx_e0 + 1.0e-12);
 
@@ -3310,15 +3329,15 @@ mod tests {
             cols: [[0.0, 1.0, 0.0], [0.0, 0.0, 1.0], [1.0, 0.0, 0.0]],
             translation: [12.0, -7.0, 4.0],
         };
-        let rat_tf = dag.add_transformed(rat, rot).expect("tf");
+        let rat_tf = dag.add_transformed(rat, rot).must("tf");
         let e_tf = cache
             .get_or_build(&dag, rat_tf, d_full, 1)
-            .expect("tf entry")
+            .must("tf entry")
             .clone();
         assert!((e_tf.approx_e0 - e1.approx_e0).abs() < 1.0e-11);
         assert!((e_tf.approx_e1 - e1.approx_e1).abs() < 1.0e-11);
-        let c1 = e1.normal_cone.expect("cone1");
-        let c2 = e_tf.normal_cone.expect("cone2");
+        let c1 = e1.normal_cone.must("cone1");
+        let c2 = e_tf.normal_cone.must("cone2");
         assert!((c1.cos_half_angle - c2.cos_half_angle).abs() < 1.0e-11);
     }
 }
