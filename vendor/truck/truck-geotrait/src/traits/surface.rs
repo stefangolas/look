@@ -206,10 +206,10 @@ pub trait BoundedSurface: ParametricSurface {
     #[inline(always)]
     fn range_tuple(&self) -> ((f64, f64), (f64, f64)) {
         let (urange, vrange) = self.try_range_tuple();
-        (
-            urange.expect(UNBOUNDED_ERROR),
-            vrange.expect(UNBOUNDED_ERROR),
-        )
+        match (urange, vrange) {
+            (Some(u), Some(v)) => (u, v),
+            _ => panic!("{UNBOUNDED_ERROR}"),
+        }
     }
     /// Return the ends of the surface's actually evaluable parameter domain.
     ///

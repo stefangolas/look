@@ -137,6 +137,21 @@ mod tests {
     use crate::invariants::tolerance_monotonicity::{check_store, invalid_records};
     use truck_base::evidence::{ContradictionWitness, Prop};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     #[test]
     fn raise_is_monotone_and_idempotent() {
         let src7 = EntityId::src(7);
@@ -200,8 +215,8 @@ mod tests {
         assert!(store.raise(wire0.clone(), 1.0).is_ok());
         assert!(store.raise(edge1.clone(), 0.5).is_ok());
         assert!(store.raise(vend.clone(), 0.25).is_ok());
-        let text = serde_json::to_string(&store).expect("store serialises");
-        let back: EntityToleranceStore = serde_json::from_str(&text).expect("store deserialises");
+        let text = serde_json::to_string(&store).must("store serialises");
+        let back: EntityToleranceStore = serde_json::from_str(&text).must("store deserialises");
         assert_eq!(store, back);
         assert!(check_store(&back).is_ok());
     }
@@ -210,7 +225,7 @@ mod tests {
     fn checker_flags_invalid_deserialized_value() {
         let src7 = EntityId::src(7);
         let tampered = r#"[[{"Src":7},{"value":-1.0}]]"#;
-        let store: EntityToleranceStore = serde_json::from_str(tampered).expect("plain JSON pairs");
+        let store: EntityToleranceStore = serde_json::from_str(tampered).must("plain JSON pairs");
         assert_eq!(invalid_records(&store), vec![src7]);
         assert!(matches!(
             check_store(&store),

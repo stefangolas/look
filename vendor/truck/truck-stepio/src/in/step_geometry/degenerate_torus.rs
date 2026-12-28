@@ -277,19 +277,44 @@ impl SearchNearestParameter<D2> for DegenerateTorus {
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     /// The source-defined sheet interval: `v ∈ [-φ, φ]` outer, `v ∈ [φ, 2π-φ]`
     /// inner, with `cos φ = -R/r`.
     #[test]
     fn the_sheet_domain_is_the_source_interval() {
         let phi = f64::acos(-0.5);
-        let outer = DegenerateTorus::new(0.5, 1.0, true).expect("valid spindle");
+        let outer = DegenerateTorus::new(0.5, 1.0, true).must("valid spindle");
         let (v0, v1) = outer.v_range();
         assert!((v0 + phi).abs() < 1.0e-12, "outer lower bound");
         assert!((v1 - phi).abs() < 1.0e-12, "outer upper bound");
         assert_eq!(outer.u_period(), Some(2.0 * PI));
         assert_eq!(outer.v_period(), None);
 
-        let inner = DegenerateTorus::new(0.5, 1.0, false).expect("valid spindle");
+        let inner = DegenerateTorus::new(0.5, 1.0, false).must("valid spindle");
         let (v0, v1) = inner.v_range();
         assert!((v0 - phi).abs() < 1.0e-12, "inner lower bound");
         assert!((v1 - (2.0 * PI - phi)).abs() < 1.0e-12, "inner upper bound");
@@ -300,7 +325,7 @@ mod tests {
     #[test]
     fn the_sheet_inverse_round_trips_on_sheet_points() {
         for select_outer in [true, false] {
-            let carrier = DegenerateTorus::new(0.5, 1.0, select_outer).expect("valid spindle");
+            let carrier = DegenerateTorus::new(0.5, 1.0, select_outer).must("valid spindle");
             let (v0, v1) = carrier.v_range();
             for i in 0..=10 {
                 for j in 0..=10 {
@@ -325,8 +350,8 @@ mod tests {
     /// them) would be a silent semantic error.
     #[test]
     fn an_off_sheet_point_is_refused() {
-        let outer = DegenerateTorus::new(0.5, 1.0, true).expect("valid spindle");
-        let inner = DegenerateTorus::new(0.5, 1.0, false).expect("valid spindle");
+        let outer = DegenerateTorus::new(0.5, 1.0, true).must("valid spindle");
+        let inner = DegenerateTorus::new(0.5, 1.0, false).must("valid spindle");
         let p_inner = inner.subs(0.0, PI);
         assert!(
             outer
