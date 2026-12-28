@@ -48,7 +48,6 @@ pub(crate) struct FaceEnclosure {
 impl FaceEnclosure {
     /// Builds one face enclosure from its id, boundary-loop length, certified
     /// interval box and certified interval flux.
-    #[allow(dead_code)] // producer-only: R6 builds these; RZ-25's fixtures exercise them
     pub(crate) const fn new(id: u32, loop_len: usize, bbox: [[f64; 3]; 2], flux: [f64; 2]) -> Self {
         Self {
             id,
@@ -96,7 +95,6 @@ pub(crate) struct R6Postconditions {
 
 impl R6Postconditions {
     /// Builds the postcondition conjunction from its four parts.
-    #[allow(dead_code)] // producer-only: R6 supplies it; RZ-25's fixtures exercise it
     pub(crate) const fn new(closed: bool, manifold: bool, oriented: bool, homology: bool) -> Self {
         Self {
             closed,
@@ -130,7 +128,6 @@ pub(crate) struct CertifiedBoundary {
 impl CertifiedBoundary {
     /// Builds a certified boundary from its face enclosures and R6
     /// postconditions.
-    #[allow(dead_code)] // producer-only: R6 assembles it; RZ-25's fixtures exercise it
     pub(crate) fn new(faces: Vec<FaceEnclosure>, post: R6Postconditions) -> Self {
         Self { faces, post }
     }
@@ -236,7 +233,6 @@ impl Facts {
     /// The producer-only constructor (R7 `facts_of_realized`). The
     /// `volume_flagged` bit is derived here: a non-finite or inverted volume
     /// bracket is a flagged measurement (reported, never a gate).
-    #[allow(dead_code)] // producer-only: first used by the R7 measurement
     pub(crate) const fn from_witness(
         bbox: [[f64; 3]; 2],
         volume: f64,
