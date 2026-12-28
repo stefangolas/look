@@ -705,14 +705,6 @@ fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {
 }
 
 #[cfg(test)]
-// H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
-// These tests assert on hand-built box fixtures; the unwraps cannot fire.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
     use crate::boolean::contact::nary_contact;
@@ -722,31 +714,7 @@ mod tests {
     };
     use truck_epistemics::realize::CauseInfo;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
+    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> Result<LeafBoundary, String> {
         let corners = [
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -772,11 +740,11 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the synthetic box is closed and oriented")
+        .ok_or_else(|| "the synthetic box must be closed and oriented".to_string())
     }
 
-    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
-        LeafSolid::from_boundary(leaf as u64, box_boundary(lo, hi))
+    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
+        Ok(LeafSolid::from_boundary(leaf as u64, box_boundary(lo, hi)?))
     }
 
     fn cover_with(regular: Vec<RegularLeaf>) -> Contacts {
@@ -792,19 +760,22 @@ mod tests {
     }
 
     /// The six regular-chart certificates of the unit box, indexed by face.
-    fn box_charts() -> Vec<RegularChart> {
-        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
-        (0..6)
-            .map(|face| {
-                base.cover()
-                    .regular()
-                    .iter()
-                    .find(|cell| cell.face() == face)
-                    .map(|cell| cell.chart().clone())
-                    .must("every authored box face certifies")
-            })
-            .collect()
+    fn box_charts() -> Result<Vec<RegularChart>, String> {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?];
+        let base = nary_contact(&leaves)
+            .map_err(|err| format!("analytic box certifies at R2: {err:?}"))?;
+        let mut charts = Vec::with_capacity(6);
+        for face in 0..6 {
+            let chart = base
+                .cover()
+                .regular()
+                .iter()
+                .find(|cell| cell.face() == face)
+                .map(|cell| cell.chart().clone())
+                .ok_or_else(|| format!("authored box face {face} certifies"))?;
+            charts.push(chart);
+        }
+        Ok(charts)
     }
 
     /// The six whole-face cells of one closed box, with authored ids and
@@ -815,113 +786,136 @@ mod tests {
         lo: [f64; 3],
         hi: [f64; 3],
         charts: &[RegularChart],
-    ) -> Vec<RegularLeaf> {
-        let leaf = box_leaf(leaf_index, lo, hi);
+    ) -> Result<Vec<RegularLeaf>, String> {
+        let leaf = box_leaf(leaf_index, lo, hi)?;
         let boundary = leaf.boundary();
-        boundary
-            .faces()
-            .iter()
-            .enumerate()
-            .map(|(face, authored)| {
-                let loop_ = authored.loop_();
-                let ids = loop_
-                    .iter()
-                    .map(|&vertex| vertex as u64)
-                    .collect::<Vec<_>>();
-                let vertices = loop_
-                    .iter()
-                    .map(|&vertex| boundary.vertices()[vertex])
-                    .collect::<Vec<_>>();
-                let loops = vec![(0..ids.len()).collect::<Vec<usize>>()];
-                let segments = (0..ids.len())
-                    .map(|step| {
-                        CellSegment::new(
-                            ids[step],
-                            ids[(step + 1) % ids.len()],
-                            CellSegmentSource::FaceBoundary,
-                        )
-                    })
-                    .collect::<Vec<_>>();
-                RegularLeaf::certified_with_cell(
-                    (leaf_index, face as u32, 0),
-                    (vertices, loops, ids),
-                    (charts[face].clone(), CellSide::Minus, segments),
-                )
-                .must("the authored face is a structurally audited cell")
-            })
-            .collect()
+        let mut out = Vec::with_capacity(boundary.faces().len());
+        for (face, authored) in boundary.faces().iter().enumerate() {
+            let loop_ = authored.loop_();
+            let ids = loop_
+                .iter()
+                .map(|&vertex| vertex as u64)
+                .collect::<Vec<_>>();
+            let mut vertices = Vec::with_capacity(loop_.len());
+            for &vertex in loop_ {
+                let pt = boundary
+                    .vertices()
+                    .get(vertex)
+                    .copied()
+                    .ok_or_else(|| format!("vertex {vertex} in bounds"))?;
+                vertices.push(pt);
+            }
+            let loops = vec![(0..ids.len()).collect::<Vec<usize>>()];
+            let mut segments = Vec::with_capacity(ids.len());
+            for step in 0..ids.len() {
+                let a = *ids
+                    .get(step)
+                    .ok_or_else(|| "step id in bounds".to_string())?;
+                let b = *ids
+                    .get((step + 1) % ids.len())
+                    .ok_or_else(|| "next step id in bounds".to_string())?;
+                segments.push(CellSegment::new(a, b, CellSegmentSource::FaceBoundary));
+            }
+            let chart = charts
+                .get(face)
+                .ok_or_else(|| format!("chart {face} in bounds"))?
+                .clone();
+            let cell = RegularLeaf::certified_with_cell(
+                (leaf_index, face as u32, 0),
+                (vertices, loops, ids),
+                (chart, CellSide::Minus, segments),
+            )
+            .ok_or_else(|| "the authored face is a structurally audited cell".to_string())?;
+            out.push(cell);
+        }
+        Ok(out)
     }
 
     #[test]
-    fn r3_refuses_a_foreign_identity_naming_the_face() {
-        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
+    fn r3_refuses_a_foreign_identity_naming_the_face() -> Result<(), String> {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?];
+        let base = nary_contact(&leaves)
+            .map_err(|err| format!("analytic box certifies at R2: {err:?}"))?;
         let cell = base
             .cover()
             .regular()
             .iter()
             .find(|cell| cell.face() == 0 && cell.ids().contains(&0))
-            .must("face 0 names authored vertex 0")
+            .ok_or_else(|| "face 0 names authored vertex 0".to_string())?
             .clone();
         let position = cell
             .ids()
             .iter()
             .position(|id| *id == 0)
-            .must("the cell names vertex 0");
+            .ok_or_else(|| "the cell names vertex 0".to_string())?;
         let mut vertices = cell.vertices().to_vec();
-        vertices[position] = [7.0, 8.0, 9.0];
+        let slot = vertices
+            .get_mut(position)
+            .ok_or_else(|| "vertex position in bounds".to_string())?;
+        *slot = [7.0, 8.0, 9.0];
         let tampered = RegularLeaf::certified_with_cell(
             (cell.leaf(), cell.face(), cell.param()),
             (vertices, cell.loops().to_vec(), cell.ids().to_vec()),
             (cell.chart().clone(), cell.side(), cell.segments().to_vec()),
         )
-        .must("the tampered cell is still structurally audited");
+        .ok_or_else(|| "the tampered cell is still structurally audited".to_string())?;
         let contacts = cover_with(vec![tampered]);
-        let cause = nary_split(&leaves, &contacts).expect_err("a foreign id refuses at R3");
+        let cause = match nary_split(&leaves, &contacts) {
+            Err(cause) => cause,
+            Ok(_) => return Err("a foreign id must refuse at R3".to_string()),
+        };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let rendered = cause.evidence().causes.join("\n");
         assert!(rendered.contains("foreign_ids count="), "{rendered}");
         assert!(rendered.contains("(leaf=0,face=0,id=0)"), "{rendered}");
+        Ok(())
     }
 
     #[test]
-    fn r3_refuses_an_unpaired_cell_naming_the_cell() {
-        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])];
-        let base = nary_contact(&leaves).must("the analytic box certifies at R2");
+    fn r3_refuses_an_unpaired_cell_naming_the_cell() -> Result<(), String> {
+        let leaves = vec![box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?];
+        let base = nary_contact(&leaves)
+            .map_err(|err| format!("analytic box certifies at R2: {err:?}"))?;
         let cell = base
             .cover()
             .regular()
             .iter()
             .find(|cell| cell.face() == 0)
-            .must("face 0 certifies")
+            .ok_or_else(|| "face 0 certifies".to_string())?
             .clone();
         let contacts = cover_with(vec![cell]);
-        let cause = nary_split(&leaves, &contacts).expect_err("an unpaired cell refuses at R3");
+        let cause = match nary_split(&leaves, &contacts) {
+            Err(cause) => cause,
+            Ok(_) => return Err("an unpaired cell must refuse at R3".to_string()),
+        };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let rendered = cause.evidence().causes.join("\n");
         assert!(rendered.contains("unpaired_cells count="), "{rendered}");
         assert!(rendered.contains("(leaf=0,a=0,b=1,uses=1)"), "{rendered}");
+        Ok(())
     }
 
     #[test]
-    fn r3_accepts_a_plane_cut_box_with_every_cell_used_twice() {
+    fn r3_accepts_a_plane_cut_box_with_every_cell_used_twice() -> Result<(), String> {
         // G-2D's plane-cut-box fixture: the unit box is cut by the x = 0.5 face
         // of a second box. Each closed leaf's authored faces pair exactly.
-        let charts = box_charts();
-        let mut regular = authored_box_cells(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], &charts);
+        let charts = box_charts()?;
+        let mut regular = authored_box_cells(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0], &charts)?;
         regular.extend(authored_box_cells(
             1,
             [0.5, -10.0, -10.0],
             [10.0, 10.0, 10.0],
             &charts,
-        ));
+        )?);
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            box_leaf(1, [0.5, -10.0, -10.0], [10.0, 10.0, 10.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+            box_leaf(1, [0.5, -10.0, -10.0], [10.0, 10.0, 10.0])?,
         ];
         let contacts = cover_with(regular);
-        let fragments = nary_split(&leaves, &contacts).must("a paired plane-cut box splits");
+        let fragments =
+            nary_split(&leaves, &contacts).map_err(|err| format!("paired box splits: {err:?}"))?;
         assert_eq!(fragments.len(), 12);
         assert!(check_r3_identities(&leaves, fragments.fragments()).is_ok());
+        Ok(())
     }
 }
