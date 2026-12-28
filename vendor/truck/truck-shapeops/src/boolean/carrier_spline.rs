@@ -3751,45 +3751,46 @@ fn nearest_on_span(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
     use truck_geometry::prelude::{
         BSplineCurve, BSplineSurface, KnotVec, ParametricSurface, ParametricSurface3D,
     };
 
-    fn net_from_nurbs(nurbs: &NurbsSurface<Vector4>) -> RationalNet {
+    fn net_from_nurbs(nurbs: &NurbsSurface<Vector4>) -> Result<RationalNet, String> {
         let bsp = nurbs.non_rationalized();
         let (du, dv) = bsp.degrees();
         let ku = bsp.uknot_vec().as_slice().to_vec();
         let kv = bsp.vknot_vec().as_slice().to_vec();
         let rows = bsp.control_points();
         let cu = rows.len();
-        let cv = rows[0].len();
-        let mut points = vec![[0.0; 3]; cu * cv];
-        let mut weights = vec![1.0; cu * cv];
-        for i in 0..cu {
-            for j in 0..cv {
-                let h = rows[i][j];
-                let idx = i + cu * j;
-                points[idx] = [h.x / h.w, h.y / h.w, h.z / h.w];
-                weights[idx] = h.w;
+        let cv = rows
+            .first()
+            .ok_or_else(|| "NURBS surface has no control rows".to_string())?
+            .len();
+        let mut points = Vec::with_capacity(cu * cv);
+        let mut weights = Vec::with_capacity(cu * cv);
+        for j in 0..cv {
+            for row in rows {
+                let h = *row
+                    .get(j)
+                    .ok_or_else(|| "NURBS control row index in bounds".to_string())?;
+                points.push([h.x / h.w, h.y / h.w, h.z / h.w]);
+                weights.push(h.w);
             }
         }
-        let (u0, u1) = (*ku.first().unwrap(), *ku.last().unwrap());
-        let (v0, v1) = (*kv.first().unwrap(), *kv.last().unwrap());
+        let u0 = *ku.first().ok_or_else(|| "empty ku".to_string())?;
+        let u1 = *ku.last().ok_or_else(|| "empty ku".to_string())?;
+        let v0 = *kv.first().ok_or_else(|| "empty kv".to_string())?;
+        let v1 = *kv.last().ok_or_else(|| "empty kv".to_string())?;
         let loop_uv = vec![
             [u0.clamp(0.0, 1.0), v0.clamp(0.0, 1.0)],
             [u1.clamp(0.0, 1.0), v0.clamp(0.0, 1.0)],
             [u1.clamp(0.0, 1.0), v1.clamp(0.0, 1.0)],
             [u0.clamp(0.0, 1.0), v1.clamp(0.0, 1.0)],
         ];
-        RationalNet::from_parts(du, dv, ku, kv, points, weights, loop_uv).unwrap()
+        RationalNet::from_parts(du, dv, ku, kv, points, weights, loop_uv)
+            .ok_or_else(|| "valid test rational net".to_string())
     }
 
     fn refine_nurbs_knots(
@@ -3833,7 +3834,8 @@ mod tests {
     }
 
     #[test]
-    fn m2_lazy_support_bvh_extracts_zero_bezier_spans_on_pruned_pairs_and_localized_queries() {
+    fn m2_lazy_support_bvh_extracts_zero_bezier_spans_on_pruned_pairs_and_localized_queries(
+    ) -> Result<(), String> {
         // 16 x 4 = 64 spans
         let ku = KnotVec::uniform_knot(3, 16).as_slice().to_vec();
         let kv = KnotVec::uniform_knot(3, 4).as_slice().to_vec();
@@ -3844,8 +3846,10 @@ mod tests {
         }
         let surf_b = NurbsSurface::new(bsp_b);
 
-        let idx_a = SpanIndex::from_nurbs(CarrierId(100), &surf_a).unwrap();
-        let idx_b = SpanIndex::from_nurbs(CarrierId(101), &surf_b).unwrap();
+        let idx_a = SpanIndex::from_nurbs(CarrierId(100), &surf_a)
+            .ok_or_else(|| "span index a builds".to_string())?;
+        let idx_b = SpanIndex::from_nurbs(CarrierId(101), &surf_b)
+            .ok_or_else(|| "span index b builds".to_string())?;
         assert_eq!(idx_a.span_counts(), (16, 4));
         assert_eq!(idx_a.extracted_fp_span_count(), 0);
         assert_eq!(idx_a.extracted_interval_span_count(), 0);
@@ -3859,7 +3863,9 @@ mod tests {
         // Localized nearest_uv near corner (0.02, 0.05) touches only a small fraction of 64 spans.
         let p = surf_a.subs(0.02, 0.05);
         let q = p + surf_a.normal(0.02, 0.05) * 0.05;
-        let (u_got, v_got) = idx_a.nearest_uv(q, None, 24).unwrap();
+        let (u_got, v_got) = idx_a
+            .nearest_uv(q, None, 24)
+            .ok_or_else(|| "nearest_uv resolves".to_string())?;
         assert!((u_got - 0.02).abs() < 1.0e-7 && (v_got - 0.05).abs() < 1.0e-7);
         assert!(
             idx_a.extracted_fp_span_count() < 10,
@@ -3867,46 +3873,63 @@ mod tests {
             idx_a.extracted_fp_span_count()
         );
         assert_eq!(idx_a.extracted_interval_span_count(), 0);
+        Ok(())
     }
 
     #[test]
-    fn m2_cross_span_jet1_encloses_values_and_derivatives_across_knot_grid_corner() {
+    fn m2_cross_span_jet1_encloses_values_and_derivatives_across_knot_grid_corner(
+    ) -> Result<(), String> {
         let ku = vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.6, 1.0, 1.0, 1.0, 1.0];
         let surf = make_smooth_multispan_surface(ku, kv);
         let carrier =
-            SplineCarrier::from_net(CarrierId(102), net_from_nurbs(&surf), DeckRank::Rank0)
-                .unwrap();
+            SplineCarrier::from_net(CarrierId(102), net_from_nurbs(&surf)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 102 builds".to_string())?;
 
         // Box straddling the 4-span knot-grid corner (0.4, 0.6)!
         let u_box = iv_pair(0.35, 0.45);
         let v_box = iv_pair(0.55, 0.65);
-        let jet = carrier.enclose_jet1_cross_span(u_box, v_box).unwrap();
+        let jet = carrier
+            .enclose_jet1_cross_span(u_box, v_box)
+            .ok_or_else(|| "cross-span jet1 encloses".to_string())?;
         for &u in &[0.35, 0.39, 0.40, 0.41, 0.45] {
             for &v in &[0.55, 0.59, 0.60, 0.61, 0.65] {
                 let p = surf.subs(u, v);
                 let su = surf.uder(u, v);
                 let sv = surf.vder(u, v);
-                for k in 0..3 {
-                    assert!(
-                        jet.value[k].contains([p.x, p.y, p.z][k]),
-                        "value[{k}] missed at ({u},{v})"
-                    );
-                    assert!(
-                        jet.du[k].contains([su.x, su.y, su.z][k]),
-                        "du[{k}] missed at ({u},{v})"
-                    );
-                    assert!(
-                        jet.dv[k].contains([sv.x, sv.y, sv.z][k]),
-                        "dv[{k}] missed at ({u},{v})"
-                    );
+                for (k, ((val_iv, du_iv), dv_iv)) in jet
+                    .value
+                    .iter()
+                    .zip(jet.du.iter())
+                    .zip(jet.dv.iter())
+                    .enumerate()
+                {
+                    let [px, py, pz] = [p.x, p.y, p.z];
+                    let [sux, suy, suz] = [su.x, su.y, su.z];
+                    let [svx, svy, svz] = [sv.x, sv.y, sv.z];
+                    let p_coord = [px, py, pz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    let su_coord = [sux, suy, suz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    let sv_coord = [svx, svy, svz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    assert!(val_iv.contains(p_coord), "value[{k}] missed at ({u},{v})");
+                    assert!(du_iv.contains(su_coord), "du[{k}] missed at ({u},{v})");
+                    assert!(dv_iv.contains(sv_coord), "dv[{k}] missed at ({u},{v})");
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn m2_injectivity_certificates_positive_and_negative_n6() {
+    fn m2_injectivity_certificates_positive_and_negative_n6() -> Result<(), String> {
         // 1. Moderately curved multi-span panel -> ProjectedContraction certified.
         let ku = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
@@ -3928,8 +3951,8 @@ mod tests {
             grid,
         ));
         let c_gentle =
-            SplineCarrier::from_net(CarrierId(200), net_from_nurbs(&gentle), DeckRank::Rank0)
-                .unwrap();
+            SplineCarrier::from_net(CarrierId(200), net_from_nurbs(&gentle)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 200 builds".to_string())?;
         assert!(matches!(
             c_gentle.certify_injectivity(),
             InjectivityCert::ProjectedContraction { q_upper, .. } if q_upper < 1.0
@@ -3959,8 +3982,8 @@ mod tests {
             .collect();
         let flared = NurbsSurface::new(BSplineSurface::new((ku_loft, kv_z), loft_grid));
         let c_semi =
-            SplineCarrier::from_net(CarrierId(201), net_from_nurbs(&flared), DeckRank::Rank0)
-                .unwrap();
+            SplineCarrier::from_net(CarrierId(201), net_from_nurbs(&flared)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 201 builds".to_string())?;
         assert!(matches!(
             c_semi.certify_injectivity(),
             InjectivityCert::MonotoneLoft { min_slope, .. } if min_slope > 0.0
@@ -4004,20 +4027,23 @@ mod tests {
             grid_270,
         ));
         let c_270 =
-            SplineCarrier::from_net(CarrierId(202), net_from_nurbs(&cyl_270), DeckRank::Rank0)
-                .unwrap();
+            SplineCarrier::from_net(CarrierId(202), net_from_nurbs(&cyl_270)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 202 builds".to_string())?;
         assert_eq!(c_270.certify_injectivity(), InjectivityCert::Unverified);
+        Ok(())
     }
 
     #[test]
-    fn m2_bounded_agreement_skewed_knots_and_high_degree_rational() {
+    fn m2_bounded_agreement_skewed_knots_and_high_degree_rational() -> Result<(), String> {
         let ku = vec![0.0, 0.0, 0.0, 0.0, 0.0001, 0.01, 0.5, 1.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.0002, 0.7, 1.0, 1.0, 1.0, 1.0];
         let skewed = make_smooth_multispan_surface(ku, kv);
         let carrier =
-            SplineCarrier::from_net(CarrierId(1), net_from_nurbs(&skewed), DeckRank::Rank0)
-                .unwrap();
-        let idx = carrier.span_index().unwrap();
+            SplineCarrier::from_net(CarrierId(1), net_from_nurbs(&skewed)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 1 builds".to_string())?;
+        let idx = carrier
+            .span_index()
+            .ok_or_else(|| "carrier 1 span index".to_string())?;
         assert_eq!(idx.span_counts(), (4, 3));
 
         for &u in &[0.0, 0.00005, 0.0001, 0.005, 0.25, 0.73, 1.0] {
@@ -4075,7 +4101,8 @@ mod tests {
             (KnotVec::from(ku5), KnotVec::from(kv4)),
             grid,
         ));
-        let hi_idx = SpanIndex::from_nurbs(CarrierId(2), &hi).unwrap();
+        let hi_idx = SpanIndex::from_nurbs(CarrierId(2), &hi)
+            .ok_or_else(|| "hi span index builds".to_string())?;
         assert_eq!(hi_idx.span_counts(), (2, 2));
         for &(u, v) in &[(0.12, 0.23), (0.39, 0.59), (0.71, 0.82)] {
             let p0 = hi.subs(u, v);
@@ -4087,10 +4114,12 @@ mod tests {
             assert!((hi.uvder(u, v) - suv1).magnitude() < 1.0e-9);
             assert!((hi.vvder(u, v) - svv1).magnitude() < 1.0e-9);
         }
+        Ok(())
     }
 
     #[test]
-    fn m2_certified_interval_enclosure_against_exact_analytical_cylinder_oracle() {
+    fn m2_certified_interval_enclosure_against_exact_analytical_cylinder_oracle(
+    ) -> Result<(), String> {
         let r = 5.0_f64;
         let w = std::f64::consts::FRAC_1_SQRT_2;
         let ku = KnotVec::from(vec![0.0, 0.0, 0.0, 0.5, 0.5, 1.0, 1.0, 1.0]);
@@ -4112,17 +4141,24 @@ mod tests {
         let cyl = NurbsSurface::new(BSplineSurface::new((ku, kv), grid));
         let refined = refine_nurbs_knots(&cyl, &[0.13, 0.25, 0.77], &[0.31]);
         let carrier =
-            SplineCarrier::from_net(CarrierId(3), net_from_nurbs(&refined), DeckRank::Rank0)
-                .unwrap();
-        let idx = carrier.span_index().unwrap();
+            SplineCarrier::from_net(CarrierId(3), net_from_nurbs(&refined)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 3 builds".to_string())?;
+        let idx = carrier
+            .span_index()
+            .ok_or_else(|| "carrier 3 span index".to_string())?;
 
         for iu in 0..idx.span_counts().0 {
             for iv in 0..idx.span_counts().1 {
-                let span = idx.span(iu, iv).unwrap();
+                let span = idx
+                    .span(iu, iv)
+                    .ok_or_else(|| format!("span ({iu},{iv}) present"))?;
                 let xi_box = iv_pair(0.2, 0.45);
                 let eta_box = iv_pair(0.1, 0.6);
-                let jet = idx.interval_jet(iu, iv, xi_box, eta_box).unwrap();
-                let r2_iv = jet.value[0].sqr() + jet.value[1].sqr();
+                let jet = idx
+                    .interval_jet(iu, iv, xi_box, eta_box)
+                    .ok_or_else(|| format!("interval jet ({iu},{iv}) builds"))?;
+                let [r_x, r_y, _] = jet.value;
+                let r2_iv = r_x.sqr() + r_y.sqr();
                 assert!(
                     r2_iv.contains(r * r),
                     "exact R^2=25 not in {r2_iv:?} on span ({iu},{iv})"
@@ -4148,17 +4184,22 @@ mod tests {
                 }
                 let (u0, v0) = span.to_global(0.2, 0.1);
                 let (u1, v1) = span.to_global(0.45, 0.6);
-                let bx = idx.enclose_subbox((u0, u1), (v0, v1)).unwrap();
+                let bx = idx
+                    .enclose_subbox((u0, u1), (v0, v1))
+                    .ok_or_else(|| "subbox encloses".to_string())?;
                 let mid = cyl.subs(0.5 * (u0 + u1), 0.5 * (v0 + v1));
-                assert!(bx.0[0] <= mid.x && mid.x <= bx.1[0]);
-                assert!(bx.0[1] <= mid.y && mid.y <= bx.1[1]);
-                assert!(bx.0[2] <= mid.z && mid.z <= bx.1[2]);
+                let ([x0, y0, z0], [x1, y1, z1]) = bx;
+                assert!(x0 <= mid.x && mid.x <= x1);
+                assert!(y0 <= mid.y && mid.y <= y1);
+                assert!(z0 <= mid.z && mid.z <= z1);
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn m2_seam_classification_separates_multiplicity_from_creases_and_handles_c1_piecewise_d2() {
+    fn m2_seam_classification_separates_multiplicity_from_creases_and_handles_c1_piecewise_d2(
+    ) -> Result<(), String> {
         let ku = KnotVec::bezier_knot(3);
         let kv = KnotVec::bezier_knot(1);
         let pts = vec![
@@ -4182,7 +4223,8 @@ mod tests {
         let smooth = NurbsSurface::new(BSplineSurface::new((ku, kv), pts));
         let multi = refine_nurbs_knots(&smooth, &[0.25, 0.5, 0.5, 0.75, 0.75, 0.75], &[]);
         let carrier =
-            SplineCarrier::from_net(CarrierId(4), net_from_nurbs(&multi), DeckRank::Rank0).unwrap();
+            SplineCarrier::from_net(CarrierId(4), net_from_nurbs(&multi)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 4 builds".to_string())?;
         assert_eq!(carrier.u_knots, vec![0.25, 0.5, 0.75]);
         assert_eq!(
             carrier.u_parametric,
@@ -4228,19 +4270,23 @@ mod tests {
             pts_c1,
         ));
         let carrier_c1 =
-            SplineCarrier::from_net(CarrierId(5), net_from_nurbs(&surf_c1), DeckRank::Rank0)
-                .unwrap();
+            SplineCarrier::from_net(CarrierId(5), net_from_nurbs(&surf_c1)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 5 builds".to_string())?;
         assert_eq!(carrier_c1.u_geometric, vec![GeometricRegularity::SmoothG1]);
-        let idx_c1 = carrier_c1.span_index().unwrap();
+        let idx_c1 = carrier_c1
+            .span_index()
+            .ok_or_else(|| "carrier 5 span index".to_string())?;
         let jet_left = idx_c1
             .interval_jet(0, 0, iv_pair(0.9, 1.0), iv_pair(0.2, 0.8))
-            .unwrap();
+            .ok_or_else(|| "left interval jet".to_string())?;
         let jet_right = idx_c1
             .interval_jet(1, 0, iv_pair(0.0, 0.1), iv_pair(0.2, 0.8))
-            .unwrap();
-        assert!(jet_left.duu[2].contains(0.0));
-        assert!(!jet_left.duu[2].contains(8.0));
-        assert!(jet_right.duu[2].contains(8.0));
+            .ok_or_else(|| "right interval jet".to_string())?;
+        let [_, _, left_duu_z] = jet_left.duu;
+        let [_, _, right_duu_z] = jet_right.duu;
+        assert!(left_duu_z.contains(0.0));
+        assert!(!left_duu_z.contains(8.0));
+        assert!(right_duu_z.contains(8.0));
 
         // Genuine 45-degree C0 crease at u = 0.5 -> CreaseC0 + PhysicalBoundary.
         let ku_kink = KnotVec::from(vec![0.0, 0.0, 0.5, 1.0, 1.0]);
@@ -4263,7 +4309,8 @@ mod tests {
             pts_kink,
         ));
         let carrier_kink =
-            SplineCarrier::from_net(CarrierId(6), net_from_nurbs(&kink), DeckRank::Rank0).unwrap();
+            SplineCarrier::from_net(CarrierId(6), net_from_nurbs(&kink)?, DeckRank::Rank0)
+                .ok_or_else(|| "carrier 6 builds".to_string())?;
         assert_eq!(
             carrier_kink.u_parametric,
             vec![ParametricContinuity::BasisC0]
@@ -4276,10 +4323,12 @@ mod tests {
             carrier_kink.u_provenance,
             vec![BoundaryProvenance::PhysicalBoundary]
         );
+        Ok(())
     }
 
     #[test]
-    fn m2_case15_thin_nested_offset_shells_rejected_by_span_bvh_slab_culling() {
+    fn m2_case15_thin_nested_offset_shells_rejected_by_span_bvh_slab_culling() -> Result<(), String>
+    {
         let make_arch = |radius: f64| -> NurbsSurface<Vector4> {
             let n_u = 12usize;
             let pts_u: Vec<Vector4> = (0..n_u)
@@ -4299,8 +4348,10 @@ mod tests {
         };
         let outer = make_arch(100.0);
         let inner = make_arch(99.99);
-        let idx_outer = SpanIndex::from_nurbs(CarrierId(10), &outer).unwrap();
-        let idx_inner = SpanIndex::from_nurbs(CarrierId(11), &inner).unwrap();
+        let idx_outer = SpanIndex::from_nurbs(CarrierId(10), &outer)
+            .ok_or_else(|| "outer span index".to_string())?;
+        let idx_inner = SpanIndex::from_nurbs(CarrierId(11), &inner)
+            .ok_or_else(|| "inner span index".to_string())?;
         assert!(!aabb_disjoint(
             &idx_outer.root_aabb(),
             &idx_inner.root_aabb()
@@ -4314,39 +4365,46 @@ mod tests {
         for pt in cross_bsp.control_points_mut() {
             pt.z += 0.2 * (pt.x / 100.0);
         }
-        let idx_cross =
-            SpanIndex::from_nurbs(CarrierId(12), &NurbsSurface::new(cross_bsp)).unwrap();
+        let idx_cross = SpanIndex::from_nurbs(CarrierId(12), &NurbsSurface::new(cross_bsp))
+            .ok_or_else(|| "cross span index".to_string())?;
         assert!(
             !idx_outer.coupled_disjoint(&idx_cross),
             "genuinely intersecting curved shells must never be culled as disjoint"
         );
+        Ok(())
     }
 
     #[test]
-    fn m2_bvh_nearest_uv_finds_global_optimum_on_oscillating_multispan_surface() {
+    fn m2_bvh_nearest_uv_finds_global_optimum_on_oscillating_multispan_surface(
+    ) -> Result<(), String> {
         let ku = vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.4, 0.6, 0.8, 1.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.5, 1.0, 1.0, 1.0, 1.0];
         let surf = make_smooth_multispan_surface(ku, kv);
-        let idx = SpanIndex::from_nurbs(CarrierId(20), &surf).unwrap();
+        let idx = SpanIndex::from_nurbs(CarrierId(20), &surf)
+            .ok_or_else(|| "span index 20".to_string())?;
         for &(u_true, v_true) in &[(0.13, 0.27), (0.51, 0.62), (0.88, 0.91)] {
             let p = surf.subs(u_true, v_true);
             let n = surf.normal(u_true, v_true);
             let query = p + n * 0.25;
-            let (u_got, v_got) = idx.nearest_uv(query, None, 24).unwrap();
+            let (u_got, v_got) = idx
+                .nearest_uv(query, None, 24)
+                .ok_or_else(|| "nearest_uv resolves".to_string())?;
             assert!(
                 (u_got - u_true).abs() < 1.0e-7 && (v_got - v_true).abs() < 1.0e-7,
                 "nearest_uv mismatch: got ({u_got}, {v_got}), expected ({u_true}, {v_true})"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn m2_eval_net_and_span_patches_agree_with_nurbs_on_multispan() {
+    fn m2_eval_net_and_span_patches_agree_with_nurbs_on_multispan() -> Result<(), String> {
         let ku = vec![0.0, 0.0, 0.0, 0.0, 0.3, 0.7, 1.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.4, 1.0, 1.0, 1.0, 1.0];
         let surf = make_smooth_multispan_surface(ku, kv);
-        let net = net_from_nurbs(&surf);
-        let carrier = SplineCarrier::from_net(CarrierId(30), net.clone(), DeckRank::Rank0).unwrap();
+        let net = net_from_nurbs(&surf)?;
+        let carrier = SplineCarrier::from_net(CarrierId(30), net.clone(), DeckRank::Rank0)
+            .ok_or_else(|| "carrier 30 builds".to_string())?;
 
         for &(u, v) in &[
             (0.0, 0.0),
@@ -4356,30 +4414,36 @@ mod tests {
             (1.0, 1.0),
         ] {
             let p0 = surf.subs(u, v);
-            let p1 = crate::boolean::plane_overlay::eval_net(&net, u, v).unwrap();
+            let p1 = crate::boolean::plane_overlay::eval_net(&net, u, v)
+                .ok_or_else(|| format!("eval_net succeeds at ({u},{v})"))?;
             let err =
                 ((p0.x - p1[0]).powi(2) + (p0.y - p1[1]).powi(2) + (p0.z - p1[2]).powi(2)).sqrt();
             assert!(err < 1.0e-11, "eval_net mismatch at ({u},{v}): {err}");
         }
 
-        let patches = carrier.span_patches().unwrap();
+        let patches = carrier
+            .span_patches()
+            .map_err(|err| format!("span_patches builds: {err:?}"))?;
         assert_eq!(patches.len(), 6);
         for (ur, vr, patch) in patches {
             for &(xi, eta) in &[(0.0, 0.0), (0.25, 0.75), (0.5, 0.5), (1.0, 1.0)] {
                 let u = ur.0 + xi * (ur.1 - ur.0);
                 let v = vr.0 + eta * (vr.1 - vr.0);
                 let p0 = surf.subs(u, v);
-                let p1 = patch.eval(xi, eta).unwrap();
+                let p1 = patch
+                    .eval(xi, eta)
+                    .map_err(|err| format!("patch eval succeeds: {err:?}"))?;
                 let err =
                     ((p0.x - p1[0]).powi(2) + (p0.y - p1[1]).powi(2) + (p0.z - p1[2]).powi(2))
                         .sqrt();
                 assert!(err < 1.0e-10, "span patch mismatch at ({u},{v}): {err}");
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn m2_multispan_five_span_boehm_extraction_matches_nurbs_and_encloses() {
+    fn m2_multispan_five_span_boehm_extraction_matches_nurbs_and_encloses() -> Result<(), String> {
         // 5 spans along u (cubic) x 4 spans along v (cubic) with non-uniform knots and
         // non-trivial rational weights: exercises multi-insertion right-endpoint Böhm
         // extraction where interior knots have >1 span to their right.
@@ -4388,7 +4452,8 @@ mod tests {
         ];
         let kv = vec![0.0, 0.0, 0.0, 0.0, 0.2, 0.55, 0.78, 1.0, 1.0, 1.0, 1.0];
         let surf = make_smooth_multispan_surface(ku, kv);
-        let index = SpanIndex::from_nurbs(CarrierId(31), &surf).unwrap();
+        let index = SpanIndex::from_nurbs(CarrierId(31), &surf)
+            .ok_or_else(|| "span index 31 builds".to_string())?;
         assert_eq!(index.spans().len(), 20);
         assert_eq!(index.u_breaks().len(), 6);
         assert_eq!(index.v_breaks().len(), 5);
@@ -4435,18 +4500,40 @@ mod tests {
         // Cross-span jet1 over interior spans [0.10, 0.65] x [0.18, 0.80]
         let jet = index
             .enclose_jet1_cross_span(iv_pair(0.10, 0.65), iv_pair(0.18, 0.80))
-            .unwrap();
+            .ok_or_else(|| "5x4 cross-span jet1 encloses".to_string())?;
         for &u in &[0.10, 0.25, 0.35, 0.50, 0.61, 0.65] {
             for &v in &[0.18, 0.20, 0.40, 0.55, 0.78, 0.80] {
                 let p = surf.subs(u, v);
                 let su = surf.uder(u, v);
                 let sv = surf.vder(u, v);
-                for k in 0..3 {
-                    assert!(jet.value[k].contains([p.x, p.y, p.z][k]));
-                    assert!(jet.du[k].contains([su.x, su.y, su.z][k]));
-                    assert!(jet.dv[k].contains([sv.x, sv.y, sv.z][k]));
+                for (k, ((val_iv, du_iv), dv_iv)) in jet
+                    .value
+                    .iter()
+                    .zip(jet.du.iter())
+                    .zip(jet.dv.iter())
+                    .enumerate()
+                {
+                    let [px, py, pz] = [p.x, p.y, p.z];
+                    let [sux, suy, suz] = [su.x, su.y, su.z];
+                    let [svx, svy, svz] = [sv.x, sv.y, sv.z];
+                    let p_coord = [px, py, pz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    let su_coord = [sux, suy, suz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    let sv_coord = [svx, svy, svz]
+                        .get(k)
+                        .copied()
+                        .ok_or_else(|| "axis in bounds".to_string())?;
+                    assert!(val_iv.contains(p_coord));
+                    assert!(du_iv.contains(su_coord));
+                    assert!(dv_iv.contains(sv_coord));
                 }
             }
         }
+        Ok(())
     }
 }
