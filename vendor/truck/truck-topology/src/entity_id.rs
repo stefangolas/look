@@ -485,7 +485,7 @@ mod tests {
     }
 
     #[test]
-    fn entity_id_serialise_round_trip_preserves_ids() {
+    fn entity_id_serialise_round_trip_preserves_ids() -> Result<(), String> {
         let sweep = Op {
             kind: OpKind::Sweep,
             params: OpParams::Point([1.0, 2.0, 3.0]),
@@ -508,20 +508,17 @@ mod tests {
             ),
         ];
         for id in &corpus {
-            let text = match serde_json::to_string(id) {
-                Ok(text) => text,
-                Err(e) => panic!("serialize EntityId failed: {e}"),
-            };
-            let back: EntityId = match serde_json::from_str(&text) {
-                Ok(back) => back,
-                Err(e) => panic!("deserialize EntityId failed: {e}"),
-            };
+            let text =
+                serde_json::to_string(id).map_err(|e| format!("serialize EntityId failed: {e}"))?;
+            let back: EntityId = serde_json::from_str(&text)
+                .map_err(|e| format!("deserialize EntityId failed: {e}"))?;
             assert_eq!(id, &back);
         }
+        Ok(())
     }
 
     #[test]
-    fn replaced_id_derives_stably() {
+    fn replaced_id_derives_stably() -> Result<(), String> {
         let a = EntityId::src(3);
         let b = EntityId::src(4);
         let p1 = OpParams::Scalar(0.5);
@@ -532,14 +529,10 @@ mod tests {
         assert_ne!(a.replaced(&p1), b.replaced(&p1));
 
         let replaced = a.replaced(&p1);
-        let text = match serde_json::to_string(&replaced) {
-            Ok(text) => text,
-            Err(e) => panic!("serialize EntityId failed: {e}"),
-        };
-        let back: EntityId = match serde_json::from_str(&text) {
-            Ok(back) => back,
-            Err(e) => panic!("deserialize EntityId failed: {e}"),
-        };
+        let text = serde_json::to_string(&replaced)
+            .map_err(|e| format!("serialize EntityId failed: {e}"))?;
+        let back: EntityId =
+            serde_json::from_str(&text).map_err(|e| format!("deserialize EntityId failed: {e}"))?;
         assert_eq!(replaced, back);
 
         let expected = Op {
@@ -554,6 +547,7 @@ mod tests {
                     && *slot == 0
         );
         assert!(is_replace_op);
+        Ok(())
     }
 
     #[test]
@@ -621,7 +615,7 @@ mod tests {
     }
 
     #[test]
-    fn entity_id_selector_paths_compose() {
+    fn entity_id_selector_paths_compose() -> Result<(), String> {
         let path = EntityId::sel(
             EntityId::sel(
                 EntityId::sel(EntityId::src(0), Selector::Seam),
@@ -646,15 +640,12 @@ mod tests {
         assert_eq!(path, rebuilt);
         assert_ne!(path, other);
 
-        let text = match serde_json::to_string(&path) {
-            Ok(text) => text,
-            Err(e) => panic!("serialize EntityId failed: {e}"),
-        };
-        let back: EntityId = match serde_json::from_str(&text) {
-            Ok(back) => back,
-            Err(e) => panic!("deserialize EntityId failed: {e}"),
-        };
+        let text =
+            serde_json::to_string(&path).map_err(|e| format!("serialize EntityId failed: {e}"))?;
+        let back: EntityId =
+            serde_json::from_str(&text).map_err(|e| format!("deserialize EntityId failed: {e}"))?;
         assert_eq!(path, back);
+        Ok(())
     }
 
     #[test]

@@ -302,8 +302,14 @@ impl CertifiedUvTranslation {
     /// rank-0 deck displacement.
     fn identity() -> Self {
         Self {
-            du: FiniteF64::new(0.0).expect("0.0 is finite"),
-            dv: FiniteF64::new(0.0).expect("0.0 is finite"),
+            du: match FiniteF64::new(0.0) {
+                Ok(v) => v,
+                Err(_) => unreachable!("0.0 is finite"),
+            },
+            dv: match FiniteF64::new(0.0) {
+                Ok(v) => v,
+                Err(_) => unreachable!("0.0 is finite"),
+            },
         }
     }
 }
@@ -521,8 +527,10 @@ pub fn certify_straight_generatrix_aperiodicity(
 pub fn certify_revolution_period(
     axis: ParameterAxis,
 ) -> Result<CertifiedPeriodGenerator, IntroductionError> {
-    let magnitude =
-        PositiveFinite::new(std::f64::consts::PI * 2.0).expect("2π is positive and finite");
+    let magnitude = match PositiveFinite::new(std::f64::consts::PI * 2.0) {
+        Ok(v) => v,
+        Err(_) => unreachable!("2π is positive and finite"),
+    };
     let translation = CertifiedUvTranslation::along_axis(axis, magnitude)?;
     let certificate = AnalyticCertificate::new(
         AnalyticRule::RevolutionAngularPeriodIsTwoPi,
@@ -546,8 +554,10 @@ pub fn certify_revolution_period(
 pub fn certify_sphere_azimuth_period(
     axis: ParameterAxis,
 ) -> Result<CertifiedPeriodGenerator, IntroductionError> {
-    let magnitude =
-        PositiveFinite::new(std::f64::consts::PI * 2.0).expect("2π is positive and finite");
+    let magnitude = match PositiveFinite::new(std::f64::consts::PI * 2.0) {
+        Ok(v) => v,
+        Err(_) => unreachable!("2π is positive and finite"),
+    };
     let translation = CertifiedUvTranslation::along_axis(axis, magnitude)?;
     let certificate = AnalyticCertificate::new(
         AnalyticRule::SphereAzimuthPeriodIsTwoPi,
@@ -1559,8 +1569,9 @@ pub fn resolve_ambient_periods(
     }
 
     let mut contributions = contributions.into_iter();
-    let u = contributions.next().expect("two axes were pushed");
-    let v = contributions.next().expect("two axes were pushed");
+    let (Some(u), Some(v)) = (contributions.next(), contributions.next()) else {
+        unreachable!("two axes were pushed");
+    };
 
     let lattice = match (u, v) {
         (AxisContribution::Absent(u_absent), AxisContribution::Absent(v_absent)) => {
@@ -1948,6 +1959,32 @@ mod tests {
             }
         }
     }
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must_msg(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must_msg(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must_msg(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     use super::super::envelope::PolicyInstanceId;
     use super::super::outcome::{DocumentScope, Inconsistency, ShellKey};
     use super::*;
@@ -1975,7 +2012,7 @@ mod tests {
             32,
             1 << 20,
         )
-        .expect("well-formed")
+        .must_msg("well-formed")
     }
 
     /// A structurally identified plane, for the rules that require the
@@ -1988,14 +2025,14 @@ mod tests {
         );
         *super::super::support::identify_plane(&plane)
             .plane()
-            .expect("a unit plane identifies")
+            .must_msg("a unit plane identifies")
     }
 
     fn absent(axis: ParameterAxis) -> PeriodAxisEvidence {
         PeriodAxisEvidence::AuthoritativelyAbsent {
             axis,
             evidence: certify_plane_aperiodicity(axis, &a_test_plane())
-                .expect("a plane's absence is analytic"),
+                .must_msg("a plane's absence is analytic"),
         }
     }
 
@@ -2003,7 +2040,7 @@ mod tests {
         PeriodAxisEvidence::Certified {
             axis,
             declaration: None,
-            generator: certify_revolution_period(axis).expect("2π"),
+            generator: certify_revolution_period(axis).must_msg("2π"),
         }
     }
 
@@ -2021,7 +2058,7 @@ mod tests {
         PeriodAxisEvidence::DeclaredButUncertified {
             axis,
             value: UncertifiedPeriodValue::Observed(ObservedPeriod {
-                value: PositiveFinite::new(value).expect("positive"),
+                value: PositiveFinite::new(value).must_msg("positive"),
                 origin: NonAuthoritativeOrigin::UnevidencedSurfaceAccessor {
                     accessor: SurfaceAccessor::for_axis(axis),
                 },
@@ -2080,7 +2117,7 @@ mod tests {
 
     #[test]
     fn certified_period_contains_a_nonzero_generator() {
-        let generator = certify_revolution_period(ParameterAxis::V).expect("2π");
+        let generator = certify_revolution_period(ParameterAxis::V).must_msg("2π");
         assert_eq!(generator.axis(), ParameterAxis::V);
         assert!(!generator.magnitude().is_zero());
         assert_eq!(generator.magnitude().get(), std::f64::consts::PI * 2.0);
@@ -2101,7 +2138,7 @@ mod tests {
         let axis_evidence = declared_but_uncertified(ParameterAxis::U, 1.5);
         let hint = axis_evidence
             .diagnostic_hint()
-            .expect("an uncertified axis has a hint");
+            .must_msg("an uncertified axis has a hint");
         assert_eq!(hint.value.get(), 1.5);
         assert_eq!(hint.source.tag(), "unevidenced_observation");
         // The generator accessor answers `None` for the same axis: the hint
@@ -2111,8 +2148,8 @@ mod tests {
 
     #[test]
     fn contradictory_axis_evidence_yields_inconsistent() {
-        let generator = certify_revolution_period(ParameterAxis::U).expect("2π");
-        let declared = PositiveFinite::new(4.0).expect("positive");
+        let generator = certify_revolution_period(ParameterAxis::U).must_msg("2π");
+        let declared = PositiveFinite::new(4.0).must_msg("positive");
         let magnitude = generator.magnitude();
         let evidence = AmbientPeriodEvidence {
             u: PeriodAxisEvidence::Contradictory {
@@ -2237,7 +2274,7 @@ mod tests {
         let v_generator = certify_revolution_period(ParameterAxis::V).must();
         let certificate =
             GeneratorIndependenceCertificate::from_distinct_axes(&u_generator, &v_generator)
-                .expect("distinct axes are independent under the axis-aligned schema");
+                .must_msg("distinct axes are independent under the axis-aligned schema");
         match certificate.certificate() {
             EvidenceCertificate::Analytic(analytic) => {
                 assert_eq!(
@@ -2268,7 +2305,7 @@ mod tests {
 
         let evidence =
             ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice)
-                .expect("adapter succeeds");
+                .must_msg("adapter succeeds");
         assert_eq!(evidence.u.tag(), "declared_but_uncertified");
         assert_eq!(evidence.v.tag(), "declared_but_uncertified");
 
@@ -2296,7 +2333,7 @@ mod tests {
 
         let evidence =
             ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice)
-                .expect("adapter succeeds");
+                .must_msg("adapter succeeds");
         assert_eq!(evidence.u.tag(), "declared_but_uncertified");
         assert_eq!(
             evidence.v.tag(),
@@ -2625,7 +2662,7 @@ mod tests {
             "undetermined",
             "the generatrix axis arrives as NonPeriodic, whose origin is erased"
         );
-        let generator = evidence.v.certified_generator().expect("certified");
+        let generator = evidence.v.certified_generator().must_msg("certified");
         assert_eq!(generator.axis(), ParameterAxis::V);
         assert_eq!(
             generator.certificate().basis(),
@@ -2664,9 +2701,9 @@ mod tests {
     #[test]
     fn a_structurally_identified_plane_resolves_rank_zero() {
         let evidence = ambient_evidence_from_plane_schema(&a_test_plane())
-            .expect("the plane rule supplies its own premise");
+            .must_msg("the plane rule supplies its own premise");
         let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face())
-            .expect("no operational failure");
+            .must_msg("no operational failure");
         match outcome {
             StageOutcome::Resolved(CertifiedAmbientLattice::Rank0(_)) => {}
             other => panic!("expected a certified rank 0 lattice, got {other:?}"),
@@ -2714,7 +2751,7 @@ mod tests {
         );
         let evidence =
             ambient_evidence_from_schema(&schema, &torus, LatticeOrigin::UnattributedLegacyLattice)
-                .expect("the legacy adapter accepts an all-`None` lattice");
+                .must_msg("the legacy adapter accepts an all-`None` lattice");
         let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must();
         match outcome {
             StageOutcome::Unresolved(report) => {

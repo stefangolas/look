@@ -27,9 +27,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::boolfn::{BoolFn, Signature};
-use super::nary::{
-    Contacts, FragmentGeometry, IntersectionCover, LeafBoundary, LeafSolid, PairOutcome, Realized,
-};
+use super::nary::{Contacts, IntersectionCover, LeafBoundary, LeafSolid, PairOutcome, Realized};
 use super::select::{Fragments, Selected, Signatures};
 use super::FragmentDecision;
 
@@ -419,49 +417,6 @@ pub fn check_signatures(
         }
     }
     Ok(())
-}
-
-/// The fragment adjacency implied by the geometry's 1-cell records (the same
-/// undirected identity R3/the split checker uses).
-#[allow(dead_code)]
-fn signature_adjacency(fragments: &Fragments) -> Vec<(usize, usize)> {
-    let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
-    for (index, fragment) in fragments.fragments().iter().enumerate() {
-        let Some(geometry) = fragment.geometry() else {
-            continue;
-        };
-        collect_edge_uses(geometry, index, &mut uses);
-    }
-    let mut pairs = Vec::new();
-    for members in uses.values() {
-        if let (Some(&left), Some(&right)) = (members.first(), members.get(1)) {
-            if members.len() == 2 && left != right {
-                pairs.push((left, right));
-            }
-        }
-    }
-    pairs
-}
-
-/// Accumulate one fragment's directed 1-cell uses under the owning leaf.
-#[allow(dead_code)]
-fn collect_edge_uses(
-    geometry: &FragmentGeometry,
-    fragment: usize,
-    uses: &mut BTreeMap<(usize, u64, u64), Vec<usize>>,
-) {
-    let owner = geometry.provenance().leaf();
-    for (from, to) in geometry.edges() {
-        if from == to {
-            continue;
-        }
-        let key = if from < to {
-            (owner, from, to)
-        } else {
-            (owner, to, from)
-        };
-        uses.entry(key).or_default().push(fragment);
-    }
 }
 
 /// A violation of S10's postcondition on the R6 assembly stage.

@@ -212,10 +212,9 @@ pub(super) fn census(
     let mut report = Report::default();
     let extent = model_extent(leaves);
     let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
+    type NativeEdgeConsumers = BTreeMap<Edge, BTreeMap<(usize, u32), Vec<(f64, u64, [f64; 3])>>>;
     // support -> consumer face -> [(parameter from lo toward hi, id, model)]
-    #[allow(clippy::type_complexity)]
-    let mut native: BTreeMap<Edge, BTreeMap<(usize, u32), Vec<(f64, u64, [f64; 3])>>> =
-        BTreeMap::new();
+    let mut native: NativeEdgeConsumers = BTreeMap::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
             let key = (leaf_index, face_index as u32);

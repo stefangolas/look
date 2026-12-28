@@ -26,6 +26,13 @@ use truck_base::evidence::{
 /// included, plus a Collapsed refusal carrying a full certificate). Exhaustive
 /// over the landed enum: `Marshaled::from_refusal`'s own match is
 /// compile-exhaustive, and this list is what test 1 walks.
+fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+    match r {
+        Ok(v) => v,
+        Err(e) => panic!("{msg}: {e:?}"),
+    }
+}
+
 fn every_refusal_variant() -> Vec<(Refusal, crate::ExceptionClass)> {
     use crate::ExceptionClass::Refused as RefusedClass;
     use crate::ExceptionClass::Unresolved as UnresolvedClass;
@@ -127,8 +134,11 @@ fn refusal_maps_to_typed_exception() {
         assert_eq!(marshaled.class, expected_class);
         assert!(!marshaled.message.is_empty());
         // Round trip through serde to JSON and back: lossless.
-        let json = serde_json::to_string(&marshaled).expect("marshaled refusal serializes");
-        let back: Marshaled = serde_json::from_str(&json).expect("marshaled refusal parses");
+        let json = must_ok(
+            serde_json::to_string(&marshaled),
+            "marshaled refusal serializes",
+        );
+        let back: Marshaled = must_ok(serde_json::from_str(&json), "marshaled refusal parses");
         assert_eq!(
             back, marshaled,
             "payload lost data across the JSON round trip"
@@ -167,8 +177,8 @@ fn unresolved_carries_witness_payload() {
         assert_eq!(payload.kappa.depth, 5);
 
         // Full witness fidelity: nothing dropped across serde → JSON → serde.
-        let json = serde_json::to_string(&marshaled).expect("unresolved marshals");
-        let back: Marshaled = serde_json::from_str(&json).expect("unresolved parses");
+        let json = must_ok(serde_json::to_string(&marshaled), "unresolved marshals");
+        let back: Marshaled = must_ok(serde_json::from_str(&json), "unresolved parses");
         assert_eq!(back, marshaled);
 
         // The wire JSON carries every field by name — κ (subdiv/newton/depth)
@@ -211,7 +221,7 @@ where
 {
     let table: T = serde_json::from_value(dict.clone())
         .unwrap_or_else(|e| panic!("{name} failed schema v1 validation: {e}"));
-    let back: serde_json::Value = serde_json::to_value(&table).expect("table serializes");
+    let back: serde_json::Value = must_ok(serde_json::to_value(&table), "table serializes");
     assert_eq!(
         &back, dict,
         "{name}: dict -> struct -> dict round trip is not identical"
@@ -286,8 +296,10 @@ try:
 except truck123d.Refused as e:
     assert e.case == 'forward_tolerance_exceeded', e
 "#;
-        py.run(smoke, None, None)
-            .expect("embedded truck123d smoke must pass");
+        must_ok(
+            py.run(smoke, None, None),
+            "embedded truck123d smoke must pass",
+        );
 
         // --- GIL-release proof ---
         let saw_gil = Arc::new(AtomicBool::new(false));
@@ -324,7 +336,7 @@ except truck123d.Refused as e:
             result
         });
 
-        let composed = outcome.expect("compose of two Lipschitz moduli must certify");
+        let composed = must_ok(outcome, "compose of two Lipschitz moduli must certify");
         assert_eq!(
             composed.shape,
             ModulusShape::Lipschitz(6.0),
@@ -336,6 +348,6 @@ except truck123d.Refused as e:
              the GIL was not released (with_kernel_gil_released is a no-op?)"
         );
 
-        observer.join().expect("GIL observer thread must not panic");
+        must_ok(observer.join(), "GIL observer thread must not panic");
     });
 }

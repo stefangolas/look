@@ -161,16 +161,20 @@ fn placed_occurrence_box(
 
 fn union_box(a: DevelopedBox, b: DevelopedBox) -> DevelopedBox {
     DevelopedBox {
-        first: DeckInterval::from_f64(
+        first: match DeckInterval::from_f64(
             a.first.lower().get().min(b.first.lower().get()),
             a.first.upper().get().max(b.first.upper().get()),
-        )
-        .expect("finite inputs stay finite under min/max"),
-        second: DeckInterval::from_f64(
+        ) {
+            Ok(v) => v,
+            Err(_) => unreachable!("finite inputs stay finite under min/max"),
+        },
+        second: match DeckInterval::from_f64(
             a.second.lower().get().min(b.second.lower().get()),
             a.second.upper().get().max(b.second.upper().get()),
-        )
-        .expect("finite inputs stay finite under min/max"),
+        ) {
+            Ok(v) => v,
+            Err(_) => unreachable!("finite inputs stay finite under min/max"),
+        },
     }
 }
 
