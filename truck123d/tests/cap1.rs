@@ -241,15 +241,12 @@ fn cap1_every_rim_edge_of_an_ear_carries_its_curve() {
     let bc_controls = vec![b, [9.0, 7.0, 0.0], c];
     let bc_weights = vec![1.0, 1.0, 1.0];
     let net = triangle_chart(
-        a,
-        b,
-        c,
-        &ab_controls,
-        &ab_weights,
-        &bc_controls,
-        &bc_weights,
-        &[],
-        &[],
+        [a, b, c],
+        [
+            (&ab_controls, &ab_weights),
+            (&bc_controls, &bc_weights),
+            (&[], &[]),
+        ],
     )
     .expect("the two-curve ear chart is admitted");
     for t in SAMPLE {
@@ -290,15 +287,12 @@ fn cap1_triangle_chart_refuses_a_row_that_does_not_end_at_its_vertices() {
     let (empty_controls, empty_weights) = chord(a, b);
     assert!(
         triangle_chart(
-            a,
-            b,
-            c,
-            &empty_controls,
-            &empty_weights,
-            &empty_controls,
-            &empty_weights,
-            &empty_controls,
-            &empty_weights,
+            [a, b, c],
+            [
+                (&empty_controls, &empty_weights),
+                (&empty_controls, &empty_weights),
+                (&empty_controls, &empty_weights),
+            ],
         )
         .is_some(),
         "an all-chord triangle is admitted"
@@ -307,15 +301,12 @@ fn cap1_triangle_chart_refuses_a_row_that_does_not_end_at_its_vertices() {
     let weights = vec![1.0, 1.0];
     assert!(
         triangle_chart(
-            a,
-            b,
-            c,
-            &bad_ab,
-            &weights,
-            &empty_controls,
-            &empty_weights,
-            &empty_controls,
-            &empty_weights,
+            [a, b, c],
+            [
+                (&bad_ab, &weights),
+                (&empty_controls, &empty_weights),
+                (&empty_controls, &empty_weights),
+            ],
         )
         .is_none(),
         "an a -> b row that ends away from b is refused"
@@ -323,15 +314,12 @@ fn cap1_triangle_chart_refuses_a_row_that_does_not_end_at_its_vertices() {
     let bad_bc = vec![[9.0, 0.0, 0.0], c];
     assert!(
         triangle_chart(
-            a,
-            b,
-            c,
-            &empty_controls,
-            &empty_weights,
-            &bad_bc,
-            &weights,
-            &empty_controls,
-            &empty_weights,
+            [a, b, c],
+            [
+                (&empty_controls, &empty_weights),
+                (&bad_bc, &weights),
+                (&empty_controls, &empty_weights),
+            ],
         )
         .is_none(),
         "a b -> c row that starts away from b is refused"
@@ -339,15 +327,12 @@ fn cap1_triangle_chart_refuses_a_row_that_does_not_end_at_its_vertices() {
     let bad_ca = vec![c, [2.0, 2.0, 0.0]];
     assert!(
         triangle_chart(
-            a,
-            b,
-            c,
-            &empty_controls,
-            &empty_weights,
-            &empty_controls,
-            &empty_weights,
-            &bad_ca,
-            &weights,
+            [a, b, c],
+            [
+                (&empty_controls, &empty_weights),
+                (&empty_controls, &empty_weights),
+                (&bad_ca, &weights),
+            ],
         )
         .is_none(),
         "a c -> a row that ends away from a is refused"

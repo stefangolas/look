@@ -1456,15 +1456,12 @@ fn cap(k: &mut AuthoredK, ring: &[usize], src: &Ring, cap_carrier_id: u32) -> Re
             None => (empty_points, empty_weights),
         };
         let net = cap_chart::triangle_chart(
-            src.pts[a],
-            src.pts[b],
-            src.pts[c],
-            ab_controls,
-            ab_weights,
-            bc_controls,
-            bc_weights,
-            ca_controls,
-            ca_weights,
+            [src.pts[a], src.pts[b], src.pts[c]],
+            [
+                (ab_controls, ab_weights),
+                (bc_controls, bc_weights),
+                (ca_controls, ca_weights),
+            ],
         );
         let Some(net) = net else {
             return Err(inconclusive(
@@ -1729,7 +1726,8 @@ fn cap_triangle_chart(src: &Ring, tri: &[usize; 3]) -> Option<RationalNet> {
     };
     let ((abc, abw), (bcc, bcw), (cac, caw)) = (parts(&ab), parts(&bc), parts(&ca));
     cap_chart::triangle_chart(
-        src.pts[a], src.pts[b], src.pts[c], &abc, &abw, &bcc, &bcw, &cac, &caw,
+        [src.pts[a], src.pts[b], src.pts[c]],
+        [(&abc, &abw), (&bcc, &bcw), (&cac, &caw)],
     )
 }
 
