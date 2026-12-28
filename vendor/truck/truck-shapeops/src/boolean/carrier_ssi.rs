@@ -1647,14 +1647,24 @@ impl PropagatedClassification {
 // ---------------------------------------------------------------------------
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
     use crate::boolean::nary::RationalNet;
     use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface};
 
-    fn carrier_from_nurbs(id: u32, nurbs: NurbsSurface<Vector4>) -> SplineCarrier {
+    fn iv(lo: f64, hi: f64) -> Result<Interval, String> {
+        iv_pair(lo, hi).ok_or_else(|| format!("valid test interval [{lo}, {hi}]"))
+    }
+
+    fn carrier_span(carrier: &SplineCarrier) -> Result<&SpanIndex, String> {
+        carrier
+            .span_index()
+            .map(|arc| arc.as_ref())
+            .ok_or_else(|| "test carrier span_index missing".to_string())
+    }
+
+    fn carrier_from_nurbs(id: u32, nurbs: NurbsSurface<Vector4>) -> Result<SplineCarrier, String> {
         let ku = nurbs.uknot_vec().as_slice().to_vec();
         let kv = nurbs.vknot_vec().as_slice().to_vec();
         let du = nurbs.udegree();
@@ -1689,8 +1699,9 @@ mod tests {
                 [u_min, v_max],
             ],
         )
-        .unwrap();
-        SplineCarrier::from_net(CarrierId(id), net, DeckRank::Rank0).unwrap()
+        .ok_or_else(|| "valid test rational net".to_string())?;
+        SplineCarrier::from_net(CarrierId(id), net, DeckRank::Rank0)
+            .ok_or_else(|| "valid test spline carrier".to_string())
     }
 
     /// Builds an exact degree-1 multi-span plane `S(u, v) = o + u * eu + v * ev`
@@ -1702,7 +1713,7 @@ mod tests {
         ev: [f64; 3],
         u_extra: &[f64],
         v_extra: &[f64],
-    ) -> SplineCarrier {
+    ) -> Result<SplineCarrier, String> {
         let p = |u: f64, v: f64| {
             Vector4::new(
                 o[0] + u * eu[0] + v * ev[0],
@@ -1735,7 +1746,7 @@ mod tests {
         radius: f64,
         u_extra: &[f64],
         v_extra: &[f64],
-    ) -> SplineCarrier {
+    ) -> Result<SplineCarrier, String> {
         let c = (std::f64::consts::FRAC_PI_4).cos(); // sqrt(2)/2
         let s = (std::f64::consts::FRAC_PI_4).sin();
         // Middle Bezier pole for circular arc [-pi/4, pi/4]: (R / cos(pi/4), 0) with weight cos(pi/4).
@@ -1772,7 +1783,7 @@ mod tests {
         c: f64,
         u_extra: &[f64],
         v_extra: &[f64],
-    ) -> SplineCarrier {
+    ) -> Result<SplineCarrier, String> {
         // In Bernstein basis on [0, 1]:
         // x(u) = 2u - 1 => x^2 = 1*(1-u)^2 + (-1)*2u(1-u) + 1*u^2 (Bez coeffs [1, -1, 1]).
         // x(u) = -1*(1-u)^2 + 0*2u(1-u) + 1*u^2 (Bez coeffs [-1, 0, 1]).
@@ -1804,7 +1815,8 @@ mod tests {
     /// 3 consecutive interior virtual knots AND a 2D knot-grid corner in ONE
     /// unified `krawczyk_param` step!
     #[test]
-    fn m3b2_fixture1_transverse_plane_plane_crosses_virtual_seams_and_corner() {
+    fn m3b2_fixture1_transverse_plane_plane_crosses_virtual_seams_and_corner() -> Result<(), String>
+    {
         // S(u, v) = (u, v, 0), knots at u = 0.25, 0.5, 0.75 and v = 0.5
         // T(s, t) = (s, s, t - 0.5), knots at s = 0.5
         // Intersection: u = v = s, t = 0.5 (diagonal line straight through the
@@ -1816,7 +1828,7 @@ mod tests {
             [0.0, 1.0, 0.0],
             &[0.25, 0.5, 0.75],
             &[0.5],
-        );
+        )?;
         let t = multispan_plane(
             2,
             [0.0, 0.0, -0.5],
@@ -1824,9 +1836,9 @@ mod tests {
             [0.0, 0.0, 1.0],
             &[0.5],
             &[],
-        );
-        let s_idx = s.span_index().unwrap();
-        let t_idx = t.span_index().unwrap();
+        )?;
+        let s_idx = carrier_span(&s)?;
+        let t_idx = carrier_span(&t)?;
         let mut budget = Budget::new(16, 0, 0);
         let w = certify_cross_span_arc(
             s_idx,
@@ -1837,7 +1849,7 @@ mod tests {
             [0.05, 0.05, 0.05],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("fixture 1 certifies: {err:?}"))?;
         assert_eq!(w.grade(), P2Grade::Certified);
         match w {
             ArcWitness::ParamContraction {
@@ -1852,17 +1864,20 @@ mod tests {
                 let tr = classify_transition(s_idx, t_idx, &tube_box, [1.0, 1.0, 0.0]);
                 assert!(matches!(tr, TransitionKind::TransverseFlip { .. }));
             }
-            ArcWitness::FloatMarched { .. } => panic!("expected certified ParamContraction"),
+            ArcWitness::FloatMarched { .. } => {
+                return Err("expected certified ParamContraction".to_string())
+            }
         }
         // P6: both planar carriers certify injectivity -> projection embedding inherited!
         let p6 = certify_projection_embedding(&t);
         assert_eq!(p6.grade(), P2Grade::Certified);
+        Ok(())
     }
 
     /// Fixture 2 (§13.2): Exact rational cylinder × tilted plane straddling 4 knots.
     #[test]
-    fn m3b2_fixture2_cylinder_tilted_plane_crosses_virtual_knots() {
-        let cyl = exact_quarter_cylinder(10, 2.0, &[0.3, 0.5, 0.7], &[0.5]);
+    fn m3b2_fixture2_cylinder_tilted_plane_crosses_virtual_knots() -> Result<(), String> {
+        let cyl = exact_quarter_cylinder(10, 2.0, &[0.3, 0.5, 0.7], &[0.5])?;
         // Tilted plane z = 0.25 * (x - 2.0) + 0.1 * y, parameterized by (s, t) -> (s, t, z)
         let plane = multispan_plane(
             11,
@@ -1871,9 +1886,9 @@ mod tests {
             [0.0, 4.0, 0.4],
             &[0.5],
             &[0.5],
-        );
-        let s_idx = cyl.span_index().unwrap();
-        let t_idx = plane.span_index().unwrap();
+        )?;
+        let s_idx = carrier_span(&cyl)?;
+        let t_idx = carrier_span(&plane)?;
         // At u = 0.5 on cylinder: (x, y) = (2, 0), so plane z = -0.7 + 0.75*(2/3) + 0.4*(2/4) = 0.0 -> v = 0.5
         let anchor = [0.5, 0.5, 2.0 / 3.0, 0.5];
         let p_s = s_idx.eval_subs(anchor[0], anchor[1]);
@@ -1894,7 +1909,7 @@ mod tests {
             [0.08, 0.08, 0.08],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("fixture 2 certifies: {err:?}"))?;
         assert_eq!(w.grade(), P2Grade::Certified);
         assert!(matches!(
             w,
@@ -1903,6 +1918,7 @@ mod tests {
                 ..
             }
         ));
+        Ok(())
     }
 
     /// Fixture 3 (§13.2) + Cases #13/#14 + N5: Paraboloid `z = x^2 + y^2` ×
@@ -1912,11 +1928,11 @@ mod tests {
     /// - proves `NoRoot` on a loop-free span cell, and
     /// - refuses `UnsmoothSecondDerivative` (**N5**) across a `C¹`-only knot seam!
     #[test]
-    fn m3b2_fixture3_paraboloid_closed_loop_polar_and_n5_c1_guard() {
+    fn m3b2_fixture3_paraboloid_closed_loop_polar_and_n5_c1_guard() -> Result<(), String> {
         // C²-smooth (multiplicity 1) interior knot at 0.5 on paraboloid (deg 2 -> C¹-only!!).
         // Wait: on a degree-2 spline, multiplicity-1 interior knot has continuity `2 - 1 = 1` (BasisCk{1})!
         // That makes it the PERFECT N5 witness when straddling 0.5 AND single-span valid on [0.5, 1.0]!
-        let parab = exact_quadratic_height_surface(20, 1.0, 1.0, 0.0, &[0.5], &[0.5]);
+        let parab = exact_quadratic_height_surface(20, 1.0, 1.0, 0.0, &[0.5], &[0.5])?;
         let plane = multispan_plane(
             21,
             [-1.0, -1.0, 0.25],
@@ -1924,16 +1940,11 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[0.5],
-        );
+        )?;
         let mut budget = Budget::new(256, 0, 0);
 
         // N5: query box straddling the C¹-only seam u = 0.5 on degree-2 paraboloid MUST refuse UnsmoothSecondDerivative!
-        let straddling = [
-            iv_pair(0.4, 0.6).unwrap(),
-            iv_pair(0.55, 0.7).unwrap(),
-            iv_pair(0.4, 0.6).unwrap(),
-            iv_pair(0.55, 0.7).unwrap(),
-        ];
+        let straddling = [iv(0.4, 0.6)?, iv(0.55, 0.7)?, iv(0.4, 0.6)?, iv(0.55, 0.7)?];
         assert_eq!(
             certify_span_polar_no_loop(&parab, &plane, &straddling, 0, &mut budget),
             Err(PolarRefusal::UnsmoothSecondDerivative)
@@ -1942,10 +1953,10 @@ mod tests {
         // Single-span loop-free region in quadrant I well away from the polar extrema:
         // Near x = y = 0.3535 (u = v = 0.6768), tangent has du != 0 and dv != 0 -> NO polar root!
         let no_polar_box = [
-            iv_pair(0.60, 0.75).unwrap(),
-            iv_pair(0.60, 0.75).unwrap(),
-            iv_pair(0.60, 0.75).unwrap(),
-            iv_pair(0.60, 0.75).unwrap(),
+            iv(0.60, 0.75)?,
+            iv(0.60, 0.75)?,
+            iv(0.60, 0.75)?,
+            iv(0.60, 0.75)?,
         ];
         let verdict = certify_span_polar_no_loop(&parab, &plane, &no_polar_box, 0, &mut budget);
         assert_eq!(verdict, Ok(KrawczykProof::NoRoot));
@@ -1953,7 +1964,7 @@ mod tests {
         // On a C²-free single-span paraboloid (no knot at 0.5), the polar turning point
         // for free_axis = 0 (`u` extremum of `x^2 + y^2 = 0.25`) sits at (x=0.5, y=0) ->
         // u = 0.75, v = 0.5, s = 0.75, t = 0.5. `PolarSystem4` certifies Unique!
-        let parab_single = exact_quadratic_height_surface(22, 1.0, 1.0, 0.0, &[], &[]);
+        let parab_single = exact_quadratic_height_surface(22, 1.0, 1.0, 0.0, &[], &[])?;
         let plane_single = multispan_plane(
             23,
             [-1.0, -1.0, 0.25],
@@ -1961,25 +1972,26 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[],
             &[],
-        );
+        )?;
         let polar_box = [
-            iv_pair(0.70, 0.80).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.70, 0.80).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
+            iv(0.70, 0.80)?,
+            iv(0.45, 0.55)?,
+            iv(0.70, 0.80)?,
+            iv(0.45, 0.55)?,
         ];
         let mut budget2 = Budget::new(256, 0, 0);
         let found =
             certify_span_polar_no_loop(&parab_single, &plane_single, &polar_box, 0, &mut budget2);
         assert_eq!(found, Ok(KrawczykProof::Unique));
+        Ok(())
     }
 
     /// Fixture 4 (§13.2) + N1 + N2 + N7 + N8 + Case #11:
     /// Two nearby parallel branches `z = y^2 - eps^2` × `z = 0` (`y = +-eps`).
     #[test]
-    fn m3b2_fixture4_two_parallel_branches_n1_n2_n7_n8() {
+    fn m3b2_fixture4_two_parallel_branches_n1_n2_n7_n8() -> Result<(), String> {
         let eps = 0.05; // parameter delta_v = 0.025 (y = 2v - 1 => v = 0.5 +- 0.025)
-        let s = exact_quadratic_height_surface(30, 0.0, 1.0, -(eps * eps), &[0.5], &[]);
+        let s = exact_quadratic_height_surface(30, 0.0, 1.0, -(eps * eps), &[0.5], &[])?;
         let t = multispan_plane(
             31,
             [-1.0, -1.0, 0.0],
@@ -1987,9 +1999,9 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[],
-        );
-        let s_idx = s.span_index().unwrap();
-        let t_idx = t.span_index().unwrap();
+        )?;
+        let s_idx = carrier_span(&s)?;
+        let t_idx = carrier_span(&t)?;
         let mut budget = Budget::new(16, 0, 0);
 
         // N7: wide box enclosing BOTH branches v = 0.525 and v = 0.475 MUST refuse Unique!
@@ -2017,7 +2029,7 @@ mod tests {
             [0.01, 0.01, 0.01],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("b_pos certifies: {err:?}"))?;
         let b_neg = certify_cross_span_arc(
             s_idx,
             t_idx,
@@ -2027,20 +2039,21 @@ mod tests {
             [0.01, 0.01, 0.01],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("b_neg certifies: {err:?}"))?;
         assert_eq!(b_pos.grade(), P2Grade::Certified);
         assert_eq!(b_neg.grade(), P2Grade::Certified);
 
         // N8: MonotoneNoLoop is a distinct type; even if a sub-box certifies
         // directional monotonicity, it is NOT an ArcWitness.
         let mono_box = [
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.51, 0.54).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.51, 0.54).unwrap(),
+            iv(0.45, 0.55)?,
+            iv(0.51, 0.54)?,
+            iv(0.45, 0.55)?,
+            iv(0.51, 0.54)?,
         ];
         let mono: MonotoneNoLoop =
-            certify_monotone_no_loop(s_idx, t_idx, &mono_box, [1.0, 0.0, 0.0, 0.0]).unwrap();
+            certify_monotone_no_loop(s_idx, t_idx, &mono_box, [1.0, 0.0, 0.0, 0.0])
+                .ok_or_else(|| "monotone no-loop certifies".to_string())?;
         assert!(mono.lower_bound > 0.0);
 
         // N1: SeamEventLedger one-shot separator solve on u = 0.5 MUST refuse a
@@ -2050,25 +2063,17 @@ mod tests {
             axis: 0,
             value: 0.5,
         };
-        let two_root_box = [
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-        ];
+        let two_root_box = [iv(0.45, 0.55)?, iv(0.45, 0.55)?, iv(0.45, 0.55)?];
         assert_eq!(
             ledger.solve_separator_one_shot(s_idx, t_idx, sep, two_root_box),
             Err(GlueError::BoxNotUnique)
         );
 
         // Isolated single-root box certifies cleanly once into a canonical SeamEventId:
-        let one_root_box = [
-            iv_pair(0.515, 0.535).unwrap(),
-            iv_pair(0.49, 0.51).unwrap(),
-            iv_pair(0.515, 0.535).unwrap(),
-        ];
+        let one_root_box = [iv(0.515, 0.535)?, iv(0.49, 0.51)?, iv(0.515, 0.535)?];
         let eid = ledger
             .solve_separator_one_shot(s_idx, t_idx, sep, one_root_box)
-            .unwrap();
+            .map_err(|err| format!("one-root separator certifies: {err:?}"))?;
         // N2: same-side approach MUST be rejected with GlueError::SameSideApproach!
         assert_eq!(
             ledger.verify_gluing(eid, 1, 1),
@@ -2079,14 +2084,17 @@ mod tests {
             Err(GlueError::SameSideApproach)
         );
         // Opposite approach signs glue cleanly!
-        let glued = ledger.verify_gluing(eid, 1, -1).unwrap();
+        let glued = ledger
+            .verify_gluing(eid, 1, -1)
+            .map_err(|err| format!("opposite signs glue: {err:?}"))?;
         assert_eq!(glued.event_id, eid);
+        Ok(())
     }
 
     /// Fixture 5 (§13.2) + N11: Tangential kiss `z = 0` × `z = y^2`.
     #[test]
-    fn m3b2_fixture5_tangential_kiss_n11() {
-        let s = exact_quadratic_height_surface(40, 0.0, 1.0, 0.0, &[0.5], &[]);
+    fn m3b2_fixture5_tangential_kiss_n11() -> Result<(), String> {
+        let s = exact_quadratic_height_surface(40, 0.0, 1.0, 0.0, &[0.5], &[])?;
         let t = multispan_plane(
             41,
             [-1.0, -1.0, 0.0],
@@ -2094,26 +2102,27 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[],
-        );
-        let s_idx = s.span_index().unwrap();
-        let t_idx = t.span_index().unwrap();
+        )?;
+        let s_idx = carrier_span(&s)?;
+        let t_idx = carrier_span(&t)?;
         let kiss_box = [
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.48, 0.52).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.48, 0.52).unwrap(),
+            iv(0.45, 0.55)?,
+            iv(0.48, 0.52)?,
+            iv(0.45, 0.55)?,
+            iv(0.48, 0.52)?,
         ];
         // N11: normal cross-product interval contains 0 -> MUST return UnresolvedContact!
         assert_eq!(
             classify_transition(s_idx, t_idx, &kiss_box, [1.0, 0.0, 0.0]),
             TransitionKind::UnresolvedContact
         );
+        Ok(())
     }
 
     /// Fixture 6 (§13.2) + N12: Saddle crossing `z = 0` × `z = x^2 - y^2` at origin.
     #[test]
-    fn m3b2_fixture6_saddle_junction_n12() {
-        let s = exact_quadratic_height_surface(50, 1.0, -1.0, 0.0, &[0.5], &[0.5]);
+    fn m3b2_fixture6_saddle_junction_n12() -> Result<(), String> {
+        let s = exact_quadratic_height_surface(50, 1.0, -1.0, 0.0, &[0.5], &[0.5])?;
         let t = multispan_plane(
             51,
             [-1.0, -1.0, 0.0],
@@ -2121,9 +2130,9 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[0.5],
-        );
-        let s_idx = s.span_index().unwrap();
-        let t_idx = t.span_index().unwrap();
+        )?;
+        let s_idx = carrier_span(&s)?;
+        let t_idx = carrier_span(&t)?;
         let mut budget = Budget::new(16, 0, 0);
         // At (u, v, s, t) = (0.5, 0.5, 0.5, 0.5) => (x, y) = (0, 0): both tangents
         // degenerate (DF rank 2, not 3), so regular ArcWitness MUST refuse!
@@ -2140,17 +2149,18 @@ mod tests {
             err.is_err(),
             "N12: saddle junction must fail regular ArcWitness"
         );
+        Ok(())
     }
 
     /// Fixture 7 (§13.2) + M3c: Coupled 6×6 triple-surface meeting of three
     /// curved multi-span B-splines right at an interior knot corner!
     #[test]
-    fn m3c_fixture7_triple_curved_multispan_6x6_krawczyk() {
+    fn m3c_fixture7_triple_curved_multispan_6x6_krawczyk() -> Result<(), String> {
         // S: z = 0.1 * (x^2 + y^2) (curved paraboloid)
         // T: x = 0.1 * (y^2 + z^2) -> built via rotated quadratic height surface
         // R: y = 0.1 * (x^2 + z^2)
         // Exact triple root at (x, y, z) = (0, 0, 0) <=> (u,v,s,t,a,b) = (0.5, 0.5, ...)!
-        let s = exact_quadratic_height_surface(60, 0.1, 0.1, 0.0, &[0.5], &[0.5]);
+        let s = exact_quadratic_height_surface(60, 0.1, 0.1, 0.0, &[0.5], &[0.5])?;
         // Build T: x = 0.1*(y^2 + z^2) over y = 2s - 1, z = 2t - 1
         let make_perm = |id: u32, perm: fn(f64, f64, f64) -> [f64; 3]| {
             let b1 = [-1.0, 0.0, 1.0];
@@ -2171,59 +2181,40 @@ mod tests {
             nurbs.add_vknot(0.5);
             carrier_from_nurbs(id, nurbs)
         };
-        let t = make_perm(61, |y, z, x| [x, y, z]);
-        let r = make_perm(62, |x, z, y| [x, y, z]);
+        let t = make_perm(61, |y, z, x| [x, y, z])?;
+        let r = make_perm(62, |x, z, y| [x, y, z])?;
         let box6 = [
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
-            iv_pair(0.45, 0.55).unwrap(),
+            iv(0.45, 0.55)?,
+            iv(0.45, 0.55)?,
+            iv(0.45, 0.55)?,
+            iv(0.45, 0.55)?,
+            iv(0.45, 0.55)?,
+            iv(0.45, 0.55)?,
         ];
         let mut budget = Budget::new(32, 0, 0);
         let ev = certify_triple_carrier_root(
-            s.span_index().unwrap(),
-            t.span_index().unwrap(),
-            r.span_index().unwrap(),
+            carrier_span(&s)?,
+            carrier_span(&t)?,
+            carrier_span(&r)?,
             &box6,
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("triple carrier root certifies: {err:?}"))?;
         for c in ev.midpoint {
             assert!((c - 0.5).abs() < 1e-12);
         }
+        Ok(())
     }
 
     /// Negative tests **N3** (uncovered / unresolved child), **N9** (`CoveredByTube`
     /// never asserts leaf topology), **N10** (overlapping corridors rejected),
     /// and **N13** (cycle consistency never upgrades a FloatDecided anchor).
     #[test]
-    fn m3b2_m3c_negative_tests_n3_n9_n10_n13() {
-        let full = [
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-        ];
-        let lo_half = [
-            iv_pair(0.0, 0.5).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-        ];
-        let hi_half = [
-            iv_pair(0.5, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-        ];
-        let gapped_hi = [
-            iv_pair(0.55, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-            iv_pair(0.0, 1.0).unwrap(),
-        ];
+    fn m3b2_m3c_negative_tests_n3_n9_n10_n13() -> Result<(), String> {
+        let full = [iv(0.0, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?];
+        let lo_half = [iv(0.0, 0.5)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?];
+        let hi_half = [iv(0.5, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?];
+        let gapped_hi = [iv(0.55, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?, iv(0.0, 1.0)?];
 
         // N3a: Unresolved leaf -> Incomplete
         let unresolved_tree = RegionProof::Split {
@@ -2335,6 +2326,7 @@ mod tests {
             cycle_consistent: true,
         };
         assert_eq!(cert_anchor.effective_grade(), P2Grade::Certified);
+        Ok(())
     }
 
     /// Cases #8, #10, #12 (§13):
@@ -2343,7 +2335,7 @@ mod tests {
     /// - Case #12: Coincident SSI curve lying directly along virtual seam `u = 0.5`
     ///   certified as ONE regular cross-span arc (zero duplication).
     #[test]
-    fn m3b2_cases_8_and_12_seam_grazing_and_along_virtual_seam() {
+    fn m3b2_cases_8_and_12_seam_grazing_and_along_virtual_seam() -> Result<(), String> {
         // Case #8: Paraboloid z = (x - 0.5)^2 + y^2 vs plane z = 0.25.
         // Curve is (x - 0.5)^2 + y^2 = 0.25; at (x, y) = (0, 0) <=> (u, v) = (0.5, 0.5),
         // the curve is strictly TANGENT to the virtual seam u = 0.5 (x = 0) with du/dv = 0!
@@ -2368,7 +2360,7 @@ mod tests {
             let mut nurbs = NurbsSurface::new(bs);
             nurbs.add_uknot(0.5);
             nurbs.add_vknot(0.5);
-            carrier_from_nurbs(70, nurbs)
+            carrier_from_nurbs(70, nurbs)?
         };
         let plane = multispan_plane(
             71,
@@ -2377,19 +2369,19 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[0.5],
-        );
+        )?;
         let mut budget = Budget::new(16, 0, 0);
         // Grazing point is (x=0, y=0) => (u, v, s, t) = (0.5, 0.5, 0.5, 0.5)!
         let graze = certify_cross_span_arc(
-            parab_shifted.span_index().unwrap(),
-            plane.span_index().unwrap(),
+            carrier_span(&parab_shifted)?,
+            carrier_span(&plane)?,
             1, // free axis = v
             [0.5, 0.5, 0.5, 0.5],
             [0.45, 0.55],
             [0.04, 0.04, 0.04],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("graze certifies: {err:?}"))?;
         assert_eq!(graze.grade(), P2Grade::Certified);
         assert!(matches!(
             graze,
@@ -2408,7 +2400,7 @@ mod tests {
             [0.0, 2.0, 0.0],
             &[0.5],
             &[0.5],
-        );
+        )?;
         let vert = multispan_plane(
             73,
             [0.0, -1.0, -1.0],
@@ -2416,17 +2408,17 @@ mod tests {
             [0.0, 0.0, 2.0],
             &[0.5],
             &[0.5],
-        );
+        )?;
         let along = certify_cross_span_arc(
-            horiz.span_index().unwrap(),
-            vert.span_index().unwrap(),
+            carrier_span(&horiz)?,
+            carrier_span(&vert)?,
             1, // free axis = v
             [0.5, 0.5, 0.5, 0.5],
             [0.1, 0.9],
             [0.05, 0.05, 0.05],
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("along seam certifies: {err:?}"))?;
         assert_eq!(along.grade(), P2Grade::Certified);
         assert!(matches!(
             along,
@@ -2435,5 +2427,6 @@ mod tests {
                 ..
             }
         ));
+        Ok(())
     }
 }
