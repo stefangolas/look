@@ -196,11 +196,36 @@ mod csg_seam_privacy {
 
     use crate::csg::{NodeId, Placement};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     #[test]
     fn node_id_is_nameable_and_serde_comparable_without_a_constructor() {
         let text = "[5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,5]";
-        let a: NodeId = serde_json::from_str(text).expect("a node id deserializes");
-        let b: NodeId = serde_json::from_str(text).expect("a node id deserializes");
+        let a: NodeId = serde_json::from_str(text).must("a node id deserializes");
+        let b: NodeId = serde_json::from_str(text).must("a node id deserializes");
         assert_eq!(a, b);
     }
 
@@ -217,7 +242,7 @@ mod csg_seam_privacy {
             },
             "det_sign": 1,
         });
-        let placement: Placement = serde_json::from_value(value).expect("a placement deserializes");
+        let placement: Placement = serde_json::from_value(value).must("a placement deserializes");
         assert_eq!(placement.det_sign(), 1);
     }
 }

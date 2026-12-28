@@ -272,6 +272,27 @@ fn finite_image(surface: &SharedSurface, uv: [f64; 2]) -> Option<[f64; 3]> {
     reason = "test fixtures: a failed expectation or an out-of-range index is the test failure"
 )]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use std::collections::BTreeSet;
 
     use super::*;
@@ -304,7 +325,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the cube is closed and oriented")
+        .must("the cube is closed and oriented")
     }
 
     fn seed(
@@ -430,13 +451,13 @@ mod tests {
         let base_arcs = drafts(base_left, base_right);
         let base_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
         let base = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], base_arcs, base_ids) // H-3: unit-square domain
-            .expect("the base DCEL assembles");
+            .must("the base DCEL assembles");
         assert_eq!(duplicates(&base), 1, "base splits the seed identity");
         assert_eq!(bounded(&base), 1, "base leaves the slit unsplit");
 
         // Fixed: both endpoints take the one owned partner-face value.
         let owned_value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .expect("the partner role has an owned value");
+            .must("the partner role has an owned value");
         let fixed_arcs = vec![
             ArcDraft {
                 run: 0,
@@ -453,7 +474,7 @@ mod tests {
         ];
         let fixed_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
         let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], fixed_arcs, fixed_ids) // H-3: unit-square domain
-            .expect("the fixed DCEL assembles");
+            .must("the fixed DCEL assembles");
         assert_eq!(duplicates(&fixed), 0, "one identity is one DCEL vertex");
         assert_eq!(bounded(&fixed), 2, "the intact chain separates the face");
     }
@@ -486,7 +507,7 @@ mod tests {
             &mut stats,
         );
         let value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .expect("the incident role has an owned value");
+            .must("the incident role has an owned value");
         assert_eq!(value[0].to_bits(), 0.0_f64.to_bits(), "u is bit-exact 0.0"); // H-3: exact zero
                                                                                  // Arm 2 unified from the stored value and left the side: show why the
                                                                                  // snap must be applied to the one unified value.
@@ -514,7 +535,7 @@ mod tests {
             &mut stats,
         );
         let value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .expect("the partner role has an owned value");
+            .must("the partner role has an owned value");
         assert_eq!(value[0].to_bits(), agreed[0].to_bits());
         assert_eq!(value[1].to_bits(), agreed[1].to_bits());
     }
