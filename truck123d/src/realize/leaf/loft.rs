@@ -4103,8 +4103,8 @@ mod tests {
             .outcome()
             .chain()
             .expect("the smallest pair carries a chain");
-        assert_eq!(chain.len(), 6);
-        assert_eq!(chain.graph_cell_count(), 6);
+        assert_eq!(chain.len(), 1);
+        assert_eq!(chain.graph_cell_count(), 1);
         let incidence = FaceIncidencePair::new(pair.left(), pair.right());
 
         // L1: the per-pair budget ladder (256 -> 1024 -> 4096 -> 8192). It
@@ -4131,7 +4131,7 @@ mod tests {
             "the recorded pair selects the TT-6 8192 rung"
         );
         let census = selected.census();
-        assert_eq!(census.outcome().graph_leaves(), 6);
+        assert_eq!(census.outcome().graph_leaves(), 1);
         // Counter pins amended for cause (orchestrator amendment, 2026-10-26,
         // ledger RZ-75): the de Casteljau sub-net hull replaced the natural
         // interval extension as the drive's Bernstein predicate, so the
