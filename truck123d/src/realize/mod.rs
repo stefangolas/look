@@ -15,6 +15,7 @@
 //! The memo is keyed by the normalized subtree's content [`NodeId`] (G8's
 //! module owns it); `STAGES` is the link list G1 pins against the map.
 
+mod env;
 pub mod leaf;
 mod materialize;
 pub mod query;

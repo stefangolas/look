@@ -58,6 +58,8 @@ pub mod contact;
 pub mod ders;
 /// Utility
 pub mod entry_map;
+/// Minimal allocation-free environment parsing helpers.
+pub mod env;
 /// BG-EVD-001: the outcome/evidence algebra (§4 of the B-rep generation formal
 /// system). Lives here rather than in `truck-evidence` because `truck-geotrait`
 /// is a leaf both geometry and modeling build on, and its `IncludeCurve` trait
@@ -69,6 +71,8 @@ pub mod hash;
 /// ID structure with `Copy`, `Hash` and `Eq` using raw pointers
 pub mod id;
 pub mod newton;
+/// Bounded scoped parallel mapping helpers with deterministic item-order output.
+pub mod par;
 /// BG-SOL-P0-REC: the certified parameter correspondence φ (moved from
 /// `truck-evidence/src/deviation.rs` so `truck-geometry`'s recognizer can
 /// name it). `truck-evidence` re-exports it.

@@ -29,7 +29,7 @@ static SEQ: AtomicU64 = AtomicU64::new(0);
 
 fn sink() -> Option<&'static Mutex<std::fs::File>> {
     SINK.get_or_init(|| {
-        let path = std::env::var_os("LOOK_DIAG")?;
+        let path = super::env::diag_path()?;
         std::fs::OpenOptions::new()
             .create(true)
             .append(true)
