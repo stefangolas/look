@@ -637,6 +637,27 @@ impl DomainCoverage {
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
     use crate::boolean::proc_geom::AnalyticSurface;
 
@@ -658,7 +679,7 @@ mod tests {
             ],
             [Interval::point(1.0), Interval::point(-1.0)],
         ];
-        let cert = krawczyk_certify_n(box_x, f_mid, j_mid, j_box).expect("krawczyk");
+        let cert = krawczyk_certify_n(box_x, f_mid, j_mid, j_box).must("krawczyk");
         assert!(cert.contraction_ratio < 0.2);
         assert!(r >= cert.enclosure[0].lo && r <= cert.enclosure[0].hi);
         assert!(r >= cert.enclosure[1].lo && r <= cert.enclosure[1].hi);
@@ -683,7 +704,7 @@ mod tests {
                 [6.0, 6.0, 3.0],
             ],
         };
-        let root = solve_csi_3x3(&ray, &dag, sph, 0.5, [0.7, 0.3], 1.0e-13).expect("csi");
+        let root = solve_csi_3x3(&ray, &dag, sph, 0.5, [0.7, 0.3], 1.0e-13).must("csi"); // H-3: unit test tol
         assert!(root.residual < 1.0e-12);
         assert!((norm(root.point) - 5.0).abs() < 1.0e-12);
 
@@ -710,7 +731,7 @@ mod tests {
             |q| (q[0], [1.0, 0.0, 0.0, 0.0]), // phi(q) = u_plane = 0
             1.0e-13,
         )
-        .expect("4x4 critical");
+        .must("4x4 critical");
         assert!(crit.residual < 1.0e-12);
         assert!(norm(sub(crit.point, [0.0, 3.0, 2.0])) < 1.0e-12);
     }
@@ -750,7 +771,7 @@ mod tests {
             [[4.0, 6.5], [1.0, 2.0], [6.5, 2.0]],
             1.0e-13,
         )
-        .expect("6x6 corner");
+        .must("6x6 corner");
         let expected_y = 48.0_f64.sqrt();
         assert!(corner.residual < 1.0e-12);
         assert!(norm(sub(corner.center, [4.0, expected_y, 2.0])) < 1.0e-11);
@@ -789,7 +810,7 @@ mod tests {
             |s| (s[4] - (1.0 + 0.5 * s[2]), [0.0, 0.0, -0.5, 0.0, 1.0]),
             1.0e-13,
         )
-        .expect("5x4 step");
+        .must("5x4 step");
         assert!(st.residual < 1.0e-12);
         assert!((st.state[4] - 1.4).abs() < 1.0e-12);
         assert!((st.center[2] - 1.4).abs() < 1.0e-12);
