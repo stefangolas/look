@@ -639,7 +639,7 @@ mod tests {
     }
 
     #[test]
-    fn bvh_candidate_pairs_matches_brute_force() {
+    fn bvh_candidate_pairs_matches_brute_force() -> Result<(), String> {
         let mut state = 0x9E37_79B9_7F4A_7C15;
         let a = lcg_pieces(&mut state, 4);
         let b = lcg_pieces(&mut state, 4);
@@ -653,14 +653,15 @@ mod tests {
         assert_eq!(got, want);
         for &(i, j) in got.iter() {
             let (Some(pa), Some(pb)) = (a.get(i), b.get(j)) else {
-                panic!("pair index out of range: ({i}, {j})");
+                return Err(format!("pair index out of range: ({i}, {j})"));
             };
             assert!(pa.bbox().intersects(&pb.bbox()));
         }
+        Ok(())
     }
 
     #[test]
-    fn bvh_self_pairs_are_ordered_and_complete() {
+    fn bvh_self_pairs_are_ordered_and_complete() -> Result<(), String> {
         let mut state = 0x0123_4567_89AB_CDEF;
         let pieces = lcg_pieces(&mut state, 4);
         let bvh = Bvh::build(&pieces);
@@ -670,10 +671,11 @@ mod tests {
         for &(i, j) in got.iter() {
             assert!(i < j);
             let (Some(pa), Some(pb)) = (pieces.get(i), pieces.get(j)) else {
-                panic!("pair index out of range: ({i}, {j})");
+                return Err(format!("pair index out of range: ({i}, {j})"));
             };
             assert!(pa.bbox().intersects(&pb.bbox()));
         }
+        Ok(())
     }
 
     #[test]

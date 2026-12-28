@@ -586,6 +586,6 @@ mod tests {
             .collect();
         assert_eq!(out, expected);
         assert_eq!(live_workers.load(Ordering::Acquire), 0);
-        assert!(1 + peak_workers.load(Ordering::Acquire) <= global_pool().capacity);
+        assert!(peak_workers.load(Ordering::Acquire) < global_pool().capacity);
     }
 }
