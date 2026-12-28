@@ -3796,13 +3796,6 @@ fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]>
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::wildcard_enum_match_arm
-)]
 mod tests {
     use super::*;
     use crate::boolean::nary::{
@@ -3811,42 +3804,19 @@ mod tests {
         UniformKrawczykData, UniquenessWitness,
     };
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn witness() -> UniquenessWitness {
+    fn witness() -> Result<UniquenessWitness, String> {
         UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0; 3], 0.0)
-            .must("a finite witness is certified")
+            .ok_or_else(|| "a finite witness is certified".to_string())
     }
 
-    fn chart(incidences: usize) -> RegularChart {
+    fn chart(incidences: usize) -> Result<RegularChart, String> {
         let rows = (0..incidences)
             .filter_map(|index| {
                 BoundaryIncidence::at((index % 3) as u8, if index % 2 == 0 { -1 } else { 1 })
             })
             .collect();
-        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).must("the chart admits")
+        RegularChart::from_parts(0, (0.5, 1.5), witness()?, rows)
+            .ok_or_else(|| "the chart admits".to_string())
     }
 
     fn box_(u: [f64; 2], v: [f64; 2], s: [f64; 2], t: [f64; 2]) -> [[f64; 2]; 4] {
@@ -3893,9 +3863,9 @@ mod tests {
     }
 
     #[test]
-    fn a_clean_chain_and_ledger_pass_every_family() {
+    fn a_clean_chain_and_ledger_pass_every_family() -> Result<(), String> {
         let chain = CertifiedTraceChain::from_accepted(
-            vec![chart(0), chart(0)],
+            vec![chart(0)?, chart(0)?],
             vec![
                 box_([0.0, 0.10], [0.2, 0.4], [0.1, 0.2], [0.1, 0.1]),
                 box_([0.099, 0.2], [0.2, 0.4], [0.1, 0.2], [0.1, 0.1]),
@@ -3927,7 +3897,8 @@ mod tests {
             cover,
         );
 
-        let report = check_contacts(&contacts).must("the landed witness is clean");
+        let report =
+            check_contacts(&contacts).map_err(|err| format!("landed witness is clean: {err:?}"))?;
         assert!(report.is_clean());
         assert_eq!(
             report.family(CertFamily::Adjacency).map(|r| r.checked()),
@@ -3963,6 +3934,7 @@ mod tests {
                 family.family().label()
             );
         }
+        Ok(())
     }
 
     #[test]
@@ -4090,18 +4062,17 @@ mod tests {
         assert!(has_failure(&audit, CertFamily::Maximality));
     }
 
-    fn graph_witness(axis: u8) -> ParameterizedRootWitness {
+    fn graph_witness(axis: u8) -> Result<ParameterizedRootWitness, String> {
         let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-        let mut jacobian = [[[0.0, 0.0]; 3]; 3];
-        for row in 0..3 {
-            for column in 0..3 {
-                jacobian[row][column] = if row == column {
+        let jacobian: [[[f64; 2]; 3]; 3] = std::array::from_fn(|row| {
+            std::array::from_fn(|column| {
+                if row == column {
                     [1.0, 1.0]
                 } else {
                     [0.0, 0.0]
-                };
-            }
-        }
+                }
+            })
+        });
         ParameterizedRootWitness::certified(UniformKrawczykData {
             axis,
             interval: [0.0, 0.25],
@@ -4115,19 +4086,20 @@ mod tests {
             contraction: 0.0,
             determinant: (1.0, 1.0),
         })
-        .must("the uniform witness is well formed")
+        .ok_or_else(|| "the uniform witness is well formed".to_string())
     }
 
-    fn graph_cell() -> GraphCell {
-        GraphCell::from_parts(0, graph_witness(0))
+    fn graph_cell() -> Result<GraphCell, String> {
+        Ok(GraphCell::from_parts(0, graph_witness(0)?))
     }
 
-    fn graph_proof() -> GraphProof {
-        GraphProof::from_parts(graph_cell(), 0, vec![(0, -1)]).must("the proof admits")
+    fn graph_proof() -> Result<GraphProof, String> {
+        GraphProof::from_parts(graph_cell()?, 0, vec![(0, -1)])
+            .ok_or_else(|| "the proof admits".to_string())
     }
 
     #[test]
-    fn a_nonzero_witness_is_recomputed_and_a_tampered_bound_is_rejected() {
+    fn a_nonzero_witness_is_recomputed_and_a_tampered_bound_is_rejected() -> Result<(), String> {
         let witness = NonzeroWitness::from_parts(
             NonzeroKind::Bernstein,
             box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
@@ -4136,9 +4108,10 @@ mod tests {
             1,
             0.1,
         )
-        .must("the exclusion witness admits");
+        .ok_or_else(|| "the exclusion witness admits".to_string())?;
         assert_eq!(
-            check_exclude(&witness).must("the lower bound recomputes"),
+            check_exclude(&witness)
+                .map_err(|err| format!("the lower bound recomputes: {err:?}"))?,
             0.1
         );
 
@@ -4150,26 +4123,35 @@ mod tests {
             1,
             0.9,
         )
-        .must("the malformed claim still has structure");
-        let failure = check_exclude(&tampered).expect_err("a disagreeing bound is rejected");
+        .ok_or_else(|| "the malformed claim still has structure".to_string())?;
+        let failure = match check_exclude(&tampered) {
+            Err(failure) => failure,
+            Ok(_) => return Err("a disagreeing bound must be rejected".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Exclude);
         assert!(failure.detail().contains("disagrees"));
+        Ok(())
     }
 
     #[test]
-    fn check_graph_accepts_a_uniform_cell_and_rejects_a_sample_chain_masquerade() {
-        assert!(check_graph(&graph_proof()).is_ok());
+    fn check_graph_accepts_a_uniform_cell_and_rejects_a_sample_chain_masquerade(
+    ) -> Result<(), String> {
+        assert!(check_graph(&graph_proof()?).is_ok());
         let sample = ChainCell::Sample(SampleChain::new(0));
-        let failure = check_graph_cell(&sample).expect_err("a SampleChain is not a GraphCell (A1)");
+        let failure = match check_graph_cell(&sample) {
+            Err(failure) => failure,
+            Ok(_) => return Err("a SampleChain is not a GraphCell (A1)".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Graph);
         assert!(failure.detail().contains("SampleChain"));
+        Ok(())
     }
 
     #[test]
-    fn a_join_without_the_common_section_root_is_rejected() {
-        let root = graph_witness(0);
-        let first = graph_proof();
-        let second = graph_proof();
+    fn a_join_without_the_common_section_root_is_rejected() -> Result<(), String> {
+        let root = graph_witness(0)?;
+        let first = graph_proof()?;
+        let second = graph_proof()?;
         let transition = witness_box(&root);
         let rank = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let join = JoinWitness::from_parts(
@@ -4182,11 +4164,13 @@ mod tests {
             1,
             vec![transition],
         )
-        .must("the join witness admits");
+        .ok_or_else(|| "the join witness admits".to_string())?;
         assert!(check_join(&join).is_ok());
 
         let mut shifted = transition;
-        shifted[0] = [0.5, 0.75];
+        if let Some(first_interval) = shifted.first_mut() {
+            *first_interval = [0.5, 0.75];
+        }
         let broken = JoinWitness::from_parts(
             first,
             second,
@@ -4197,26 +4181,34 @@ mod tests {
             1,
             vec![shifted],
         )
-        .must("the structurally valid join admits");
-        let failure =
-            check_join(&broken).expect_err("a transition box without the root is rejected");
+        .ok_or_else(|| "the structurally valid join admits".to_string())?;
+        let failure = match check_join(&broken) {
+            Err(failure) => failure,
+            Ok(_) => return Err("a transition box without the root must be rejected".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Join);
         assert!(failure.detail().contains("common-section root"));
+        Ok(())
     }
 
     #[test]
-    fn a_margin_whose_stored_bound_disagrees_is_rejected() {
+    fn a_margin_whose_stored_bound_disagrees_is_rejected() -> Result<(), String> {
         let piece = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.2, 0.3);
-        let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![piece])
-            .must("the separator admits");
+        let separator = SeparatorWitness::from_parts(graph_proof()?, graph_proof()?, vec![piece])
+            .ok_or_else(|| "the separator admits".to_string())?;
         assert!(check_margin(&separator).is_ok());
 
         let tampered = MarginPiece::from_parts((0.2, 0.4), (0.3, 0.5), 0.9, 0.3);
-        let separator = SeparatorWitness::from_parts(graph_proof(), graph_proof(), vec![tampered])
-            .must("the structurally valid separator admits");
-        let failure = check_margin(&separator).expect_err("a disagreeing margin is rejected");
+        let separator =
+            SeparatorWitness::from_parts(graph_proof()?, graph_proof()?, vec![tampered])
+                .ok_or_else(|| "the structurally valid separator admits".to_string())?;
+        let failure = match check_margin(&separator) {
+            Err(failure) => failure,
+            Ok(_) => return Err("a disagreeing margin must be rejected".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Margin);
         assert!(failure.detail().contains("disagrees"));
+        Ok(())
     }
 
     fn partition_leaf(kind: LeafKind, lo: f64, hi: f64) -> PartitionLeaf {
@@ -4230,7 +4222,7 @@ mod tests {
     }
 
     #[test]
-    fn a_partition_with_a_boundary_gap_is_rejected() {
+    fn a_partition_with_a_boundary_gap_is_rejected() -> Result<(), String> {
         let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
         let closed = PartitionWitness::from_parts(
             domain,
@@ -4239,7 +4231,7 @@ mod tests {
                 partition_leaf(LeafKind::Exclude, 0.5, 1.0),
             ],
         )
-        .must("the closed cover admits");
+        .ok_or_else(|| "the closed cover admits".to_string())?;
         assert!(check_partition(&closed).is_ok());
 
         let gapped = PartitionWitness::from_parts(
@@ -4249,24 +4241,32 @@ mod tests {
                 partition_leaf(LeafKind::Exclude, 0.6, 1.0),
             ],
         )
-        .must("the structurally valid cover admits");
-        let failure = check_partition(&gapped).expect_err("an almost-everywhere cover is rejected");
+        .ok_or_else(|| "the structurally valid cover admits".to_string())?;
+        let failure = match check_partition(&gapped) {
+            Err(failure) => failure,
+            Ok(_) => return Err("an almost-everywhere cover must be rejected".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Partition);
         assert!(failure.detail().contains("boundary gap"));
+        Ok(())
     }
 
     #[test]
-    fn a_typed_u_leaf_used_as_classified_is_rejected() {
+    fn a_typed_u_leaf_used_as_classified_is_rejected() -> Result<(), String> {
         let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
         let leaf = PartitionLeaf::from_parts(LeafKind::TypedU, domain, true, true, Vec::new());
         let partition = PartitionWitness::from_parts(domain, vec![leaf])
-            .must("the structurally valid partition admits");
-        let failure = check_partition(&partition).expect_err("a TypedU leaf cannot be classified");
+            .ok_or_else(|| "the structurally valid partition admits".to_string())?;
+        let failure = match check_partition(&partition) {
+            Err(failure) => failure,
+            Ok(_) => return Err("a TypedU leaf cannot be classified".to_string()),
+        };
         assert_eq!(failure.family(), CertFamily::Partition);
         assert!(failure.detail().contains("typed-u"));
+        Ok(())
     }
 
-    fn exclude_witness(lo: f64, hi: f64) -> NonzeroWitness {
+    fn exclude_witness(lo: f64, hi: f64) -> Result<NonzeroWitness, String> {
         NonzeroWitness::from_parts(
             NonzeroKind::Bernstein,
             box_([lo, hi], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]),
@@ -4275,11 +4275,11 @@ mod tests {
             1,
             0.2,
         )
-        .must("the exclusion witness admits")
+        .ok_or_else(|| "the exclusion witness admits".to_string())
     }
 
     #[test]
-    fn a_complete_zero_typed_u_partition_emits_and_checks_the_identity() {
+    fn a_complete_zero_typed_u_partition_emits_and_checks_the_identity() -> Result<(), String> {
         let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
         let partition = PartitionWitness::from_parts(
             domain,
@@ -4294,18 +4294,19 @@ mod tests {
                 ),
             ],
         )
-        .must("the complete cover admits");
+        .ok_or_else(|| "the complete cover admits".to_string())?;
         let certificate =
-            CompletenessCertificate::from_parts(partition, vec![exclude_witness(0.4, 1.0)])
-                .must("zero TypedU emits the identity");
+            CompletenessCertificate::from_parts(partition, vec![exclude_witness(0.4, 1.0)?])
+                .ok_or_else(|| "zero TypedU emits the identity".to_string())?;
         assert_eq!(certificate.record().typed_u_leaves(), 0);
         assert_eq!(certificate.record().exclude_leaves(), 1);
         assert_eq!(certificate.rounding_policy(), "RN+ulp");
         assert!(check_completeness(&certificate).is_ok());
+        Ok(())
     }
 
     #[test]
-    fn a_partition_with_a_typed_u_leaf_never_emits_completeness() {
+    fn a_partition_with_a_typed_u_leaf_never_emits_completeness() -> Result<(), String> {
         let domain = box_([0.0, 1.0], [0.0, 1.0], [0.0, 1.0], [0.0, 1.0]);
         let partition = PartitionWitness::from_parts(
             domain,
@@ -4314,22 +4315,16 @@ mod tests {
                 partition_leaf(LeafKind::TypedU, 0.4, 1.0),
             ],
         )
-        .must("the partition admits");
+        .ok_or_else(|| "the partition admits".to_string())?;
         assert!(
             CompletenessCertificate::from_parts(partition, Vec::new()).is_none(),
             "any TypedU leaf forbids the completeness identity"
         );
+        Ok(())
     }
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing,
-    clippy::wildcard_enum_match_arm
-)]
 mod tt6_tests {
     use super::*;
     use crate::boolean::arrangement::exclusion::ResidueCause;
@@ -4342,30 +4337,6 @@ mod tt6_tests {
         FacePreimage, HoleDraft, PairArrangement, TrimProvenance,
     };
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     fn preimage(leaf: usize, kind: LeafKind, cell: [[f64; 2]; 4]) -> FacePreimage {
         FacePreimage {
             leaf,
@@ -4410,13 +4381,14 @@ mod tt6_tests {
         }
     }
 
-    fn crossing_certificate() -> FaceArrangementCertificate {
-        assemble(crossing_input(Vec::new())).must("the synthetic crossing face assembles")
+    fn crossing_certificate() -> Result<FaceArrangementCertificate, String> {
+        assemble(crossing_input(Vec::new()))
+            .map_err(|err| format!("the synthetic crossing face assembles: {err:?}"))
     }
 
     #[test]
-    fn a_fully_complete_synthetic_face_emits_the_complete_arrangement() {
-        let certificate = crossing_certificate();
+    fn a_fully_complete_synthetic_face_emits_the_complete_arrangement() -> Result<(), String> {
+        let certificate = crossing_certificate()?;
         let verdict = check_face_arrangement(&certificate);
         assert!(verdict.accepted, "{}", verdict.summary_line());
         for stage in ArrangementStage::ALL {
@@ -4427,14 +4399,21 @@ mod tt6_tests {
             );
         }
         assert_eq!(certificate.crossings.len(), 1);
+        let first_crossing = certificate
+            .crossings
+            .first()
+            .ok_or_else(|| "crossing present".to_string())?;
         assert!(matches!(
-            certificate.crossings[0].verdict,
+            first_crossing.verdict,
             CrossingVerdict::DoublePoint { preimages } if preimages[0] != preimages[1]
         ));
         assert_eq!(certificate.holes.len(), 0);
         assert_eq!(certificate.domain_covered_by_holes, false);
         assert!(certificate.certified_face_count > 0);
-        let cover = certificate.cover.as_ref().must("the seam value constructs");
+        let cover = certificate
+            .cover
+            .as_ref()
+            .ok_or_else(|| "the seam value constructs".to_string())?;
         // The producer does not fabricate clipped regular-leaf geometry, so a
         // certified face keeps the seam Incomplete instead of an empty
         // complete cover.
@@ -4442,16 +4421,17 @@ mod tt6_tests {
         assert!(cover.excluded().is_empty());
         assert_eq!(cover.face_incidence().len(), 1);
         eprintln!("TT-6 synthetic complete: {}", verdict.summary_line());
+        Ok(())
     }
 
     #[test]
-    fn a_tampered_double_point_refuses_stage_one() {
-        let mut certificate = crossing_certificate();
+    fn a_tampered_double_point_refuses_stage_one() -> Result<(), String> {
+        let mut certificate = crossing_certificate()?;
         let crossing = certificate
             .crossings
             .iter_mut()
             .find(|crossing| matches!(crossing.verdict, CrossingVerdict::DoublePoint { .. }))
-            .must("the synthetic face carries a DoublePoint");
+            .ok_or_else(|| "the synthetic face carries a DoublePoint".to_string())?;
         if let CrossingVerdict::DoublePoint { preimages } = &mut crossing.verdict {
             preimages[1] = preimages[0];
         }
@@ -4472,10 +4452,11 @@ mod tt6_tests {
             "stage 1 must refuse a DoublePoint with one preimage: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     #[test]
-    fn an_artificially_overlapping_arc_pair_refuses_stage_two() {
+    fn an_artificially_overlapping_arc_pair_refuses_stage_two() -> Result<(), String> {
         let mut input = crossing_input(Vec::new());
         input.arcs = vec![
             ArcDraft {
@@ -4491,7 +4472,8 @@ mod tt6_tests {
                 tube_radius: 0.01,
             },
         ];
-        let certificate = assemble(input).must("the overlapping pair still assembles");
+        let certificate = assemble(input)
+            .map_err(|err| format!("the overlapping pair still assembles: {err:?}"))?;
         let verdict = check_face_arrangement(&certificate);
         assert!(!verdict.accepted);
         assert!(
@@ -4506,11 +4488,12 @@ mod tt6_tests {
             "stage 2 must refuse an uncertified overlap: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     #[test]
-    fn a_valence_one_dcel_vertex_refuses_stage_three() {
-        let mut certificate = crossing_certificate();
+    fn a_valence_one_dcel_vertex_refuses_stage_three() -> Result<(), String> {
+        let mut certificate = crossing_certificate()?;
         certificate.dcel.vertices.push([0.123, 0.456]);
         let verdict = check_face_arrangement(&certificate);
         assert!(!verdict.accepted);
@@ -4526,11 +4509,12 @@ mod tt6_tests {
             "stage 3 must refuse a valence-1 vertex: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     #[test]
-    fn a_suppressed_sign_flip_refuses_stage_four() {
-        let mut certificate = crossing_certificate();
+    fn a_suppressed_sign_flip_refuses_stage_four() -> Result<(), String> {
+        let mut certificate = crossing_certificate()?;
         if let Some(arc) = certificate.arcs.first_mut() {
             arc.flip = false;
         }
@@ -4551,6 +4535,7 @@ mod tt6_tests {
             "stage 4 must refuse a suppressed transversal flip: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     /// The synthetic certificate's certified DCEL faces lifted to test cells:
@@ -4560,15 +4545,15 @@ mod tt6_tests {
     fn clipped_faces(
         certificate: &FaceArrangementCertificate,
         left: FaceRef,
-    ) -> Vec<ClippedRegularLeaf> {
+    ) -> Result<Vec<ClippedRegularLeaf>, String> {
         let chart = RegularChart::from_parts(
             0,
             (1.0, 1.0),
             UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0, 1.0, 1.0], 0.0)
-                .must("the test chart witness is finite"),
+                .ok_or_else(|| "the test chart witness is finite".to_string())?,
             Vec::new(),
         )
-        .must("the test chart is non-singular");
+        .ok_or_else(|| "the test chart is non-singular".to_string())?;
         let mut out = Vec::new();
         for (face_index, face) in certificate.dcel.faces.iter().enumerate() {
             if !face.bounded {
@@ -4585,63 +4570,81 @@ mod tt6_tests {
                     .vertices
                     .get(vertex)
                     .copied()
-                    .must("the face cycle names a DCEL vertex");
+                    .ok_or_else(|| "the face cycle names a DCEL vertex".to_string())?;
                 vertices.push([point[0], point[1], 0.0]);
             }
             let ids: Vec<u64> = (0..count as u64).collect();
             let loops = vec![(0..count).collect::<Vec<usize>>()];
-            let segments = (0..count)
-                .map(|position| {
-                    CellSegment::new(
-                        ids[position],
-                        ids[(position + 1) % count],
-                        CellSegmentSource::FaceBoundary,
-                    )
-                })
-                .collect::<Vec<_>>();
+            let mut segments = Vec::with_capacity(count);
+            for position in 0..count {
+                let a = *ids
+                    .get(position)
+                    .ok_or_else(|| "segment start id in bounds".to_string())?;
+                let b = *ids
+                    .get((position + 1) % count)
+                    .ok_or_else(|| "segment end id in bounds".to_string())?;
+                segments.push(CellSegment::new(a, b, CellSegmentSource::FaceBoundary));
+            }
             let cell = RegularLeaf::certified_with_cell(
                 (left.leaf(), left.face(), 0),
                 (vertices, loops, ids),
                 (chart.clone(), CellSide::Minus, segments),
             )
-            .must("the synthetic clipped cell is well formed");
-            let trim = (0..count)
-                .map(|position| {
-                    let from = face.cycle[position];
-                    let to = face.cycle[(position + 1) % count];
-                    let edge = certificate
-                        .dcel
-                        .edges
-                        .iter()
-                        .position(|edge| {
-                            (edge.from == from && edge.to == to)
-                                || (edge.from == to && edge.to == from)
-                        })
-                        .must("the face cycle is an edge sequence");
-                    TrimProvenance {
-                        dcel_edge: edge,
-                        from,
-                        to,
-                        from_uv: certificate.dcel.vertices[from],
-                        to_uv: certificate.dcel.vertices[to],
-                    }
-                })
-                .collect();
+            .ok_or_else(|| "the synthetic clipped cell is well formed".to_string())?;
+            let mut trim = Vec::with_capacity(count);
+            for position in 0..count {
+                let from = *face
+                    .cycle
+                    .get(position)
+                    .ok_or_else(|| "cycle from vertex in bounds".to_string())?;
+                let to = *face
+                    .cycle
+                    .get((position + 1) % count)
+                    .ok_or_else(|| "cycle to vertex in bounds".to_string())?;
+                let edge = certificate
+                    .dcel
+                    .edges
+                    .iter()
+                    .position(|edge| {
+                        (edge.from == from && edge.to == to) || (edge.from == to && edge.to == from)
+                    })
+                    .ok_or_else(|| "the face cycle is an edge sequence".to_string())?;
+                let from_uv = certificate
+                    .dcel
+                    .vertices
+                    .get(from)
+                    .copied()
+                    .ok_or_else(|| "from vertex uv in bounds".to_string())?;
+                let to_uv = certificate
+                    .dcel
+                    .vertices
+                    .get(to)
+                    .copied()
+                    .ok_or_else(|| "to vertex uv in bounds".to_string())?;
+                trim.push(TrimProvenance {
+                    dcel_edge: edge,
+                    from,
+                    to,
+                    from_uv,
+                    to_uv,
+                });
+            }
             out.push(ClippedRegularLeaf {
                 cell,
                 dcel_face: face_index,
                 trim,
             });
         }
-        out
+        Ok(out)
     }
 
-    fn synthetic_pair(incidence: FaceIncidencePair) -> PairArrangement {
+    fn synthetic_pair(incidence: FaceIncidencePair) -> Result<PairArrangement, String> {
         let mut input = crossing_input(Vec::new());
         input.incidence = Some(incidence);
-        let certificate = assemble(input).must("the synthetic pair assembles");
-        let regular = clipped_faces(&certificate, incidence.left());
-        PairArrangement {
+        let certificate =
+            assemble(input).map_err(|err| format!("the synthetic pair assembles: {err:?}"))?;
+        let regular = clipped_faces(&certificate, incidence.left())?;
+        Ok(PairArrangement {
             incidence,
             budget: 8_192,
             rho_f: 0.0,
@@ -4649,22 +4652,23 @@ mod tt6_tests {
             certificate,
             regular,
             graded: Vec::new(),
-        }
+        })
     }
 
     #[test]
-    fn a_merged_multi_pair_arrangement_accepts_and_carries_lifted_regular_leaves() {
+    fn a_merged_multi_pair_arrangement_accepts_and_carries_lifted_regular_leaves(
+    ) -> Result<(), String> {
         let first = synthetic_pair(FaceIncidencePair::new(
             FaceRef::new(0, 0),
             FaceRef::new(1, 0),
-        ));
+        ))?;
         let second = synthetic_pair(FaceIncidencePair::new(
             FaceRef::new(2, 0),
             FaceRef::new(3, 0),
-        ));
+        ))?;
         let expected = first.regular.len() + second.regular.len();
         let merged = merge_pair_arrangements(vec![first, second])
-            .must("the synthetic pairs merge into one global cover");
+            .map_err(|err| format!("the synthetic pairs merge into one global cover: {err:?}"))?;
         let verdict = check_merged_face_arrangement(&merged);
         assert!(verdict.accepted, "{}", verdict.summary_line());
         assert!(verdict.pairs.iter().all(|pair| pair.accepted));
@@ -4673,19 +4677,26 @@ mod tt6_tests {
         assert_eq!(merged.cover().face_incidence().len(), 2);
         assert_eq!(merged.cover().tier(), ExhaustivenessTier::Complete);
         eprintln!("TT-6.1 merged synthetic: {}", verdict.summary_line());
+        Ok(())
     }
 
     #[test]
-    fn a_fabricated_trim_loop_fails_the_regular_leaf_provenance_check() {
+    fn a_fabricated_trim_loop_fails_the_regular_leaf_provenance_check() -> Result<(), String> {
         let pair = synthetic_pair(FaceIncidencePair::new(
             FaceRef::new(0, 0),
             FaceRef::new(1, 0),
-        ));
-        let merged =
-            merge_pair_arrangements(vec![pair]).must("the synthetic pair merges into one cover");
+        ))?;
+        let merged = merge_pair_arrangements(vec![pair])
+            .map_err(|err| format!("the synthetic pair merges into one cover: {err:?}"))?;
         assert!(check_merged_face_arrangement(&merged).accepted);
         let mut fabricated = merged.clone();
-        fabricated.pairs[0].regular[0].trim[0].from_uv = [0.123_456, 0.654_321];
+        fabricated
+            .pairs
+            .first_mut()
+            .and_then(|pair| pair.regular.first_mut())
+            .and_then(|leaf| leaf.trim.first_mut())
+            .ok_or_else(|| "fabricated trim entry exists".to_string())?
+            .from_uv = [0.123_456, 0.654_321];
         let verdict = check_merged_face_arrangement(&fabricated);
         assert!(!verdict.accepted);
         assert!(
@@ -4696,20 +4707,21 @@ mod tt6_tests {
             "the positive control names the fabricated parameter: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     #[test]
-    fn a_cross_pair_regular_leaf_overlap_refuses_the_merged_cover() {
+    fn a_cross_pair_regular_leaf_overlap_refuses_the_merged_cover() -> Result<(), String> {
         let first = synthetic_pair(FaceIncidencePair::new(
             FaceRef::new(0, 0),
             FaceRef::new(1, 0),
-        ));
+        ))?;
         let second = synthetic_pair(FaceIncidencePair::new(
             FaceRef::new(0, 0),
             FaceRef::new(1, 1),
-        ));
+        ))?;
         let merged = merge_pair_arrangements(vec![first, second])
-            .must("the overlapping pairs still merge structurally");
+            .map_err(|err| format!("the overlapping pairs still merge structurally: {err:?}"))?;
         let verdict = check_merged_face_arrangement(&merged);
         assert!(!verdict.accepted);
         assert!(
@@ -4720,10 +4732,11 @@ mod tt6_tests {
             "the cross-pair disjointness invariant names the overlap: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 
     #[test]
-    fn a_silently_dropped_hole_refuses_stage_five() {
+    fn a_silently_dropped_hole_refuses_stage_five() -> Result<(), String> {
         let mut input = crossing_input(vec![HoleDraft {
             preimage: 3,
             projected: [[0.6, 0.7], [0.6, 0.7]],
@@ -4734,7 +4747,8 @@ mod tt6_tests {
             LeafKind::TypedU,
             [[0.6, 0.7], [0.6, 0.7], [0.5, 0.6], [0.5, 0.6]],
         ));
-        let mut certificate = assemble(input).must("the holed synthetic face assembles");
+        let mut certificate = assemble(input)
+            .map_err(|err| format!("the holed synthetic face assembles: {err:?}"))?;
         assert!(
             check_face_arrangement(&certificate).accepted,
             "the holed synthetic face is accepted before tampering"
@@ -4757,5 +4771,6 @@ mod tt6_tests {
             "stage 5 must refuse a silently dropped hole: {}",
             verdict.summary_line()
         );
+        Ok(())
     }
 }
