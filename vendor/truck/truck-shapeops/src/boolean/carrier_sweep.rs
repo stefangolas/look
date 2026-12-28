@@ -1112,6 +1112,31 @@ mod tests {
 
     use truck_epistemics::realize::CauseInfo;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     use crate::boolean::nary::{
         carrier_for_family, nary_contact, CarrierFamily, LeafBoundary, PairOutcome,
     };
@@ -1152,7 +1177,7 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts(box_vertices(origin, size), faces)
-            .expect("the prism fixture is a closed, oriented boundary")
+            .must("the prism fixture is a closed, oriented boundary")
     }
 
     fn prism_leaf(witness: u64, origin: [f64; 3], size: [f64; 3]) -> LeafSolid {
@@ -1175,7 +1200,7 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("the tetrahedron fixture is closed and oriented")
+        .must("the tetrahedron fixture is closed and oriented")
     }
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
@@ -1195,7 +1220,7 @@ mod tests {
             .boundary()
             .faces()
             .first()
-            .expect("the prism has faces")
+            .must("the prism has faces")
             .loop_()
             .to_vec();
         let authored: Vec<[f64; 3]> = loop_
@@ -1203,10 +1228,10 @@ mod tests {
             .map(|&index| leaf.boundary().vertices()[index])
             .collect();
         let corners = [
-            carrier.eval(&leaf, face, [0.0, 0.0]).expect("corner"),
-            carrier.eval(&leaf, face, [1.0, 0.0]).expect("corner"),
-            carrier.eval(&leaf, face, [0.0, 1.0]).expect("corner"),
-            carrier.eval(&leaf, face, [1.0, 1.0]).expect("corner"),
+            carrier.eval(&leaf, face, [0.0, 0.0]).must("corner"),
+            carrier.eval(&leaf, face, [1.0, 0.0]).must("corner"),
+            carrier.eval(&leaf, face, [0.0, 1.0]).must("corner"),
+            carrier.eval(&leaf, face, [1.0, 1.0]).must("corner"),
         ];
         for corner in &corners {
             assert!(
@@ -1222,7 +1247,7 @@ mod tests {
         }
 
         // A bilinear chart's centre is the average of its corners.
-        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).expect("centre");
+        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).must("centre");
         let average = [
             corners.iter().map(|p| p[0]).sum::<f64>() / 4.0,
             corners.iter().map(|p| p[1]).sum::<f64>() / 4.0,
@@ -1237,15 +1262,15 @@ mod tests {
         // central difference of the same carrier).
         let (u, v) = (0.3, 0.7);
         let step = 1.0e-6;
-        let jet = carrier.jet(&leaf, face, [u, v]).expect("jet");
+        let jet = carrier.jet(&leaf, face, [u, v]).must("jet");
         assert!(close(
             jet.point(),
-            carrier.eval(&leaf, face, [u, v]).expect("point")
+            carrier.eval(&leaf, face, [u, v]).must("point")
         ));
-        let plus_u = carrier.eval(&leaf, face, [u + step, v]).expect("u+");
-        let minus_u = carrier.eval(&leaf, face, [u - step, v]).expect("u-");
-        let plus_v = carrier.eval(&leaf, face, [u, v + step]).expect("v+");
-        let minus_v = carrier.eval(&leaf, face, [u, v - step]).expect("v-");
+        let plus_u = carrier.eval(&leaf, face, [u + step, v]).must("u+");
+        let minus_u = carrier.eval(&leaf, face, [u - step, v]).must("u-");
+        let plus_v = carrier.eval(&leaf, face, [u, v + step]).must("v+");
+        let minus_v = carrier.eval(&leaf, face, [u, v - step]).must("v-");
         for axis in 0..3 {
             let du = (plus_u[axis] - minus_u[axis]) / (2.0 * step);
             let dv = (plus_v[axis] - minus_v[axis]) / (2.0 * step);
@@ -1257,8 +1282,8 @@ mod tests {
         // sweeping the profile enclosure), not a sample.
         let enclosed = carrier
             .enclose(&leaf, face, [[0.0, 0.0], [1.0, 1.0]])
-            .expect("enclosure");
-        let face_box = leaf.boundary().face_bbox(0).expect("face box");
+            .must("enclosure");
+        let face_box = leaf.boundary().face_bbox(0).must("face box");
         for axis in 0..3 {
             assert!((enclosed[0][axis] - face_box[0][axis]).abs() <= 1.0e-12);
             assert!((enclosed[1][axis] - face_box[1][axis]).abs() <= 1.0e-12);
@@ -1295,7 +1320,7 @@ mod tests {
         // The R2 dispatch resolves every carrier tag and returns a real
         // Contacts value: actual broadphase pairs plus their incidence cover.
         let contacts =
-            nary_contact(&[a.clone(), b.clone()]).expect("the swept leaves reach the R2 dispatch");
+            nary_contact(&[a.clone(), b.clone()]).must("the swept leaves reach the R2 dispatch");
         assert!(!contacts.is_empty(), "the overlapping prisms have pairs");
         assert_eq!(
             contacts.cover().face_incidence().len(),
@@ -1325,7 +1350,7 @@ mod tests {
         for leaf in [&a, &b] {
             let value = carrier
                 .eval(leaf, FaceRef::new(0, 1), [0.25, 0.75])
-                .expect("the sweep carrier evaluates the prism wall");
+                .must("the sweep carrier evaluates the prism wall");
             assert!(value.iter().all(|coordinate| coordinate.is_finite()));
             assert!(carrier.jet(leaf, FaceRef::new(0, 1), [0.25, 0.75]).is_ok());
             assert!(carrier
@@ -1390,7 +1415,7 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts(vertices, faces)
-            .expect("the twisted prism fixture is a closed, oriented boundary")
+            .must("the twisted prism fixture is a closed, oriented boundary")
     }
 
     #[test]

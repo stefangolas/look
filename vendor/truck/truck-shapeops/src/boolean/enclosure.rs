@@ -512,6 +512,27 @@ pub(super) fn point_on_surface(
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
     use truck_geometry::prelude::{BSplineSurface, KnotVec};
 
@@ -562,9 +583,9 @@ mod tests {
     #[test]
     fn enclosure_contains_sampled_points_and_shrinks() {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).expect("decomposes");
-        let whole = e.enclose((0.0, 1.0), (0.0, 1.0)).expect("encloses");
-        let small = e.enclose((0.4, 0.45), (0.2, 0.25)).expect("encloses");
+        let e = FaceEncloser::new(&s).must("decomposes");
+        let whole = e.enclose((0.0, 1.0), (0.0, 1.0)).must("encloses");
+        let small = e.enclose((0.4, 0.45), (0.2, 0.25)).must("encloses");
         for i in 0..=20 {
             for j in 0..=20 {
                 let (u, v) = (i as f64 / 20.0, j as f64 / 20.0);
@@ -587,7 +608,7 @@ mod tests {
     #[test]
     fn point_on_curve_returns_all_three_outcomes() {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).expect("decomposes");
+        let e = FaceEncloser::new(&s).must("decomposes");
         // the arc at z = 0 (v = 0 side)
         let side = SideCurve {
             encloser: &e,
@@ -613,7 +634,7 @@ mod tests {
     #[test]
     fn curves_meet_separates_a_near_miss_from_a_crossing() {
         let s = flat();
-        let e = FaceEncloser::new(&s).expect("decomposes");
+        let e = FaceEncloser::new(&s).must("decomposes");
         // diagonal across the flat patch
         let diag = SideCurve {
             encloser: &e,
@@ -650,7 +671,7 @@ mod tests {
     #[test]
     fn point_on_surface_decides_on_and_off() {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).expect("decomposes");
+        let e = FaceEncloser::new(&s).must("decomposes");
         let q = s.subs(0.7, 0.4);
         let (d, uv) = point_on_surface(&e, &s, ((0.0, 1.0), (0.0, 1.0)), [q.x, q.y, q.z], 1.0e-9);
         assert!(d.is_on_(), "{d:?}");
