@@ -1229,16 +1229,16 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                             continue;
                         }
                         classify_pair(
-                            a_region,
-                            a_side,
-                            b_region,
-                            b_side,
-                            regions,
-                            events,
-                            &mut inserts,
-                            &mut endpoint_names,
-                            stats,
-                            band,
+                            [a_region, a_side],
+                            [b_region, b_side],
+                            &mut OverlayClassifyCtx {
+                                regions,
+                                events,
+                                inserts: &mut inserts,
+                                endpoint_names: &mut endpoint_names,
+                                stats,
+                                band,
+                            },
                         );
                     }
                 }
@@ -1272,16 +1272,16 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
                     hits.sort_unstable();
                     for &b_side in &hits {
                         classify_pair(
-                            a_region,
-                            a_side,
-                            b_region,
-                            b_side,
-                            regions,
-                            events,
-                            &mut inserts,
-                            &mut endpoint_names,
-                            stats,
-                            band,
+                            [a_region, a_side],
+                            [b_region, b_side],
+                            &mut OverlayClassifyCtx {
+                                regions,
+                                events,
+                                inserts: &mut inserts,
+                                endpoint_names: &mut endpoint_names,
+                                stats,
+                                band,
+                            },
                         );
                     }
                 }
@@ -1342,19 +1342,28 @@ fn boxes_overlap(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2], band: f
     ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
 }
 
-#[allow(clippy::too_many_arguments)]
-fn classify_pair(
-    a_region: usize,
-    a_side: usize,
-    b_region: usize,
-    b_side: usize,
-    regions: &[Region],
-    events: &mut Vec<Event>,
-    inserts: &mut BTreeMap<(usize, usize), Vec<Break>>,
-    endpoint_names: &mut BTreeMap<(usize, usize, usize), Name>,
-    stats: &mut Stats,
+struct OverlayClassifyCtx<'a> {
+    regions: &'a [Region],
+    events: &'a mut Vec<Event>,
+    inserts: &'a mut BTreeMap<(usize, usize), Vec<Break>>,
+    endpoint_names: &'a mut BTreeMap<(usize, usize, usize), Name>,
+    stats: &'a mut Stats,
     band: f64,
-) {
+}
+
+fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassifyCtx<'_>) {
+    let [a_region, a_side] = a_ref;
+    let [b_region, b_side] = b_ref;
+    let OverlayClassifyCtx {
+        regions,
+        events,
+        inserts,
+        endpoint_names,
+        stats,
+        band,
+    } = ctx;
+    let band = *band;
+    let regions = *regions;
     let a = &regions[a_region].sides[a_side];
     let b = &regions[b_region].sides[b_side];
     let r = [a.b[0] - a.a[0], a.b[1] - a.a[1]];

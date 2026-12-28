@@ -25,9 +25,9 @@ use truck_shapeops::boolean::nary::{CarrierProjection, RationalNet};
 use crate::bd_bridge::{ProfileEdge, SolidSpec};
 
 use super::{
-    AuthoredK, Cause, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3, RING_SEGMENTS, SplitParameter,
-    conic_arc_u, conic_ruled_arc_net, earclip_checked, emit_conic_disk_cap_ogrid, inconclusive,
-    is_simple_2d, orient_outward, refuse,
+    AuthoredK, Cause, ConicAxes, ConicRingEnd, CorrespondenceRecord, EdgeGeom, LeafBuilt, P3,
+    RING_SEGMENTS, SplitParameter, conic_arc_u, conic_ruled_arc_net, earclip_checked,
+    emit_conic_disk_cap_ogrid, inconclusive, is_simple_2d, orient_outward, refuse,
 };
 
 /// The relative margin `tau` that guards the correspondence argmin against
@@ -285,7 +285,13 @@ fn try_conic_prism(
         for q in 0..4 {
             let th_a = (q as f64) * std::f64::consts::FRAC_PI_2;
             let th_b = th_a + std::f64::consts::FRAC_PI_2;
-            let net = conic_ruled_arc_net(c0, rx, ry, c1, rx, ry, ax, ay, th_a, th_b, &u_params)?;
+            let net = conic_ruled_arc_net(
+                ConicRingEnd { center: c0, rx, ry },
+                ConicRingEnd { center: c1, rx, ry },
+                ConicAxes { ax, ay },
+                [th_a, th_b],
+                &u_params,
+            )?;
             let mut verts = Vec::with_capacity(2 * (qs + 1));
             let mut geoms = Vec::with_capacity(2 * (qs + 1));
             for s in 0..=qs {
@@ -313,20 +319,23 @@ fn try_conic_prism(
             ));
             k.face_with_net_and_carrier(&verts, &geoms, Some(net), tag);
         }
-        if !emit_conic_disk_cap_ogrid(&mut k, c1, ax, ay, rx, ry, &r1, 0.0, EdgeGeom::Conic, false)
-            || !emit_conic_disk_cap_ogrid(
-                &mut k,
-                c0,
-                ax,
-                ay,
-                rx,
-                ry,
-                &r0,
-                0.0,
-                EdgeGeom::Conic,
-                true,
-            )
-        {
+        if !emit_conic_disk_cap_ogrid(
+            &mut k,
+            ConicRingEnd { center: c1, rx, ry },
+            ConicAxes { ax, ay },
+            &r1,
+            0.0,
+            EdgeGeom::Conic,
+            false,
+        ) || !emit_conic_disk_cap_ogrid(
+            &mut k,
+            ConicRingEnd { center: c0, rx, ry },
+            ConicAxes { ax, ay },
+            &r0,
+            0.0,
+            EdgeGeom::Conic,
+            true,
+        ) {
             return None;
         }
         orient_outward(&mut k);
@@ -396,20 +405,70 @@ fn try_conic_prism(
         for q in 0..4 {
             let th_a = (q as f64) * std::f64::consts::FRAC_PI_2;
             let th_b = th_a + std::f64::consts::FRAC_PI_2;
+            let axes = ConicAxes { ax, ay };
             // Outer wall (r0 -> r1).
-            let outer_net =
-                conic_ruled_arc_net(c0, rx, rx, c1, rx, rx, ax, ay, th_a, th_b, &u_params)?;
+            let outer_net = conic_ruled_arc_net(
+                ConicRingEnd {
+                    center: c0,
+                    rx,
+                    ry: rx,
+                },
+                ConicRingEnd {
+                    center: c1,
+                    rx,
+                    ry: rx,
+                },
+                axes,
+                [th_a, th_b],
+                &u_params,
+            )?;
             // Inner wall (h1 -> h0 so normal faces into the void).
             let inner_net = conic_ruled_arc_net(
-                hc1, *h_rad, *h_rad, hc0, *h_rad, *h_rad, ax, ay, th_a, th_b, &u_params,
+                ConicRingEnd {
+                    center: hc1,
+                    rx: *h_rad,
+                    ry: *h_rad,
+                },
+                ConicRingEnd {
+                    center: hc0,
+                    rx: *h_rad,
+                    ry: *h_rad,
+                },
+                axes,
+                [th_a, th_b],
+                &u_params,
             )?;
             // Top annulus cap (r1 -> h1 so normal faces +n).
             let top_net = conic_ruled_arc_net(
-                c1, rx, rx, hc1, *h_rad, *h_rad, ax, ay, th_a, th_b, &u_params,
+                ConicRingEnd {
+                    center: c1,
+                    rx,
+                    ry: rx,
+                },
+                ConicRingEnd {
+                    center: hc1,
+                    rx: *h_rad,
+                    ry: *h_rad,
+                },
+                axes,
+                [th_a, th_b],
+                &u_params,
             )?;
             // Bottom annulus cap (h0 -> r0 so normal faces -n).
             let bot_net = conic_ruled_arc_net(
-                hc0, *h_rad, *h_rad, c0, rx, rx, ax, ay, th_a, th_b, &u_params,
+                ConicRingEnd {
+                    center: hc0,
+                    rx: *h_rad,
+                    ry: *h_rad,
+                },
+                ConicRingEnd {
+                    center: c0,
+                    rx,
+                    ry: rx,
+                },
+                axes,
+                [th_a, th_b],
+                &u_params,
             )?;
             let emit_band = |k: &mut AuthoredK,
                              bot_ring: &[usize],
