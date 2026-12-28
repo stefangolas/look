@@ -223,7 +223,20 @@ pub fn analytic_contact_graded(
                 radius: r2,
                 ..
             },
-        ) => cylinder_cylinder(*o1, *a1, *r1, *o2, *a2, *r2, tol, ang_tol),
+        ) => cylinder_cylinder(
+            CylSpec {
+                origin: *o1,
+                axis: *a1,
+                radius: *r1,
+            },
+            CylSpec {
+                origin: *o2,
+                axis: *a2,
+                radius: *r2,
+            },
+            tol,
+            ang_tol,
+        ),
         (
             FaceCarrier::Sphere {
                 center: c1,
@@ -288,13 +301,17 @@ pub fn analytic_contact_graded(
                 ..
             },
         ) => torus_cylinder(
-            *center,
-            *axis,
-            *major_radius,
-            *minor_radius,
-            *origin,
-            *ca,
-            *radius,
+            TorusSpec {
+                center: *center,
+                axis: *axis,
+                big_r: *major_radius,
+                small_r: *minor_radius,
+            },
+            CylSpec {
+                origin: *origin,
+                axis: *ca,
+                radius: *radius,
+            },
             tol,
             ang_tol,
         ),
@@ -456,17 +473,32 @@ fn plane_with(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn cylinder_cylinder(
-    o1: [f64; 3],
-    a1: [f64; 3],
-    r1: f64,
-    o2: [f64; 3],
-    a2: [f64; 3],
-    r2: f64,
-    tol: f64,
-    ang_tol: f64,
-) -> (AnalyticContact, f64) {
+#[derive(Clone, Copy)]
+struct CylSpec {
+    origin: [f64; 3],
+    axis: [f64; 3],
+    radius: f64,
+}
+
+#[derive(Clone, Copy)]
+struct TorusSpec {
+    center: [f64; 3],
+    axis: [f64; 3],
+    big_r: f64,
+    small_r: f64,
+}
+
+fn cylinder_cylinder(c1: CylSpec, c2: CylSpec, tol: f64, ang_tol: f64) -> (AnalyticContact, f64) {
+    let CylSpec {
+        origin: o1,
+        axis: a1,
+        radius: r1,
+    } = c1;
+    let CylSpec {
+        origin: o2,
+        axis: a2,
+        radius: r2,
+    } = c2;
     let (Some(a1), Some(a2)) = (unit(a1), unit(a2)) else {
         return (AnalyticContact::Unsupported, 0.0);
     };
@@ -621,18 +653,23 @@ fn cylinder_sphere(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn torus_cylinder(
-    tc: [f64; 3],
-    ta: [f64; 3],
-    big_r: f64,
-    small_r: f64,
-    co: [f64; 3],
-    ca: [f64; 3],
-    rc: f64,
+    torus: TorusSpec,
+    cyl: CylSpec,
     tol: f64,
     ang_tol: f64,
 ) -> (AnalyticContact, f64) {
+    let TorusSpec {
+        center: tc,
+        axis: ta,
+        big_r,
+        small_r,
+    } = torus;
+    let CylSpec {
+        origin: co,
+        axis: ca,
+        radius: rc,
+    } = cyl;
     let (Some(ta), Some(ca)) = (unit(ta), unit(ca)) else {
         return (AnalyticContact::Unsupported, 0.0);
     };

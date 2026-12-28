@@ -375,6 +375,31 @@ pub(crate) fn tube_mesh(
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     #[test]
     fn a_quarter_bend_between_two_lines_has_the_pappus_volume() {
         let pieces = vec![
@@ -394,16 +419,16 @@ mod tests {
                 b: [8.0, 3.0, 0.0],
             },
         ];
-        let v = tube_volume(1.0, ([0.0, 0.0, 1.0], None), &pieces).expect("volume");
+        let v = tube_volume(1.0, ([0.0, 0.0, 1.0], None), &pieces).must("volume");
         let exact = std::f64::consts::PI * (10.0 + 1.5 * std::f64::consts::PI);
         assert!((v - exact).abs() < 1.0e-12 * exact);
-        let frames = tube_station_frames(1.0, ([0.0, 0.0, 1.0], None), &pieces).expect("frames");
+        let frames = tube_station_frames(1.0, ([0.0, 0.0, 1.0], None), &pieces).must("frames");
         let last = frames[frames.len() - 1];
         assert!((last.o[0] - 8.0).abs() < 1.0e-12 && (last.o[1] - 3.0).abs() < 1.0e-12);
         assert!((last.t[0] - 1.0).abs() < 1.0e-12);
         assert!(
             !tube_mesh(1.0, ([0.0, 0.0, 1.0], None), &pieces)
-                .expect("mesh")
+                .must("mesh")
                 .is_empty()
         );
     }
@@ -421,7 +446,7 @@ mod tests {
             a: [0.0, 0.0, 0.0],
             b: [10.0, 0.0, 0.0],
         }];
-        let v = tube_volume(1.0, axes, &line).expect("line volume");
+        let v = tube_volume(1.0, axes, &line).must("line volume");
         assert!((v - area * 10.0 * c).abs() < 1.0e-12 * v, "{v}");
         let arc = vec![TubePiece::Arc {
             center: [0.0, 5.0, 0.0],
@@ -430,7 +455,7 @@ mod tests {
             rho: 5.0,
             angle: 1.0,
         }];
-        let v = tube_volume(1.0, axes, &arc).expect("arc volume");
+        let v = tube_volume(1.0, axes, &arc).must("arc volume");
         assert!((v - area * 5.0 * c).abs() < 1.0e-12 * v, "{v}");
         assert!(
             tube_start_frame(

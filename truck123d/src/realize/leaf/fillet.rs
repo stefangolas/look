@@ -193,6 +193,31 @@ mod tests {
     use super::*;
     use truck_epistemics::realize::{CauseInfo, ClaimVerdict};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn boxed(length: f64, width: f64, height: f64) -> Recipe {
         Recipe::Solid(SolidSpec::Box {
             length,
@@ -216,13 +241,13 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement")
+        .must("identity placement")
     }
 
     #[test]
     fn a_rounded_box_is_closed_and_excludes_its_corners() {
         let base = boxed(2.0, 2.0, 2.0);
-        let b = build(&base, &all_twelve(), 0.25).expect("rounded box builds");
+        let b = build(&base, &all_twelve(), 0.25).must("rounded box builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
         let v = b.k.signed_volume();
@@ -260,7 +285,7 @@ mod tests {
             r: 0.25,
         };
         let place = identity();
-        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        let leaf = super::super::build_leaf(&recipe, &place).must("leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }
