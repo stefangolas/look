@@ -1329,12 +1329,6 @@ fn hull_box(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     trait TestExpect<T> {
         fn must(self, msg: &str) -> T;
@@ -1432,7 +1426,8 @@ mod tests {
     }
 
     #[test]
-    fn one_certified_arc_with_two_boundary_incidences_is_a_simple_arc_candidate() {
+    fn one_certified_arc_with_two_boundary_incidences_is_a_simple_arc_candidate(
+    ) -> Result<(), String> {
         let leaves = vec![tetra()];
         let contacts = contacts(
             vec![pair(1, PairOutcome::Certified(certified(vec![chart(2)])))],
@@ -1440,9 +1435,10 @@ mod tests {
         );
         let row = census(&leaves, &contacts);
         assert_eq!(row.crossed_face_count(), 1);
-        let Some(face) = row.faces().first() else {
-            panic!("the crossed face is recorded");
-        };
+        let face = row
+            .faces()
+            .first()
+            .ok_or_else(|| String::from("the crossed face is recorded"))?;
         assert_eq!(face.n_seg_certified(), 1);
         assert_eq!(face.n_seg_unresolved(), 0);
         assert_eq!(face.n_pairs_certified(), 1);
@@ -1459,19 +1455,21 @@ mod tests {
         );
         assert_eq!(row.simple_arc_candidates(), 1);
         assert_eq!(row.simple_arc_candidate_fraction(), 1.0);
+        Ok(())
     }
 
     #[test]
-    fn a_chart_without_boundary_incidences_keeps_its_endpoints_undecidable() {
+    fn a_chart_without_boundary_incidences_keeps_its_endpoints_undecidable() -> Result<(), String> {
         let leaves = vec![tetra()];
         let contacts = contacts(
             vec![pair(1, PairOutcome::Certified(certified(vec![chart(0)])))],
             0,
         );
         let row = census(&leaves, &contacts);
-        let Some(face) = row.faces().first() else {
-            panic!("the crossed face is recorded");
-        };
+        let face = row
+            .faces()
+            .first()
+            .ok_or_else(|| String::from("the crossed face is recorded"))?;
         assert_eq!(face.n_seg_certified(), 1);
         assert!(!face.simple_arc_candidate());
         assert_eq!(face.simple_arc_evidence(), EvidenceClass::Undecidable);
@@ -1481,10 +1479,11 @@ mod tests {
             Some(&2)
         );
         assert_eq!(row.simple_arc_candidates(), 0);
+        Ok(())
     }
 
     #[test]
-    fn a_retained_chain_is_one_segment_with_classified_end_footprints() {
+    fn a_retained_chain_is_one_segment_with_classified_end_footprints() -> Result<(), String> {
         let leaves = vec![tetra()];
         let chain = chain_with_boxes(
             vec![chart(0), chart(0)],
@@ -1496,24 +1495,26 @@ mod tests {
         assert_eq!(chain.maximal_chains().len(), 1);
         let contacts = contacts(vec![pair(1, PairOutcome::Certified(chain))], 0);
         let row = census(&leaves, &contacts);
-        let Some(face) = row.faces().first() else {
-            panic!("the crossed face is recorded");
-        };
+        let face = row
+            .faces()
+            .first()
+            .ok_or_else(|| String::from("the crossed face is recorded"))?;
         assert_eq!(
             face.n_seg_certified(),
             1,
             "the two adjacent boxes are one maximal chain"
         );
-        let Some(segment) = face.segments().first() else {
-            panic!("the chain is recorded");
-        };
+        let segment = face
+            .segments()
+            .first()
+            .ok_or_else(|| String::from("the chain is recorded"))?;
         assert_eq!(
             segment.endpoints(),
             &[EndpointClass::BoundaryAdjacent, EndpointClass::Interior]
         );
         assert_eq!(segment.box_count(), 2);
-        assert_eq!(segment.endpoint_edges()[0], vec![(0, -1)]);
-        assert!(segment.endpoint_edges()[1].is_empty());
+        assert_eq!(segment.endpoint_edges().first(), Some(&vec![(0, -1)]));
+        assert!(segment.endpoint_edges().get(1).is_some_and(Vec::is_empty));
         assert_eq!(
             segment.endpoint_evidence(),
             EvidenceClass::CertifiedChartEnclosure
@@ -1529,10 +1530,12 @@ mod tests {
         );
         assert!(!face.simple_arc_candidate());
         assert!(row.endpoint_reason_histogram().is_empty());
+        Ok(())
     }
 
     #[test]
-    fn certified_and_unresolved_contributions_are_counted_distinctly_per_pair() {
+    fn certified_and_unresolved_contributions_are_counted_distinctly_per_pair() -> Result<(), String>
+    {
         let leaves = vec![tetra()];
         let contacts = contacts(
             vec![
@@ -1552,9 +1555,10 @@ mod tests {
             0,
         );
         let row = census(&leaves, &contacts);
-        let Some(face) = row.faces().first() else {
-            panic!("the crossed face is recorded");
-        };
+        let face = row
+            .faces()
+            .first()
+            .ok_or_else(|| String::from("the crossed face is recorded"))?;
         assert_eq!(face.n_seg_certified(), 2);
         assert_eq!(face.n_seg_unresolved(), 1);
         assert_eq!(face.n_pairs_certified(), 1);
@@ -1568,6 +1572,7 @@ mod tests {
         assert_eq!(row.n_pairs_certified_total(), 1);
         assert_eq!(row.n_pairs_unresolved_total(), 1);
         assert_eq!(row.simple_arc_candidates(), 0);
+        Ok(())
     }
 
     #[test]
@@ -1607,10 +1612,10 @@ mod tests {
     }
 
     #[test]
-    fn the_restricted_root_certificate_rejects_a_root_outside_the_footprint() {
-        let Some(edge) = BoundaryEdge::new(0, 0, 0, -1) else {
-            panic!("the lower u edge is valid");
-        };
+    fn the_restricted_root_certificate_rejects_a_root_outside_the_footprint() -> Result<(), String>
+    {
+        let edge = BoundaryEdge::new(0, 0, 0, -1)
+            .ok_or_else(|| String::from("the lower u edge is valid"))?;
         let chain_parameters = [[0.0, 0.001], [0.14, 0.16], [0.1, 0.2], [0.1, 0.2]];
         let accepted =
             RestrictedRootCertificate::from_parts(edge, [0.14, 0.16], [0.1, 0.2], chain_parameters);
@@ -1627,16 +1632,19 @@ mod tests {
         );
 
         let mut displaced_edge = chain_parameters;
-        displaced_edge[0] = [0.5, 0.6];
+        if let Some(first) = displaced_edge.first_mut() {
+            *first = [0.5, 0.6];
+        }
         assert!(
             RestrictedRootCertificate::from_parts(edge, [0.14, 0.16], [0.1, 0.2], displaced_edge,)
                 .is_none(),
             "a chain edge coordinate that excludes the boundary value is rejected"
         );
+        Ok(())
     }
 
     #[test]
-    fn the_pairing_record_rejects_non_overlapping_enclosures() {
+    fn the_pairing_record_rejects_non_overlapping_enclosures() -> Result<(), String> {
         let left = [[0.0, 0.0, 0.0], [1.0, 1.0, 1.0]];
         let right = [[0.5, 0.5, 0.5], [1.5, 1.5, 1.5]];
         let record = PairingRecord::from_parts(left, right);
@@ -1644,9 +1652,7 @@ mod tests {
             record.is_some(),
             "two overlapping one-sided enclosures agree"
         );
-        let Some(record) = record else {
-            panic!("the overlapping pair is recorded");
-        };
+        let record = record.ok_or_else(|| String::from("the overlapping pair is recorded"))?;
         assert_eq!(
             record.shared_enclosure(),
             [[0.5, 0.5, 0.5], [1.0, 1.0, 1.0]]
@@ -1657,6 +1663,7 @@ mod tests {
             disjoint.is_none(),
             "non-overlapping one-sided enclosures are rejected as corrupted"
         );
+        Ok(())
     }
 
     #[test]

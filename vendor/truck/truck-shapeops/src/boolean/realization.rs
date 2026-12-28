@@ -380,13 +380,6 @@ pub(super) fn evaluate<S: truck_geometry::prelude::ParametricSurface3D>(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "test fixtures: a failed expectation or an out-of-range index is the test failure"
-)]
 mod tests {
     use serde_json::Value;
 
@@ -426,23 +419,22 @@ mod tests {
     fn fixture() -> Value {
         let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests/fixtures/m017_realization_triangle.json");
-        let text = std::fs::read_to_string(&path)
-            .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        let text = std::fs::read_to_string(&path).must("read m017 realization fixture");
         serde_json::from_str(&text).must("the m017 realization fixture is JSON")
     }
 
     fn uv(value: &Value) -> [f64; 2] {
         [
-            value[0].as_f64().must("fixture u"),
-            value[1].as_f64().must("fixture v"),
+            value.get(0usize).and_then(Value::as_f64).must("fixture u"),
+            value.get(1usize).and_then(Value::as_f64).must("fixture v"),
         ]
     }
 
     fn point(value: &Value) -> [f64; 3] {
         [
-            value[0].as_f64().must("fixture x"),
-            value[1].as_f64().must("fixture y"),
-            value[2].as_f64().must("fixture z"),
+            value.get(0usize).and_then(Value::as_f64).must("fixture x"),
+            value.get(1usize).and_then(Value::as_f64).must("fixture y"),
+            value.get(2usize).and_then(Value::as_f64).must("fixture z"),
         ]
     }
 
@@ -455,7 +447,7 @@ mod tests {
                 face["leaf"].as_u64() == Some(leaf as u64)
                     && face["face"].as_u64() == Some(index as u64)
             })
-            .unwrap_or_else(|| panic!("fixture carries face {leaf}:{index}"))
+            .must("fixture carries face")
     }
 
     fn surface(face: &Value) -> NurbsSurface<Vector4> {
@@ -493,10 +485,10 @@ mod tests {
         } else {
             let quad = face["quad"].as_array().must("fixture quad");
             quad_surface_from_corners([
-                point(&quad[0]),
-                point(&quad[1]),
-                point(&quad[2]),
-                point(&quad[3]),
+                point(quad.first().must("quad[0]")),
+                point(quad.get(1).must("quad[1]")),
+                point(quad.get(2).must("quad[2]")),
+                point(quad.get(3).must("quad[3]")),
             ])
         }
     }
@@ -591,13 +583,9 @@ mod tests {
         let (trace_image, trace_residual) =
             evaluate(&surface_21_7, uv(&measured["trace_21_7_raw_uv"]), canonical)
                 .must("the traced 21:7 endpoint evaluates");
-        for axis in 0..3 {
-            assert_close(
-                trace_image[axis],
-                point(&measured["trace_21_7_image"])[axis],
-                1.0e-12,
-                "traced 21:7 image",
-            );
+        let trace_expected = point(&measured["trace_21_7_image"]);
+        for (actual, expected) in trace_image.iter().zip(trace_expected.iter()) {
+            assert_close(*actual, *expected, 1.0e-12, "traced 21:7 image"); // H-3: fixture residual
         }
         assert_close(
             trace_residual,
@@ -644,14 +632,14 @@ mod tests {
             let count = loop_23_28.len();
             (0..count)
                 .find_map(|index| {
-                    let a = loop_23_28[index]["vertex"].as_u64()?;
-                    let b = loop_23_28[(index + 1) % count]["vertex"].as_u64()?;
-                    ((a == lo && b == hi) || (a == hi && b == lo)).then_some((
-                        uv(&loop_23_28[index]["uv"]),
-                        uv(&loop_23_28[(index + 1) % count]["uv"]),
-                    ))
+                    let cur = loop_23_28.get(index)?;
+                    let nxt = loop_23_28.get((index + 1) % count)?;
+                    let a = cur["vertex"].as_u64()?;
+                    let b = nxt["vertex"].as_u64()?;
+                    ((a == lo && b == hi) || (a == hi && b == lo))
+                        .then_some((uv(&cur["uv"]), uv(&nxt["uv"])))
                 })
-                .unwrap_or_else(|| panic!("the 23:28 loop carries edge {lo}-{hi}"))
+                .must("the 23:28 loop carries edge")
         };
         let (edge_61, edge_59) = segment(61, 59);
         assert!(
@@ -675,7 +663,7 @@ mod tests {
     /// within 1e-9 past the trim side as on it, which leaves ~1e-8 mm, inside
     /// the S9a 1e-6 mm coincidence band; the band asserted is 1e-7 mm.
     #[test]
-    fn m017_coplanar_cap_run_ends_land_on_the_edge_edge_event() {
+    fn m017_coplanar_cap_run_ends_land_on_the_edge_edge_event() -> Result<(), String> {
         use crate::boolean::float_trace::edge_face_roots;
         let fixture = fixture();
         let face_21_7 = face(&fixture, 21, 7);
@@ -685,7 +673,15 @@ mod tests {
         // X from the authored profile lines (x, z) of the two walls (both
         // walls are extrusions along y; the caps lie in y = 86). The f64
         // solve agrees with an exact rational solve to 1e-13 mm.
-        let quad = |face: &Value, index: usize| point(&face["quad"][index]);
+        let quad = |face: &Value, index: usize| {
+            point(
+                face["quad"]
+                    .as_array()
+                    .must("quad")
+                    .get(index)
+                    .must("quad index"),
+            )
+        };
         let (a0, a1) = (quad(face_21_7, 0), quad(face_21_7, 1));
         let (b0, b1) = (quad(face_23_28, 0), quad(face_23_28, 1));
         let (dx, dz) = (a1[0] - a0[0], a1[2] - a0[2]);
@@ -722,7 +718,7 @@ mod tests {
                     <= 1.0e-7
             });
             let Some(root) = at_x else {
-                panic!("{what}: no root at X {x:?}; roots {roots:?}");
+                return Err(format!("{what}: no root at X {x:?}; roots {roots:?}"));
             };
             assert_close(root.0, expected_tau, 1.0e-7, what);
             // No root sits at a sample of the run near X instead.
@@ -734,6 +730,7 @@ mod tests {
                 "{what}: a sample-grid run end survives beside X: {roots:?}"
             );
         }
+        Ok(())
     }
 
     /// Observations stay separate from accepted placements; equal UV values
@@ -827,8 +824,8 @@ mod tests {
             [[0.4, 0.8], [0.3, 0.7], [0.2, 0.6]],
         )
         .must("three transverse planes meet");
-        for (axis, expected) in [1.0, 2.0, 3.0].iter().enumerate() {
-            assert!((point[axis] - expected).abs() <= 1.0e-12, "point {point:?}");
+        for (actual, expected) in point.iter().zip([1.0, 2.0, 3.0].iter()) {
+            assert!((actual - expected).abs() <= 1.0e-12, "point {point:?}"); // H-3: triple-point test
         }
         for (surface, uv) in [&x_plane, &y_plane, &z_plane].iter().zip(uvs) {
             let (_, residual) = evaluate(surface, uv, point).must("evaluates");
