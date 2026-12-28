@@ -320,11 +320,28 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    reason = "test assertions: a failed expectation is the test failure"
-)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
 
     #[test]
@@ -356,7 +373,7 @@ mod tests {
         let record = snapshot
             .margins
             .get("wit_unit_edges")
-            .expect("the site has a margin record");
+            .must("the site has a margin record");
         assert_eq!(record.bins, [1, 2, 2, 1]);
         assert_eq!(record.decisions, 6);
         assert_eq!(record.min_cliff, Some(0.0));
@@ -379,8 +396,8 @@ mod tests {
         let first = g_line(&snapshot);
         let second = g_line(&snapshot);
         assert_eq!(first, second);
-        let aaa = first.find("wit_unit_aaa.event").expect("aaa is rendered");
-        let zzz = first.find("wit_unit_zzz.event").expect("zzz is rendered");
+        let aaa = first.find("wit_unit_aaa.event").must("aaa is rendered");
+        let zzz = first.find("wit_unit_zzz.event").must("zzz is rendered");
         assert!(aaa < zzz, "events render in site order: {first}");
         assert!(first.contains("margin wit_unit_mmm=[0,0,1,0]")); // H-3: bin 2
         assert!(first.contains("min_cliff=1.000000e0")); // H-3: |2 - 1|

@@ -1046,6 +1046,31 @@ mod periodic_profile_search_tests {
     use super::*;
     use std::f64::consts::TAU;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     /// A revolved surface whose profile is a placed full-range unit circle at
     /// radius two: periodic with period `TAU`, the profile that used to return
     /// `−10π` and `11π` for the same point.
@@ -1065,7 +1090,7 @@ mod periodic_profile_search_tests {
         // period of it.
         let (u, _) = surface
             .search_parameter(point, (1.0, 2.0), 100)
-            .expect("the sample point is on the surface");
+            .must("the sample point is on the surface");
         assert!(
             (u - 1.0).abs() <= TAU / 2.0,
             "hinted search drifted off branch: u = {u}"
@@ -1075,7 +1100,7 @@ mod periodic_profile_search_tests {
         // `[0, TAU)` instead of an arbitrary period copy.
         let (u0, _) = surface
             .search_parameter(point, None, 100)
-            .expect("the sample point is on the surface");
+            .must("the sample point is on the surface");
         assert!(
             (0.0..TAU).contains(&u0),
             "hintless search left the principal period: u0 = {u0}"
@@ -1084,7 +1109,7 @@ mod periodic_profile_search_tests {
         // A hint on the found branch reproduces it.
         let (u1, _) = surface
             .search_parameter(point, Some((u0, 2.0)), 100)
-            .expect("the sample point is on the surface");
+            .must("the sample point is on the surface");
         assert!(
             (u1 - u0).abs() <= TAU / 2.0,
             "search returned an inconsistent branch: u0 = {u0}, u1 = {u1}"

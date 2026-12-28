@@ -247,6 +247,32 @@ mod tests {
     use super::{eval, eval_tree};
     use crate::bd_bridge::{BooleanNode, PartSpec, SolidSpec, TreeNode};
     use crate::csg::{NodeId, NotBuilt, normalize_tree};
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     use crate::facade::ModeValue;
 
     fn part(solid: SolidSpec, x: f64) -> TreeNode {
@@ -282,7 +308,7 @@ mod tests {
     #[test]
     fn eval_reads_the_unit_sphere_center_as_inside() {
         let tree = part(SolidSpec::Sphere { radius: 1.0 }, 0.0);
-        let csg = normalize_tree(&tree).expect("normalizes");
+        let csg = normalize_tree(&tree).must("normalizes");
         assert_eq!(eval(&csg, [0.0, 0.0, 0.0]), Ok(true));
         assert_eq!(eval(&csg, [0.0, 0.0, 2.0]), Ok(false));
     }
@@ -294,7 +320,7 @@ mod tests {
             part(SolidSpec::Sphere { radius: 2.0 }, 0.0),
             part(SolidSpec::Sphere { radius: 1.0 }, 0.0),
         );
-        let csg = normalize_tree(&tree).expect("normalizes");
+        let csg = normalize_tree(&tree).must("normalizes");
         assert_eq!(eval(&csg, [0.0, 0.0, 0.0]), Ok(false), "inside the tool");
         assert_eq!(eval(&csg, [0.0, 0.0, 1.5]), Ok(true), "shell of the base");
     }
@@ -306,7 +332,7 @@ mod tests {
             part(SolidSpec::Sphere { radius: 1.5 }, 0.5),
             part(SolidSpec::Sphere { radius: 1.5 }, -0.5),
         );
-        let csg = normalize_tree(&tree).expect("normalizes");
+        let csg = normalize_tree(&tree).must("normalizes");
         for point in [[0.0, 0.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 1.0]] {
             assert_eq!(eval(&csg, point), eval_tree(&tree, point), "{point:?}");
         }
@@ -322,7 +348,7 @@ mod tests {
             },
             0.0,
         );
-        let csg = normalize_tree(&tree).expect("a Loft part normalizes");
+        let csg = normalize_tree(&tree).must("a Loft part normalizes");
         assert_eq!(
             eval(&csg, [0.0, 0.0, 0.0]).err(),
             Some(NotBuilt {
@@ -345,7 +371,7 @@ mod tests {
             },
             0.0,
         );
-        let csg = normalize_tree(&tree).expect("normalizes");
+        let csg = normalize_tree(&tree).must("normalizes");
         match &csg {
             crate::csg::Csg::Leaf { id, .. } => assert_ne!(*id, NodeId::from_digest([0u8; 32])),
             crate::csg::Csg::Op { .. } | crate::csg::Csg::Compound { .. } => {

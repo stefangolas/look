@@ -262,6 +262,31 @@ mod tests {
     use super::*;
     use truck_epistemics::realize::ClaimVerdict;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn plate() -> Vec<crate::bd_bridge::ProfileEdge> {
         use crate::bd_bridge::ProfileEdge;
         vec![
@@ -300,7 +325,7 @@ mod tests {
             stations: vec![frame([0.0, 0.0, 0.0]), frame([0.0, 0.0, 4.0])],
             ruled: true,
         };
-        let b = build(&spec).expect("member builds");
+        let b = build(&spec).must("member builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
         assert_eq!(contains(&spec, [0.0, 0.0, 2.0]), Some(true));
@@ -334,8 +359,8 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement");
-        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        .must("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).must("leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }
