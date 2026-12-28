@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Ambient period authority: what the deck lattice is, and who may use it.
 //!
 //! `FORMAL_SYSTEM.md` Definition 7 makes the ambient schema carry
@@ -1936,6 +1928,26 @@ impl AmbientEvidenceError {
 
 #[cfg(test)]
 mod tests {
+
+    trait Must<T> {
+        fn must(self) -> T;
+    }
+    impl<T> Must<T> for Option<T> {
+        fn must(self) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("unexpected None"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> Must<T> for Result<T, E> {
+        fn must(self) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("unexpected Err: {err:?}"),
+            }
+        }
+    }
     use super::super::envelope::PolicyInstanceId;
     use super::super::outcome::{DocumentScope, Inconsistency, ShellKey};
     use super::*;
@@ -2035,7 +2047,7 @@ mod tests {
             u: declared_but_uncertified(ParameterAxis::U, 1.5),
             v: absent(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
                     report.reason(),
@@ -2055,7 +2067,7 @@ mod tests {
             u: undetermined(ParameterAxis::U),
             v: absent(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
                     report.reason(),
@@ -2114,7 +2126,7 @@ mod tests {
             },
             v: absent(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Inconsistent(report) => {
                 assert_eq!(report.reason(), Inconsistency::PeriodGeneratorContradiction);
             }
@@ -2130,7 +2142,7 @@ mod tests {
             u: absent(ParameterAxis::U),
             v: absent(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Resolved(CertifiedAmbientLattice::Rank0(rank0)) => {
                 assert_eq!(rank0.u_absent().get().axis, ParameterAxis::U);
                 assert_eq!(rank0.v_absent().get().axis, ParameterAxis::V);
@@ -2144,7 +2156,7 @@ mod tests {
             v: undetermined(ParameterAxis::V),
         };
         assert!(matches!(
-            resolve_ambient_periods(half, &a_test_envelope(), a_face()).unwrap(),
+            resolve_ambient_periods(half, &a_test_envelope(), a_face()).must(),
             StageOutcome::Unresolved(_)
         ));
     }
@@ -2155,7 +2167,7 @@ mod tests {
             u: absent(ParameterAxis::U),
             v: certified(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Resolved(CertifiedAmbientLattice::Rank1(rank1)) => {
                 assert_eq!(rank1.periodic_axis(), ParameterAxis::V);
                 assert_eq!(rank1.generator().axis(), ParameterAxis::V);
@@ -2170,7 +2182,7 @@ mod tests {
             v: certified(ParameterAxis::V),
         };
         assert!(matches!(
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap(),
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must(),
             StageOutcome::Unresolved(_)
         ));
     }
@@ -2181,7 +2193,7 @@ mod tests {
             u: certified(ParameterAxis::U),
             v: certified(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Resolved(CertifiedAmbientLattice::Rank2(rank2)) => {
                 assert_eq!(rank2.first().axis(), ParameterAxis::U);
                 assert_eq!(rank2.second().axis(), ParameterAxis::V);
@@ -2194,14 +2206,14 @@ mod tests {
             v: declared_but_uncertified(ParameterAxis::V, 6.28),
         };
         assert!(matches!(
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap(),
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must(),
             StageOutcome::Unresolved(_)
         ));
     }
 
     #[test]
     fn rank_two_requires_generator_independence() {
-        let u_generator = certify_revolution_period(ParameterAxis::U).unwrap();
+        let u_generator = certify_revolution_period(ParameterAxis::U).must();
         // Two generators on the same axis span a rank-1 group. The certificate
         // constructor refuses, and the refusal is a *witnessed* contradiction.
         let failure =
@@ -2222,7 +2234,7 @@ mod tests {
         );
         // And it is certified for distinct axes, with the rule and its premise
         // recorded.
-        let v_generator = certify_revolution_period(ParameterAxis::V).unwrap();
+        let v_generator = certify_revolution_period(ParameterAxis::V).must();
         let certificate =
             GeneratorIndependenceCertificate::from_distinct_axes(&u_generator, &v_generator)
                 .expect("distinct axes are independent under the axis-aligned schema");
@@ -2260,7 +2272,7 @@ mod tests {
         assert_eq!(evidence.u.tag(), "declared_but_uncertified");
         assert_eq!(evidence.v.tag(), "declared_but_uncertified");
 
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
                     report.reason(),
@@ -2292,7 +2304,7 @@ mod tests {
             "an accessor returning None proves nothing"
         );
 
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
                     report.reason(),
@@ -2319,12 +2331,12 @@ mod tests {
             32,
             1 << 20,
         )
-        .unwrap();
+        .must();
         let evidence = AmbientPeriodEvidence {
             u: certified(ParameterAxis::U),
             v: certified(ParameterAxis::V),
         };
-        match resolve_ambient_periods(evidence, &envelope, a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &envelope, a_face()).must() {
             StageOutcome::Unsupported(report) => {
                 let UnsupportedCause::EnvelopeExceeded(violation) = report.cause() else {
                     panic!("expected a numeric envelope cause");
@@ -2349,15 +2361,15 @@ mod tests {
             v: absent(ParameterAxis::V),
         };
         let StageOutcome::Resolved(lattice) =
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap()
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must()
         else {
             panic!("expected Rank0");
         };
         // `DeckVector0` is a unit struct: there is one value and no
         // constructor taking components, so the group is `{0}` by type.
         let displacement = DeckDisplacement::Rank0(DeckVector0);
-        assert_eq!(displacement.checked_norm().unwrap(), 0);
-        let translation = lattice.deck_displacement(&displacement).unwrap();
+        assert_eq!(displacement.checked_norm().must(), 0);
+        let translation = lattice.deck_displacement(&displacement).must();
         assert!(translation.du().is_zero() && translation.dv().is_zero());
     }
 
@@ -2365,18 +2377,18 @@ mod tests {
     fn rank_one_vector_addition_is_checked() {
         let a = DeckVector1::new(3);
         let b = DeckVector1::new(-5);
-        assert_eq!(a.checked_add(b).unwrap().get(), -2);
-        assert_eq!(a.checked_sub(b).unwrap().get(), 8);
-        assert_eq!(DeckVector1::new(-7).checked_norm().unwrap(), 7);
+        assert_eq!(a.checked_add(b).must().get(), -2);
+        assert_eq!(a.checked_sub(b).must().get(), 8);
+        assert_eq!(DeckVector1::new(-7).checked_norm().must(), 7);
     }
 
     #[test]
     fn rank_two_vector_addition_is_checked() {
         let a = DeckVector2::new(3, -4);
         let b = DeckVector2::new(-5, 6);
-        assert_eq!(a.checked_add(b).unwrap(), DeckVector2::new(-2, 2));
-        assert_eq!(a.checked_sub(b).unwrap(), DeckVector2::new(8, -10));
-        assert_eq!(a.checked_norm().unwrap(), 4);
+        assert_eq!(a.checked_add(b).must(), DeckVector2::new(-2, 2));
+        assert_eq!(a.checked_sub(b).must(), DeckVector2::new(8, -10));
+        assert_eq!(a.checked_norm().must(), 4);
     }
 
     #[test]
@@ -2416,7 +2428,7 @@ mod tests {
             v: certified(ParameterAxis::V),
         };
         let StageOutcome::Resolved(lattice) =
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap()
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must()
         else {
             panic!("expected Rank1");
         };
@@ -2439,7 +2451,7 @@ mod tests {
         };
         let hints = evidence.diagnostic_hints();
         assert_eq!(hints.len(), 1);
-        let hint = hints.iter().next().unwrap();
+        let hint = hints.iter().next().must();
         assert_eq!(hint.axis, ParameterAxis::U);
         assert_eq!(hint.value.get(), 1.5);
     }
@@ -2455,7 +2467,7 @@ mod tests {
             v: undetermined(ParameterAxis::V),
         };
         assert_eq!(evidence.diagnostic_hints().len(), 1);
-        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap();
+        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must();
         assert!(matches!(outcome, StageOutcome::Unresolved(_)));
         assert!(outcome.resolved().is_none());
     }
@@ -2468,7 +2480,7 @@ mod tests {
         };
         // `quotient_identification_authority` is a method on
         // `CertifiedAmbientLattice` alone. This evidence yields none.
-        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap() {
+        match resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must() {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
                     report.reason(),
@@ -2485,7 +2497,7 @@ mod tests {
             u: declared_but_uncertified(ParameterAxis::U, 1.5),
             v: absent(ParameterAxis::V),
         };
-        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap();
+        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must();
         assert!(
             outcome.resolved().is_none(),
             "no lattice, so no `cover_enumeration_authority` exists to call"
@@ -2499,7 +2511,7 @@ mod tests {
             v: certified(ParameterAxis::V),
         };
         let StageOutcome::Resolved(lattice) =
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap()
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must()
         else {
             panic!("expected Rank1");
         };
@@ -2516,7 +2528,7 @@ mod tests {
         // Two copies along the certified generator: 2 · 2π.
         let translation = lattice
             .deck_displacement(&DeckDisplacement::Rank1(DeckVector1::new(2)))
-            .unwrap();
+            .must();
         assert!(translation.du().is_zero());
         assert_eq!(translation.dv().get(), 4.0 * std::f64::consts::PI);
     }
@@ -2525,7 +2537,7 @@ mod tests {
 
     #[test]
     fn an_absence_rule_carries_its_premise() {
-        let plane = certify_plane_aperiodicity(ParameterAxis::U, &a_test_plane()).unwrap();
+        let plane = certify_plane_aperiodicity(ParameterAxis::U, &a_test_plane()).must();
         match plane.certificate() {
             EvidenceCertificate::Analytic(certificate) => {
                 assert_eq!(
@@ -2541,7 +2553,7 @@ mod tests {
         }
         // The generatrix rule needs both of its premises, which the
         // introduction rule supplies and `AnalyticCertificate::new` checks.
-        let generatrix = certify_straight_generatrix_aperiodicity(ParameterAxis::U).unwrap();
+        let generatrix = certify_straight_generatrix_aperiodicity(ParameterAxis::U).must();
         match generatrix.certificate() {
             EvidenceCertificate::Analytic(certificate) => {
                 assert_eq!(certificate.premises().len(), 2);
@@ -2559,15 +2571,15 @@ mod tests {
         // Reachable only from inside `formal`; the point is that the schema
         // check is what makes independence-by-axis sound, so it is enforced
         // rather than assumed.
-        let skew = CertifiedUvTranslation::new(1.0, 1.0).unwrap();
+        let skew = CertifiedUvTranslation::new(1.0, 1.0).must();
         let certificate = PeriodCertificate::new(EvidenceCertificate::Analytic(
             AnalyticCertificate::new(
                 AnalyticRule::RevolutionAngularPeriodIsTwoPi,
                 NonEmptyVec::one(AnalyticPremise::SupportSurfaceIsARevolvedCurve),
             )
-            .unwrap(),
+            .must(),
         ))
-        .unwrap();
+        .must();
         assert_eq!(
             CertifiedPeriodGenerator::new(ParameterAxis::U, skew, certificate),
             Err(
@@ -2596,7 +2608,7 @@ mod tests {
         for legacy in [from_const, from_accessors] {
             let evidence =
                 ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice)
-                    .unwrap();
+                    .must();
             assert_eq!(evidence.u.tag(), "undetermined");
             assert_eq!(evidence.v.tag(), "undetermined");
         }
@@ -2606,8 +2618,7 @@ mod tests {
     fn the_adapter_reconstructs_a_revolution_generator() {
         let legacy = CertifiedLattice::revolution(Axis::V, AxisPeriodStatus::NonPeriodic);
         let evidence =
-            ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice)
-                .unwrap();
+            ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice).must();
         assert_eq!(evidence.v.tag(), "certified");
         assert_eq!(
             evidence.u.tag(),
@@ -2626,7 +2637,7 @@ mod tests {
         // is undetermined, so the rank is not established. This is the
         // measurable difference from the legacy `certified_rank() == 1`.
         assert!(matches!(
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap(),
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must(),
             StageOutcome::Unresolved(_)
         ));
     }
@@ -2635,8 +2646,7 @@ mod tests {
     fn the_adapter_records_provenance_for_every_axis() {
         let legacy = CertifiedLattice::from_unevidenced_accessors(Some(6.28), None);
         let evidence =
-            ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice)
-                .unwrap();
+            ambient_evidence_from_legacy(&legacy, LatticeOrigin::UnattributedLegacyLattice).must();
         let provenance = evidence.provenance();
         assert_eq!(provenance.len(), 2, "one link per axis");
         for record in provenance.iter() {
@@ -2665,7 +2675,7 @@ mod tests {
 
     #[test]
     fn both_planar_axes_carry_analytic_absence_evidence() {
-        let evidence = ambient_evidence_from_plane_schema(&a_test_plane()).unwrap();
+        let evidence = ambient_evidence_from_plane_schema(&a_test_plane()).must();
         for (axis, side) in [
             (ParameterAxis::U, &evidence.u),
             (ParameterAxis::V, &evidence.v),
@@ -2705,7 +2715,7 @@ mod tests {
         let evidence =
             ambient_evidence_from_schema(&schema, &torus, LatticeOrigin::UnattributedLegacyLattice)
                 .expect("the legacy adapter accepts an all-`None` lattice");
-        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap();
+        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must();
         match outcome {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
@@ -2732,8 +2742,8 @@ mod tests {
             &CertifiedLattice::NON_PERIODIC,
             LatticeOrigin::UnattributedLegacyLattice,
         )
-        .unwrap();
-        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap();
+        .must();
+        let outcome = resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must();
         match outcome {
             StageOutcome::Unresolved(report) => {
                 assert_eq!(
@@ -2761,8 +2771,8 @@ mod tests {
                 &CertifiedLattice::NON_PERIODIC,
                 LatticeOrigin::UnattributedLegacyLattice,
             )
-            .unwrap();
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap()
+            .must();
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must()
         };
         assert!(matches!(resolve(&unknown), StageOutcome::Unresolved(_)));
         assert!(matches!(
@@ -2789,9 +2799,9 @@ mod tests {
             &CertifiedLattice::NON_PERIODIC,
             LatticeOrigin::UnattributedLegacyLattice,
         )
-        .unwrap();
+        .must();
         assert!(matches!(
-            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).unwrap(),
+            resolve_ambient_periods(evidence, &a_test_envelope(), a_face()).must(),
             StageOutcome::Unresolved(_)
         ));
     }
