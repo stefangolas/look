@@ -1466,7 +1466,6 @@ where
 /// they classify a `Curve3D` into a [`formal::SourceCurveFamily`] and know
 /// nothing about what the face is trimmed from â€” so the cone route reads its
 /// complete source circles through the same two the cylinder route does.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn cshell_tessellation_with_outcomes_and_cone<'a, C, S>(
     shell: &CompressedShell<Point3, C, S>,
     tol: f64,
@@ -1516,7 +1515,6 @@ where
 /// differs is what the cell then requires of the circle it was handed â€”
 /// on-torus membership and `ZÂ²` winding, not constant-coordinate or nappe
 /// obligations.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn cshell_tessellation_with_outcomes_and_torus<'a, C, S>(
     shell: &CompressedShell<Point3, C, S>,
     tol: f64,
@@ -1564,7 +1562,6 @@ where
 /// [`cshell_tessellation_with_outcomes`]'s signature, so every existing
 /// caller (and the STL/non-STEP paths, which have no cylinder evidence to
 /// offer) compiles unchanged.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn cshell_tessellation_with_outcomes_and_cylinder<'a, C, S>(
     shell: &CompressedShell<Point3, C, S>,
     tol: f64,
@@ -1625,7 +1622,6 @@ enum EstablishedEdge {
 }
 
 /// The one tessellation body every entry point above funnels into.
-#[allow(clippy::too_many_arguments)]
 fn cshell_tessellation_inner<'a, C, S>(
     shell: &CompressedShell<Point3, C, S>,
     tol: f64,
@@ -2936,7 +2932,7 @@ static SHELL_ORDINAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU6
 /// The rank clause is the only one Step 1 evaluates. Every other bound is
 /// unreachable at this stage and is stated because the envelope has no
 /// `Default` and must be given in full.
-fn diagnostic_envelope() -> formal::FormalEnvelope {
+fn diagnostic_envelope() -> Option<formal::FormalEnvelope> {
     formal::FormalEnvelope::new(
         formal::PolicyInstanceId::new(0),
         2,
@@ -2948,7 +2944,7 @@ fn diagnostic_envelope() -> formal::FormalEnvelope {
         usize::MAX,
         usize::MAX,
     )
-    .expect("r_max = 2 is Definition 6's own maximum")
+    .ok()
 }
 
 /// Step-1 ambient-period probe.
@@ -3003,42 +2999,55 @@ fn emit_ambient_probe(
             // An operational failure is not a semantic judgment, so it is
             // reported as itself rather than folded into a resolution.
             let (resolution, rank, unresolved, inconsistency, unsupported) =
-                match formal::resolve_ambient_periods(evidence, &diagnostic_envelope(), face) {
-                    Err(failure) => (failure.tag(), "none".to_string(), "none", "none", "none"),
-                    Ok(outcome) => {
-                        let tag = outcome.tag();
-                        match &outcome {
-                            formal::StageOutcome::Resolved(resolved) => {
-                                (tag, resolved.rank().to_string(), "none", "none", "none")
+                match diagnostic_envelope() {
+                    None => (
+                        "operational_failure",
+                        "none".to_string(),
+                        "none",
+                        "none",
+                        "none",
+                    ),
+                    Some(envelope) => {
+                        match formal::resolve_ambient_periods(evidence, &envelope, face) {
+                            Err(failure) => {
+                                (failure.tag(), "none".to_string(), "none", "none", "none")
                             }
-                            formal::StageOutcome::Unresolved(report) => (
-                                tag,
-                                "none".to_string(),
-                                report.reason().tag(),
-                                "none",
-                                "none",
-                            ),
-                            formal::StageOutcome::Inconsistent(report) => (
-                                tag,
-                                "none".to_string(),
-                                "none",
-                                report.reason().tag(),
-                                "none",
-                            ),
-                            formal::StageOutcome::Unsupported(report) => (
-                                tag,
-                                "none".to_string(),
-                                "none",
-                                "none",
-                                report.cause().tag(),
-                            ),
-                            formal::StageOutcome::Ambiguous(report) => (
-                                tag,
-                                "none".to_string(),
-                                "none",
-                                report.reason().tag(),
-                                "none",
-                            ),
+                            Ok(outcome) => {
+                                let tag = outcome.tag();
+                                match &outcome {
+                                    formal::StageOutcome::Resolved(resolved) => {
+                                        (tag, resolved.rank().to_string(), "none", "none", "none")
+                                    }
+                                    formal::StageOutcome::Unresolved(report) => (
+                                        tag,
+                                        "none".to_string(),
+                                        report.reason().tag(),
+                                        "none",
+                                        "none",
+                                    ),
+                                    formal::StageOutcome::Inconsistent(report) => (
+                                        tag,
+                                        "none".to_string(),
+                                        "none",
+                                        report.reason().tag(),
+                                        "none",
+                                    ),
+                                    formal::StageOutcome::Unsupported(report) => (
+                                        tag,
+                                        "none".to_string(),
+                                        "none",
+                                        "none",
+                                        report.cause().tag(),
+                                    ),
+                                    formal::StageOutcome::Ambiguous(report) => (
+                                        tag,
+                                        "none".to_string(),
+                                        "none",
+                                        report.reason().tag(),
+                                        "none",
+                                    ),
+                                }
+                            }
                         }
                     }
                 };
@@ -3073,7 +3082,6 @@ fn emit_ambient_probe(
 ///
 /// Nothing in here reads the legacy result, so a face's formal verdict is
 /// independent of whether the legacy path succeeded on it.
-#[allow(clippy::too_many_arguments)]
 fn run_slice_for_face<S, C>(
     declared_face_index: usize,
     source_face_id: Option<u64>,
@@ -3100,8 +3108,9 @@ fn run_slice_for_face<S, C>(
         source_face_id: source_face_id.map(formal::SourceEntityKey::new),
         declared_face_index,
     };
+    let envelope = diagnostic_envelope()?;
     let formal::StageOutcome::Resolved(certified) =
-        formal::resolve_ambient_periods(evidence, &diagnostic_envelope(), key).ok()?
+        formal::resolve_ambient_periods(evidence, &envelope, key).ok()?
     else {
         return None;
     };
@@ -3336,7 +3345,6 @@ fn cylinder_polygon_from_lifted(
 /// Nothing in here reads the legacy result, so a face's formal verdict is
 /// independent of whether the legacy path succeeded on it â€” the same
 /// discipline [`run_slice_for_face`] follows for the planar rank-0 route.
-#[allow(clippy::too_many_arguments)]
 fn run_cylinder_slice_for_face<S, C>(
     declared_face_index: usize,
     source_face_id: Option<u64>,
@@ -3596,7 +3604,6 @@ fn run_cylinder_slice_for_face<S, C>(
 /// because the band path runs one traversal per bound *inside*
 /// `certify_cylinder_band`, so the map is resolved through the evidence the
 /// traversal is itself built from.)
-#[allow(clippy::too_many_arguments)]
 fn run_cylinder_band_for_face<S, C>(
     declared_face_index: usize,
     source_face_id: Option<u64>,
@@ -3756,7 +3763,6 @@ fn cone_polygon_from_lifted(
 /// a complete source `CIRCLE` is read identically whichever cell will consume
 /// it. What differs is entirely in what the cell then requires of that circle,
 /// and that lives in [`formal::cone_band`].
-#[allow(clippy::too_many_arguments)]
 fn run_conical_band_for_face<S, C>(
     declared_face_index: usize,
     source_face_id: Option<u64>,
@@ -3928,7 +3934,6 @@ fn torus_polygon_from_realized(
 /// torus via the whole-interval Fourier test, checks homology and material
 /// authority, and realizes the annulus mesh. The typed exit maps each formal
 /// stage's refusal to one category of the corrected torus census.
-#[allow(clippy::too_many_arguments)]
 fn run_torus_annulus_for_face<S, C>(
     _declared_face_index: usize,
     _source_face_id: Option<u64>,
@@ -6970,7 +6975,6 @@ fn normalize_range(
 /// classifies the same face differently depending on how its surface happens
 /// to be parameterized. Relative sign between loops is invariant; absolute
 /// sign is not.
-#[allow(dead_code)]
 /// Record one boundary piece's deck evidence into the DIAG-001 sink.
 ///
 /// The winding sign uses the *same* degeneracy threshold the two-closed-loop
@@ -9955,20 +9959,6 @@ where
     })
 }
 
-/// Tessellates one surface trimmed by polyline, returning `TessellationOutcome`.
-#[allow(dead_code)]
-fn trimming_tessellation_with_outcome<S>(
-    surface: &S,
-    polyboundary: &PolyBoundary,
-    tol: f64,
-    lattice: &CertifiedLattice,
-) -> TessellationOutcome
-where
-    S: PreMeshableSurface,
-{
-    trimming_tessellation_with_diagnostics(surface, polyboundary, tol, lattice)
-}
-
 /// Tessellates one surface trimmed by polyline, preserving why it failed.
 ///
 /// **G8.** The mesh-only form below discards a fully-formed
@@ -10760,7 +10750,6 @@ fn wire_grid_constraints_indexed(
 
 /// One grid segment, from `a` to `b` (endpoint vertices given or resolvable),
 /// cut into its material sub-segments and constrained.
-#[allow(clippy::too_many_arguments)]
 fn wire_grid_segment_indexed(
     triangulation: &mut Cdt,
     roles: &mut ConstraintRoles,
@@ -11602,32 +11591,6 @@ struct RefineTrajectoryRow {
     worst_boundary: bool,
 }
 
-#[allow(dead_code)]
-fn triangulation_into_polymesh<S: ParametricSurface3D>(
-    triangulation: &Cdt,
-    surface: &S,
-    polyline: &PolyBoundary,
-    boundary_map: &HashMap<FixedVertexHandle, Point3>,
-    roles: &ConstraintRoles,
-    lattice: &CertifiedLattice,
-) -> PolygonMesh {
-    let vertex_sources = HashMap::default();
-    match triangulation_into_polymesh_outcome(
-        triangulation,
-        surface,
-        polyline,
-        boundary_map,
-        roles,
-        &vertex_sources,
-        lattice,
-        f64::INFINITY,
-        false,
-    ) {
-        TessellationOutcome::Mesh(ft) => ft.mesh,
-        TessellationOutcome::Failed(_) => PolygonMesh::default(),
-    }
-}
-
 fn polyline_on_surface(
     surface: impl PreMeshableSurface,
     p: SurfacePoint,
@@ -11648,9 +11611,9 @@ fn polyline_on_surface(
 }
 
 /// Explicit classification for a conical/revoluted face with one circular boundary and a collapsed apex.
-#[allow(dead_code, unused)]
 #[derive(Debug, Clone, Copy)]
 pub struct CollapsedPeriodicBoundaryPair {
+    #[cfg(test)]
     pub base_u: f64,
     pub apex_u: f64,
 }
@@ -11727,47 +11690,28 @@ impl CollapsedPeriodicBoundaryPair {
         }
 
         Some(Self {
+            #[cfg(test)]
             base_u: base_r,
             apex_u: apex_r,
         })
     }
 }
 
-#[allow(dead_code, unused)]
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum BoundaryStratum {
-    #[allow(dead_code, unused)]
-    RegularCurve,
-    #[allow(dead_code, unused)]
-    CollapsedToPoint,
-    #[allow(dead_code, unused)]
-    PeriodicIdentification,
-}
-
-#[allow(dead_code, unused)]
-#[derive(Clone, Debug)]
-pub struct WireAssembledFace {
-    pub loops: Vec<Vec<SurfacePoint>>,
-    pub strata: Vec<BoundaryStratum>,
-}
-
-#[allow(dead_code, unused)]
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct QuotientLiftCertificate {
-    #[allow(dead_code, unused)]
     pub period_shifts: Vec<(i32, i32)>,
-    #[allow(dead_code, unused)]
     pub max_junction_residual: f64,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub struct QuotientResolvedFace {
     pub resolved_loops: Vec<Vec<SurfacePoint>>,
     pub certificate: QuotientLiftCertificate,
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn solve_quotient_lift<S: PreMeshableSurface>(
     surface: &S,
     loops: &[Vec<SurfacePoint>],
@@ -11849,6 +11793,8 @@ fn test_global_quotient_lift_solver() {
     let resolved = solve_quotient_lift(&surface, &[loop_pts]);
     assert!(resolved.is_some());
     let res = resolved.unwrap();
+    assert_eq!(res.resolved_loops.len(), 1);
+    assert!(res.certificate.max_junction_residual.is_finite());
     assert_eq!(res.certificate.period_shifts, vec![(0, 0)]);
 }
 
