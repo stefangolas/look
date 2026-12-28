@@ -1827,20 +1827,21 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
     let mut cover_residuals: BTreeMap<(usize, u32), Vec<FloatResidual>> = BTreeMap::new();
     append_certified_fallback(
         &chain,
-        [(0, 0), (0, 1)],
-        [false, false],
-        &BTreeSet::new(),
-        &mut next_run,
-        &mut raw_arcs,
-        &[],
-        &BTreeMap::new(),
-        &mut cover_residuals,
-        &[],
-        (FaceRef::new(0, 0), FaceRef::new(0, 1)),
-        &mut record,
-        &mut report,
-        Policy::default_construction().tau_in,
-        &mut FallbackIds::default(),
+        ([(0, 0), (0, 1)], [false, false], &BTreeSet::new()),
+        (&mut next_run, &mut raw_arcs, &mut cover_residuals),
+        (
+            &[],
+            &BTreeMap::new(),
+            &[],
+            Policy::default_construction().tau_in,
+        ),
+        (
+            FaceRef::new(0, 0),
+            FaceRef::new(0, 1),
+            &mut record,
+            &mut report,
+            &mut FallbackIds::default(),
+        ),
     );
 
     let after = crate::boolean::witness::snapshot();

@@ -486,24 +486,33 @@ pub(super) fn certified_arcs<S: truck_geometry::prelude::ParametricSurface3D>(
 
 /// Appends the certified Graph-cell override arcs of one pair to the raw
 /// per-face arc list. Joins are decided later, across all pairs on the face.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn append_certified_fallback(
     chain: &CertifiedTraceChain,
-    keys: [(usize, u32); 2],
-    wanted: [bool; 2],
-    crossed_set: &BTreeSet<(usize, u32)>,
-    next_run: &mut usize,
-    raw_arcs: &mut BTreeMap<(usize, u32), Vec<RawArc>>,
-    leaves: &[LeafSolid],
-    surfaces: &BTreeMap<(usize, u32), SharedSurface>,
-    residuals: &mut BTreeMap<(usize, u32), Vec<FloatResidual>>,
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    pair: (FaceRef, FaceRef),
-    record: &mut FloatPairRecord,
-    report: &mut FloatCoverReport,
-    tau_in: f64,
-    fallback_ids: &mut FallbackIds,
+    keys_wanted: ([(usize, u32); 2], [bool; 2], &BTreeSet<(usize, u32)>),
+    out: (
+        &mut usize,
+        &mut BTreeMap<(usize, u32), Vec<RawArc>>,
+        &mut BTreeMap<(usize, u32), Vec<FloatResidual>>,
+    ),
+    scene: (
+        &[LeafSolid],
+        &BTreeMap<(usize, u32), SharedSurface>,
+        &[super::float_trace::EdgeFaceSeed],
+        f64,
+    ),
+    pair_ctx: (
+        FaceRef,
+        FaceRef,
+        &mut FloatPairRecord,
+        &mut FloatCoverReport,
+        &mut FallbackIds,
+    ),
 ) {
+    let (keys, wanted, crossed_set) = keys_wanted;
+    let (next_run, raw_arcs, residuals) = out;
+    let (leaves, surfaces, seeds, tau_in) = scene;
+    let (left, right, record, report, fallback_ids) = pair_ctx;
+    let pair = (left, right);
     let wanted_left = wanted[0] && crossed_set.contains(&keys[0]);
     let wanted_right = wanted[1] && crossed_set.contains(&keys[1]);
     let stash = fallback_ids.stash;
