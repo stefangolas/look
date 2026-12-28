@@ -965,7 +965,24 @@ fn test_include2d() {
     curve.control_points_mut().for_each(|pt| *pt *= 3.0);
     let surface = NurbsSurface::new(surface);
     let curve = NurbsCurve::new(curve);
-    assert!(surface.include(&curve).expect("hand-built witness").value);
+    assert!(surface.include(&curve).must("hand-built witness").value);
+}
+
+#[cfg(test)]
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+#[cfg(test)]
+impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
 }
 
 #[test]
@@ -1006,7 +1023,7 @@ fn test_include3d() {
         Vector4::new(0.0, -2.0, 2.0, 2.0),
     ];
     let mut curve = NurbsCurve::new(BSplineCurve::new(knot_vec, ctrl_pts));
-    assert!(surface.include(&curve).expect("hand-built witness").value);
+    assert!(surface.include(&curve).must("hand-built witness").value);
     *curve.control_point_mut(1) += Vector4::new(0.0, 0.0, 0.00001, 0.0);
-    assert!(!surface.include(&curve).expect("hand-built witness").value);
+    assert!(!surface.include(&curve).must("hand-built witness").value);
 }

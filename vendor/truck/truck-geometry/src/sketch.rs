@@ -388,11 +388,12 @@ pub fn assemble(segments: &[SketchSegment]) -> std::result::Result<SketchLoop, R
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::arrange::{arrange, Arrangement, ChartCurve};
     use std::f64::consts::{PI, TAU};
+
+    type TestResult<T = ()> = std::result::Result<T, String>;
 
     fn p3(x: f64, y: f64) -> Point3 {
         Point3::new(x, y, 0.0)
@@ -422,7 +423,7 @@ mod tests {
     }
 
     #[test]
-    fn arc_constructors_refuse_degenerate() {
+    fn arc_constructors_refuse_degenerate() -> TestResult {
         // A collinear triple has no circle through it.
         assert!(arc_three_point(pt2(0.0, 0.0), pt2(1.0, 1.0), pt2(2.0, 2.0)).is_err());
         // A coincident triple is degenerate too.
@@ -441,7 +442,7 @@ mod tests {
 
         // The positive constructors still author: a CCW unit quarter arc from
         // the +x axis lands on the expected axis points.
-        let arc = arc_radius(pt2(1.0, 1.0), 1.0, 0.0, PI / 2.0).unwrap();
+        let arc = arc_radius(pt2(1.0, 1.0), 1.0, 0.0, PI / 2.0).map_err(|e| format!("{e:?}"))?;
         assert_eq!(arc.center(), pt2(1.0, 1.0));
         assert_eq!(arc.radius(), 1.0);
         assert_eq!(arc.range().0, 0.0);
@@ -451,23 +452,27 @@ mod tests {
         assert!(!arc.is_full());
 
         // A three-point arc through a right angle starts exactly at `p0`.
-        let tri = arc_three_point(pt2(1.0, 0.0), pt2(0.0, 1.0), pt2(-1.0, 0.0)).unwrap();
+        let tri = arc_three_point(pt2(1.0, 0.0), pt2(0.0, 1.0), pt2(-1.0, 0.0))
+            .map_err(|e| format!("{e:?}"))?;
         assert_eq!(tri.center(), pt2(0.0, 0.0));
         assert_eq!(tri.radius(), 1.0);
         assert_eq!(tri.start(), pt2(1.0, 0.0));
         let tri_end = tri.end();
         assert!((tri_end - pt2(-1.0, 0.0)).magnitude() < 64.0 * TOLERANCE);
+        Ok(())
     }
 
     #[test]
-    fn arc_line_cells_certify_known_crossings() {
+    fn arc_line_cells_certify_known_crossings() -> TestResult {
         // Dyadic arc x line: the upper half of the radius-2 circle about (2, 0)
         // crossed by the vertical x = 2. The crossing (2, 2) is exactly
         // dyadic; the full-circle mate (2, -2) is OFF the arc window, so the
         // certified predicate reports exactly the on-arc contact.
-        let arc = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI).unwrap().to_curve();
+        let arc = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
         let vertical = line(pt2(2.0, -1.0), pt2(2.0, 3.0));
-        let ok = arrange(&[arc, vertical], None).unwrap();
+        let ok = arrange(&[arc, vertical], None).map_err(|e| format!("{e:?}"))?;
         let arr = &ok.value;
         assert!(
             arr.vertices.iter().any(|v| v.point == p3(2.0, 2.0)),
@@ -479,9 +484,13 @@ mod tests {
         // Dyadic arc x arc: radius-5 about (0, 0) and radius-4 about (3, 0)
         // cross at the exact dyadic points (3, 4) and (3, -4); the arc windows
         // contain only (3, 4), so exactly that cell certifies.
-        let a1 = arc_radius(pt2(0.0, 0.0), 5.0, 0.5, 1.5).unwrap().to_curve();
-        let a2 = arc_radius(pt2(3.0, 0.0), 4.0, 1.0, 2.4).unwrap().to_curve();
-        let ok = arrange(&[a1, a2], None).unwrap();
+        let a1 = arc_radius(pt2(0.0, 0.0), 5.0, 0.5, 1.5)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
+        let a2 = arc_radius(pt2(3.0, 0.0), 4.0, 1.0, 2.4)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
+        let ok = arrange(&[a1, a2], None).map_err(|e| format!("{e:?}"))?;
         let arr = &ok.value;
         assert!(
             arr.vertices.iter().any(|v| v.point == p3(3.0, 4.0)),
@@ -492,19 +501,26 @@ mod tests {
 
         // A NON-dyadic arc x line crossing (x = 0.5 on the same circle: the
         // roots sit at the irrational y = ±sqrt(15)/2) refuses typed.
-        let bad_arc = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI).unwrap().to_curve();
+        let bad_arc = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
         let bad_line = line(pt2(0.5, -1.0), pt2(0.5, 3.0));
         assert!(arrange(&[bad_arc, bad_line], None).is_err());
 
         // A NON-dyadic arc x arc crossing (two radius-2 circles a unit apart:
         // the roots sit at the irrational y = ±sqrt(15)/2) refuses typed.
-        let bad1 = arc_radius(pt2(0.0, 0.0), 2.0, 0.5, 2.0).unwrap().to_curve();
-        let bad2 = arc_radius(pt2(1.0, 0.0), 2.0, 0.8, 2.5).unwrap().to_curve();
+        let bad1 = arc_radius(pt2(0.0, 0.0), 2.0, 0.5, 2.0)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
+        let bad2 = arc_radius(pt2(1.0, 0.0), 2.0, 0.8, 2.5)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
         assert!(arrange(&[bad1, bad2], None).is_err());
+        Ok(())
     }
 
     #[test]
-    fn spline_authoring_periodic_and_open() {
+    fn spline_authoring_periodic_and_open() -> TestResult {
         // Six distinct points, periodic: the ring closes EXACTLY (the first
         // point is appended as the seam sample) and passes through every
         // input point exactly.
@@ -516,17 +532,17 @@ mod tests {
             pt2(0.0, 2.0),
             pt2(-1.0, 1.0),
         ];
-        let ring = spline(&pts, true).unwrap();
+        let ring = spline(&pts, true).map_err(|e| format!("{e:?}"))?;
         assert!(ring.is_closed());
         let vertices = ring.vertices();
         assert_eq!(vertices.len(), 7);
         assert_eq!(
-            vertices.first().copied().unwrap(),
-            pts.first().copied().unwrap()
+            vertices.first().copied().ok_or("missing first vertex")?,
+            pts.first().copied().ok_or("missing first point")?
         );
         assert_eq!(
-            vertices.last().copied().unwrap(),
-            pts.first().copied().unwrap()
+            vertices.last().copied().ok_or("missing last vertex")?,
+            pts.first().copied().ok_or("missing first point")?
         );
         for p in &pts {
             assert!(
@@ -536,7 +552,8 @@ mod tests {
         }
 
         // Open authoring produces an OPEN carrier over the given points.
-        let open = spline(&[pt2(0.0, 0.0), pt2(2.0, 0.0), pt2(2.0, 2.0)], false).unwrap();
+        let open = spline(&[pt2(0.0, 0.0), pt2(2.0, 0.0), pt2(2.0, 2.0)], false)
+            .map_err(|e| format!("{e:?}"))?;
         assert!(!open.is_closed());
         assert_eq!(open.vertices().len(), 3);
 
@@ -554,21 +571,24 @@ mod tests {
             false,
         )
         .is_err());
+        Ok(())
     }
 
     #[test]
-    fn mixed_loop_profile_assembles() {
+    fn mixed_loop_profile_assembles() -> TestResult {
         // A closed mixed loop: bottom line, a quarter arc (rounded corner),
         // a top line, and an open spline returning down the left edge. All
         // shared endpoints are exact (the arc's t0 = 0 start and its t1 = pi/2
         // end are exactly representable), so the flattened profile assembles
         // and the landed `arrange` subdivides it.
         let bottom = line(pt2(0.0, 0.0), pt2(4.0, 0.0));
-        let corner = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI / 2.0).unwrap();
+        let corner = arc_radius(pt2(2.0, 0.0), 2.0, 0.0, PI / 2.0).map_err(|e| format!("{e:?}"))?;
         let corner_end = corner.end();
         let top = line(corner_end, pt2(0.0, 2.0));
-        let left = spline(&[pt2(0.0, 2.0), pt2(0.0, 0.0)], false).unwrap();
-        let hole = arc_radius(pt2(2.0, 1.0), 0.5, 0.0, TAU).unwrap().to_curve();
+        let left = spline(&[pt2(0.0, 2.0), pt2(0.0, 0.0)], false).map_err(|e| format!("{e:?}"))?;
+        let hole = arc_radius(pt2(2.0, 1.0), 0.5, 0.0, TAU)
+            .map_err(|e| format!("{e:?}"))?
+            .to_curve();
 
         let loop_ = assemble(&[
             seg_analytic(bottom),
@@ -577,28 +597,32 @@ mod tests {
             seg_chart(left),
             seg_analytic(hole),
         ])
-        .unwrap();
+        .map_err(|e| format!("{e:?}"))?;
 
         // The landed `arrange` accepts the flat profile and yields the known
         // ground truth: an outer mixed ring with an interior hole -> the
         // plate, the hole, and the exterior = three regions.
-        let ok = arrange(loop_.profile(), None).unwrap();
+        let ok = arrange(loop_.profile(), None).map_err(|e| format!("{e:?}"))?;
         let arr = &ok.value;
         assert_eq!(arr.regions.len(), 3);
 
-        let exterior = arr.regions.iter().find(|r| !r.bounded).unwrap();
+        let exterior = arr
+            .regions
+            .iter()
+            .find(|r| !r.bounded)
+            .ok_or("missing exterior region")?;
         assert_eq!(exterior.winding, 0);
         let plate = arr
             .regions
             .iter()
             .find(|r| r.bounded && r.boundaries.len() == 2)
-            .unwrap();
+            .ok_or("missing plate region")?;
         assert!(plate.winding == 1 || plate.winding == -1);
         let hole_r = arr
             .regions
             .iter()
             .find(|r| r.bounded && r.boundaries.len() == 1)
-            .unwrap();
+            .ok_or("missing hole region")?;
         assert!(hole_r.winding == 1 || hole_r.winding == -1);
         // The ring's joints are all present as exact vertices.
         for v in [pt2(0.0, 0.0), pt2(4.0, 0.0), corner_end, pt2(0.0, 2.0)] {
@@ -624,5 +648,6 @@ mod tests {
             seg_analytic(line(pt2(4.0, 0.0), pt2(4.0, 4.0))),
         ]);
         assert!(unclosed.is_err());
+        Ok(())
     }
 }

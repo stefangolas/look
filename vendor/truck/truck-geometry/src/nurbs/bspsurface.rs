@@ -1815,6 +1815,34 @@ mod seed_tests {
 }
 
 #[cfg(test)]
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+#[cfg(test)]
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+#[cfg(test)]
+impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
+#[cfg(test)]
 mod section_tests {
     use super::*;
 
@@ -2174,7 +2202,7 @@ fn test_include_bspcurve2() {
         Point2::new(0.0, 1.0),
     ];
     let curve0 = BSplineCurve::new(knot_vec0, ctrl_pts0);
-    assert!(surface.include(&curve0).expect("hand-built witness").value);
+    assert!(surface.include(&curve0).must("hand-built witness").value);
 
     let knot_vec1 = KnotVec::bezier_knot(2);
     let ctrl_pts1 = vec![
@@ -2183,7 +2211,7 @@ fn test_include_bspcurve2() {
         Point2::new(0.0, 1.0),
     ];
     let curve1 = BSplineCurve::new(knot_vec1, ctrl_pts1);
-    assert!(!surface.include(&curve1).expect("hand-built witness").value);
+    assert!(!surface.include(&curve1).must("hand-built witness").value);
 }
 
 #[test]
@@ -2218,7 +2246,7 @@ fn test_include_bspcurve3() {
     let surface = BSplineSurface::new((knot_vec.clone(), knot_vec), ctrl_pts);
     let bnd_box = BoundingBox::from_iter(&[Vector2::new(0.2, 0.3), Vector2::new(0.8, 0.6)]);
     let mut curve = surface.sectional_curve(bnd_box);
-    assert!(surface.include(&curve).expect("hand-built witness").value);
+    assert!(surface.include(&curve).must("hand-built witness").value);
     *curve.control_point_mut(2) += Vector3::new(0.0, 0.0, 0.001);
-    assert!(!surface.include(&curve).expect("hand-built witness").value);
+    assert!(!surface.include(&curve).must("hand-built witness").value);
 }
