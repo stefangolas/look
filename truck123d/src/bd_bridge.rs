@@ -6523,6 +6523,30 @@ fn refusal_to_pyerr(py: Python<'_>, refusal: &Refusal) -> PyErr {
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn part(solid: SolidSpec, x: f64, y: f64, z: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
@@ -6615,7 +6639,7 @@ mod tests {
             label: None,
             color: None,
         };
-        let facts = tree_facts(&tree).expect("analytic primitives are in envelope");
+        let facts = tree_facts(&tree).must("analytic primitives are in envelope");
         let expected = std::f64::consts::PI * 150.0 * 150.0 * 770.0
             + 2.0 * std::f64::consts::PI * std::f64::consts::PI * 118.0 * 54.0 * 54.0
             + 4.0 / 3.0 * std::f64::consts::PI * 118.0f64.powi(3)
@@ -6656,21 +6680,17 @@ mod tests {
             label: None,
             color: None,
         };
-        let facts = tree_facts(&two).expect("two analytic boxes measure");
+        let facts = tree_facts(&two).must("two analytic boxes measure");
         assert_eq!(
             facts.inter_member_evidence,
             Some(InterMemberEvidence::Unresolved)
         );
         assert_eq!(
-            facts
-                .rows
-                .as_ref()
-                .expect("a group carries row facts")
-                .len(),
+            facts.rows.as_ref().must("a group carries row facts").len(),
             2
         );
         assert_eq!(
-            serde_json::json!(facts.inter_member_evidence.expect("the gap is named")),
+            serde_json::json!(facts.inter_member_evidence.must("the gap is named")),
             serde_json::json!("unresolved")
         );
 
@@ -6679,13 +6699,13 @@ mod tests {
             label: None,
             color: None,
         };
-        let single = tree_facts(&one).expect("the single-member group measures");
+        let single = tree_facts(&one).must("the single-member group measures");
         assert_eq!(
             single.inter_member_evidence, None,
             "a single-member group has no inter-member relation"
         );
         assert_eq!(
-            single.rows.as_ref().expect("the group carries a row")[0].inter_member_evidence,
+            single.rows.as_ref().must("the group carries a row")[0].inter_member_evidence,
             None
         );
     }
@@ -6702,7 +6722,7 @@ mod tests {
             360.0,
         );
         let facts = tree_facts(&part(housing, 470.0, 0.0, 0.0))
-            .expect("a full-arc line-profile lathe is in envelope");
+            .must("a full-arc line-profile lathe is in envelope");
         // OCC records the same turbine-housing solid at 1,390,947.111 mm^3.
         assert!((facts.volume - 1_390_947.111).abs() / 1_390_947.111 < 1e-9);
         assert_eq!(facts.bbox[0], [350.0, -120.0, 1040.0]);
@@ -6734,11 +6754,11 @@ mod tests {
         };
         let dir = std::env::temp_dir().join(format!("truck123d_bd_stl_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("scratch dir must be creatable"); // H-3: test scratch
+        std::fs::create_dir_all(&dir).must("scratch dir must be creatable"); // H-3: test scratch
         let path = dir.join("sphere.stl");
-        let triangles = write_tree_stl(&tree, &path.to_string_lossy(), None).expect("stl writes");
+        let triangles = write_tree_stl(&tree, &path.to_string_lossy(), None).must("stl writes");
         assert!(triangles > 0);
-        let bytes = std::fs::read(&path).expect("stl reads back"); // H-3: output of our own writer
+        let bytes = std::fs::read(&path).must("stl reads back"); // H-3: output of our own writer
         assert!(bytes.len() > 84);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -6789,7 +6809,7 @@ mod tests {
             env!("CARGO_MANIFEST_DIR"),
             "/../corpus/ttc/door.py"
         ))
-        .expect("the corpus door source must be readable"); // H-3: fixture under test, read-only
+        .must("the corpus door source must be readable"); // H-3: fixture under test, read-only
         for name in CENSUS_NAMES {
             assert!(
                 door_source.contains(name),
@@ -6850,7 +6870,7 @@ mod tests {
         insert_bc076_wiring(&mut value, tree_walk_stats());
         let block = value
             .get("bc076_wiring")
-            .expect("the wiring block always appears");
+            .must("the wiring block always appears");
         assert_eq!(block["policy_executions"], 0);
         assert_eq!(block["grouped_fuse_executions"], 0);
         assert_eq!(block["chain_executions"], 0);
@@ -6875,7 +6895,7 @@ mod tests {
         let block = payload
             .get("extensions")
             .and_then(|extensions| extensions.get("bc076_wiring"))
-            .expect("the refusal payload carries the wiring block under extensions");
+            .must("the refusal payload carries the wiring block under extensions");
         assert_eq!(block["policy_executions"], 3);
         assert_eq!(block["chain_executions"], 1);
         reset_tree_walk_stats();
@@ -6948,7 +6968,7 @@ mod tests {
         // reconstructed spans (exact for the degree-8 integrand).
         for edge in dome_shell_profile() {
             if let LatheEdge::Spline { points, .. } = edge {
-                let spans = spline_spans(&points).expect("synthetic spline reconstructs");
+                let spans = spline_spans(&points).must("synthetic spline reconstructs");
                 for span in &spans {
                     let exact = span_volume(span);
                     let quadrature = span_volume_by_quadrature(span);
@@ -6974,7 +6994,7 @@ mod tests {
             start_deg: 0.0,
         };
         let facts = tree_facts(&part(solid, 0.0, 0.0, 0.0))
-            .expect("a full-arc spline-profile lathe is in envelope");
+            .must("a full-arc spline-profile lathe is in envelope");
         let exact = facts.volume;
 
         // The sample-polygon approximation: the same boundary with every
@@ -7001,7 +7021,7 @@ mod tests {
                     LatheEdge::Arc { .. } => unreachable!("the dome profile has no arcs"),
                 }
             }
-            if vertices.len() > 1 && vertices[0] == *vertices.last().expect("ring nonempty") {
+            if vertices.len() > 1 && vertices[0] == *vertices.last().must("ring nonempty") {
                 vertices.pop();
             }
             vertices
@@ -7019,7 +7039,7 @@ mod tests {
             start_deg: 0.0,
         };
         let polygon_facts = tree_facts(&part(polygon_solid, 0.0, 0.0, 0.0))
-            .expect("the polygon fixture is a line-profile lathe");
+            .must("the polygon fixture is a line-profile lathe");
         let deviation = (exact - polygon_facts.volume).abs() / exact;
         assert!(
             deviation > 1.0e-4,
@@ -7038,11 +7058,11 @@ mod tests {
             arc_deg: 360.0,
             start_deg: 0.0,
         };
-        let bbox = solid_local_bbox(&solid).expect("spline profile bbox");
+        let bbox = solid_local_bbox(&solid).must("spline profile bbox");
         let mut sampled_max_r = 0.0f64;
         for edge in &dome_shell_profile() {
             if let LatheEdge::Spline { points, .. } = edge {
-                for span in spline_spans(points).expect("reconstructs") {
+                for span in spline_spans(points).must("reconstructs") {
                     for i in 0..=1000 {
                         let u = i as f64 / 1000.0;
                         let x = span.r[0] + u * (span.r[1] + u * (span.r[2] + u * span.r[3]));
@@ -7078,10 +7098,10 @@ mod tests {
             arc_deg: 360.0,
             start_deg: 0.0,
         };
-        let facts = tree_facts(&part(vertex_arm, 0.0, 0.0, 0.0)).expect("line profile facts");
+        let facts = tree_facts(&part(vertex_arm, 0.0, 0.0, 0.0)).must("line profile facts");
         // The frustum telescoping value, computed with the landed formula.
         let points: Vec<[f64; 2]> = vertices.to_vec();
-        let expected = lathe_volume(&points).expect("landed lathe volume");
+        let expected = lathe_volume(&points).must("landed lathe volume");
         assert_eq!(facts.volume.to_bits(), expected.to_bits());
     }
 
@@ -7127,7 +7147,7 @@ mod tests {
             0.0,
             0.0,
         ))
-        .expect("a line-loop prism is in envelope");
+        .must("a line-loop prism is in envelope");
         assert!((both.volume - 6.0).abs() < 1e-12);
         // bbox: the square at z in [-3, 3].
         assert_eq!(both.bbox[0], [0.0, 0.0, -3.0]);
@@ -7143,7 +7163,7 @@ mod tests {
             0.0,
             0.0,
         ))
-        .expect("single-sided prism is in envelope");
+        .must("single-sided prism is in envelope");
         assert!((single.volume - 3.0).abs() < 1e-12);
         assert_eq!(single.bbox[0], [0.0, 0.0, 0.0]);
         assert_eq!(single.bbox[1], [1.0, 1.0, 3.0]);
@@ -7171,8 +7191,7 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let facts =
-            tree_facts(&part(cylinder.clone(), 0.0, 0.0, 0.0)).expect("circle cylinder loft");
+        let facts = tree_facts(&part(cylinder.clone(), 0.0, 0.0, 0.0)).must("circle cylinder loft");
         let expected = std::f64::consts::PI * 4.0 * 10.0;
         assert!((facts.volume - expected).abs() / expected < 1e-12);
         assert_eq!(facts.bbox, [[-2.0, -2.0, 0.0], [2.0, 2.0, 10.0]]);
@@ -7187,7 +7206,7 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let facts = tree_facts(&part(frustum, 0.0, 0.0, 0.0)).expect("circle frustum");
+        let facts = tree_facts(&part(frustum, 0.0, 0.0, 0.0)).must("circle frustum");
         let expected = std::f64::consts::PI * 4.0 / 3.0 * (9.0 + 3.0 + 1.0);
         assert!((facts.volume - expected).abs() / expected < 1e-12);
 
@@ -7201,7 +7220,7 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let facts = tree_facts(&part(oblique, 0.0, 0.0, 0.0)).expect("oblique circle loft");
+        let facts = tree_facts(&part(oblique, 0.0, 0.0, 0.0)).must("oblique circle loft");
         let expected = std::f64::consts::PI * 3.0 * 4.0;
         assert!((facts.volume - expected).abs() / expected < 1e-12);
         assert_eq!(facts.bbox, [[-2.0, -2.0, 0.0], [7.0, 2.0, 3.0]]);
@@ -7224,14 +7243,14 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let facts = tree_facts(&part(tilted, 0.0, 0.0, 0.0)).expect("tilted circle loft");
+        let facts = tree_facts(&part(tilted, 0.0, 0.0, 0.0)).must("tilted circle loft");
         assert_eq!(facts.bbox, [[0.0, -2.0, -2.0], [4.0, 2.0, 2.0]]);
         let expected = std::f64::consts::PI * 4.0 * 4.0;
         assert!((facts.volume - expected).abs() / expected < 1e-12);
 
         // The mesh is deterministic and uses the fixed tessellation.
-        let first = solid_mesh(&cylinder, None).expect("circle mesh");
-        let second = solid_mesh(&cylinder, None).expect("circle mesh again");
+        let first = solid_mesh(&cylinder, None).must("circle mesh");
+        let second = solid_mesh(&cylinder, None).must("circle mesh again");
         assert_eq!(first, second);
         assert_eq!(first.len(), 2 * MESH_SEGMENTS + 2 * MESH_SEGMENTS);
     }
@@ -7252,7 +7271,7 @@ mod tests {
             reconcile: true,
         };
         let facts = tree_facts(&part(solid.clone(), 0.0, 0.0, 0.0))
-            .expect("a line-section loft is in envelope");
+            .must("a line-section loft is in envelope");
         // Volume = 1 * 1 * 5.
         assert!((facts.volume - 5.0).abs() / 5.0 < 1e-12);
 
@@ -7268,7 +7287,7 @@ mod tests {
             0.0,
             0.0,
         ))
-        .expect("prism");
+        .must("prism");
         assert_eq!(facts.volume.to_bits(), prism.volume.to_bits());
 
         // Coaxial similar sections (a pyramid frustum): the general loft
@@ -7287,8 +7306,8 @@ mod tests {
             [4.0, 4.0, 3.0],
             [0.0, 4.0, 3.0],
         ]);
-        let a = profile_loop(&small).expect("small loop");
-        let b = profile_loop(&big).expect("big loop");
+        let a = profile_loop(&small).must("small loop");
+        let b = profile_loop(&big).must("big loop");
         let simpson = loft_segment_volume(&a, &b);
         let frustum = 3.0 / 3.0 * (a.area + b.area + (a.area * b.area).sqrt());
         assert!((simpson - frustum).abs() / frustum < 1e-12);
@@ -7302,7 +7321,7 @@ mod tests {
             0.0,
             0.0,
         ))
-        .expect("frustum loft");
+        .must("frustum loft");
         assert!((facts.volume - frustum).abs() / frustum < 1e-12);
     }
 
@@ -7342,7 +7361,7 @@ mod tests {
             0.0,
             0.0,
         ))
-        .expect("a closing halo chain is in envelope");
+        .must("a closing halo chain is in envelope");
         assert_eq!(facts.seam_mismatch, Some(0.0));
         assert!(facts.volume > 0.0);
         assert_eq!(facts.solid_count, 1);
@@ -7382,8 +7401,8 @@ mod tests {
             amount: 2.0,
             both: true,
         };
-        let base = tree_facts(&part(solid.clone(), 10.0, 0.0, 0.0)).expect("unmirrored prism");
-        let mirrored = tree_facts(&mirrored_part(solid, "y")).expect("mirror placed-carrier prism");
+        let base = tree_facts(&part(solid.clone(), 10.0, 0.0, 0.0)).must("unmirrored prism");
+        let mirrored = tree_facts(&mirrored_part(solid, "y")).must("mirror placed-carrier prism");
         assert_eq!(base.volume.to_bits(), mirrored.volume.to_bits());
         assert_eq!(mirrored.bbox[0], [0.0, -1.0, -2.0]);
         assert_eq!(mirrored.bbox[1], [1.0, 0.0, 2.0]);
@@ -7412,7 +7431,7 @@ mod tests {
             .arg(script)
             .arg(corpus_ttc_dir())
             .output()
-            .expect("spawn python for the door row");
+            .must("spawn python for the door row");
         assert!(
             output.status.success(),
             "python failed:\nstdout:{}\nstderr:{}",
@@ -7434,7 +7453,7 @@ mod tests {
             width: 10.0,
             height: 30.0,
         };
-        let unplaced = tree_facts(&part(solid.clone(), 0.0, 0.0, 0.0)).expect("unplaced box");
+        let unplaced = tree_facts(&part(solid.clone(), 0.0, 0.0, 0.0)).must("unplaced box");
         // The placed row is submitted as the recorded JSON (the pure-z field is
         // defaulted): an exact 90-degree orthonormal frame about z.
         let placed_json = serde_json::json!({
@@ -7450,8 +7469,8 @@ mod tests {
                 }
             }
         });
-        let placed = parse_tree(&placed_json.to_string()).expect("frame-placed box row");
-        let facts = tree_facts(&placed).expect("frame-placed box");
+        let placed = parse_tree(&placed_json.to_string()).must("frame-placed box row");
+        let facts = tree_facts(&placed).must("frame-placed box");
         assert_eq!(
             facts.volume.to_bits(),
             unplaced.volume.to_bits(),
@@ -7496,8 +7515,8 @@ assert node["part"]["solid"]["kind"] == "prism", node
 print(json.dumps(node))
 "#;
         let stdout = run_door_python(script);
-        let tree = parse_tree(&stdout).expect("the door prism row must parse");
-        let facts = tree_facts(&tree).expect("a Plane-frame extrude is in envelope");
+        let tree = parse_tree(&stdout).must("the door prism row must parse");
+        let facts = tree_facts(&tree).must("a Plane-frame extrude is in envelope");
         assert_eq!(facts.solid_count, 1);
         assert!((facts.volume - 10.0).abs() / 10.0 < 1e-12);
         // World facts: the section plane at x = 50 and its unit square.
@@ -7525,8 +7544,8 @@ assert node["group"][1]["part"]["x"] == 0.0, node
 print(json.dumps(node))
 "#;
         let stdout = run_door_python(script);
-        let tree = parse_tree(&stdout).expect("the Pos-placed assembly must parse");
-        let facts = tree_facts(&tree).expect("Pos-placed primitives are in envelope");
+        let tree = parse_tree(&stdout).must("the Pos-placed assembly must parse");
+        let facts = tree_facts(&tree).must("Pos-placed primitives are in envelope");
         assert_eq!(facts.solid_count, 2);
         // Placed union AABB: the box at (10, 20, 0) spans x in [9.5, 10.5] and
         // the sphere at (0, 0, 5) spans x/y in [-2, 2], z in [3, 7].
@@ -7564,7 +7583,7 @@ assert door.Vector(2, 0, 0).X == 2 and door.Vector(0, 7, 0).Y == 7 and door.Vect
 print(json.dumps({"ok": True, "length": a.length}))
 "#;
         let stdout = run_door_python(script);
-        let record: serde_json::Value = serde_json::from_str(stdout.trim()).expect("vector json");
+        let record: serde_json::Value = serde_json::from_str(stdout.trim()).must("vector json");
         assert_eq!(record["ok"], true);
         assert_eq!(record["length"], 5.0);
     }
@@ -7608,9 +7627,9 @@ part = door.revolve(axle, axis=door.Axis.Y)
 print(json.dumps(part._node()))
 "#;
         let stdout = run_door_python(script);
-        let node: serde_json::Value = serde_json::from_str(stdout.trim()).expect("axle row json");
-        let tree = parse_tree(&node.to_string()).expect("axle revolve row parses");
-        let facts = tree_facts(&tree).expect("a non-z revolve is in envelope");
+        let node: serde_json::Value = serde_json::from_str(stdout.trim()).must("axle row json");
+        let tree = parse_tree(&node.to_string()).must("axle revolve row parses");
+        let facts = tree_facts(&tree).must("a non-z revolve is in envelope");
         assert_eq!(facts.solid_count, 1);
         // Volume of the 10..20 radius ring over axial extent 10.
         let expected = std::f64::consts::PI * (20.0 * 20.0 - 10.0 * 10.0) * 10.0;
@@ -7657,15 +7676,15 @@ part = door.revolve(ring, axis=door.Axis.Z)
 print(json.dumps(part._node()))
 "#;
         let stdout = run_door_python(script);
-        let node: serde_json::Value = serde_json::from_str(stdout.trim()).expect("z row json");
+        let node: serde_json::Value = serde_json::from_str(stdout.trim()).must("z row json");
         // Legacy row shape: a lathe profile with the world (radius, axial)
         // coordinates, and no placement frame fields beyond the pure-z row.
         let part_node = &node["part"];
         assert_eq!(part_node["solid"]["kind"], "lathe");
         assert_eq!(part_node["rz"], 0.0);
         assert!(part_node.get("x").is_some(), "legacy row keeps its x field");
-        let tree = parse_tree(&node.to_string()).expect("z revolve row parses");
-        let facts = tree_facts(&tree).expect("a z revolve is in envelope");
+        let tree = parse_tree(&node.to_string()).must("z revolve row parses");
+        let facts = tree_facts(&tree).must("a z revolve is in envelope");
         assert_eq!(facts.solid_count, 1);
         // Bit-identical facts: the analytic lathe of the same profile ring.
         let expected = std::f64::consts::PI * (20.0 * 20.0 - 10.0 * 10.0) * 10.0;
@@ -7718,7 +7737,7 @@ except _Refused as exc:
     print(json.dumps({"refused": True, "message": exc.msg}))
 "#;
         let stdout = run_door_python(script);
-        let record: serde_json::Value = serde_json::from_str(stdout.trim()).expect("refusal json");
+        let record: serde_json::Value = serde_json::from_str(stdout.trim()).must("refusal json");
         assert_eq!(record["refused"], true, "degenerate axis must refuse typed");
         let message = record["message"].as_str().unwrap_or("");
         assert!(
@@ -7749,7 +7768,7 @@ except _Refused as exc:
         let n = samples.len();
         let params = chord_params(samples);
         let total = params[n - 1];
-        let spans = spline_spans(samples).expect("the planar path reconstructs");
+        let spans = spline_spans(samples).must("the planar path reconstructs");
         if t <= 0.0 {
             let h = params[1] - params[0];
             return (
@@ -7801,17 +7820,17 @@ print(json.dumps(rows))
 "#;
         let stdout = run_door_python(script);
         let rows: Vec<serde_json::Value> =
-            serde_json::from_str(stdout.trim()).expect("path query rows parse");
+            serde_json::from_str(stdout.trim()).must("path query rows parse");
         assert_eq!(rows.len(), 5);
         let samples = [[0.0, 0.0], [1.0, 2.0], [3.0, 1.0], [4.0, 3.0]];
         for row in rows {
-            let t = row["t"].as_f64().expect("t");
-            let p = row["p"].as_array().expect("p");
-            let d = row["d"].as_array().expect("d");
+            let t = row["t"].as_f64().must("t");
+            let p = row["p"].as_array().must("p");
+            let d = row["d"].as_array().must("d");
             let (want_p, want_d) = bridge_path_query(&samples, t);
             for axis in 0..3 {
-                let got_p = p[axis].as_f64().expect("position coordinate");
-                let got_d = d[axis].as_f64().expect("derivative coordinate");
+                let got_p = p[axis].as_f64().must("position coordinate");
+                let got_d = d[axis].as_f64().must("derivative coordinate");
                 assert!(
                     (got_p - want_p[axis]).abs() <= 1e-12 * (1.0 + want_p[axis].abs()),
                     "position at t={t} axis {axis}: {got_p} vs {}",
@@ -7823,7 +7842,7 @@ print(json.dumps(rows))
                     want_d[axis]
                 );
             }
-            assert_eq!(p[1].as_f64().expect("y"), 0.0, "the path lies in y = 0");
+            assert_eq!(p[1].as_f64().must("y"), 0.0, "the path lies in y = 0");
         }
         // Endpoints stay exact.
         let first = bridge_path_query(&samples, 0.0);
@@ -7856,7 +7875,7 @@ path = door.Edge.make_line(v(0.0, 0.0, 0.0), v(0.0, 0.0, 5.0))
 print(json.dumps(door.sweep(section, path)._node()))
 "#;
         let stdout = run_door_python(script);
-        let tree = parse_tree(&stdout).expect("sweep row parses");
+        let tree = parse_tree(&stdout).must("sweep row parses");
         let sections = match &tree {
             TreeNode::Part { part } => match &part.solid {
                 SolidSpec::Loft {
@@ -7884,7 +7903,7 @@ print(json.dumps(door.sweep(section, path)._node()))
         assert!((second[0] - first[0]).abs() < 1e-12);
         assert!((second[1] - first[1]).abs() < 1e-12);
         assert!((second[2] - first[2] - 5.0).abs() < 1e-12);
-        let facts = tree_facts(&tree).expect("a straight sweep is in envelope");
+        let facts = tree_facts(&tree).must("a straight sweep is in envelope");
         assert_eq!(facts.solid_count, 1);
         assert!((facts.volume - 5.0).abs() / 5.0 < 1e-12);
         assert_eq!(facts.bbox[0], [0.0, 0.0, 0.0]);
@@ -7919,8 +7938,8 @@ print(json.dumps({"node": node, "stations": stations}))
 "#;
         let stdout = run_door_python(script);
         let record: serde_json::Value =
-            serde_json::from_str(stdout.trim()).expect("spline sweep json");
-        let tree = parse_tree(&record["node"].to_string()).expect("spline sweep row parses");
+            serde_json::from_str(stdout.trim()).must("spline sweep json");
+        let tree = parse_tree(&record["node"].to_string()).must("spline sweep row parses");
         let sections = match &tree {
             TreeNode::Part { part } => match &part.solid {
                 SolidSpec::Loft { sections, .. } => sections.clone(),
@@ -7929,7 +7948,7 @@ print(json.dumps({"node": node, "stations": stations}))
             _ => panic!("a sweep row must be a single placed part"),
         };
         assert_eq!(sections.len(), 4, "one station per recorded path sample");
-        let stations = record["stations"].as_array().expect("stations");
+        let stations = record["stations"].as_array().must("stations");
         for (i, section) in sections.iter().enumerate() {
             let mut centroid = [0.0f64; 3];
             for edge in section {
@@ -7942,9 +7961,9 @@ print(json.dumps({"node": node, "stations": stations}))
                 }
             }
             let count = section.len() as f64;
-            let station = stations[i].as_array().expect("station");
+            let station = stations[i].as_array().must("station");
             for axis in 0..3 {
-                let want = station[axis].as_f64().expect("station coordinate");
+                let want = station[axis].as_f64().must("station coordinate");
                 assert!(
                     (centroid[axis] / count - want).abs() < 1e-9 * (1.0 + want.abs()),
                     "station {i} axis {axis}: centroid {} vs {want}",
@@ -7952,7 +7971,7 @@ print(json.dumps({"node": node, "stations": stations}))
                 );
             }
         }
-        let facts = tree_facts(&tree).expect("a spline-path sweep is in envelope");
+        let facts = tree_facts(&tree).must("a spline-path sweep is in envelope");
         assert_eq!(facts.solid_count, 1);
         assert!(facts.volume > 0.0);
     }
@@ -7987,11 +8006,11 @@ print(json.dumps([z_row, loft_row]))
 "#;
         let stdout = run_door_python(script);
         let rows: Vec<serde_json::Value> =
-            serde_json::from_str(stdout.trim()).expect("landed row json");
-        let z_tree = parse_tree(&rows[0].to_string()).expect("z row parses");
-        let loft_tree = parse_tree(&rows[1].to_string()).expect("loft row parses");
-        let z_facts = tree_facts(&z_tree).expect("z revolve facts");
-        let loft_facts = tree_facts(&loft_tree).expect("loft facts");
+            serde_json::from_str(stdout.trim()).must("landed row json");
+        let z_tree = parse_tree(&rows[0].to_string()).must("z row parses");
+        let loft_tree = parse_tree(&rows[1].to_string()).must("loft row parses");
+        let z_facts = tree_facts(&z_tree).must("z revolve facts");
+        let loft_facts = tree_facts(&loft_tree).must("loft facts");
         let z_landed = tree_facts(&part(
             line_lathe(
                 &[[10.0, -5.0], [20.0, -5.0], [20.0, 5.0], [10.0, 5.0]],
@@ -8001,7 +8020,7 @@ print(json.dumps([z_row, loft_row]))
             0.0,
             0.0,
         ))
-        .expect("landed z lathe");
+        .must("landed z lathe");
         assert_eq!(
             z_facts.volume.to_bits(),
             z_landed.volume.to_bits(),
@@ -8017,7 +8036,7 @@ print(json.dumps([z_row, loft_row]))
             0.0,
             0.0,
         ))
-        .expect("landed loft");
+        .must("landed loft");
         assert_eq!(
             loft_facts.volume.to_bits(),
             loft_landed.volume.to_bits(),
@@ -8167,9 +8186,9 @@ print(json.dumps([z_row, loft_row]))
     fn gauss_side_volume(sections: &[Vec<ProfileEdge>]) -> f64 {
         let mut loops: Vec<Vec<SpanPoly3>> = Vec::with_capacity(sections.len());
         for section in sections {
-            loops.push(spline_loop_spans(section).expect("reconstruct"));
+            loops.push(spline_loop_spans(section).must("reconstruct"));
         }
-        let v = station_params(&loops).expect("station params");
+        let v = station_params(&loops).must("station params");
         let span_count = loops[0].len();
         let mut total = 0.0;
         for span_index in 0..span_count {
@@ -8182,7 +8201,7 @@ print(json.dumps([z_row, loft_row]))
             }
             let segments: Vec<Vec<Vec<[f64; 3]>>> = rows
                 .iter()
-                .map(|row| v_segments(row, &v).expect("v segments"))
+                .map(|row| v_segments(row, &v).must("v segments"))
                 .collect();
             for segment_index in 0..segments[0].len() {
                 for (iu, &u) in GAUSS5_NODES.iter().enumerate() {
@@ -8258,7 +8277,7 @@ print(json.dumps([z_row, loft_row]))
             nstation_sections(10),
         ] {
             let (value, lo, hi) =
-                certified_spline_loft_volume(&sections).expect("the canonical stack certifies");
+                certified_spline_loft_volume(&sections).must("the canonical stack certifies");
             assert!(
                 lo <= value && value <= hi,
                 "the bracket [{lo}, {hi}] must enclose {value}"
@@ -8267,8 +8286,8 @@ print(json.dumps([z_row, loft_row]))
                 (hi - lo) < 1.0e-6 * (1.0 + value.abs()),
                 "the certified bracket is tight: [{lo}, {hi}]"
             );
-            let first = spline_loop_spans(&sections[0]).expect("first loop");
-            let last = spline_loop_spans(sections.last().expect("last")).expect("last loop");
+            let first = spline_loop_spans(&sections[0]).must("first loop");
+            let last = spline_loop_spans(sections.last().must("last")).must("last loop");
             let av = spline_loop_area_vector(&first);
             let bv = spline_loop_area_vector(&last);
             let ma = v3_norm(av);
@@ -8307,7 +8326,7 @@ print(json.dumps([z_row, loft_row]))
             0.0,
             0.0,
         ))
-        .expect("the spline-section loft certifies");
+        .must("the spline-section loft certifies");
         let reference = 5.0f64;
         assert!(
             (facts.volume - reference).abs() < 1.0e-9,
@@ -8335,9 +8354,9 @@ print(json.dumps([z_row, loft_row]))
             0.0,
             0.0,
         ))
-        .expect("line-section loft");
-        let validated = loft_sections(&[a, b]).expect("line sections");
-        let landed = loft_volume(&validated, false).expect("landed volume");
+        .must("line-section loft");
+        let validated = loft_sections(&[a, b]).must("line sections");
+        let landed = loft_volume(&validated, false).must("landed volume");
         assert_eq!(facts.volume.to_bits(), landed.to_bits());
         assert_eq!(facts.volume.to_bits(), 5.0f64.to_bits());
     }
@@ -8366,7 +8385,7 @@ print(json.dumps([z_row, loft_row]))
             reconcile: true,
         };
         tree_facts(&part(mismatched, 0.0, 0.0, 0.0))
-            .expect("the LOFT-1 union law certifies the mismatched span stack");
+            .must("the LOFT-1 union law certifies the mismatched span stack");
 
         // A closed smooth halo chain has no end-cap certificate and keeps the
         // landed typed refusal.
@@ -8433,7 +8452,7 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
                 0.0,
             ))
-            .expect("the canonical stack measures");
+            .must("the canonical stack measures");
             assert_eq!(facts.solid_count, 1);
             let value = facts.volume;
             assert!(
@@ -8465,7 +8484,7 @@ print(json.dumps([z_row, loft_row]))
             reconcile: true,
         };
         let start = std::time::Instant::now();
-        let facts = tree_facts(&part(solid, 0.0, 0.0, 0.0)).expect("the 42-station tub measures");
+        let facts = tree_facts(&part(solid, 0.0, 0.0, 0.0)).must("the 42-station tub measures");
         let elapsed = start.elapsed();
         assert!(facts.volume.is_finite() && facts.volume > 0.0);
         assert!(
@@ -8541,8 +8560,8 @@ print(json.dumps([z_row, loft_row]))
             color: None,
         };
         let event = dispatch_boolean(&node)
-            .expect("a swept x canonical cut routes")
-            .expect("the routed row records an event");
+            .must("a swept x canonical cut routes")
+            .must("the routed row records an event");
         assert_eq!(event.mode, crate::facade::ModeValue::Subtract);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
@@ -8550,7 +8569,7 @@ print(json.dumps([z_row, loft_row]))
             boolean: node,
             placement: None,
         })
-        .expect("the generation path reports a coarse bracket, never a refusal");
+        .must("the generation path reports a coarse bracket, never a refusal");
         let [lo, hi] = facts.volume_bracket;
         assert!(lo <= hi, "a sound interval is ordered");
     }
@@ -8569,8 +8588,8 @@ print(json.dumps([z_row, loft_row]))
             color: None,
         };
         let event = dispatch_boolean(&node)
-            .expect("a swept x revolved fuse routes")
-            .expect("the routed row records an event");
+            .must("a swept x revolved fuse routes")
+            .must("the routed row records an event");
         assert_eq!(event.mode, crate::facade::ModeValue::Add);
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         assert_eq!(event.tool, crate::facade::CarrierClass::Revolved);
@@ -8578,7 +8597,7 @@ print(json.dumps([z_row, loft_row]))
             boolean: node,
             placement: None,
         })
-        .expect("the generation path reports a coarse bracket, never a refusal");
+        .must("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -8595,8 +8614,8 @@ print(json.dumps([z_row, loft_row]))
             color: None,
         };
         let event = dispatch_boolean(&node)
-            .expect("a revolved x canonical intersect routes")
-            .expect("the routed row records an event");
+            .must("a revolved x canonical intersect routes")
+            .must("the routed row records an event");
         assert_eq!(event.mode, crate::facade::ModeValue::Intersect);
         assert_eq!(event.base, crate::facade::CarrierClass::Revolved);
         assert_eq!(event.tool, crate::facade::CarrierClass::Canonical);
@@ -8604,7 +8623,7 @@ print(json.dumps([z_row, loft_row]))
             boolean: node,
             placement: None,
         })
-        .expect("the generation path reports a coarse bracket, never a refusal");
+        .must("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -8623,17 +8642,17 @@ print(json.dumps([z_row, loft_row]))
             color: None,
         };
         let event = dispatch_boolean(&node)
-            .expect("a placed swept base routes")
-            .expect("the routed row records an event");
+            .must("a placed swept base routes")
+            .must("the routed row records an event");
         assert_eq!(event.base, crate::facade::CarrierClass::Swept);
         let unplaced_tree = part(loft_carrier(), 0.0, 0.0, 0.0);
         let unplaced = match &unplaced_tree {
-            TreeNode::Part { part } => part_world_bbox(part).expect("unplaced base bbox"),
+            TreeNode::Part { part } => part_world_bbox(part).must("unplaced base bbox"),
             _ => panic!("the reference operand is a placed part"),
         };
         match &*node.a {
             TreeNode::Part { part: placed } => {
-                let placed_bbox = part_world_bbox(placed).expect("placed base bbox");
+                let placed_bbox = part_world_bbox(placed).must("placed base bbox");
                 assert!((placed_bbox[0][0] - (unplaced[0][0] + 10.0)).abs() < 1e-12);
                 assert!((placed_bbox[1][0] - (unplaced[1][0] + 10.0)).abs() < 1e-12);
             }
@@ -8643,7 +8662,7 @@ print(json.dumps([z_row, loft_row]))
             boolean: node,
             placement: None,
         })
-        .expect("the generation path reports a coarse bracket, never a refusal");
+        .must("the generation path reports a coarse bracket, never a refusal");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -8657,7 +8676,7 @@ print(json.dumps([z_row, loft_row]))
             part(loft_carrier(), 0.0, 0.0, 0.0),
             part(loft_carrier(), 0.0, 0.0, 0.0),
         );
-        let facts = tree_facts(&swept_swept).expect("the both-swept pair reports a coarse bracket");
+        let facts = tree_facts(&swept_swept).must("the both-swept pair reports a coarse bracket");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
 
         // A torus carrier in a swept pair keeps the O(1) localized carrier
@@ -8699,7 +8718,7 @@ print(json.dumps([z_row, loft_row]))
                 0.0,
             ),
         );
-        let facts = tree_facts(&canonical).expect("canonical x canonical lands");
+        let facts = tree_facts(&canonical).must("canonical x canonical lands");
         assert!(facts.boolean_events.is_empty());
         assert!(
             (facts.volume - 7.0).abs() < 1.0e-4,
@@ -8730,7 +8749,7 @@ print(json.dumps([z_row, loft_row]))
             color: None,
         };
         let volume =
-            boolean_product_volume_certified(&canonical).expect("the canonical product measures");
+            boolean_product_volume_certified(&canonical).must("the canonical product measures");
         assert!((volume - 7.0).abs() < 1.0e-4, "product volume {volume}");
 
         let swept = BooleanNode {
@@ -8803,7 +8822,7 @@ print(json.dumps([z_row, loft_row]))
         let profile = spline_square(0.0);
         let two = vec![member_station(0.0), member_station(5.0)];
         let (value, lo, hi) =
-            member_volume_bracket(&profile, &two, true).expect("two-station member");
+            member_volume_bracket(&profile, &two, true).must("two-station member");
         assert!(
             lo <= value && value <= hi,
             "bracket [{lo}, {hi}] must enclose {value}"
@@ -8825,7 +8844,7 @@ print(json.dumps([z_row, loft_row]))
             member_station(5.0),
         ];
         let (chain, chain_lo, chain_hi) =
-            member_volume_bracket(&profile, &three_stations, true).expect("three-station member");
+            member_volume_bracket(&profile, &three_stations, true).must("three-station member");
         assert!(chain_lo <= chain && chain <= chain_hi);
         assert!(
             (chain - 5.0).abs() < 1.0e-9,
@@ -8836,7 +8855,7 @@ print(json.dumps([z_row, loft_row]))
             stations: three_stations,
             ruled: true,
         };
-        let facts = tree_facts(&part(three, 0.0, 0.0, 0.0)).expect("member facts");
+        let facts = tree_facts(&part(three, 0.0, 0.0, 0.0)).must("member facts");
         assert!((facts.volume - 5.0).abs() < 1.0e-9);
         assert_eq!(facts.bbox[0], [0.0, 0.0, 0.0]);
         assert_eq!(facts.bbox[1], [1.0, 1.0, 5.0]);
@@ -8882,8 +8901,8 @@ print(json.dumps([z_row, loft_row]))
         // reflected bbox, and the mesh orientation flips (det R = -1). The
         // mirrored row reuses the original's patch grid.
         let member = member_fixture();
-        let base = tree_facts(&part(member.clone(), 0.0, 0.0, 0.0)).expect("base member");
-        let mirrored = tree_facts(&mirrored_part(member.clone(), "y")).expect("mirrored member");
+        let base = tree_facts(&part(member.clone(), 0.0, 0.0, 0.0)).must("base member");
+        let mirrored = tree_facts(&mirrored_part(member.clone(), "y")).must("mirrored member");
         assert_eq!(
             base.volume.to_bits(),
             mirrored.volume.to_bits(),
@@ -8898,10 +8917,10 @@ print(json.dumps([z_row, loft_row]))
             [base.bbox[1][0], -base.bbox[0][1], base.bbox[1][2]]
         );
         // Orientation flips: the signed mesh volume negates.
-        let base_signed = signed_mesh_volume(&solid_mesh(&member, None).expect("base mesh"));
-        let mirror_solid = reflect_solid(&member, "y").expect("control-point reflection");
+        let base_signed = signed_mesh_volume(&solid_mesh(&member, None).must("base mesh"));
+        let mirror_solid = reflect_solid(&member, "y").must("control-point reflection");
         let mirror_signed =
-            signed_mesh_volume(&solid_mesh(&mirror_solid, None).expect("mirror mesh"));
+            signed_mesh_volume(&solid_mesh(&mirror_solid, None).must("mirror mesh"));
         assert!(base_signed * mirror_signed < 0.0, "orientation must flip");
         assert!(
             (base_signed.abs() - mirror_signed.abs()).abs() <= 1.0e-9 * (1.0 + base_signed.abs())
@@ -8933,12 +8952,12 @@ print(json.dumps([z_row, loft_row]))
         // twice returns the original row exactly (serialized bytes equal).
         let member = member_fixture();
         for axis in ["x", "y", "z"] {
-            let once = reflect_solid(&member, axis).expect("first reflection");
-            let twice = reflect_solid(&once, axis).expect("second reflection");
+            let once = reflect_solid(&member, axis).must("first reflection");
+            let twice = reflect_solid(&once, axis).must("second reflection");
             assert_eq!(twice, member, "mirror(mirror(x)) = x for axis {axis}");
             assert_eq!(
-                serde_json::to_string(&twice).expect("twice json"),
-                serde_json::to_string(&member).expect("member json"),
+                serde_json::to_string(&twice).must("twice json"),
+                serde_json::to_string(&member).must("member json"),
                 "the double reflection is bit-for-bit identical"
             );
         }
@@ -9035,13 +9054,13 @@ print(json.dumps([z_row, loft_row]))
         let loop_pts = rounded_plate_loop(86.0, 6.8, 3.2, 5);
         let row = spline_prism_row(&loop_pts, 40.0, true);
         let facts = tree_facts(&part(row.clone(), 0.0, 0.0, 0.0))
-            .expect("the louvre spline-profile extrude is in the constructor envelope");
+            .must("the louvre spline-profile extrude is in the constructor envelope");
         assert!(facts.volume > 0.0);
 
         // The volume is the reconstructed loop's exact area times the swept
         // height (2 * 40): the certified value and the landed span-area
         // reconstruction must agree.
-        let spans = spline_spans3(&closed_curve(&loop_pts)).expect("the loop reconstructs");
+        let spans = spline_spans3(&closed_curve(&loop_pts)).must("the loop reconstructs");
         let area = v3_norm(spline_loop_area_vector(&spans));
         let expected = area * 80.0;
         assert!(
@@ -9062,7 +9081,7 @@ print(json.dumps([z_row, loft_row]))
 
         // The realized mesh is closed and its signed volume tracks the exact
         // prism value to the sampling floor.
-        let mesh = solid_mesh(&row, None).expect("the spline-profile prism meshes");
+        let mesh = solid_mesh(&row, None).must("the spline-profile prism meshes");
         assert!(!mesh.is_empty());
         let signed = signed_mesh_volume(&mesh).abs();
         assert!(
@@ -9080,9 +9099,9 @@ print(json.dumps([z_row, loft_row]))
         let loop_pts = rounded_plate_loop(30.0, 58.0, 13.0, 6);
         let row = spline_prism_row(&loop_pts, 12.5, true);
         let facts = tree_facts(&part(row.clone(), 0.0, 0.0, 0.0))
-            .expect("the suspension plate spline-profile extrude is in envelope");
+            .must("the suspension plate spline-profile extrude is in envelope");
         assert!(facts.volume > 0.0);
-        let spans = spline_spans3(&closed_curve(&loop_pts)).expect("the loop reconstructs");
+        let spans = spline_spans3(&closed_curve(&loop_pts)).must("the loop reconstructs");
         let area = v3_norm(spline_loop_area_vector(&spans));
         let expected = area * 25.0;
         assert!((facts.volume - expected).abs() <= 1.0e-9 * (1.0 + expected));
@@ -9199,7 +9218,7 @@ print(json.dumps([z_row, loft_row]))
             reconcile: true,
         };
         let extracted = extract_patches(&part(curved.clone(), 0.0, 0.0, 0.0))
-            .expect("a planar curved section extracts through the fan cap");
+            .must("a planar curved section extracts through the fan cap");
         // Four side patches plus a multi-span fan cap at each end.
         assert!(extracted.len() > 6, "fan caps present: {}", extracted.len());
         // Two coincident curved lofts extract both 2-cycles (fan caps included).
@@ -9211,7 +9230,7 @@ print(json.dumps([z_row, loft_row]))
             part(curved.clone(), 0.0, 0.0, 0.0),
             part(curved, 0.0, 0.0, 0.0),
         );
-        let facts = tree_facts(&pair).expect("the coincident curved pair reports a coarse bracket");
+        let facts = tree_facts(&pair).must("the coincident curved pair reports a coarse bracket");
         assert!(facts.volume_bracket[0] <= facts.volume_bracket[1]);
     }
 
@@ -9222,8 +9241,8 @@ print(json.dumps([z_row, loft_row]))
         // while a real trim (a line base profile with a recorded trim curve and
         // no pullback net) stays outside the extraction envelope.
         let spline = spline_prism_row(&rounded_plate_loop(30.0, 58.0, 13.0, 6), 18.0, true);
-        let extracted = extract_patches(&part(spline, 0.0, 0.0, 0.0))
-            .expect("the spline-profile prism extracts");
+        let extracted =
+            extract_patches(&part(spline, 0.0, 0.0, 0.0)).must("the spline-profile prism extracts");
         assert!(extracted.len() > 6, "side patches plus fan caps");
 
         let line_trim = SolidSpec::TrimPrism {
@@ -9326,11 +9345,11 @@ print(json.dumps([z_row, loft_row]))
             std::env::set_var("LOOK_TRACE", "1");
         }
         let (outcome, lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
-        outcome.expect("the grouped fuse delivers under trace");
+        outcome.must("the grouped fuse delivers under trace");
         let diag = lines
             .iter()
             .find(|line| line.starts_with("fuse_obs_diag"))
-            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .must("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
             .clone();
         unsafe {
             std::env::remove_var("LOOK_TRACE");
@@ -9454,11 +9473,11 @@ print(json.dumps([z_row, loft_row]))
             std::env::set_var("LOOK_TRACE", "1");
         }
         let (miss_outcome, miss_lines) = with_trace_capture(|| fuse_nary(&base, &tools, &policy));
-        let miss = miss_outcome.expect("the miss-path grouped fuse delivers");
+        let miss = miss_outcome.must("the miss-path grouped fuse delivers");
         let miss_diag = miss_lines
             .iter()
             .find(|line| line.starts_with("fuse_obs_diag"))
-            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .must("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
             .clone();
 
         // HIT: the base's BO-060 realized result is resolved. The recorded
@@ -9476,11 +9495,11 @@ print(json.dumps([z_row, loft_row]))
         unsafe {
             std::env::remove_var("LOOK_TRACE");
         }
-        let hit = hit_outcome.expect("the hit-path grouped fuse delivers");
+        let hit = hit_outcome.must("the hit-path grouped fuse delivers");
         let hit_diag = hit_lines
             .iter()
             .find(|line| line.starts_with("fuse_obs_diag"))
-            .expect("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
+            .must("the grouped fuse emits fuse_obs_diag under LOOK_TRACE")
             .clone();
 
         // The observable: exactly the memo hit is reported consumed.
@@ -9506,7 +9525,7 @@ print(json.dumps([z_row, loft_row]))
         assert_eq!(miss.fold_bracket, None);
         let [lo, hi] = hit
             .fold_bracket
-            .expect("the realized base yields the coarse fold bracket");
+            .must("the realized base yields the coarse fold bracket");
         assert!((lo - 9.0).abs() < 1.0e-9); // H-3: max(9, 1, 1)
         assert!((hi - 11.0).abs() < 1.0e-9); // H-3: 9 + 1 + 1
     }
