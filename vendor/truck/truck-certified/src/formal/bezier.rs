@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Homogeneous rational Bézier span substrate (GEN-001B).
 //!
 //! The certified machinery behind [`super::span::CurveSpan2::RationalBezier`].
@@ -152,13 +144,13 @@ impl RationalBezierSpan2 {
 
     /// The `X` Bernstein coefficients over `[0, 1]`. Input to the generic
     /// bivariate root isolation (GEN-001C).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn coeffs_x(&self) -> Vec<f64> {
         self.control.iter().map(|p| p.0).collect()
     }
     /// The `Y` Bernstein coefficients over `[0, 1]`. Input to the generic
     /// bivariate root isolation (GEN-001C).
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub(crate) fn coeffs_y(&self) -> Vec<f64> {
         self.control.iter().map(|p| p.1).collect()
     }
@@ -407,26 +399,38 @@ mod tests {
         }
     }
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
+
+    fn must_some<T>(o: Option<T>) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("unexpected None"),
+        }
+    }
+
     /// The parabola `C(u) = (u, u^2)` as a degree-2 polynomial Bézier
     /// (`W = 1`): `X` coeffs `(0, 1/2, 1)`, `Y` coeffs `(0, 0, 1)`.
     fn parabola() -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        must_ok(RationalBezierSpan2::new(
             vec![(0.0, 0.0, 1.0), (0.5, 0.0, 1.0), (1.0, 1.0, 1.0)],
             (0.0, 1.0),
             provenance(),
-        )
-        .unwrap()
+        ))
     }
 
     /// A noncircular rational quadratic: middle weight `2`, not the circular
     /// weight. Endpoints `(0, 0)` and `(2, 0)`.
     fn rational_quadratic() -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        must_ok(RationalBezierSpan2::new(
             vec![(0.0, 0.0, 1.0), (1.0, 1.0, 2.0), (2.0, 0.0, 1.0)],
             (0.0, 1.0),
             provenance(),
-        )
-        .unwrap()
+        ))
     }
 
     fn encloses(iv: &CertifiedInterval, value: f64) -> bool {
@@ -440,16 +444,16 @@ mod tests {
         assert!(span.w_positive_on_unit());
         assert_eq!(span.coeffs_w(), vec![1.0, 1.0, 1.0]);
         // Endpoints are exact.
-        let [px, py] = span.evaluate_enclosure(0.0).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.0));
         assert!(encloses(&px, 0.0) && encloses(&py, 0.0));
-        let [px, py] = span.evaluate_enclosure(1.0).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(1.0));
         assert!(encloses(&px, 1.0) && encloses(&py, 1.0));
         // Midpoint of (u, u^2) at u = 1/2 is (1/2, 1/4), inside the enclosure.
-        let [px, py] = span.evaluate_enclosure(0.5).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.5));
         assert!(encloses(&px, 0.5));
         assert!(encloses(&py, 0.25));
         // u = 1/4 -> (1/4, 1/16).
-        let [px, py] = span.evaluate_enclosure(0.25).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.25));
         assert!(encloses(&px, 0.25));
         assert!(encloses(&py, 0.0625));
     }
@@ -460,14 +464,14 @@ mod tests {
         assert_eq!(span.degree(), 2);
         assert!(span.w_positive_on_unit());
         assert_eq!(span.coeffs_w(), vec![1.0, 2.0, 1.0]);
-        let [px, py] = span.evaluate_enclosure(0.0).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.0));
         assert!(encloses(&px, 0.0) && encloses(&py, 0.0));
-        let [px, py] = span.evaluate_enclosure(1.0).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(1.0));
         assert!(encloses(&px, 2.0) && encloses(&py, 0.0));
         // Dehomogenized midpoint by hand. At u = 1/2: B0 = B2 = 1/4, B1 = 1/2.
         // X(u) = 0*1/4 + 1*1/2 + 2*1/4 = 1.0; Y(u) = 0*1/4 + 1*1/2 + 0 = 1/2;
         // W(u) = 1*1/4 + 2*1/2 + 1*1/4 = 3/2. So x = X/W = 2/3, y = Y/W = 1/3.
-        let [px, py] = span.evaluate_enclosure(0.5).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.5));
         assert!(encloses(&px, 2.0 / 3.0));
         assert!(encloses(&py, 1.0 / 3.0));
     }
@@ -476,11 +480,11 @@ mod tests {
     fn first_derivative_of_the_parabola_matches_known_jet() {
         // (u, u^2) -> (1, 2u). At u = 1/2 that is (1, 1).
         let span = parabola();
-        let [dx, dy] = span.first_derivative_enclosure(0.5).unwrap();
+        let [dx, dy] = must_some(span.first_derivative_enclosure(0.5));
         assert!(encloses(&dx, 1.0));
         assert!(encloses(&dy, 1.0));
         // At u = 1/4, (1, 1/2).
-        let [dx, dy] = span.first_derivative_enclosure(0.25).unwrap();
+        let [dx, dy] = must_some(span.first_derivative_enclosure(0.25));
         assert!(encloses(&dx, 1.0));
         assert!(encloses(&dy, 0.5));
     }
@@ -495,18 +499,18 @@ mod tests {
 
         // The split point: left's end (u = 1 in the left span) and right's start
         // (u = 0) both enclose the original at u = 1/2, which is (1/2, 1/4).
-        let [lx, ly] = left.evaluate_enclosure(1.0).unwrap();
+        let [lx, ly] = must_some(left.evaluate_enclosure(1.0));
         assert!(encloses(&lx, 0.5) && encloses(&ly, 0.25));
-        let [rx, ry] = right.evaluate_enclosure(0.0).unwrap();
+        let [rx, ry] = must_some(right.evaluate_enclosure(0.0));
         assert!(encloses(&rx, 0.5) && encloses(&ry, 0.25));
 
         // A point in the left half: original at u = 1/4 is (1/4, 1/16); the left
         // span at its midpoint (u = 1/2 of [0, 1/2]) is the same point.
-        let [lx, ly] = left.evaluate_enclosure(0.5).unwrap();
+        let [lx, ly] = must_some(left.evaluate_enclosure(0.5));
         assert!(encloses(&lx, 0.25) && encloses(&ly, 0.0625));
         // A point in the right half: original at u = 3/4 is (3/4, 9/16); the
         // right span at its midpoint (u = 1/2 of [1/2, 1]) is the same point.
-        let [rx, ry] = right.evaluate_enclosure(0.5).unwrap();
+        let [rx, ry] = must_some(right.evaluate_enclosure(0.5));
         assert!(encloses(&rx, 0.75) && encloses(&ry, 0.5625));
     }
 
@@ -533,15 +537,14 @@ mod tests {
     #[test]
     fn all_negative_weights_are_normalized_to_positive() {
         // Projectively equivalent to the parabola; construction normalizes.
-        let span = RationalBezierSpan2::new(
+        let span = must_ok(RationalBezierSpan2::new(
             vec![(0.0, 0.0, -1.0), (-0.5, 0.0, -1.0), (-1.0, -1.0, -1.0)],
             (0.0, 1.0),
             provenance(),
-        )
-        .unwrap();
+        ));
         assert!(span.w_positive_on_unit());
         // Same image as the parabola after the sign flip.
-        let [px, py] = span.evaluate_enclosure(0.5).unwrap();
+        let [px, py] = must_some(span.evaluate_enclosure(0.5));
         assert!(encloses(&px, 0.5) && encloses(&py, 0.25));
     }
 
@@ -584,9 +587,9 @@ mod tests {
         assert_eq!(back.coeffs_y(), span.coeffs_y());
         // The geometry is unchanged: the reversed span at local u = 0 is the
         // original at local u = 1.
-        let [lx, ly] = rev.evaluate_enclosure(0.0).unwrap();
+        let [lx, ly] = must_some(rev.evaluate_enclosure(0.0));
         assert!(encloses(&lx, 1.0) && encloses(&ly, 1.0));
-        let [rx, ry] = rev.evaluate_enclosure(1.0).unwrap();
+        let [rx, ry] = must_some(rev.evaluate_enclosure(1.0));
         assert!(encloses(&rx, 0.0) && encloses(&ry, 0.0));
         // Reparameterization reversal preserves the occurrence identity: the
         // provenance reversal swaps only the traversal vertices.
@@ -601,12 +604,11 @@ mod tests {
 
     #[test]
     fn source_domain_maps_to_the_unit_interval() {
-        let span = RationalBezierSpan2::new(
+        let span = must_ok(RationalBezierSpan2::new(
             vec![(0.0, 0.0, 1.0), (0.5, 0.0, 1.0), (1.0, 1.0, 1.0)],
             (2.0, 4.0),
             provenance(),
-        )
-        .unwrap();
+        ));
         assert_eq!(span.domain_to_unit(2.0), 0.0);
         assert_eq!(span.domain_to_unit(4.0), 1.0);
         assert_eq!(span.domain_to_unit(3.0), 0.5);

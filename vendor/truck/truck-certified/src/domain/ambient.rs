@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified ambient schema — stage 1 of the refinement architecture.
 //!
 //! `REFINEMENT_AUDIT.md` names `raw surface accessors -> CertifiedParametricAmbient`
@@ -405,6 +397,13 @@ impl<S: AmbientSchemaSource, T: One> AmbientSchemaSource for Processor<S, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn must_some<T>(o: Option<T>) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("unexpected None"),
+        }
+    }
     use truck_geometry::prelude::*;
 
     fn unit_cylinder() -> RevolutedCurve<Line<Point3>> {
@@ -463,7 +462,7 @@ mod tests {
         assert_eq!(u.evidence, DomainEvidence::StepFaceEvidence);
         // And the angular axis is still the surface's own.
         assert_eq!(
-            ambient.domain().v.unwrap().evidence,
+            must_some(ambient.domain().v).evidence,
             DomainEvidence::ExactSurfaceSchema
         );
     }

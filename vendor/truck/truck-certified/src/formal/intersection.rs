@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified pair intersection of x-monotone pieces.
 //!
 //! # What this module does
@@ -598,17 +590,23 @@ fn line_line(
             let lhs_eu = lhs.source.provenance.edge_use_id;
             let rhs_eu = rhs.source.provenance.edge_use_id;
             PairIntersectionResult::Intersections(vec![build_record(
-                lhs_enc,
-                rhs_enc,
-                lhs_loc,
-                rhs_loc,
-                lhs_hint,
-                rhs_hint,
-                lhs_eu,
-                rhs_eu,
-                point,
-                contact,
-                intersection_index,
+                RecordSide {
+                    parameter: lhs_enc,
+                    location: lhs_loc,
+                    identity_hint: lhs_hint,
+                    edge_use: lhs_eu,
+                },
+                RecordSide {
+                    parameter: rhs_enc,
+                    location: rhs_loc,
+                    identity_hint: rhs_hint,
+                    edge_use: rhs_eu,
+                },
+                RootHit {
+                    point,
+                    contact,
+                    index: intersection_index,
+                },
             )])
         }
     }
@@ -791,34 +789,50 @@ enum EndpointRole {
     End,
 }
 
-/// Assemble one certified intersection record.
-#[allow(clippy::too_many_arguments)]
-fn build_record(
-    lhs_parameter: ParameterEnclosure,
-    rhs_parameter: ParameterEnclosure,
-    lhs_location: ParameterLocation,
-    rhs_location: ParameterLocation,
-    lhs_identity_hint: Option<IntersectionIdentity>,
-    rhs_identity_hint: Option<IntersectionIdentity>,
-    lhs_edge_use: EdgeUseId,
-    rhs_edge_use: EdgeUseId,
+struct RecordSide {
+    parameter: ParameterEnclosure,
+    location: ParameterLocation,
+    identity_hint: Option<IntersectionIdentity>,
+    edge_use: EdgeUseId,
+}
+
+struct RootHit {
     point: Point2,
     contact: ContactKind,
     index: usize,
-) -> CertifiedIntersection2 {
+}
+
+struct LineRootCtx<'a> {
+    dx: &'a Expansion,
+    dy: &'a Expansion,
+    s_iv: &'a ParameterEnclosure,
+    other_root: Option<&'a ParameterEnclosure>,
+}
+
+struct CircleRootCtx<'a> {
+    c1: Point2,
+    dcx: &'a Expansion,
+    dcy: &'a Expansion,
+    dist_iv: &'a CertifiedInterval,
+    a_iv: &'a CertifiedInterval,
+    h_iv: &'a CertifiedInterval,
+}
+
+/// Assemble one certified intersection record.
+fn build_record(lhs: RecordSide, rhs: RecordSide, hit: RootHit) -> CertifiedIntersection2 {
     CertifiedIntersection2 {
-        point,
-        lhs_parameter,
-        rhs_parameter,
-        lhs_location,
-        rhs_location,
-        contact,
+        point: hit.point,
+        lhs_parameter: lhs.parameter,
+        rhs_parameter: rhs.parameter,
+        lhs_location: lhs.location,
+        rhs_location: rhs.location,
+        contact: hit.contact,
         identity: pair_identity(
-            lhs_identity_hint,
-            rhs_identity_hint,
-            lhs_edge_use,
-            rhs_edge_use,
-            index,
+            lhs.identity_hint,
+            rhs.identity_hint,
+            lhs.edge_use,
+            rhs.edge_use,
+            hit.index,
         ),
     }
 }
@@ -1038,16 +1052,12 @@ fn attributed_to_this_line_root(
 ///
 /// Anything that cannot be certified returns `None`, and the caller
 /// produces `Undecidable`.
-#[allow(clippy::too_many_arguments)]
 fn arc_endpoint_identity_for_line(
     arc: &XMonotoneCircularArc2,
     role: EndpointRole,
     endpoint: &ArcPieceEndpoint,
     line: &XMonotoneLine2,
-    dx: &Expansion,
-    dy: &Expansion,
-    s_iv: &ParameterEnclosure,
-    other_root: Option<&ParameterEnclosure>,
+    ctx: &LineRootCtx<'_>,
 ) -> Option<EndpointAdmission> {
     let seg = &line.source;
 
@@ -1063,7 +1073,7 @@ fn arc_endpoint_identity_for_line(
         };
         if let Some(shared_point) = shared {
             if point_is_on_circle_exact(&shared_point, &arc.source)
-                && attributed_to_this_line_root(seg, &shared_point, s_iv, other_root)
+                && attributed_to_this_line_root(seg, &shared_point, ctx.s_iv, ctx.other_root)
             {
                 return Some(admission_from_endpoint(arc, role, endpoint));
             }
@@ -1074,18 +1084,17 @@ fn arc_endpoint_identity_for_line(
     // endpoint parameter. The endpoint's rounded evaluated point is never
     // consulted; the root's certified arc parameter decides.
     let t_end = arc_endpoint_parameter(arc, role, endpoint);
-    let t_root = match arc_parameter_for_line(arc, seg.start, dx, dy, s_iv) {
+    let t_root = match arc_parameter_for_line(arc, seg.start, ctx.dx, ctx.dy, ctx.s_iv) {
         Ok(ArcParameterLift::OnPiece(t)) => t,
         // Unresolved lift or certifiably off the piece: no endpoint admission.
         _ => return None,
     };
-    let t_other =
-        other_root.and_then(
-            |o| match arc_parameter_for_line(arc, seg.start, dx, dy, o) {
-                Ok(ArcParameterLift::OnPiece(t)) => Some(t),
-                _ => None,
-            },
-        );
+    let t_other = ctx.other_root.and_then(|o| {
+        match arc_parameter_for_line(arc, seg.start, ctx.dx, ctx.dy, o) {
+            Ok(ArcParameterLift::OnPiece(t)) => Some(t),
+            _ => None,
+        }
+    });
     if attributed_to_this_arc_root(&t_root, t_other.as_ref(), &t_end) {
         Some(admission_from_endpoint(arc, role, endpoint))
     } else {
@@ -1112,17 +1121,11 @@ fn arc_endpoint_identity_for_line(
 ///
 /// Anything that cannot be certified returns `None`, and the caller
 /// produces `Undecidable`.
-#[allow(clippy::too_many_arguments)]
 fn arc_endpoint_identity_for_circle(
     arc: &XMonotoneCircularArc2,
     role: EndpointRole,
     endpoint: &ArcPieceEndpoint,
-    c1: Point2,
-    dcx: &Expansion,
-    dcy: &Expansion,
-    dist_iv: &CertifiedInterval,
-    a_iv: &CertifiedInterval,
-    h_iv: &CertifiedInterval,
+    ctx: &CircleRootCtx<'_>,
     side: i64,
 ) -> Option<EndpointAdmission> {
     let t_end = arc_endpoint_parameter(arc, role, endpoint);
@@ -1130,12 +1133,12 @@ fn arc_endpoint_identity_for_circle(
     let t_other = if side == 0 {
         None
     } else {
-        match arc_parameter_for_circle(arc, c1, dcx, dcy, dist_iv, a_iv, h_iv, -side) {
+        match arc_parameter_for_circle(arc, ctx, -side) {
             Ok(ArcParameterLift::OnPiece(t)) => Some(t),
             _ => None,
         }
     };
-    let t_root = match arc_parameter_for_circle(arc, c1, dcx, dcy, dist_iv, a_iv, h_iv, side) {
+    let t_root = match arc_parameter_for_circle(arc, ctx, side) {
         Ok(ArcParameterLift::OnPiece(t)) => t,
         _ => return None,
     };
@@ -1370,7 +1373,6 @@ fn lift_arc_parameter(
 /// The returned [`ArcParameterLift`] is on the same authoritative unwrapped
 /// axis as the piece endpoints: the `2π` copy is selected by the certified
 /// enumeration in [`lift_arc_parameter`], never by a midpoint round.
-#[allow(clippy::too_many_arguments)]
 fn arc_parameter_for_line(
     arc: &XMonotoneCircularArc2,
     p: Point2,
@@ -1411,15 +1413,9 @@ fn arc_parameter_for_line(
 ///
 /// The returned [`ArcParameterLift`] is on the same authoritative unwrapped
 /// axis as the piece endpoints (see [`lift_arc_parameter`]).
-#[allow(clippy::too_many_arguments)]
 fn arc_parameter_for_circle(
     arc: &XMonotoneCircularArc2,
-    root_center: Point2,
-    dcx: &Expansion,
-    dcy: &Expansion,
-    dist_iv: &CertifiedInterval,
-    a_iv: &CertifiedInterval,
-    h_iv: &CertifiedInterval,
+    ctx: &CircleRootCtx<'_>,
     side: i64,
 ) -> Result<ArcParameterLift, PairUnresolved> {
     // The denominator enclosure comes from the exact squared radius, never
@@ -1431,22 +1427,22 @@ fn arc_parameter_for_circle(
     let r_iv = CertifiedInterval::from_expansion(&r2_exp);
     let cb = arc.source.cos_basis;
     let sb = arc.source.sin_basis;
-    let a_over_d = a_iv
-        .div(dist_iv)
+    let a_over_d = ctx
+        .a_iv
+        .div(ctx.dist_iv)
         .ok_or(PairUnresolved::NonFiniteComputedValue)?;
-    let h_over_d = h_iv
-        .div(dist_iv)
+    let h_over_d = ctx
+        .h_iv
+        .div(ctx.dist_iv)
         .ok_or(PairUnresolved::NonFiniteComputedValue)?;
     let sign_h = if side >= 0 { 1.0 } else { -1.0 };
     let sh = CertifiedInterval::point(sign_h);
-    let off_cos =
-        CertifiedInterval::from_expansion(&dot_diff_exp(root_center, arc.source.center, cb));
-    let off_sin =
-        CertifiedInterval::from_expansion(&dot_diff_exp(root_center, arc.source.center, sb));
-    let dc_cos = CertifiedInterval::from_expansion(&dot_vec_exp(dcx, dcy, cb.x, cb.y));
-    let dc_sin = CertifiedInterval::from_expansion(&dot_vec_exp(dcx, dcy, sb.x, sb.y));
-    let rot_cos = CertifiedInterval::from_expansion(&rot_dot_exp(dcx, dcy, cb.x, cb.y));
-    let rot_sin = CertifiedInterval::from_expansion(&rot_dot_exp(dcx, dcy, sb.x, sb.y));
+    let off_cos = CertifiedInterval::from_expansion(&dot_diff_exp(ctx.c1, arc.source.center, cb));
+    let off_sin = CertifiedInterval::from_expansion(&dot_diff_exp(ctx.c1, arc.source.center, sb));
+    let dc_cos = CertifiedInterval::from_expansion(&dot_vec_exp(ctx.dcx, ctx.dcy, cb.x, cb.y));
+    let dc_sin = CertifiedInterval::from_expansion(&dot_vec_exp(ctx.dcx, ctx.dcy, sb.x, sb.y));
+    let rot_cos = CertifiedInterval::from_expansion(&rot_dot_exp(ctx.dcx, ctx.dcy, cb.x, cb.y));
+    let rot_sin = CertifiedInterval::from_expansion(&rot_dot_exp(ctx.dcx, ctx.dcy, sb.x, sb.y));
     let mut u = off_cos.add(&a_over_d.mul(&dc_cos));
     u = u
         .add(&h_over_d.mul(&rot_cos).mul(&sh))
@@ -1578,17 +1574,13 @@ fn arc_parameter_membership(
 /// The location of a line–circle root on the arc piece, by certified
 /// parameter membership against the piece's authoritative endpoint parameters
 /// (A7: no rounded endpoint representative decides the location).
-#[allow(clippy::too_many_arguments)]
 fn arc_location_for_line_root(
     arc: &XMonotoneCircularArc2,
     line: &XMonotoneLine2,
-    dx: &Expansion,
-    dy: &Expansion,
-    s_iv: &ParameterEnclosure,
-    other_root: Option<&ParameterEnclosure>,
+    ctx: &LineRootCtx<'_>,
 ) -> Result<PieceLocation, PairUnresolved> {
     let p = line.source.start;
-    let lift = arc_parameter_for_line(arc, p, dx, dy, s_iv)?;
+    let lift = arc_parameter_for_line(arc, p, ctx.dx, ctx.dy, ctx.s_iv)?;
     let t_iv = match lift {
         ArcParameterLift::OffPiece => return Ok(PieceLocation::exterior()),
         ArcParameterLift::OnPiece(t) => t,
@@ -1597,27 +1589,13 @@ fn arc_location_for_line_root(
         OrientLocation::Interior => Ok(PieceLocation::interior(t_iv)),
         OrientLocation::Exterior => Ok(PieceLocation::exterior()),
         OrientLocation::Boundary => {
-            if let Some(ad) = arc_endpoint_identity_for_line(
-                arc,
-                EndpointRole::Start,
-                &arc.start,
-                line,
-                dx,
-                dy,
-                s_iv,
-                other_root,
-            ) {
+            if let Some(ad) =
+                arc_endpoint_identity_for_line(arc, EndpointRole::Start, &arc.start, line, ctx)
+            {
                 Ok(ad.into_piece_location())
-            } else if let Some(ad) = arc_endpoint_identity_for_line(
-                arc,
-                EndpointRole::End,
-                &arc.end,
-                line,
-                dx,
-                dy,
-                s_iv,
-                other_root,
-            ) {
+            } else if let Some(ad) =
+                arc_endpoint_identity_for_line(arc, EndpointRole::End, &arc.end, line, ctx)
+            {
                 Ok(ad.into_piece_location())
             } else {
                 Ok(PieceLocation::undecided(
@@ -1631,18 +1609,12 @@ fn arc_location_for_line_root(
 /// The location of a circle–circle root on one arc piece, by certified
 /// parameter membership against the piece's authoritative endpoint parameters
 /// (A7: no rounded endpoint representative decides the location).
-#[allow(clippy::too_many_arguments)]
 fn arc_location_for_circle_root(
     arc: &XMonotoneCircularArc2,
-    c1: Point2,
-    dcx: &Expansion,
-    dcy: &Expansion,
-    dist_iv: &CertifiedInterval,
-    a_iv: &CertifiedInterval,
-    h_iv: &CertifiedInterval,
+    ctx: &CircleRootCtx<'_>,
     side: i64,
 ) -> Result<PieceLocation, PairUnresolved> {
-    let lift = arc_parameter_for_circle(arc, c1, dcx, dcy, dist_iv, a_iv, h_iv, side)?;
+    let lift = arc_parameter_for_circle(arc, ctx, side)?;
     let t_iv = match lift {
         ArcParameterLift::OffPiece => return Ok(PieceLocation::exterior()),
         ArcParameterLift::OnPiece(t) => t,
@@ -1651,31 +1623,13 @@ fn arc_location_for_circle_root(
         OrientLocation::Interior => Ok(PieceLocation::interior(t_iv)),
         OrientLocation::Exterior => Ok(PieceLocation::exterior()),
         OrientLocation::Boundary => {
-            if let Some(ad) = arc_endpoint_identity_for_circle(
-                arc,
-                EndpointRole::Start,
-                &arc.start,
-                c1,
-                dcx,
-                dcy,
-                dist_iv,
-                a_iv,
-                h_iv,
-                side,
-            ) {
+            if let Some(ad) =
+                arc_endpoint_identity_for_circle(arc, EndpointRole::Start, &arc.start, ctx, side)
+            {
                 Ok(ad.into_piece_location())
-            } else if let Some(ad) = arc_endpoint_identity_for_circle(
-                arc,
-                EndpointRole::End,
-                &arc.end,
-                c1,
-                dcx,
-                dcy,
-                dist_iv,
-                a_iv,
-                h_iv,
-                side,
-            ) {
+            } else if let Some(ad) =
+                arc_endpoint_identity_for_circle(arc, EndpointRole::End, &arc.end, ctx, side)
+            {
                 Ok(ad.into_piece_location())
             } else {
                 Ok(PieceLocation::undecided(
@@ -1743,16 +1697,13 @@ fn line_circle_discriminant_exp(a: &Expansion, r2: &Expansion, o: &Expansion) ->
 
 /// Combine the two piece locations of one line–circle root into a record,
 /// or into the skip / unrelated-tangency / unresolved outcomes.
-#[allow(clippy::too_many_arguments)]
 fn combine_line_arc(
     line: &XMonotoneLine2,
     arc: &XMonotoneCircularArc2,
     line_loc: PieceLocation,
     arc_loc: PieceLocation,
     line_first: bool,
-    point: Point2,
-    contact: ContactKind,
-    index: usize,
+    hit: RootHit,
 ) -> Result<RootOutcome, PairUnresolved> {
     use LocationOnPiece::*;
     match (&line_loc.location, &arc_loc.location) {
@@ -1761,62 +1712,62 @@ fn combine_line_arc(
         }
         (Exterior, _) | (_, Exterior) => Ok(RootOutcome::Skip),
         _ => {
-            let line_pl = line_loc.location.recorded().unwrap();
-            let arc_pl = arc_loc.location.recorded().unwrap();
-            if contact == ContactKind::Tangent && !line_arc_source_join(line, arc, line_pl, arc_pl)
+            let Some(line_pl) = line_loc.location.recorded() else {
+                return Err(PairUnresolved::ParameterLocationUndecided);
+            };
+            let Some(arc_pl) = arc_loc.location.recorded() else {
+                return Err(PairUnresolved::ParameterLocationUndecided);
+            };
+            if hit.contact == ContactKind::Tangent
+                && !line_arc_source_join(line, arc, line_pl, arc_pl)
             {
                 return Ok(RootOutcome::UnrelatedTangency);
             }
-            let line_eu = line.identity.source_occurrence.edge_use_id;
-            let arc_eu = arc.identity.source_occurrence.edge_use_id;
-            let (l_param, r_param, l_loc, r_loc, l_hint, r_hint, l_eu, r_eu) = if line_first {
-                (
-                    line_loc.parameter.clone(),
-                    arc_loc.parameter.clone(),
-                    line_pl,
-                    arc_pl,
-                    line_loc.identity_hint,
-                    arc_loc.identity_hint,
-                    line_eu,
-                    arc_eu,
-                )
-            } else {
-                (
-                    arc_loc.parameter.clone(),
-                    line_loc.parameter.clone(),
-                    arc_pl,
-                    line_pl,
-                    arc_loc.identity_hint,
-                    line_loc.identity_hint,
-                    arc_eu,
-                    line_eu,
-                )
+            let line_side = RecordSide {
+                parameter: line_loc.parameter.clone(),
+                location: line_pl,
+                identity_hint: line_loc.identity_hint,
+                edge_use: line.identity.source_occurrence.edge_use_id,
             };
-            Ok(RootOutcome::Record(build_record(
-                l_param, r_param, l_loc, r_loc, l_hint, r_hint, l_eu, r_eu, point, contact, index,
-            )))
+            let arc_side = RecordSide {
+                parameter: arc_loc.parameter.clone(),
+                location: arc_pl,
+                identity_hint: arc_loc.identity_hint,
+                edge_use: arc.identity.source_occurrence.edge_use_id,
+            };
+            let (lhs, rhs) = if line_first {
+                (line_side, arc_side)
+            } else {
+                (arc_side, line_side)
+            };
+            Ok(RootOutcome::Record(build_record(lhs, rhs, hit)))
         }
     }
 }
 
 /// Process one line–circle root through both pieces' locations.
-#[allow(clippy::too_many_arguments)]
 fn process_line_root(
     line: &XMonotoneLine2,
     arc: &XMonotoneCircularArc2,
-    dx: &Expansion,
-    dy: &Expansion,
-    s_iv: &ParameterEnclosure,
-    other_root: Option<&ParameterEnclosure>,
+    ctx: &LineRootCtx<'_>,
     line_first: bool,
     index: usize,
     contact: ContactKind,
 ) -> Result<RootOutcome, PairUnresolved> {
-    let line_loc = line_piece_location(line, arc, s_iv, other_root);
-    let arc_loc = arc_location_for_line_root(arc, line, dx, dy, s_iv, other_root)?;
-    let point = representative_point_for_line(&line.source, s_iv);
+    let line_loc = line_piece_location(line, arc, ctx.s_iv, ctx.other_root);
+    let arc_loc = arc_location_for_line_root(arc, line, ctx)?;
+    let point = representative_point_for_line(&line.source, ctx.s_iv);
     combine_line_arc(
-        line, arc, line_loc, arc_loc, line_first, point, contact, index,
+        line,
+        arc,
+        line_loc,
+        arc_loc,
+        line_first,
+        RootHit {
+            point,
+            contact,
+            index,
+        },
     )
 }
 
@@ -1870,13 +1821,16 @@ fn line_circle(
                 return PairIntersectionResult::Unresolved(PairUnresolved::NonFiniteComputedValue);
             }
             let s_iv = ParameterEnclosure { lo: q.lo, hi: q.hi };
+            let ctx = LineRootCtx {
+                dx: &dx,
+                dy: &dy,
+                s_iv: &s_iv,
+                other_root: None,
+            };
             match process_line_root(
                 line,
                 arc,
-                &dx,
-                &dy,
-                &s_iv,
-                None,
+                &ctx,
                 line_first,
                 intersection_index,
                 ContactKind::Tangent,
@@ -1936,13 +1890,16 @@ fn line_circle(
 
             let mut intersections = Vec::new();
             for (root, other) in [(&s0_enc, &s1_enc), (&s1_enc, &s0_enc)] {
+                let ctx = LineRootCtx {
+                    dx: &dx,
+                    dy: &dy,
+                    s_iv: root,
+                    other_root: Some(other),
+                };
                 match process_line_root(
                     line,
                     arc,
-                    &dx,
-                    &dy,
-                    root,
-                    Some(other),
+                    &ctx,
                     line_first,
                     intersection_index,
                     ContactKind::Transverse,
@@ -2009,50 +1966,54 @@ fn combine_arc_arc(
         }
         (Exterior, _) | (_, Exterior) => Ok(RootOutcome::Skip),
         _ => {
-            let lhs_pl = lhs_loc.location.recorded().unwrap();
-            let rhs_pl = rhs_loc.location.recorded().unwrap();
+            let Some(lhs_pl) = lhs_loc.location.recorded() else {
+                return Err(PairUnresolved::ParameterLocationUndecided);
+            };
+            let Some(rhs_pl) = rhs_loc.location.recorded() else {
+                return Err(PairUnresolved::ParameterLocationUndecided);
+            };
             if contact == ContactKind::Tangent && !arc_arc_source_join(lhs, rhs, lhs_pl, rhs_pl) {
                 return Ok(RootOutcome::UnrelatedTangency);
             }
             let lhs_eu = lhs.identity.source_occurrence.edge_use_id;
             let rhs_eu = rhs.identity.source_occurrence.edge_use_id;
             Ok(RootOutcome::Record(build_record(
-                lhs_loc.parameter.clone(),
-                rhs_loc.parameter.clone(),
-                lhs_pl,
-                rhs_pl,
-                lhs_loc.identity_hint,
-                rhs_loc.identity_hint,
-                lhs_eu,
-                rhs_eu,
-                point,
-                contact,
-                index,
+                RecordSide {
+                    parameter: lhs_loc.parameter.clone(),
+                    location: lhs_pl,
+                    identity_hint: lhs_loc.identity_hint,
+                    edge_use: lhs_eu,
+                },
+                RecordSide {
+                    parameter: rhs_loc.parameter.clone(),
+                    location: rhs_pl,
+                    identity_hint: rhs_loc.identity_hint,
+                    edge_use: rhs_eu,
+                },
+                RootHit {
+                    point,
+                    contact,
+                    index,
+                },
             )))
         }
     }
 }
 
 /// Process one circle–circle root through both pieces' locations.
-#[allow(clippy::too_many_arguments)]
 fn process_circle_root(
     lhs: &XMonotoneCircularArc2,
     rhs: &XMonotoneCircularArc2,
-    c1: Point2,
-    dcx: &Expansion,
-    dcy: &Expansion,
+    ctx: &CircleRootCtx<'_>,
     dc: Vector2,
-    dist_iv: &CertifiedInterval,
-    a_iv: &CertifiedInterval,
-    h_iv: &CertifiedInterval,
     side: i64,
     index: usize,
     contact: ContactKind,
 ) -> Result<RootOutcome, PairUnresolved> {
-    let lhs_loc = arc_location_for_circle_root(lhs, c1, dcx, dcy, dist_iv, a_iv, h_iv, side)?;
-    let rhs_loc = arc_location_for_circle_root(rhs, c1, dcx, dcy, dist_iv, a_iv, h_iv, side)?;
+    let lhs_loc = arc_location_for_circle_root(lhs, ctx, side)?;
+    let rhs_loc = arc_location_for_circle_root(rhs, ctx, side)?;
     // The rounded `dc` is a representative/evaluation hint only.
-    let point = representative_point_for_circle(c1, dc, dist_iv, a_iv, h_iv, side);
+    let point = representative_point_for_circle(ctx.c1, dc, ctx.dist_iv, ctx.a_iv, ctx.h_iv, side);
     combine_arc_arc(lhs, rhs, lhs_loc, rhs_loc, point, contact, index)
 }
 
@@ -2111,16 +2072,19 @@ fn circle_circle(
         CertifiedSign::Zero => {
             // Tangent: one contact at the radical-line foot.
             let h_iv = CertifiedInterval::point(0.0);
+            let ctx = CircleRootCtx {
+                c1,
+                dcx: &dcx,
+                dcy: &dcy,
+                dist_iv: &dist_iv,
+                a_iv: &a_iv,
+                h_iv: &h_iv,
+            };
             match process_circle_root(
                 lhs,
                 rhs,
-                c1,
-                &dcx,
-                &dcy,
+                &ctx,
                 dc,
-                &dist_iv,
-                &a_iv,
-                &h_iv,
                 0,
                 intersection_index,
                 ContactKind::Tangent,
@@ -2149,18 +2113,21 @@ fn circle_circle(
                 }
             };
 
+            let ctx = CircleRootCtx {
+                c1,
+                dcx: &dcx,
+                dcy: &dcy,
+                dist_iv: &dist_iv,
+                a_iv: &a_iv,
+                h_iv: &h_iv,
+            };
             let mut intersections = Vec::new();
             for (idx, side) in [1i64, -1i64].iter().enumerate() {
                 match process_circle_root(
                     lhs,
                     rhs,
-                    c1,
-                    &dcx,
-                    &dcy,
+                    &ctx,
                     dc,
-                    &dist_iv,
-                    &a_iv,
-                    &h_iv,
                     *side,
                     intersection_index + idx,
                     ContactKind::Transverse,
@@ -2233,9 +2200,10 @@ mod tests {
             end,
             provenance: provenance(),
         });
-        make_x_monotone(&curve, &NumericalPolicy::standard())
-            .unwrap()
-            .remove(0)
+        match make_x_monotone(&curve, &NumericalPolicy::standard()) {
+            Ok(mut pieces) => pieces.remove(0),
+            Err(err) => panic!("test line decomposes: {err:?}"),
+        }
     }
 
     /// A circle arc of radius `r` at `center`, with canonical basis, over
@@ -2260,11 +2228,13 @@ mod tests {
                 SourceVertexKey::ShellVertex(20 + edge_use),
             ),
         };
-        make_x_monotone(
+        match make_x_monotone(
             &DevelopedCurve2D::CircularArc(arc),
             &NumericalPolicy::standard(),
-        )
-        .unwrap()
+        ) {
+            Ok(pieces) => pieces,
+            Err(err) => panic!("test arc decomposes: {err:?}"),
+        }
     }
 
     fn intersect(lhs: &XMonotonePiece2, rhs: &XMonotonePiece2) -> PairIntersectionResult {

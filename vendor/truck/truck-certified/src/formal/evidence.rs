@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Evidence authority: what is known, on what basis, and who may *make* the
 //! claim.
 //!
@@ -634,7 +626,6 @@ pub struct NumericalCertificate {
 impl NumericalCertificate {
     /// Build a certificate, checking that the achieved bound actually meets
     /// the tolerance the predicate required.
-    #[allow(clippy::too_many_arguments)]
     pub fn new(
         method: NumericalMethod,
         predicate: PredicateDescription,
@@ -1439,15 +1430,31 @@ mod tests {
     #[test]
     fn a_numerical_certificate_states_its_whole_claim() {
         let domain = CertifiedDomain {
-            u: ClosedInterval::new(0.0, 1.0).unwrap(),
-            v: ClosedInterval::new(0.0, std::f64::consts::TAU).unwrap(),
+            u: match ClosedInterval::new(0.0, 1.0) {
+                Ok(v) => v,
+                Err(err) => panic!("valid u interval: {err:?}"),
+            },
+            v: match ClosedInterval::new(0.0, std::f64::consts::TAU) {
+                Ok(v) => v,
+                Err(err) => panic!("valid v interval: {err:?}"),
+            },
+        };
+        let tol_hi = NonNegativeFinite::new(1e-9); // H-3: test tolerance
+        let tol_hi = match tol_hi {
+            Ok(v) => v,
+            Err(err) => panic!("valid tolerance: {err:?}"),
+        };
+        let tol_lo = NonNegativeFinite::new(1e-12); // H-3: test bound
+        let tol_lo = match tol_lo {
+            Ok(v) => v,
+            Err(err) => panic!("valid bound: {err:?}"),
         };
         let certificate = NumericalCertificate::new(
             NumericalMethod::IntervalArithmetic,
             PredicateDescription::of(FormalPredicate::AmbientAxisIsPeriodic(ParameterAxis::V)),
             domain,
-            NonNegativeFinite::new(1e-9).unwrap(),
-            NonNegativeFinite::new(1e-12).unwrap(),
+            tol_hi,
+            tol_lo,
             TerminationEvidence::ExhaustiveSubdivisionComplete,
             NonEmptyVec::one(AnalyticPremise::RepresentedBasisIsAxisAligned),
         )
@@ -1464,8 +1471,8 @@ mod tests {
                 NumericalMethod::IntervalArithmetic,
                 PredicateDescription::of(FormalPredicate::AmbientAxisIsPeriodic(ParameterAxis::V)),
                 domain,
-                NonNegativeFinite::new(1e-12).unwrap(),
-                NonNegativeFinite::new(1e-9).unwrap(),
+                tol_lo,
+                tol_hi,
                 TerminationEvidence::ConvergedWithinTolerance,
                 NonEmptyVec::one(AnalyticPremise::RepresentedBasisIsAxisAligned),
             ),

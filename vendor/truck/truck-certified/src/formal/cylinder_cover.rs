@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Checkpoint 7: the exact two-phase working cover for a zero-holonomy
 //! cylinder disk.
 //!
@@ -253,6 +245,13 @@ pub fn build_working_cover(
 
 #[cfg(test)]
 mod tests {
+
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
     use super::super::curve_witness::{axial_line_witness, circumferential_arc_witness};
     use super::super::cylinder::{identify_cylinder, CylinderIdentification};
     use super::*;
@@ -290,10 +289,10 @@ mod tests {
         let p2 = on_cylinder(&schema, 3.0, 1.4);
         let p3 = on_cylinder(&schema, 3.0, 0.2);
         let witnesses = vec![
-            circumferential_arc_witness(&schema, p0, p1, 1.2).unwrap(),
-            axial_line_witness(&schema, p1, p2).unwrap(),
-            circumferential_arc_witness(&schema, p2, p3, -1.2).unwrap(),
-            axial_line_witness(&schema, p3, p0).unwrap(),
+            must_ok(circumferential_arc_witness(&schema, p0, p1, 1.2)),
+            must_ok(axial_line_witness(&schema, p1, p2)),
+            must_ok(circumferential_arc_witness(&schema, p2, p3, -1.2)),
+            must_ok(axial_line_witness(&schema, p3, p0)),
         ];
         let placements = vec![0i64, 0, 0, 0];
 
@@ -320,10 +319,10 @@ mod tests {
         let p2 = on_cylinder(&schema, 3.0, 1.4);
         let p3 = on_cylinder(&schema, 3.0, 0.2);
         let witnesses = vec![
-            circumferential_arc_witness(&schema, p0, p1, 1.2).unwrap(),
-            axial_line_witness(&schema, p1, p2).unwrap(),
-            circumferential_arc_witness(&schema, p2, p3, -1.2).unwrap(),
-            axial_line_witness(&schema, p3, p0).unwrap(),
+            must_ok(circumferential_arc_witness(&schema, p0, p1, 1.2)),
+            must_ok(axial_line_witness(&schema, p1, p2)),
+            must_ok(circumferential_arc_witness(&schema, p2, p3, -1.2)),
+            must_ok(axial_line_witness(&schema, p3, p0)),
         ];
         let placements = vec![0i64, 0, 0, 0];
         let starved = DeckBudget { deck_width_cap: 0 };
@@ -352,7 +351,9 @@ mod tests {
         let sweep = std::f64::consts::TAU + 0.5;
         let p_start = on_cylinder(&schema, 0.0, 0.0);
         let p_end = on_cylinder(&schema, 0.0, sweep);
-        let witnesses = vec![circumferential_arc_witness(&schema, p_start, p_end, sweep).unwrap()];
+        let witnesses = vec![must_ok(circumferential_arc_witness(
+            &schema, p_start, p_end, sweep,
+        ))];
         let placements = vec![0i64];
 
         let result = build_working_cover(

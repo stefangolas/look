@@ -340,11 +340,8 @@ pub enum SemanticOutcome<R> {
 /// produce the token that says they were discharged.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidSemantic<R> {
-    #[allow(dead_code)]
     region: R,
-    #[allow(dead_code)]
     validity_certificate: ValidityCertificate,
-    #[allow(dead_code)]
     provenance: ProvenanceSet,
 }
 
@@ -372,7 +369,6 @@ impl<R> ValidSemantic<R> {
 /// here and nowhere else.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ValidityCertificate {
-    #[allow(dead_code)]
     discharged: NonEmptyVec<ValidityObligation>,
 }
 

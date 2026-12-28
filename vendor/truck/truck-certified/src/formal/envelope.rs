@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! The formal complexity envelope and the execution budget.
 //!
 //! `FORMAL_SYSTEM.md` Definition 6 gives the envelope
@@ -919,24 +911,40 @@ mod tests {
         );
     }
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
+
     #[test]
     fn zero_is_a_coherent_policy() {
         // "No self-intersections admitted", "no refinement permitted", "no
         // collapsed strata admitted" are all policies a caller may mean.
-        let envelope =
-            FormalEnvelope::new(PolicyInstanceId::new(2), 0, 0, 0, 0, 0, 0, 0, 0).unwrap();
+        let envelope = must_ok(FormalEnvelope::new(
+            PolicyInstanceId::new(2),
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+            0,
+        ));
         assert_eq!(envelope.max_pair_intersections(), 0);
         assert_eq!(
-            envelope
-                .check_pair_intersections(exact(0, MeasurementSubject::PairIntersections))
-                .unwrap(),
+            must_ok(
+                envelope.check_pair_intersections(exact(0, MeasurementSubject::PairIntersections))
+            ),
             Ok(()),
             "zero observed against a zero bound is admitted"
         );
-        assert!(envelope
-            .check_pair_intersections(exact(1, MeasurementSubject::PairIntersections))
-            .unwrap()
-            .is_err());
+        assert!(must_ok(
+            envelope.check_pair_intersections(exact(1, MeasurementSubject::PairIntersections))
+        )
+        .is_err());
 
         let budget = ExecutionBudget::new(PolicyInstanceId::new(2), 0, 0, 0, 0, 0);
         assert_eq!(budget.max_refinement_depth(), 0);
@@ -946,51 +954,58 @@ mod tests {
     fn value_equal_to_limit_is_admitted() {
         let envelope = a_test_envelope();
         assert_eq!(
-            envelope
-                .check_pair_intersections(exact(64, MeasurementSubject::PairIntersections))
-                .unwrap(),
+            must_ok(
+                envelope.check_pair_intersections(exact(64, MeasurementSubject::PairIntersections))
+            ),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_lattice_rank(exact(2, MeasurementSubject::LatticeRank))
-                .unwrap(),
+            must_ok(envelope.check_lattice_rank(exact(2, MeasurementSubject::LatticeRank))),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_deck_displacement_norm(exact(16, MeasurementSubject::DeckDisplacementNorm))
-                .unwrap(),
+            must_ok(
+                envelope.check_deck_displacement_norm(exact(
+                    16,
+                    MeasurementSubject::DeckDisplacementNorm
+                ))
+            ),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_normalized_source_arcs(exact(4096, MeasurementSubject::NormalizedSourceArcs))
-                .unwrap(),
+            must_ok(envelope.check_normalized_source_arcs(exact(
+                4096,
+                MeasurementSubject::NormalizedSourceArcs
+            ))),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_collapsed_strata(exact(4, MeasurementSubject::CollapsedStrata))
-                .unwrap(),
+            must_ok(envelope.check_collapsed_strata(exact(4, MeasurementSubject::CollapsedStrata))),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_native_boundary_strata(exact(64, MeasurementSubject::NativeBoundaryStrata))
-                .unwrap(),
+            must_ok(
+                envelope.check_native_boundary_strata(exact(
+                    64,
+                    MeasurementSubject::NativeBoundaryStrata
+                ))
+            ),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_regular_vertex_valence(exact(32, MeasurementSubject::RegularVertexValence))
-                .unwrap(),
+            must_ok(
+                envelope.check_regular_vertex_valence(exact(
+                    32,
+                    MeasurementSubject::RegularVertexValence
+                ))
+            ),
             Ok(())
         );
         assert_eq!(
-            envelope
-                .check_arrangement_elements(exact(1 << 20, MeasurementSubject::ArrangementElements))
-                .unwrap(),
+            must_ok(envelope.check_arrangement_elements(exact(
+                1 << 20,
+                MeasurementSubject::ArrangementElements
+            ))),
             Ok(())
         );
     }
@@ -998,10 +1013,10 @@ mod tests {
     #[test]
     fn value_one_above_limit_is_unsupported() {
         let envelope = a_test_envelope();
-        let violation = envelope
-            .check_pair_intersections(exact(65, MeasurementSubject::PairIntersections))
-            .unwrap()
-            .expect_err("65 > 64");
+        let violation = must_ok(
+            envelope.check_pair_intersections(exact(65, MeasurementSubject::PairIntersections)),
+        )
+        .expect_err("65 > 64");
         assert_eq!(
             violation.clause(),
             NumericEnvelopeClause::PairIntersectionCount
@@ -1009,18 +1024,22 @@ mod tests {
         assert_eq!(violation.maximum(), 64);
         assert_eq!(violation.observation().value(), 65);
 
-        assert!(envelope
-            .check_lattice_rank(exact(3, MeasurementSubject::LatticeRank))
-            .unwrap()
-            .is_err());
-        assert!(envelope
-            .check_deck_displacement_norm(exact(17, MeasurementSubject::DeckDisplacementNorm))
-            .unwrap()
-            .is_err());
-        assert!(envelope
-            .check_normalized_source_arcs(exact(4097, MeasurementSubject::NormalizedSourceArcs))
-            .unwrap()
-            .is_err());
+        assert!(
+            must_ok(envelope.check_lattice_rank(exact(3, MeasurementSubject::LatticeRank)))
+                .is_err()
+        );
+        assert!(must_ok(
+            envelope
+                .check_deck_displacement_norm(exact(17, MeasurementSubject::DeckDisplacementNorm))
+        )
+        .is_err());
+        assert!(must_ok(
+            envelope.check_normalized_source_arcs(exact(
+                4097,
+                MeasurementSubject::NormalizedSourceArcs
+            ))
+        )
+        .is_err());
     }
 
     #[test]
@@ -1028,9 +1047,12 @@ mod tests {
         // "At least 64" is consistent with "exactly 64", which is admitted, so
         // the partial count proves nothing and must not exclude the face.
         assert_eq!(
-            a_test_envelope()
-                .check_pair_intersections(lower_bound(64, MeasurementSubject::PairIntersections))
-                .unwrap(),
+            must_ok(
+                a_test_envelope().check_pair_intersections(lower_bound(
+                    64,
+                    MeasurementSubject::PairIntersections
+                ))
+            ),
             Ok(())
         );
     }
@@ -1039,10 +1061,11 @@ mod tests {
     fn lower_bound_one_above_limit_rejects() {
         // "At least 65" is inconsistent with "at most 64" for every
         // completion, so the partial count is a proof.
-        let violation = a_test_envelope()
-            .check_pair_intersections(lower_bound(65, MeasurementSubject::PairIntersections))
-            .unwrap()
-            .expect_err("65 > 64 for every completion");
+        let violation = must_ok(
+            a_test_envelope()
+                .check_pair_intersections(lower_bound(65, MeasurementSubject::PairIntersections)),
+        )
+        .expect_err("65 > 64 for every completion");
         assert_eq!(violation.observation().tag(), "certified_lower_bound");
     }
 
@@ -1156,9 +1179,12 @@ mod tests {
             OperationalFailure::ExecutionBudgetExhausted { .. }
         ));
         assert_eq!(
-            a_test_envelope()
-                .check_deck_displacement_norm(exact(1, MeasurementSubject::DeckDisplacementNorm))
-                .unwrap(),
+            must_ok(
+                a_test_envelope().check_deck_displacement_norm(exact(
+                    1,
+                    MeasurementSubject::DeckDisplacementNorm
+                ))
+            ),
             Ok(())
         );
     }

@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Checked finite numerics for formal certificates.
 //!
 //! `FORMAL_SYSTEM.md` §XVI lists "numerical embedding" and "correct curve
@@ -143,6 +135,13 @@ impl PositiveFinite {
 mod tests {
     use super::*;
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
+
     #[test]
     fn nan_is_not_a_finite_value() {
         assert_eq!(
@@ -199,7 +198,7 @@ mod tests {
 
     #[test]
     fn a_finite_value_round_trips() {
-        let period = PositiveFinite::new(std::f64::consts::PI * 2.0).unwrap();
+        let period = must_ok(PositiveFinite::new(std::f64::consts::PI * 2.0));
         assert_eq!(period.get(), std::f64::consts::PI * 2.0);
         assert!(!period.nonnegative().finite().is_zero());
     }

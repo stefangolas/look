@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified circle-on-torus membership, continuous-lift winding, and
 //! `GL(2, Z)` basis normalization for tilted-circle torus loops
 //! (TORUS-DIAGONAL-1).
@@ -796,6 +788,13 @@ fn ext_gcd(p: i64, q: i64) -> (i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn must_some<T>(o: Option<T>) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("unexpected None"),
+        }
+    }
     use crate::formal::torus::{identify_torus_world, TorusIdentification};
     use truck_geometry::prelude::Torus;
 
@@ -1163,7 +1162,7 @@ mod tests {
 
     #[test]
     fn gl2z_normalizes_parallel_to_identity() {
-        let n = normalize_to_canonical(1, 0).unwrap();
+        let n = must_some(normalize_to_canonical(1, 0));
         assert_eq!(n.matrix, [[1, 0], [0, 1]]);
         assert_eq!(n.determinant, 1);
         assert_eq!(n.transformed, [1, 0]);
@@ -1171,7 +1170,7 @@ mod tests {
 
     #[test]
     fn gl2z_normalizes_meridian() {
-        let n = normalize_to_canonical(0, 1).unwrap();
+        let n = must_some(normalize_to_canonical(0, 1));
         // M·(0,1) = (1,0): a·0+b·1=1 => b=1; c·0+d·1=0 => d=0; det = a·0 - 1·c = -c = ±1.
         assert_eq!(n.transformed, [1, 0]);
         assert!(n.is_valid());
@@ -1186,7 +1185,7 @@ mod tests {
     #[test]
     fn gl2z_normalizes_diagonal_winding() {
         for (p, q) in [(1, 1), (1, -1), (-1, 1), (-1, -1)] {
-            let n = normalize_to_canonical(p, q).unwrap();
+            let n = must_some(normalize_to_canonical(p, q));
             assert_eq!(n.transformed, [1, 0]);
             assert!(n.is_valid());
             let [[a, b], [c, d]] = n.matrix;

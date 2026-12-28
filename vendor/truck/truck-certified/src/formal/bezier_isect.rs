@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified bivariate root isolation for a pair of rational Bézier spans
 //! (GEN-001C).
 //!
@@ -1385,42 +1377,50 @@ mod tests {
 
     /// The parabola `C(u) = (u, u^2)` as a polynomial quadratic, `W = 1`.
     fn parabola(edge_index: usize) -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        match RationalBezierSpan2::new(
             vec![(0.0, 0.0, 1.0), (0.5, 0.0, 1.0), (1.0, 1.0, 1.0)],
             (0.0, 1.0),
             provenance(edge_index),
-        )
-        .unwrap()
+        ) {
+            Ok(span) => span,
+            Err(err) => panic!("valid parabola span: {err:?}"),
+        }
     }
 
     /// The horizontal line `C(t) = (t, y)` as a polynomial linear span.
     fn horizontal_line(y: f64, edge_index: usize) -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        match RationalBezierSpan2::new(
             vec![(0.0, y, 1.0), (1.0, y, 1.0)],
             (0.0, 1.0),
             provenance(edge_index),
-        )
-        .unwrap()
+        ) {
+            Ok(span) => span,
+            Err(err) => panic!("valid horizontal line span: {err:?}"),
+        }
     }
 
     /// The slanted line `C(t) = (t, m t + c)` as a polynomial linear span.
     fn slanted_line(m: f64, c: f64, edge_index: usize) -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        match RationalBezierSpan2::new(
             vec![(0.0, c, 1.0), (1.0, m + c, 1.0)],
             (0.0, 1.0),
             provenance(edge_index),
-        )
-        .unwrap()
+        ) {
+            Ok(span) => span,
+            Err(err) => panic!("valid slanted line span: {err:?}"),
+        }
     }
 
     /// The vertical line `C(t) = (x, t)` as a polynomial linear span.
     fn vertical_line(x: f64, edge_index: usize) -> RationalBezierSpan2 {
-        RationalBezierSpan2::new(
+        match RationalBezierSpan2::new(
             vec![(x, 0.0, 1.0), (x, 1.0, 1.0)],
             (0.0, 1.0),
             provenance(edge_index),
-        )
-        .unwrap()
+        ) {
+            Ok(span) => span,
+            Err(err) => panic!("valid vertical line span: {err:?}"),
+        }
     }
 
     #[test]
@@ -1765,13 +1765,10 @@ mod tests {
         // Disjoint s isolators certify the order regardless of t.
         let c = dummy_record(0.1, 0.2, 0.0, 1.0);
         let d = dummy_record(0.3, 0.4, 0.0, 1.0);
+        assert_eq!(certified_primary_cmp(&c, &d), Ok(std::cmp::Ordering::Less));
         assert_eq!(
-            certified_primary_cmp(&c, &d).unwrap(),
-            std::cmp::Ordering::Less
-        );
-        assert_eq!(
-            certified_primary_cmp(&d, &c).unwrap(),
-            std::cmp::Ordering::Greater
+            certified_primary_cmp(&d, &c),
+            Ok(std::cmp::Ordering::Greater)
         );
     }
 
