@@ -2103,7 +2103,10 @@ mod tests {
     }
 
     fn pair(lhs: &CurveSpan2, rhs: &CurveSpan2) -> CommonArc2 {
-        common_arc_for_pair(lhs, rhs).expect("the pair certifies a CommonArc")
+        match common_arc_for_pair(lhs, rhs) {
+            Ok(arc) => arc,
+            Err(err) => panic!("the pair certifies a CommonArc: {err:?}"),
+        }
     }
 
     /// A representative canonical-axis value of a boundary, for test

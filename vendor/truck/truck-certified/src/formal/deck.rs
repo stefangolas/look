@@ -399,9 +399,12 @@ impl DeckGenerator {
 
     /// The period magnitude, proved strictly positive.
     pub fn period_magnitude(self) -> PositiveFinite {
-        PositiveFinite::new(self.signed_period.get().abs()).expect(
-            "signed_period is finite and nonzero by construction, so its absolute value is positive",
-        )
+        match PositiveFinite::new(self.signed_period.get().abs()) {
+            Ok(v) => v,
+            Err(_) => unreachable!(
+                "signed_period is finite and nonzero by construction, so its absolute value is positive"
+            ),
+        }
     }
 }
 
