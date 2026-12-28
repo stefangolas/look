@@ -581,11 +581,6 @@ pub(super) fn record_segment_witness(counts: &SegmentCounts) {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::indexing_slicing,
-    reason = "test fixtures: a failed expectation is the test failure"
-)]
 mod tests {
     use super::*;
 
@@ -620,7 +615,7 @@ mod tests {
         assert_eq!(clean.g1_spread_over, 0);
         assert_eq!(clean.g4_near_pairs, 0);
         assert_eq!(clean.g2_unevaluated, 2);
-        assert_eq!(clean.g3[3], 2);
+        assert_eq!(clean.g3.get(3).copied(), Some(2));
 
         // Id 2 copied 1e-3 away on another face: G1.
         out.insert(

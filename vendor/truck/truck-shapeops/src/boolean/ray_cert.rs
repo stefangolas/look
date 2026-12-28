@@ -547,15 +547,6 @@ pub fn ray_exit_t(b: &Box3, p: Point3, d: Vector3) -> CertifiedInterval {
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect/panic on paths reachable from
-// untrusted geometry. Unit-test assertions on hand-built dyadic witnesses are
-// not such a path; the unwraps below cannot fire for the values constructed.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::super::interval::Interval;
     use super::*;
@@ -671,7 +662,11 @@ mod tests {
     /// Asserts that every float-oracle crossing of `surface` is enclosed by
     /// the corresponding certified crossing (the float form stays the hint
     /// oracle), and that the certified verdict is `Crossings`.
-    fn assert_certified_enclose_float(surface: &Surface, p: Point3, d: Vector3) {
+    fn assert_certified_enclose_float(
+        surface: &Surface,
+        p: Point3,
+        d: Vector3,
+    ) -> Result<(), String> {
         let float_ts = float_crossings(surface, p, d);
         match ray_crossings_verdict(surface, p, d) {
             CrossingVerdict::Crossings(crossings) => {
@@ -696,8 +691,11 @@ mod tests {
                     // make the certified quadratic image contain 0.
                     assert!(certified.t.is_finite());
                 }
+                Ok(())
             }
-            other => panic!("expected Crossings, got {other:?} for float {float_ts:?}"),
+            other => Err(format!(
+                "expected Crossings, got {other:?} for float {float_ts:?}"
+            )),
         }
     }
 
@@ -719,8 +717,10 @@ mod tests {
         ))
     }
 
-    fn cylinder_surface() -> Surface {
-        Surface::Cylinder(Cylinder::new(Point3::origin(), 2.0).unwrap().value)
+    fn cylinder_surface() -> Result<Surface, String> {
+        Cylinder::new(Point3::origin(), 2.0)
+            .map(|c| Surface::Cylinder(c.value))
+            .map_err(|err| format!("fixture cylinder builds: {err:?}"))
     }
 
     fn sphere_surface() -> Surface {
@@ -731,78 +731,82 @@ mod tests {
         Surface::Sphere(Sphere::new(Point3::origin(), 1.0))
     }
 
-    fn cone_surface() -> Surface {
-        Surface::Cone(Cone::new(Point3::origin(), FRAC_PI_4).unwrap().value)
+    fn cone_surface() -> Result<Surface, String> {
+        Cone::new(Point3::origin(), FRAC_PI_4)
+            .map(|c| Surface::Cone(c.value))
+            .map_err(|err| format!("fixture cone builds: {err:?}"))
     }
 
     #[test]
-    fn plane_crossings_enclose_float_crossings() {
+    fn plane_crossings_enclose_float_crossings() -> Result<(), String> {
         assert_certified_enclose_float(
             &plane_surface(),
             Point3::new(1.25, -0.5, -2.0),
             Vector3::new(0.25, 0.5, 2.0),
-        );
+        )?;
         assert_certified_enclose_float(
             &plane_surface(),
             Point3::new(1.0, 1.0, 3.0),
             Vector3::new(0.0, 0.0, -2.0),
-        );
+        )?;
         assert_certified_enclose_float(
             &diagonal_plane(),
             Point3::new(3.0, 7.0, 2.0),
             Vector3::new(0.25, -0.25, 0.0),
-        );
+        )
     }
 
     #[test]
-    fn cylinder_crossings_enclose_float_crossings() {
+    fn cylinder_crossings_enclose_float_crossings() -> Result<(), String> {
+        let cyl = cylinder_surface()?;
         assert_certified_enclose_float(
-            &cylinder_surface(),
+            &cyl,
             Point3::new(-5.0, 0.0, 1.5),
             Vector3::new(1.0, 0.0, 0.0),
-        );
+        )?;
         assert_certified_enclose_float(
-            &cylinder_surface(),
+            &cyl,
             Point3::new(-3.0, 0.0, 1.0),
             Vector3::new(1.0, 0.0, 0.0),
-        );
+        )?;
         // An oblique ray through the cylinder: the discriminant is decisively
         // positive and both certified intervals enclose the float roots.
         assert_certified_enclose_float(
-            &cylinder_surface(),
+            &cyl,
             Point3::new(-2.5, 0.0, 0.0),
             Vector3::new(0.8, 0.6, 0.0),
-        );
+        )
     }
 
     #[test]
-    fn sphere_crossings_enclose_float_crossings() {
+    fn sphere_crossings_enclose_float_crossings() -> Result<(), String> {
         assert_certified_enclose_float(
             &sphere_surface(),
             Point3::new(0.0, 0.0, 5.0),
             Vector3::new(0.0, 0.0, -1.0),
-        );
+        )?;
         assert_certified_enclose_float(
             &sphere_surface(),
             Point3::new(5.0, 1.0, 0.0),
             Vector3::new(-1.0, 0.0, 0.0),
-        );
+        )
     }
 
     #[test]
-    fn cone_crossings_enclose_float_crossings() {
+    fn cone_crossings_enclose_float_crossings() -> Result<(), String> {
+        let cone = cone_surface()?;
         // The classify.rs cone fixture: apex origin, half-angle π/4, ray from
         // (5, 0, 1) along −x — both nappe roots emitted.
         assert_certified_enclose_float(
-            &cone_surface(),
+            &cone,
             Point3::new(5.0, 0.0, 1.0),
             Vector3::new(-1.0, 0.0, 0.0),
-        );
+        )?;
         assert_certified_enclose_float(
-            &cone_surface(),
+            &cone,
             Point3::new(4.0, 0.0, -1.0),
             Vector3::new(1.0, 0.0, 0.0),
-        );
+        )
     }
 
     #[test]
@@ -845,12 +849,12 @@ mod tests {
     }
 
     #[test]
-    fn axis_parallel_cylinder_ray_is_a_typed_degeneracy() {
+    fn axis_parallel_cylinder_ray_is_a_typed_degeneracy() -> Result<(), String> {
         // A ray exactly parallel to the cylinder axis: the leading coefficient
         // enclosure is [0, 0], so the quadratic solve cannot certify. The
         // float oracle silently returns an empty vec (its `a <= NORMAL_SLACK`
         // arm); the certified solve returns the typed DegeneratePair.
-        let surface = cylinder_surface();
+        let surface = cylinder_surface()?;
         let p = Point3::new(1.0, 0.0, 5.0);
         let d = Vector3::new(0.0, 0.0, 1.0);
         assert!(float_crossings(&surface, p, d).is_empty());
@@ -858,11 +862,12 @@ mod tests {
             ray_crossings_verdict(&surface, p, d),
             CrossingVerdict::DegeneratePair
         );
+        Ok(())
     }
 
     #[test]
-    fn miss_cylinder_emits_no_crossing() {
-        let surface = cylinder_surface();
+    fn miss_cylinder_emits_no_crossing() -> Result<(), String> {
+        let surface = cylinder_surface()?;
         let p = Point3::new(-5.0, 3.0, 0.0);
         let d = Vector3::new(1.0, 0.0, 0.0);
         let float_ts = float_crossings(&surface, p, d);
@@ -871,6 +876,7 @@ mod tests {
             ray_crossings_verdict(&surface, p, d),
             CrossingVerdict::NoCrossing
         );
+        Ok(())
     }
 
     #[test]
@@ -895,7 +901,7 @@ mod tests {
     }
 
     #[test]
-    fn certified_crossings_maps_typed_verdicts_to_refusals() {
+    fn certified_crossings_maps_typed_verdicts_to_refusals() -> Result<(), String> {
         let mut budget = Budget::new(32, 32, 8);
         // Crossings map to Ok.
         let sphere = sphere_surface();
@@ -905,7 +911,7 @@ mod tests {
             Vector3::new(0.0, 0.0, -1.0),
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("sphere crossings succeed: {err:?}"))?;
         assert_eq!(crossings.len(), 2);
 
         // NoCrossing maps to an Ok empty list.
@@ -915,7 +921,7 @@ mod tests {
             Vector3::new(1.0, 0.0, 0.0),
             &mut budget,
         )
-        .unwrap();
+        .map_err(|err| format!("miss crossings succeed: {err:?}"))?;
         assert!(none.is_empty());
 
         // DegeneratePair maps to NumericallyUnresolved(RootNotIsolated).
@@ -947,26 +953,24 @@ mod tests {
                 EnvelopeCase::NonCanonicalCarrier
             ))
         ));
+        Ok(())
     }
 
     #[test]
-    fn root_intervals_pass_the_monotone_safe_quadratic_check() {
+    fn root_intervals_pass_the_monotone_safe_quadratic_check() -> Result<(), String> {
         // For every certified crossing of the fixture battery, the certified
         // quadratic image over the root interval must contain 0 (the root
         // lives in the interval). Cylinder fixture, transcribed coefficients.
-        let surface = cylinder_surface();
+        let surface = cylinder_surface()?;
         let p = Point3::new(-5.0, 0.0, 1.5);
         let d = Vector3::new(1.0, 0.0, 0.0);
-        let center = match &surface {
-            Surface::Cylinder(c) => c.center(),
-            _ => unreachable!(),
+        let Surface::Cylinder(cyl) = &surface else {
+            return Err("fixture must be a cylinder".to_string());
         };
-        let radius = match &surface {
-            Surface::Cylinder(c) => c.radius(),
-            _ => unreachable!(),
-        };
+        let center = cyl.center();
+        let radius = cyl.radius();
         let CrossingVerdict::Crossings(crossings) = ray_crossings_verdict(&surface, p, d) else {
-            unreachable!();
+            return Err("fixture ray must produce Crossings".to_string());
         };
         let px = p.x - center.x;
         let py = p.y - center.y;
@@ -980,16 +984,17 @@ mod tests {
                 "the certified quadratic image over the root interval must contain 0"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn ray_exit_t_encloses_the_true_exit_and_is_interval_sound() {
+    fn ray_exit_t_encloses_the_true_exit_and_is_interval_sound() -> Result<(), String> {
         // The box [0, 10]³ and a ray inside it: the certified exit must
         // contain the true exit parameter and never understate it.
         let box3 = Box3 {
-            x: Interval::try_from((0.0, 10.0)).unwrap(),
-            y: Interval::try_from((0.0, 10.0)).unwrap(),
-            z: Interval::try_from((0.0, 10.0)).unwrap(),
+            x: Interval::try_from((0.0, 10.0)).map_err(|err| format!("x interval: {err:?}"))?,
+            y: Interval::try_from((0.0, 10.0)).map_err(|err| format!("y interval: {err:?}"))?,
+            z: Interval::try_from((0.0, 10.0)).map_err(|err| format!("z interval: {err:?}"))?,
         };
         // Moving along +z from (5, 5, 2): exits z = 10 at t = 8.
         let p = Point3::new(5.0, 5.0, 2.0);
@@ -1023,5 +1028,6 @@ mod tests {
             probe.z > 10.0,
             "past the certified exit the ray point must be outside the box"
         );
+        Ok(())
     }
 }

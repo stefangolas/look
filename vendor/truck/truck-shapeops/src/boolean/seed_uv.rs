@@ -266,40 +266,14 @@ fn finite_image(surface: &SharedSurface, uv: [f64; 2]) -> Option<[f64; 3]> {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    reason = "test fixtures: a failed expectation or an out-of-range index is the test failure"
-)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use std::collections::BTreeSet;
 
     use super::*;
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
     use crate::face_arrangement::{assemble_float_owned, ArcDraft, POINT_TOL};
 
-    fn cube_boundary() -> LeafBoundary {
+    fn cube_boundary() -> Result<LeafBoundary, String> {
         let vertices = vec![
             [0.0, 0.0, 0.0], // H-3: cube fixture vertex
             [1.0, 0.0, 0.0], // H-3: cube fixture vertex
@@ -325,7 +299,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the cube is closed and oriented")
+        .ok_or_else(|| "the cube must be closed and oriented".to_string())
     }
 
     fn seed(
@@ -420,8 +394,8 @@ mod tests {
     }
 
     #[test]
-    fn u1_the_slit_shape_collapses_to_one_vertex_and_two_cells() {
-        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+    fn u1_the_slit_shape_collapses_to_one_vertex_and_two_cells() -> Result<(), String> {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
         let seeds = vec![seed(
             0,
             0,
@@ -451,13 +425,17 @@ mod tests {
         let base_arcs = drafts(base_left, base_right);
         let base_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
         let base = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], base_arcs, base_ids) // H-3: unit-square domain
-            .must("the base DCEL assembles");
+            .map_err(|err| format!("the base DCEL assembles: {err:?}"))?;
         assert_eq!(duplicates(&base), 1, "base splits the seed identity");
         assert_eq!(bounded(&base), 1, "base leaves the slit unsplit");
 
         // Fixed: both endpoints take the one owned partner-face value.
-        let owned_value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .must("the partner role has an owned value");
+        let seed_id = seeds
+            .first()
+            .ok_or_else(|| "fixture seeds missing".to_string())?
+            .id;
+        let owned_value = owned_endpoint(&ids, &owned, (0, 0), seed_id)
+            .ok_or_else(|| "the partner role must have an owned value".to_string())?;
         let fixed_arcs = vec![
             ArcDraft {
                 run: 0,
@@ -474,14 +452,15 @@ mod tests {
         ];
         let fixed_ids = vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]];
         let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], fixed_arcs, fixed_ids) // H-3: unit-square domain
-            .must("the fixed DCEL assembles");
+            .map_err(|err| format!("the fixed DCEL assembles: {err:?}"))?;
         assert_eq!(duplicates(&fixed), 0, "one identity is one DCEL vertex");
         assert_eq!(bounded(&fixed), 2, "the intact chain separates the face");
+        Ok(())
     }
 
     #[test]
-    fn u2_incident_role_keeps_the_bit_exact_snapped_side() {
-        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+    fn u2_incident_role_keeps_the_bit_exact_snapped_side() -> Result<(), String> {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
         let stored = [3.2e-16, 0.5]; // H-3: measured off-side incident uv
         let seeds = vec![seed(
             0,
@@ -506,17 +485,22 @@ mod tests {
             &mut cache,
             &mut stats,
         );
-        let value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .must("the incident role has an owned value");
+        let seed_id = seeds
+            .first()
+            .ok_or_else(|| "fixture seeds missing".to_string())?
+            .id;
+        let value = owned_endpoint(&ids, &owned, (0, 0), seed_id)
+            .ok_or_else(|| "the incident role must have an owned value".to_string())?;
         assert_eq!(value[0].to_bits(), 0.0_f64.to_bits(), "u is bit-exact 0.0"); // H-3: exact zero
                                                                                  // Arm 2 unified from the stored value and left the side: show why the
                                                                                  // snap must be applied to the one unified value.
         assert_ne!(stored[0].to_bits(), 0.0_f64.to_bits()); // H-3: exact zero
+        Ok(())
     }
 
     #[test]
-    fn u3_an_already_agreeing_seed_is_unchanged_bit_for_bit() {
-        let leaf = LeafSolid::from_boundary(0, cube_boundary());
+    fn u3_an_already_agreeing_seed_is_unchanged_bit_for_bit() -> Result<(), String> {
+        let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
         let agreed = [0.5, 0.5]; // H-3: fixture agreed value
         let seeds = vec![seed(0, 0, 1, (1, 0), vec![((0, 0), agreed)], agreed)];
         let ids = identity_map(&seeds, 0xcafe);
@@ -534,9 +518,14 @@ mod tests {
             &mut cache,
             &mut stats,
         );
-        let value = owned_endpoint(&ids, &owned, (0, 0), seeds[0].id)
-            .must("the partner role has an owned value");
+        let seed_id = seeds
+            .first()
+            .ok_or_else(|| "fixture seeds missing".to_string())?
+            .id;
+        let value = owned_endpoint(&ids, &owned, (0, 0), seed_id)
+            .ok_or_else(|| "the partner role must have an owned value".to_string())?;
         assert_eq!(value[0].to_bits(), agreed[0].to_bits());
         assert_eq!(value[1].to_bits(), agreed[1].to_bits());
+        Ok(())
     }
 }
