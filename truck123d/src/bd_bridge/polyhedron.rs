@@ -251,6 +251,30 @@ pub(crate) fn polyhedron_mesh(
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn cube() -> (Vec<[f64; 3]>, Vec<Vec<usize>>) {
         let v = vec![
             [0.0, 0.0, 0.0],
@@ -278,7 +302,7 @@ mod tests {
         let (v, f) = cube();
         assert_eq!(polyhedron_validate(&v, &f), Ok(2));
         let planar = HashSet::new();
-        assert!((polyhedron_volume(&v, &f, &planar).expect("volume") - 1.0).abs() < 1.0e-15);
+        assert!((polyhedron_volume(&v, &f, &planar).must("volume") - 1.0).abs() < 1.0e-15);
     }
 
     #[test]
@@ -296,8 +320,8 @@ mod tests {
             loop_uv: vec![[0.0, 0.0]; 4],
         };
         let curved = curved_face_set(&[binding(1), binding(3), binding(4)]);
-        assert_eq!(polyhedron_mesh(&v, &f, &curved).expect("mesh").len(), 12);
-        let volume = polyhedron_volume(&v, &f, &curved).expect("volume");
+        assert_eq!(polyhedron_mesh(&v, &f, &curved).must("mesh").len(), 12);
+        let volume = polyhedron_volume(&v, &f, &curved).must("volume");
         // The chorded loops add a wedge above the unit cube.
         assert!(volume > 1.0 && volume < 1.25, "{volume}");
     }

@@ -793,6 +793,31 @@ mod tests {
     /// harness-side (`corpus/ttc/door.py`); importing the module is pure
     /// stdlib (the truck alias installs later), so no staged extension module
     /// is needed to pin the shape independently of a full census run.
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn client_guard_marshals_typed_at_the_door() {
         let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
@@ -822,14 +847,14 @@ print(json.dumps(err))
             .arg(script)
             .arg(door_dir)
             .output()
-            .expect("spawn python");
+            .must("spawn python");
         assert!(
             output.status.success(),
             "python failed: {}",
             String::from_utf8_lossy(&output.stderr)
         );
         let err: serde_json::Value =
-            serde_json::from_slice(&output.stdout).expect("door error record json");
+            serde_json::from_slice(&output.stdout).must("door error record json");
         assert_eq!(err["kind"], serde_json::json!("ClientGuard"));
         assert_eq!(err["typed"], serde_json::json!(true));
         assert_eq!(err["guard"], serde_json::json!("_fuse_proud"));

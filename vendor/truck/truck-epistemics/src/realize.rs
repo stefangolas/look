@@ -664,6 +664,30 @@ fn checker_enabled() -> bool {
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn node() -> NodeId {
         NodeId::new([7u8; 32])
     }
@@ -737,10 +761,10 @@ mod tests {
     #[test]
     fn stage_serde_round_trips_and_names_the_link_ids() {
         for stage in STAGES {
-            let text = serde_json::to_string(&stage).expect("stage serializes");
+            let text = serde_json::to_string(&stage).must("stage serializes");
             assert_eq!(text, format!("\"{}\"", stage.id()));
             assert_eq!(
-                serde_json::from_str::<Stage>(&text).expect("re-parses"),
+                serde_json::from_str::<Stage>(&text).must("re-parses"),
                 stage
             );
         }
@@ -749,9 +773,9 @@ mod tests {
     #[test]
     fn backing_serde_round_trips() {
         for backing in [Backing::Disproven, Backing::Inconclusive, Backing::NotBuilt] {
-            let text = serde_json::to_string(&backing).expect("backing serializes");
+            let text = serde_json::to_string(&backing).must("backing serializes");
             assert_eq!(
-                serde_json::from_str::<Backing>(&text).expect("re-parses"),
+                serde_json::from_str::<Backing>(&text).must("re-parses"),
                 backing
             );
         }
@@ -760,9 +784,9 @@ mod tests {
     #[test]
     fn refusal_kind_serde_round_trips_per_variant() {
         for kind in kinds() {
-            let text = serde_json::to_string(&kind).expect("kind serializes");
+            let text = serde_json::to_string(&kind).must("kind serializes");
             assert_eq!(
-                serde_json::from_str::<RefusalKind>(&text).expect("re-parses"),
+                serde_json::from_str::<RefusalKind>(&text).must("re-parses"),
                 kind
             );
         }
@@ -784,13 +808,13 @@ mod tests {
             ),
         ];
         for (kind, expected) in named {
-            assert_eq!(serde_json::to_string(&kind).expect("serializes"), expected);
+            assert_eq!(serde_json::to_string(&kind).must("serializes"), expected);
         }
         assert_eq!(
             serde_json::to_string(&RefusalKind::NotBuilt {
                 link: "R1-leaf".to_string(),
             })
-            .expect("serializes"),
+            .must("serializes"),
             "{\"not_built\":{\"link\":\"R1-leaf\"}}"
         );
     }
@@ -923,7 +947,7 @@ mod tests {
             |_| Ok(6u32),
             |_, _| ClaimVerdict::Proven(()),
         );
-        assert_eq!(result.expect("clean stage succeeds"), 6);
+        assert_eq!(result.must("clean stage succeeds"), 6);
     }
 
     #[test]
@@ -1021,9 +1045,9 @@ mod tests {
             Backing::NotBuilt,
             RefusalKind::ClaimRefuted,
         )));
-        let text = serde_json::to_string(&cause).expect("cause serializes");
-        let again: Cause = serde_json::from_str(&text).expect("cause re-parses");
-        assert_eq!(serde_json::to_string(&again).expect("re-serializes"), text);
+        let text = serde_json::to_string(&cause).must("cause serializes");
+        let again: Cause = serde_json::from_str(&text).must("cause re-parses");
+        assert_eq!(serde_json::to_string(&again).must("re-serializes"), text);
         assert_eq!(format!("{again:?}"), format!("{cause:?}"));
     }
 
@@ -1037,9 +1061,9 @@ mod tests {
             |_, _| ClaimVerdict::Proven(()),
         )
         .expect_err("refuses");
-        let text = serde_json::to_string(&refusal).expect("refusal serializes");
+        let text = serde_json::to_string(&refusal).must("refusal serializes");
         assert_eq!(
-            serde_json::from_str::<Refusal>(&text).expect("re-parses"),
+            serde_json::from_str::<Refusal>(&text).must("re-parses"),
             refusal
         );
     }
