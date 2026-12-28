@@ -94,7 +94,15 @@ impl DegenerateTorus {
     /// Closed-form inverse for a point on the outer sheet, in the carrier's
     /// local frame (the torus centre at the origin, the axis along `z`).
     fn inverse_outer(&self, point: Point3) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.inner.large_radius() + self.inner.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let r = point - self.inner.center();
         let rxy = Vector2::new(r.x, r.y);
         let rho = rxy.magnitude();
@@ -123,7 +131,15 @@ impl DegenerateTorus {
     /// point's azimuth is `u + π`, so `u` is recovered from `atan2(-y, -x)` and
     /// `v` from `atan2(z, -(ρ + R))`.
     fn inverse_inner(&self, point: Point3) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.inner.large_radius() + self.inner.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let r = point - self.inner.center();
         let rxy = Vector2::new(r.x, r.y);
         let rho = rxy.magnitude();
@@ -231,7 +247,15 @@ impl SearchParameter<D2> for DegenerateTorus {
         _: H,
         _trials: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.inner.large_radius() + self.inner.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let (u, v) = match self.select_outer {
             true => self.inverse_outer(point),
             false => self.inverse_inner(point),
@@ -253,7 +277,15 @@ impl SearchNearestParameter<D2> for DegenerateTorus {
         trials: usize,
     ) -> Option<(f64, f64)> {
         // An on-sheet point answers in closed form.
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.inner.large_radius() + self.inner.small_radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         if let Some(uv) = self.search_parameter(point, SPHint2D::None, trials) {
             if ctx.near_pt(self.subs(uv.0, uv.1), point) {
                 // BG-TOL-001: model
