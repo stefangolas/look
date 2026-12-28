@@ -1331,18 +1331,17 @@ type EdgeChord = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>);
 /// marched point, verified to E's band) and on the edge-side face at E's
 /// exact side uv. `None` when E cannot be identified in 3D or a point does
 /// not invert (the caller keeps its own reconstruction).
-#[allow(clippy::too_many_arguments)]
 pub(super) fn table_edge_chord(
     incidence: &super::incidence::Incidence,
     lists: &super::incidence::EdgeLists,
     partner: (usize, u32),
     host_surface: Option<&SharedSurface>,
-    host_points: &[[f64; 2]],
-    edge_points: &[[f64; 2]],
-    canonical: &[[f64; 3]],
-    ids: &[u64],
+    uv_points: (&[[f64; 2]], &[[f64; 2]]),
+    edge_pts: (&[[f64; 3]], &[u64]),
 ) -> Option<EdgeChord> {
     use truck_geometry::prelude::SearchNearestParameter;
+    let (host_points, edge_points) = uv_points;
+    let (canonical, ids) = edge_pts;
     let n = ids.len();
     if n < 2 || host_points.len() != n || edge_points.len() != n || canonical.len() != n {
         return None;

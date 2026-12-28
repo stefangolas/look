@@ -471,17 +471,15 @@ pub(super) fn authored_vertex_map(
 
 /// Fast O(1) canonical identity lookup when the cell vertex's DCEL vertex id is
 /// already known from [`crate::face_arrangement::lift_float_leaves_with_precomputed`].
-#[allow(clippy::too_many_arguments)]
 fn canonical_cell_identity_fast(
     coordinate: [f64; 3],
     position: usize,
     dcel_vertex: Option<usize>,
     authored: &rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
     canonical: &[Option<(u64, [f64; 3])>],
-    leaf: usize,
-    face: u32,
-    on_boundary: bool,
+    location: (usize, u32, bool),
 ) -> (u64, [f64; 3]) {
+    let (leaf, face, on_boundary) = location;
     let bits = bits3(coordinate);
     if let Some(&(identity, point)) = authored.get(&bits) {
         return (identity, point);
@@ -693,46 +691,63 @@ pub(super) fn remap_float_cell(
     }
     remap_float_cell_resolved(
         cell,
-        ids,
-        vertices,
-        dcel_vertices,
-        partners,
-        face_partner,
-        on_boundary,
-        reverse,
-        leaf,
-        face,
+        ResolvedCellVertices {
+            ids,
+            vertices,
+            dcel_vertices,
+        },
+        RemapFaceContext {
+            partners,
+            face_partner,
+            on_boundary,
+            reverse,
+            leaf,
+            face,
+            edge_traces,
+            also_by_pair,
+            shared_edges,
+        },
         conformity,
-        edge_traces,
-        also_by_pair,
-        shared_edges,
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn remap_float_cell_fast(
-    cell: &RegularLeaf,
-    cell_dcel_vertices: &[usize],
-    authored: &rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>,
-    canonical: &[Option<(u64, [f64; 3])>],
-    partners: &BTreeMap<u64, usize>,
+type CellAuthoredMap = rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>;
+type PairLeafSetMap = BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>;
+
+struct ResolvedCellVertices {
+    ids: Vec<u64>,
+    vertices: Vec<[f64; 3]>,
+    dcel_vertices: Vec<Option<usize>>,
+}
+
+#[derive(Clone, Copy)]
+struct RemapFaceContext<'a> {
+    partners: &'a BTreeMap<u64, usize>,
     face_partner: Option<usize>,
-    on_boundary: &[bool],
+    on_boundary: &'a [bool],
     reverse: bool,
     leaf: usize,
     face: u32,
+    edge_traces: Option<&'a PairLeafSetMap>,
+    also_by_pair: &'a PairLeafSetMap,
+    shared_edges: Option<&'a Vec<super::identity_table::SharedEdgeStretch>>,
+}
+
+fn remap_float_cell_fast(
+    cell: &RegularLeaf,
+    cell_dcel_vertices: &[usize],
+    tables: (&CellAuthoredMap, &[Option<(u64, [f64; 3])>]),
+    ctx: RemapFaceContext<'_>,
     conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
-    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
-    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
+    let (authored, canonical) = tables;
     let mut ids = Vec::with_capacity(cell.vertices().len());
     let mut vertices = Vec::with_capacity(cell.vertices().len());
     let mut dcel_vertices: Vec<Option<usize>> = Vec::with_capacity(cell.vertices().len());
     for (position, coordinate) in cell.vertices().iter().enumerate() {
         let dcel_vertex = cell_dcel_vertices.get(position).copied();
         let on_boundary_here = dcel_vertex // @allow(R2-semantic-default): a missing DCEL vertex is not on the boundary, the conservative answer
-            .and_then(|vertex| on_boundary.get(vertex).copied())
+            .and_then(|vertex| ctx.on_boundary.get(vertex).copied())
             .unwrap_or(false);
         let (identity, point) = canonical_cell_identity_fast(
             *coordinate,
@@ -740,9 +755,7 @@ fn remap_float_cell_fast(
             dcel_vertex,
             authored,
             canonical,
-            leaf,
-            face,
-            on_boundary_here,
+            (ctx.leaf, ctx.face, on_boundary_here),
         );
         ids.push(identity);
         vertices.push(point);
@@ -750,39 +763,38 @@ fn remap_float_cell_fast(
     }
     remap_float_cell_resolved(
         cell,
+        ResolvedCellVertices {
+            ids,
+            vertices,
+            dcel_vertices,
+        },
+        ctx,
+        conformity,
+    )
+}
+
+fn remap_float_cell_resolved(
+    cell: &RegularLeaf,
+    resolved: ResolvedCellVertices,
+    ctx: RemapFaceContext<'_>,
+    conformity: &mut SeedConformity,
+) -> Option<RegularLeaf> {
+    let ResolvedCellVertices {
         ids,
         vertices,
         dcel_vertices,
+    } = resolved;
+    let RemapFaceContext {
         partners,
         face_partner,
         on_boundary,
         reverse,
         leaf,
         face,
-        conformity,
         edge_traces,
         also_by_pair,
         shared_edges,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn remap_float_cell_resolved(
-    cell: &RegularLeaf,
-    ids: Vec<u64>,
-    vertices: Vec<[f64; 3]>,
-    dcel_vertices: Vec<Option<usize>>,
-    partners: &BTreeMap<u64, usize>,
-    face_partner: Option<usize>,
-    on_boundary: &[bool],
-    reverse: bool,
-    leaf: usize,
-    face: u32,
-    conformity: &mut SeedConformity,
-    edge_traces: Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
-    also_by_pair: &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
-    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
-) -> Option<RegularLeaf> {
+    } = ctx;
     let loops = cell.loops().to_vec();
     let sources: Vec<CellSegmentSource> = cell
         .segments()
@@ -802,10 +814,8 @@ fn remap_float_cell_resolved(
         .map(|segment| segment.also().clone())
         .collect();
     let mut cursor = 0usize;
-    #[allow(clippy::type_complexity)]
-    let mut loop_edges: Vec<
-        Vec<(usize, usize, CellSegmentSource, bool, Option<usize>, usize)>,
-    > = Vec::new();
+    type LoopEdge = (usize, usize, CellSegmentSource, bool, Option<usize>, usize);
+    let mut loop_edges: Vec<Vec<LoopEdge>> = Vec::new();
     for loop_ in &loops {
         let count = loop_.len();
         let mut edges = Vec::with_capacity(count);
@@ -1387,20 +1397,14 @@ fn float_cover_inner(
             if let Some(chain) = chain {
                 append_certified_fallback(
                     chain,
-                    [left_key, right_key],
-                    [needs_left, needs_right],
-                    &crossed_set,
-                    &mut next_run,
-                    &mut raw_arcs,
-                    leaves,
-                    &surfaces,
-                    &mut residuals,
-                    &trace.seeds,
-                    (left, right),
-                    &mut record,
-                    &mut report,
-                    tau_in,
-                    &mut fallback_ids,
+                    (
+                        [left_key, right_key],
+                        [needs_left, needs_right],
+                        &crossed_set,
+                    ),
+                    (&mut next_run, &mut raw_arcs, &mut residuals),
+                    (leaves, &surfaces, &trace.seeds, tau_in),
+                    (left, right, &mut record, &mut report, &mut fallback_ids),
                 );
             }
         }
@@ -1983,9 +1987,7 @@ fn float_cover_inner(
                                         dcel_vertex,
                                         authored,
                                         &canonical,
-                                        leaf,
-                                        face,
-                                        on_boundary_here,
+                                        (leaf, face, on_boundary_here),
                                     )
                                     .0
                                 })
@@ -2025,18 +2027,19 @@ fn float_cover_inner(
                             remap_float_cell_fast(
                                 cell,
                                 cell_dcel_vertices,
-                                authored,
-                                &canonical,
-                                &partners_by_id,
-                                face_partner,
-                                &on_boundary,
-                                reverse_orientation,
-                                leaf,
-                                face,
+                                (authored, &canonical),
+                                RemapFaceContext {
+                                    partners: &partners_by_id,
+                                    face_partner,
+                                    on_boundary: &on_boundary,
+                                    reverse: reverse_orientation,
+                                    leaf,
+                                    face,
+                                    edge_traces: edge_trace_cells.get(&(leaf, face)),
+                                    also_by_pair: &also_by_pair,
+                                    shared_edges: identity_table.shared_edges.get(&(leaf, face)),
+                                },
                                 &mut out_res.conformity,
-                                edge_trace_cells.get(&(leaf, face)),
-                                &also_by_pair,
-                                identity_table.shared_edges.get(&(leaf, face)),
                             )
                             .map(|cell| cell.with_seed(seed))
                         })

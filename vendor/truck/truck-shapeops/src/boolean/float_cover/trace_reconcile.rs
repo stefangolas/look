@@ -347,17 +347,18 @@ pub(super) fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
 /// other faces are mutually incident to the partner seed's edge. Identity is a
 /// product-space incidence test plus the recorded `tau_in` snap, never a
 /// model-space proximity merge. The representative is the smaller `SeedId::key`.
-#[allow(clippy::type_complexity)]
-pub(super) fn seed_identities(
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    tau_in: f64,
-    stats: &mut SeedConformity,
-) -> (
+pub(in crate::boolean) type SeedIdentityTables = (
     BTreeMap<super::float_trace::SeedId, u64>,
     BTreeMap<super::float_trace::SeedId, [f64; 3]>,
     BTreeMap<super::float_trace::SeedId, usize>,
     BTreeMap<usize, Vec<usize>>,
-) {
+);
+
+pub(super) fn seed_identities(
+    seeds: &[super::float_trace::EdgeFaceSeed],
+    tau_in: f64,
+    stats: &mut SeedConformity,
+) -> SeedIdentityTables {
     seed_identities_with(seeds, tau_in, stats, None, &[])
 }
 
@@ -1008,19 +1009,13 @@ pub(super) enum UnionRule {
     Round,
 }
 
-#[allow(clippy::type_complexity)]
 pub(in crate::boolean) fn seed_identities_with(
     seeds: &[super::float_trace::EdgeFaceSeed],
     tau_in: f64,
     stats: &mut SeedConformity,
     leaves: Option<&[LeafSolid]>,
     distinct: &[(super::float_trace::SeedId, super::float_trace::SeedId)],
-) -> (
-    BTreeMap<super::float_trace::SeedId, u64>,
-    BTreeMap<super::float_trace::SeedId, [f64; 3]>,
-    BTreeMap<super::float_trace::SeedId, usize>,
-    BTreeMap<usize, Vec<usize>>,
-) {
+) -> SeedIdentityTables {
     super::witness::event("ran", "seed_identities_with"); // @witness(ran.seed_identities_with)
     let corner_trace = crate::boolean::diag::on("LOOK_CORNER_EDGE_TRACE");
     let geometric_straight = !crate::boolean::diag::on("LOOK_CARRIER_STRAIGHT_ONLY");
@@ -1779,18 +1774,20 @@ pub(in crate::boolean) fn snap_endpoint_to_side(
     stats.duv_max = stats.duv_max.max(duv);
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(super) fn snap_arc_endpoint(
     leaves: &[LeafSolid],
     key: (usize, u32),
     seed_id: super::float_trace::SeedId,
     uv: &mut [f64; 2],
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    rep_of: &BTreeMap<super::float_trace::SeedId, usize>,
-    members: &BTreeMap<usize, Vec<usize>>,
+    seed_ctx: (
+        &[super::float_trace::EdgeFaceSeed],
+        &BTreeMap<super::float_trace::SeedId, usize>,
+        &BTreeMap<usize, Vec<usize>>,
+    ),
     cache: &mut BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>>,
     stats: &mut SeedConformity,
 ) {
+    let (seeds, rep_of, members) = seed_ctx;
     let Some(&representative) = rep_of.get(&seed_id) else {
         return;
     };
@@ -1969,21 +1966,26 @@ pub(super) struct EdgeArcPiece {
 /// uv on that face is the corner, with an identity and a uv on the host).
 /// The arc point nearest each corner is replaced by the seed. One piece when
 /// there is none, so every arc without such a corner keeps its path.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn split_edge_arc_at_corners(
     leaves: &[LeafSolid],
     (host, partner): ((usize, u32), (usize, u32)),
     side: usize,
     arc: EdgeArcPiece,
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    seeds_on_partner: Option<&[usize]>,
-    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
-    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    seeds_ctx: (
+        &[super::float_trace::EdgeFaceSeed],
+        Option<&[usize]>,
+        &BTreeMap<super::float_trace::SeedId, u64>,
+        &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    ),
     host_surface: Option<&SharedSurface>,
-    vertex_ids: &BTreeMap<(usize, usize), u64>,
-    vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
+    vertices: (
+        &BTreeMap<(usize, usize), u64>,
+        &BTreeMap<(usize, usize), [f64; 3]>,
+    ),
 ) -> Vec<EdgeArcPiece> {
     use truck_geometry::prelude::SearchNearestParameter;
+    let (seeds, seeds_on_partner, seed_ids, seed_models) = seeds_ctx;
+    let (vertex_ids, vertex_points) = vertices;
     let count = arc.left.len();
     if count < 2
         || arc.right.len() != count
@@ -3102,7 +3104,6 @@ pub(super) struct SharedEdgeStations {
 /// Resolves each station against its own authored border segment so multi-
 /// segment rims (e.g. subdivided circles or O-grid caps) match cleanly across
 /// all segments, and returns per-station outcomes, across faces, and switches.
-#[allow(clippy::too_many_arguments)]
 pub(super) fn shared_edge_stations(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
@@ -3790,7 +3791,6 @@ pub(super) fn shared_edge_flip(
     out
 }
 
-#[allow(clippy::too_many_arguments)]
 /// Per face of the other leaf: the boundary 1-cells (unordered identity
 /// pairs) along an authored edge E that the host's chords split, with every
 /// host leaf whose bit flips across that cell.
@@ -5122,9 +5122,7 @@ pub(super) fn trace_face_arcs(
                         arc.pair.0,
                         start,
                         first,
-                        &trace.seeds,
-                        &rep_of,
-                        &members,
+                        (&trace.seeds, &rep_of, &members),
                         &mut corner_cache,
                         conformity,
                     );
@@ -5146,9 +5144,7 @@ pub(super) fn trace_face_arcs(
                         arc.pair.1,
                         start,
                         first,
-                        &trace.seeds,
-                        &rep_of,
-                        &members,
+                        (&trace.seeds, &rep_of, &members),
                         &mut corner_cache,
                         conformity,
                     );
@@ -5172,9 +5168,7 @@ pub(super) fn trace_face_arcs(
                         arc.pair.0,
                         end,
                         last,
-                        &trace.seeds,
-                        &rep_of,
-                        &members,
+                        (&trace.seeds, &rep_of, &members),
                         &mut corner_cache,
                         conformity,
                     );
@@ -5196,9 +5190,7 @@ pub(super) fn trace_face_arcs(
                         arc.pair.1,
                         end,
                         last,
-                        &trace.seeds,
-                        &rep_of,
-                        &members,
+                        (&trace.seeds, &rep_of, &members),
                         &mut corner_cache,
                         conformity,
                     );
@@ -5778,15 +5770,16 @@ pub(super) fn trace_face_arcs(
                     canonical,
                     ids,
                 },
-                &trace.seeds,
-                seeds_by_face.get(&partner).map(Vec::as_slice),
-                &seed_ids,
-                &seed_models,
+                (
+                    &trace.seeds,
+                    seeds_by_face.get(&partner).map(Vec::as_slice),
+                    &seed_ids,
+                    &seed_models,
+                ),
                 surfaces
                     .get(&host)
                     .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
-                &table.vertex_ids,
-                &table.vertex_points,
+                (&table.vertex_ids, &table.vertex_points),
             );
             super::witness::event_if("cover", "edge_arc_split_at_corner", pieces.len() > 1); // @witness(cover.edge_arc_split_at_corner)
             for piece in pieces {
@@ -5830,10 +5823,8 @@ pub(super) fn trace_face_arcs(
                         surfaces
                             .get(&host)
                             .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
-                        host_side,
-                        edge_side_points,
-                        &canonical,
-                        &ids,
+                        (host_side, edge_side_points),
+                        (&canonical, &ids),
                     )
                 } else {
                     None

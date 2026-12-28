@@ -652,22 +652,19 @@ where
 /// from the previous converged step when available. Returns `None` on degenerate
 /// charts, singular/ill-conditioned 3×3 systems, or step-sanity failure so the
 /// caller falls back cleanly to the 4×4 orthogonal-plane corrector.
-#[allow(clippy::too_many_arguments)]
 fn try_monotone_step<S0, S1>(
     left: &S0,
     right: &S1,
-    uv0: [f64; 2],
-    uv1: [f64; 2],
-    point: Point3,
-    tangent: Vector3,
-    step: f64,
-    tau_in: f64,
+    uvs: ([f64; 2], [f64; 2]),
+    step_ctx: (Point3, Vector3, f64, f64),
     cached_ders: Option<[Vector3; 4]>,
 ) -> Option<(Vector4, f64, [Vector3; 4])>
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    let (uv0, uv1) = uvs;
+    let (point, tangent, step, tau_in) = step_ctx;
     let [su0, sv0, su1, sv1] = match cached_ders {
         Some(ders) => ders,
         None => {
@@ -1149,23 +1146,21 @@ where
 
 /// Bisects one step against a domain predicate and returns the last point that
 /// is still inside. The caller uses it to clip a boundary crossing.
-#[allow(clippy::too_many_arguments)]
 fn clip_step<S0, S1>(
     left: &S0,
     right: &S1,
-    previous_uv: ([f64; 2], [f64; 2]),
-    crossed_uv: ([f64; 2], [f64; 2]),
-    previous_point: Point3,
-    crossed_point: Point3,
-    direction: Vector3,
+    uv_bounds: (([f64; 2], [f64; 2]), ([f64; 2], [f64; 2])),
+    points: (Point3, Point3, Vector3),
     inside: &dyn Fn([f64; 2]) -> bool,
-    clip_left: bool,
-    tau_in: f64,
+    side_opts: (bool, f64),
 ) -> Option<([f64; 2], [f64; 2], f64)>
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    let (previous_uv, crossed_uv) = uv_bounds;
+    let (previous_point, crossed_point, direction) = points;
+    let (clip_left, tau_in) = side_opts;
     let chord = crossed_point - previous_point;
     let mut lo = 0.0_f64;
     let mut hi = 1.0_f64;
@@ -1249,22 +1244,17 @@ where
 
 /// Clips a domain-exiting march step to the boundary edge crossed first and
 /// updates the final point and residual before returning the exit `MarchStop`.
-#[allow(clippy::too_many_arguments)]
 fn clip_domain_exit<S0, S1>(
     left: &S0,
     right: &S1,
-    prev_uv: ([f64; 2], [f64; 2]),
-    next_uv: ([f64; 2], [f64; 2]),
-    point: Point3,
-    next_point: Point3,
-    tangent: Vector3,
-    left_out: bool,
-    right_out: bool,
-    inside_left: &dyn Fn([f64; 2]) -> bool,
-    inside_right: &dyn Fn([f64; 2]) -> bool,
-    step: f64,
-    residual: f64,
-    tau_in: f64,
+    uv_bounds: (([f64; 2], [f64; 2]), ([f64; 2], [f64; 2])),
+    step_geom: (Point3, Point3, Vector3, f64, f64, f64),
+    exits: (
+        bool,
+        bool,
+        &dyn Fn([f64; 2]) -> bool,
+        &dyn Fn([f64; 2]) -> bool,
+    ),
     points: &mut [MarchPoint],
     eta: &mut f64,
 ) -> MarchStop
@@ -1272,31 +1262,26 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
+    let (prev_uv, next_uv) = uv_bounds;
+    let (point, next_point, tangent, step, residual, tau_in) = step_geom;
+    let (left_out, right_out, inside_left, inside_right) = exits;
     let partner_first =
         left_out && right_out && !crate::boolean::diag::on("LOOK_MARCH_LEFT_EXIT_FIRST") && {
             let left_clip = clip_step(
                 left,
                 right,
-                prev_uv,
-                next_uv,
-                point,
-                next_point,
-                tangent,
+                (prev_uv, next_uv),
+                (point, next_point, tangent),
                 inside_left,
-                true,
-                tau_in,
+                (true, tau_in),
             );
             let right_clip = clip_step(
                 left,
                 right,
-                prev_uv,
-                next_uv,
-                point,
-                next_point,
-                tangent,
+                (prev_uv, next_uv),
+                (point, next_point, tangent),
                 inside_right,
-                false,
-                tau_in,
+                (false, tau_in),
             );
             match (left_clip, right_clip) {
                 (Some(l), Some(r)) => {
@@ -1322,7 +1307,12 @@ where
     }
     let inside: &dyn Fn([f64; 2]) -> bool = if exit_left { inside_left } else { inside_right };
     if let Some((clipped0, clipped1, clipped_residual)) = clip_step(
-        left, right, prev_uv, next_uv, point, next_point, tangent, inside, exit_left, tau_in,
+        left,
+        right,
+        (prev_uv, next_uv),
+        (point, next_point, tangent),
+        inside,
+        (exit_left, tau_in),
     ) {
         if let Some(last) = points.last_mut() {
             last.uv0 = clipped0;
@@ -1543,12 +1533,8 @@ where
         right,
         start,
         direction,
-        inside_left,
-        inside_right,
-        met_arc,
-        tau_in,
-        config,
-        MarchMode::CofactorPredictor4x4,
+        (inside_left, inside_right, met_arc),
+        (tau_in, config, MarchMode::CofactorPredictor4x4),
     )
 }
 
@@ -1577,32 +1563,28 @@ where
         right,
         start,
         direction,
-        inside_left,
-        inside_right,
-        met_arc,
-        tau_in,
-        config,
-        MarchMode::Monotone3x3,
+        (inside_left, inside_right, met_arc),
+        (tau_in, config, MarchMode::Monotone3x3),
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-fn march_intersection_core<S0, S1>(
+fn march_intersection_core<S0, S1, FL, FR, FM>(
     left: &S0,
     right: &S1,
     start: ([f64; 2], [f64; 2]),
     direction: Vector3,
-    inside_left: impl Fn([f64; 2]) -> bool,
-    inside_right: impl Fn([f64; 2]) -> bool,
-    met_arc: impl Fn(Point3) -> bool,
-    tau_in: f64,
-    config: MarchStepConfig,
-    mode: MarchMode,
+    predicates: (FL, FR, FM),
+    control: (f64, MarchStepConfig, MarchMode),
 ) -> MarchOutcome
 where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
+    FL: Fn([f64; 2]) -> bool,
+    FR: Fn([f64; 2]) -> bool,
+    FM: Fn(Point3) -> bool,
 {
+    let (inside_left, inside_right, met_arc) = predicates;
+    let (tau_in, config, mode) = control;
     crate::boolean::witness::event("m0", "general_ssi_marches"); // @witness(m0.general_ssi_marches)
     let start_uv0 = wrap_periodic(left, start.0);
     let start_uv1 = wrap_periodic(right, start.1);
@@ -1743,12 +1725,8 @@ where
                     None => match try_monotone_step(
                         left,
                         right,
-                        uv0,
-                        uv1,
-                        point,
-                        tangent,
-                        step,
-                        tau_in,
+                        (uv0, uv1),
+                        (point, tangent, step, tau_in),
                         cached_ders,
                     ) {
                         Some((sol, res, next_ders)) => {
@@ -1763,12 +1741,8 @@ where
                 match try_monotone_step(
                     left,
                     right,
-                    uv0,
-                    uv1,
-                    point,
-                    tangent,
-                    step,
-                    tau_in,
+                    (uv0, uv1),
+                    (point, tangent, step, tau_in),
                     cached_ders,
                 ) {
                     Some((sol, res, next_ders)) => {
@@ -1852,18 +1826,9 @@ where
                 clip_domain_exit(
                     left,
                     right,
-                    (uv0, uv1),
-                    (next_uv0, next_uv1),
-                    point,
-                    next_point,
-                    tangent,
-                    left_out,
-                    right_out,
-                    &inside_left,
-                    &inside_right,
-                    step,
-                    residual,
-                    tau_in,
+                    ((uv0, uv1), (next_uv0, next_uv1)),
+                    (point, next_point, tangent, step, residual, tau_in),
+                    (left_out, right_out, &inside_left, &inside_right),
                     &mut points,
                     &mut eta,
                 )
@@ -2032,18 +1997,9 @@ where
             stop = clip_domain_exit(
                 left,
                 right,
-                (uv0, uv1),
-                (next_uv0, next_uv1),
-                point,
-                next_point,
-                tangent,
-                left_out,
-                right_out,
-                &inside_left,
-                &inside_right,
-                step,
-                residual,
-                tau_in,
+                ((uv0, uv1), (next_uv0, next_uv1)),
+                (point, next_point, tangent, step, residual, tau_in),
+                (left_out, right_out, &inside_left, &inside_right),
                 &mut points,
                 &mut eta,
             );
@@ -2693,12 +2649,8 @@ mod tests {
             &first,
             (uv_second, uv_first),
             dir,
-            unit_domain,
-            first_domain,
-            |_| false,
-            0.1,
-            cfg,
-            MarchMode::CofactorPredictor4x4,
+            (unit_domain, first_domain, |_| false),
+            (0.1, cfg, MarchMode::CofactorPredictor4x4),
         );
         assert_eq!(monotone.stop, MarchStop::LeftDomain);
         assert_eq!(four.stop, MarchStop::LeftDomain);
