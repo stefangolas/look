@@ -148,9 +148,15 @@ impl IncludeCurve<BSplineCurve<Point3>> for Cone {
     #[inline(always)]
     fn include(&self, curve: &BSplineCurve<Point3>) -> Outcome<bool> {
         // BG-TOL-001: model-space radial deviation, compared at the model scale.
-        let ctx = ToleranceCtx::unscaled_legacy();
         let r = curve.front() - self.apex();
         let radial = Vector2::new(r.x, r.y).magnitude();
+        let raw_scale = radial.max(r.z.abs());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         Ok(Certified::new(
             curve.is_const() && ctx.is_small_len(radial - r.z.abs() * self.half_angle().tan()),
             Certificate {
@@ -240,11 +246,19 @@ impl SearchParameter<D2> for Cone {
         _: usize,
     ) -> Option<(f64, f64)> {
         // BG-TOL-001: model-space radial deviation, compared at the model scale.
-        let ctx = ToleranceCtx::unscaled_legacy();
         let r = point - self.apex();
         let v = r.z;
         let rxy = Vector2::new(r.x, r.y);
         let radial = rxy.magnitude();
+        let raw_scale = radial.max(r.z.abs());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         if !ctx.is_small_len(radial - r.z.abs() * self.half_angle().tan()) {
             return None;
         }

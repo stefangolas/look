@@ -181,8 +181,16 @@ where
     type Point = P;
     #[inline]
     fn search_parameter<H: Into<SPHint1D>>(&self, pt: P, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let b = self.1 - self.0;
+        let raw_scale = b.magnitude();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let t = (pt - self.0).dot(b) / b.dot(b);
         match ctx.is_small_len((self.subs(t) - pt).magnitude()) {
             // BG-TOL-001: model

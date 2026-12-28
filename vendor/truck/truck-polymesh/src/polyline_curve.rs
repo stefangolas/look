@@ -40,7 +40,6 @@ impl PolylineCurve<Point2> {
     /// assert!(!hexagon.include(p1));
     /// ```
     pub fn include(&self, c: Point2) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let t = 2.0 * std::f64::consts::PI * HashGen::hash1(c);
         let r = Vector2::new(f64::cos(t), f64::sin(t));
         self.iter()
@@ -52,7 +51,7 @@ impl PolylineCurve<Point2> {
                 let s1 = r.x * b.y - r.y * b.x; // v times b
                 let s2 = a.x * b.y - a.y * b.x; // a times b
                 let x = s2 / (s1 - s0);
-                if ctx.is_small_ratio(x) && s0 * s1 < 0.0 {
+                if x.abs() <= TOLERANCE && s0 * s1 < 0.0 {
                     // BG-TOL-001: param
                     None
                 } else if x > 0.0 && s0 <= 0.0 && s1 > 0.0 {
@@ -119,7 +118,6 @@ pub fn include<'a>(
     boundaries: impl IntoIterator<Item = &'a PolylineCurve<Point2>>,
     c: Point2,
 ) -> bool {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let t = 2.0 * std::f64::consts::PI * HashGen::hash1(c);
     let r = Vector2::new(f64::cos(t), f64::sin(t));
     boundaries
@@ -132,7 +130,7 @@ pub fn include<'a>(
             let s1 = r.x * b.y - r.y * b.x; // v times b
             let s2 = a.x * b.y - a.y * b.x; // a times b
             let x = s2 / (s1 - s0);
-            if ctx.is_small_ratio(x) && s0 * s1 < 0.0 {
+            if x.abs() <= TOLERANCE && s0 * s1 < 0.0 {
                 // BG-TOL-001: param
                 None
             } else if x > 0.0 && s0 <= 0.0 && s1 > 0.0 {
@@ -295,7 +293,6 @@ impl<P: Clone> Invertible for PolylineCurve<P> {
 
 impl<P: ControlPoint<f64>> Cut for PolylineCurve<P> {
     fn cut(&mut self, t: f64) -> Self {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if t < 0.0 {
             PolylineCurve(Vec::new())
         } else if t + 1.0 > self.len() as f64 {
@@ -304,7 +301,7 @@ impl<P: ControlPoint<f64>> Cut for PolylineCurve<P> {
             PolylineCurve(v)
         } else {
             let n = t as usize;
-            if ctx.is_small_ratio(t - n as f64) {
+            if (t - n as f64).abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 let mut v = Vec::new();
                 v.extend(&self[n..]);
@@ -329,7 +326,14 @@ where
 {
     type Point = P;
     fn search_parameter<H: Into<SPHint1D>>(&self, point: P, _: H, _: usize) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .0
+            .windows(2)
+            .map(|p| (p[1] - p[0]).magnitude())
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         for (i, p) in self.0.windows(2).enumerate() {
             let a = point - p[0];
             let b = p[1] - p[0];

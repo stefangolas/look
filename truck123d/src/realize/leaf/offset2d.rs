@@ -1489,14 +1489,11 @@ pub fn offset_spline_to_biarcs(
             fit_biarc_recursive(
                 curve,
                 d,
-                s0,
-                s1,
+                (s0, s1),
                 tol,
-                0,
-                max_depth,
+                (0, max_depth),
                 &mut segments,
-                &mut e0,
-                &mut e1,
+                (&mut e0, &mut e1),
             );
         }
     }
@@ -1568,18 +1565,14 @@ fn dist_point_seg(p: P2, seg: Seg) -> f64 {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn fit_biarc_recursive(
     curve: &Spline2,
     d: f64,
-    s0: f64,
-    s1: f64,
+    (s0, s1): (f64, f64),
     tol: f64,
-    depth: usize,
-    max_depth: usize,
+    (depth, max_depth): (usize, usize),
     out: &mut Vec<Seg>,
-    e0_max: &mut f64,
-    e1_max: &mut f64,
+    (e0_max, e1_max): (&mut f64, &mut f64),
 ) {
     let (Some(j0), Some(j1)) = (curve.eval_jet(s0), curve.eval_jet(s1)) else {
         return;
@@ -1620,26 +1613,20 @@ fn fit_biarc_recursive(
         fit_biarc_recursive(
             curve,
             d,
-            s0,
-            sm,
+            (s0, sm),
             tol,
-            depth + 1,
-            max_depth,
+            (depth + 1, max_depth),
             out,
-            e0_max,
-            e1_max,
+            (e0_max, e1_max),
         );
         fit_biarc_recursive(
             curve,
             d,
-            sm,
-            s1,
+            (sm, s1),
             tol,
-            depth + 1,
-            max_depth,
+            (depth + 1, max_depth),
             out,
-            e0_max,
-            e1_max,
+            (e0_max, e1_max),
         );
     }
 }

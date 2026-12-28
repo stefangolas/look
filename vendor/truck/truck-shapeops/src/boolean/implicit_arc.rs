@@ -1074,6 +1074,27 @@ pub fn shadow_compare_arc_midpoints(
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
     use crate::boolean::proc_geom::AnalyticSurface;
 
@@ -1108,11 +1129,11 @@ mod tests {
             right_domain: None,
         };
         let arc = march_procedural_arc(ArcId(1), &dag, cyl, sph, seed_q, 1.0, &cfg)
-            .expect("march closed loop");
+            .must("march closed loop");
         assert!(arc.is_closed_loop(), "expected native ClosedLoop");
 
         // Structural E1 check: left and right pcurves agree to <= 1e-11 everywhere!
-        let shadow = shadow_compare_arc_midpoints(&arc, &dag, 1.0e-12).expect("shadow");
+        let shadow = shadow_compare_arc_midpoints(&arc, &dag, 1.0e-12).must("shadow"); // H-3: unit test tol
         assert!(
             shadow.max_structural_gap < 1.0e-11,
             "E1 gap = {}",
@@ -1120,7 +1141,7 @@ mod tests {
         );
 
         // Verify Tier-3 derived polyline stays within chord tolerance on sphere R=5.
-        let poly = arc.sample_polyline(&dag, 0.01, 1.0e-12).expect("polyline");
+        let poly = arc.sample_polyline(&dag, 0.01, 1.0e-12).must("polyline"); // H-3: unit test tol
         assert!(poly.len() > arc.charts.len());
         for p in &poly {
             assert!((norm(*p) - 5.0).abs() < 1.0e-9);
@@ -1145,7 +1166,7 @@ mod tests {
         };
         let circle =
             march_procedural_arc(ArcId(10), &dag, pl_x, sph, seed_circle, 1.0, &circle_cfg)
-                .expect("march axis-switching loop");
+                .must("march axis-switching loop");
         assert!(circle.is_closed_loop());
         assert!(
             circle.axis_switches >= 4,
@@ -1175,16 +1196,14 @@ mod tests {
         });
         let q0 = [0.4, 3.2, 0.3, 0.7];
         let ev2 =
-            eval_monotone_jet2_dag(&dag, cyl, sph, MonotoneAxis::U0, q0, 1.0e-13).expect("eval2");
+            eval_monotone_jet2_dag(&dag, cyl, sph, MonotoneAxis::U0, q0, 1.0e-13).must("eval2"); // H-3: unit test tol
         let h = 1.0e-5_f64;
         let mut qp = ev2.eval1.q;
         let mut qm = ev2.eval1.q;
         qp[0] += h;
         qm[0] -= h;
-        let ep =
-            solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qp, 1.0e-13).expect("ep");
-        let em =
-            solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qm, 1.0e-13).expect("em");
+        let ep = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qp, 1.0e-13).must("ep"); // H-3: unit test tol
+        let em = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qm, 1.0e-13).must("em"); // H-3: unit test tol
         for k in 0..4 {
             let fd = (ep.deriv_q[k] - em.deriv_q[k]) / (2.0 * h);
             assert!(
@@ -1215,8 +1234,8 @@ mod tests {
             radius: 3.0,
             outward_radial: true,
         });
-        let dom_pl = DomainBox::new([-4.0, 4.0], [-4.0, 4.0]).expect("dom");
-        let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 5.0]).expect("dom");
+        let dom_pl = DomainBox::new([-4.0, 4.0], [-4.0, 4.0]).must("dom");
+        let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 5.0]).must("dom");
         let cfg = ProceduralMarchConfig {
             step_length: 0.5,
             max_steps: 20,
@@ -1225,14 +1244,14 @@ mod tests {
             right_domain: Some(dom_cyl),
         };
         let arc = march_procedural_arc(ArcId(2), &dag, pl, cyl, [3.0, 0.0, 0.0, 2.0], 1.0, &cfg)
-            .expect("march open");
+            .must("march open");
         assert!(!arc.is_closed_loop());
         assert!(arc
             .validate_containment(&dag, dom_pl, dom_cyl, 1.0e-6, 1.0e-12)
             .is_ok());
 
         // Tighter domain must cleanly trigger DomainContainmentViolation.
-        let tight_cyl = DomainBox::new([0.0, 0.5], [0.0, 5.0]).expect("tight");
+        let tight_cyl = DomainBox::new([0.0, 0.5], [0.0, 5.0]).must("tight");
         assert!(matches!(
             arc.validate_containment(&dag, dom_pl, tight_cyl, 1.0e-6, 1.0e-12),
             Err(ImplicitArcError::DomainContainmentViolation { side: 1, .. })

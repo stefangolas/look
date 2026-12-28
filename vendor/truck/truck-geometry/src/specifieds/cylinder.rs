@@ -134,7 +134,13 @@ impl IncludeCurve<BSplineCurve<Point3>> for Cylinder {
     #[inline(always)]
     fn include(&self, curve: &BSplineCurve<Point3>) -> Outcome<bool> {
         // BG-TOL-001: model-space radial deviation, compared at the model scale.
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         let radial = {
             let r = curve.front() - self.center();
             Vector2::new(r.x, r.y).magnitude()
@@ -223,7 +229,15 @@ impl SearchParameter<D2> for Cylinder {
         _: usize,
     ) -> Option<(f64, f64)> {
         // BG-TOL-001: model-space radial deviation, compared at the model scale.
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let raw_scale = self.radius();
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let r = point - self.center();
         let rxy = Vector2::new(r.x, r.y);
         let radial = rxy.magnitude();

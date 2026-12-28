@@ -704,6 +704,27 @@ fn torus_cylinder(
 
 #[cfg(test)]
 mod tests {
+    trait TestExpect<T> {
+        fn must(self, msg: &str) -> T;
+    }
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     use super::*;
 
     fn plane(o: [f64; 3], n: [f64; 3]) -> FaceCarrier {
@@ -926,7 +947,7 @@ mod tests {
             provenance: WitnessProvenance::BlendSpring,
         };
         let a = [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
-        let t = w.transported(a, [1.0, 1.0, 1.0]).expect("invertible");
+        let t = w.transported(a, [1.0, 1.0, 1.0]).must("invertible");
         let ContactRestriction::Curve { points, closed } = &t.restriction else {
             panic!()
         };
@@ -935,7 +956,7 @@ mod tests {
         assert_eq!(t.sidedness, Sidedness::Touching);
         assert!(t.residual <= 1.0e-10 * 12.0f64.sqrt() + 1e-24);
         assert!(w.transported([[1.0, 0.0, 0.0]; 3], [0.0; 3]).is_none());
-        let r = w.restricted(1..3).expect("restricts");
+        let r = w.restricted(1..3).must("restricts");
         let ContactRestriction::Curve { points, closed } = &r.restriction else {
             panic!()
         };

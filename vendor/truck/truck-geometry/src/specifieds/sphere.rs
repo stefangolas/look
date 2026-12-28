@@ -23,8 +23,16 @@ impl Sphere {
     /// Returns whether the point `pt` is on sphere
     #[inline(always)]
     pub fn include(&self, pt: Point3) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
-        ctx.is_small_len(self.center.distance(pt) - self.radius) // BG-TOL-001: model
+        let scale = if self.radius.is_finite() && self.radius > 0.0 {
+            self.radius.max(1.0)
+        } else {
+            1.0
+        };
+        let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return false;
+        };
+        ctx.value
+            .is_small_len(self.center.distance(pt) - self.radius) // BG-TOL-001: model
     }
 }
 
@@ -170,8 +178,15 @@ impl ParameterDivision2D for Sphere {
         (urange, vrange): ((f64, f64), (f64, f64)),
         tol: f64,
     ) -> (Vec<f64>, Vec<f64>) {
-        let ctx = ToleranceCtx::unscaled_legacy();
-        let tol = tol.max(ctx.length_margin()); // BG-TOL-001: model
+        let scale = if self.radius.is_finite() && self.radius > 0.0 {
+            self.radius.max(1.0)
+        } else {
+            1.0
+        };
+        let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return (Vec::new(), Vec::new());
+        };
+        let tol = tol.max(ctx.value.length_margin()); // BG-TOL-001: model
         nonpositive_tolerance!(tol);
         // A tolerance coarser than the sphere is a meaningful request rather
         // than a caller error: a tolerance derived from the extent of a whole
@@ -209,7 +224,14 @@ impl SearchParameter<D2> for Sphere {
         hint: H,
         _: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = if self.radius.is_finite() && self.radius > 0.0 {
+            self.radius.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let radius = point - self.center;
         // FIXME(BG-TOL-001): squared order -- both sides are length squared and tau_rep is first order
         if (self.radius * self.radius).near(&radius.magnitude2()) {
@@ -244,7 +266,14 @@ impl SearchNearestParameter<D2> for Sphere {
         _: H,
         _: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = if self.radius.is_finite() && self.radius > 0.0 {
+            self.radius.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let radius = point - self.center;
         if ctx.is_small_len(radius.magnitude()) {
             return None;
