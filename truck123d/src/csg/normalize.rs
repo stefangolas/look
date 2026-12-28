@@ -969,6 +969,30 @@ mod tests {
     use crate::csg::{Csg, NodeId, NotBuilt, Recipe};
     use crate::facade::ModeValue;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn part(solid: SolidSpec, x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
@@ -1014,7 +1038,7 @@ mod tests {
             ),
             part(sphere(1.0), 6.0),
         );
-        let csg = normalize_tree(&tree).expect("a three-leaf union normalizes");
+        let csg = normalize_tree(&tree).must("a three-leaf union normalizes");
         match csg {
             Csg::Op { f, args, .. } => {
                 assert_eq!(args.len(), 3, "one Op over all three leaves");
@@ -1034,7 +1058,7 @@ mod tests {
             part(sphere(2.0), 0.0),
             part(sphere(1.0), 0.0),
         );
-        let csg = normalize_tree(&tree).expect("a difference normalizes");
+        let csg = normalize_tree(&tree).must("a difference normalizes");
         match csg {
             Csg::Op { args, .. } => assert_eq!(args.len(), 2),
             Csg::Leaf { .. } | Csg::Compound { .. } => panic!("expected an Op"),
@@ -1049,7 +1073,7 @@ mod tests {
             edges: Vec::new(),
         };
         let tree = TreeNode::Fillet { fillet: row };
-        let csg = normalize_tree(&tree).expect("a fillet of a part normalizes");
+        let csg = normalize_tree(&tree).must("a fillet of a part normalizes");
         match csg {
             Csg::Leaf { recipe, .. } => {
                 assert!(matches!(recipe, Recipe::Filleted { .. }));
@@ -1099,8 +1123,8 @@ mod tests {
             part(sphere(1.0), 0.0),
             part(sphere(1.0), 3.0),
         );
-        let a = normalize_tree(&tree).expect("normalizes");
-        let b = normalize_tree(&tree).expect("normalizes again");
+        let a = normalize_tree(&tree).must("normalizes");
+        let b = normalize_tree(&tree).must("normalizes again");
         assert_eq!(node_id(&a), node_id(&b), "the same tree hashes to one id");
 
         let other = normalize_tree(&boolean(
@@ -1108,7 +1132,7 @@ mod tests {
             part(sphere(1.0), 0.0),
             part(sphere(2.0), 3.0),
         ))
-        .expect("normalizes");
+        .must("normalizes");
         assert_ne!(
             node_id(&a),
             node_id(&other),

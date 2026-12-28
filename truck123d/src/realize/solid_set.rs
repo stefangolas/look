@@ -1559,9 +1559,33 @@ mod tests {
     use crate::csg;
     use crate::realize::{Stage, realize_solid_set, realize_tree};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn member_workers_decide_under_the_callers_policy() {
-        let policy = truck_epistemics::Policy::with_budget(0.003).expect("a valid budget");
+        let policy = truck_epistemics::Policy::with_budget(0.003).must("a valid budget");
         let items: Vec<usize> = (0..16).collect();
         let seen = truck_epistemics::with_construction_policy(policy, || {
             member_map(&items, |_| {
@@ -1588,15 +1612,15 @@ mod tests {
             .join("fixtures")
             .join("cylinder_tangent_plane_cut.tree.json");
         let tree: TreeNode =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree");
-        let set = realize_tree(&tree).expect("the fixture constructs");
+            serde_json::from_str(&std::fs::read_to_string(&path).must("fixture")).must("tree");
+        let set = realize_tree(&tree).must("the fixture constructs");
         let realized = set.members()[0].realized();
         let original = crate::realize::realized_member_facts(realized);
         assert!(realized.result_table().is_some());
         assert!(original.edges > 0);
         for axis in 0..3 {
             let mirrored = transform_realized(realized, SymmetryOp::mirror(axis))
-                .expect("the mirror transforms");
+                .must("the mirror transforms");
             let facts = crate::realize::realized_member_facts(&mirrored);
             assert_eq!(facts.edges, original.edges, "axis {axis}");
             assert!(
@@ -1642,7 +1666,7 @@ mod tests {
     #[test]
     fn compound_members_are_bit_identical_to_standalone_realization() {
         let tree = group(vec![box_at(0.0), box_at(3.0)]);
-        let csg = csg::normalize_tree(&tree).expect("the two-member tree normalizes");
+        let csg = csg::normalize_tree(&tree).must("the two-member tree normalizes");
         let members = match &csg {
             Csg::Compound { members, .. } => members,
             Csg::Leaf { .. } | Csg::Op { .. } => panic!("a group normalizes to a Compound"),
@@ -1653,7 +1677,7 @@ mod tests {
             "both recorded members survive normalization"
         );
 
-        let set = realize_solid_set(&csg).expect("both analytic members construct");
+        let set = realize_solid_set(&csg).must("both analytic members construct");
         assert_eq!(set.len(), 2, "the set carries one solid per member");
         assert_eq!(
             set.inter_member_evidence(),
@@ -1663,7 +1687,7 @@ mod tests {
 
         for (member, standalone_csg) in set.members().iter().zip(members) {
             let standalone = crate::realize::realize_csg(standalone_csg)
-                .expect("the member constructs standalone");
+                .must("the member constructs standalone");
             assert_eq!(
                 member.node(),
                 crate::realize::node_of_csg(standalone_csg),
@@ -1683,9 +1707,9 @@ mod tests {
     #[test]
     fn singleton_sets_preserve_the_single_solid_result() {
         let tree = box_at(0.0);
-        let csg = csg::normalize_tree(&tree).expect("the analytic box normalizes");
-        let standalone = crate::realize::realize_csg(&csg).expect("the box constructs");
-        let set = realize_tree(&tree).expect("the box constructs through the tree entry");
+        let csg = csg::normalize_tree(&tree).must("the analytic box normalizes");
+        let standalone = crate::realize::realize_csg(&csg).must("the box constructs");
+        let set = realize_tree(&tree).must("the box constructs through the tree entry");
         assert_eq!(set.len(), 1, "a leaf row is a singleton set");
         assert_eq!(
             set.witness(),
@@ -1704,9 +1728,9 @@ mod tests {
     #[test]
     fn member_order_is_recorded_and_deterministic() {
         let tree = group(vec![box_at(0.0), box_at(2.0), box_at(4.0)]);
-        let csg = csg::normalize_tree(&tree).expect("the three-member tree normalizes");
-        let first = realize_solid_set(&csg).expect("the members construct");
-        let second = realize_solid_set(&csg).expect("the second run constructs");
+        let csg = csg::normalize_tree(&tree).must("the three-member tree normalizes");
+        let first = realize_solid_set(&csg).must("the members construct");
+        let second = realize_solid_set(&csg).must("the second run constructs");
         assert_eq!(first, second, "two runs are bitwise identical (I4)");
 
         let recorded: Vec<[u8; 32]> = match &csg {
@@ -1739,9 +1763,9 @@ mod tests {
             .join("f1")
             .join("fixtures")
             .join("track_rod_left.json");
-        let text = std::fs::read_to_string(&path).expect("the track_rod_left fixture is readable");
+        let text = std::fs::read_to_string(&path).must("the track_rod_left fixture is readable");
         let tree: TreeNode =
-            serde_json::from_str(&text).expect("the recorded track_rod_left tree parses");
+            serde_json::from_str(&text).must("the recorded track_rod_left tree parses");
         match realize_tree(&tree) {
             Ok(set) => {
                 assert_eq!(set.len(), 5, "the recorded top group has five members");

@@ -2045,6 +2045,30 @@ mod tests {
     use super::*;
     use truck_epistemics::realize::ClaimVerdict;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn square() -> Vec<ProfileEdge> {
         vec![
             ProfileEdge::Line {
@@ -2073,7 +2097,7 @@ mod tests {
             amount: 2.0,
             both: false,
         };
-        let b = build(&spec).expect("prism builds");
+        let b = build(&spec).must("prism builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
         assert_eq!(b.k.faces.len(), 6, "four walls and two polygon caps");
@@ -2089,7 +2113,7 @@ mod tests {
             amount: 1.0,
             both: true,
         };
-        let b = build(&spec).expect("prism builds");
+        let b = build(&spec).must("prism builds");
         assert!((b.k.signed_volume() - 8.0).abs() < 1e-9);
         assert_eq!(contains(&spec, [0.0, 0.0, 0.0]), Some(true));
     }
@@ -2105,7 +2129,7 @@ mod tests {
             amount: 2.0,
             both: true,
         };
-        let b = build(&spec).expect("circular prism builds");
+        let b = build(&spec).must("circular prism builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
         let steps = RING_SEGMENTS as f64;
@@ -2158,8 +2182,8 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement");
-        let leaf = super::super::build_leaf(&recipe, &place).expect("the sill leaf builds");
+        .must("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).must("the sill leaf builds");
         assert_eq!(leaf.boundary().faces().len(), 8);
 
         // The four side quads are all-Line quads; the four cap triangles carry
@@ -2177,7 +2201,7 @@ mod tests {
         }
 
         let leaves = std::slice::from_ref(&leaf);
-        let contacts = nary_contact(leaves).expect("the sill leaf reaches R2");
+        let contacts = nary_contact(leaves).must("the sill leaf reaches R2");
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert_eq!(cover.regular().len(), 8);
@@ -2192,7 +2216,7 @@ mod tests {
             );
         }
         truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
-            .expect("the complete sill cover splits");
+            .must("the complete sill cover splits");
     }
 
     /// RZ-70 stage 2: the recorded `_sill_cutter` trim composition realizes the
@@ -2219,7 +2243,7 @@ mod tests {
         let text =
             std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         let TreeNode::Part { part } =
-            serde_json::from_str::<TreeNode>(&text).expect("a recorded sill part")
+            serde_json::from_str::<TreeNode>(&text).must("a recorded sill part")
         else {
             panic!("the sill fixture is not a single part");
         };
@@ -2229,9 +2253,9 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement");
+        .must("identity placement");
 
-        let local = super::super::build_local(&recipe).expect("the trimmed sill builds");
+        let local = super::super::build_local(&recipe).must("the trimmed sill builds");
         let volume = local.k.signed_volume();
         assert!(
             (volume - 1_556_085_548.782_222).abs() <= 1.0e-6 * volume.abs().max(1.0),
@@ -2239,7 +2263,7 @@ mod tests {
         );
         assert!(volume >= local.volume[0] && volume <= local.volume[1]);
 
-        let leaf = super::super::build_leaf(&recipe, &place).expect("the trimmed sill leaf");
+        let leaf = super::super::build_leaf(&recipe, &place).must("the trimmed sill leaf");
         assert_eq!(leaf.boundary().faces().len(), 143);
         assert_eq!(leaf.boundary().vertices().len(), 98);
         for face in 0..49usize {
@@ -2261,7 +2285,7 @@ mod tests {
         }
 
         let leaves = std::slice::from_ref(&leaf);
-        let contacts = nary_contact(leaves).expect("the trimmed sill reaches R2");
+        let contacts = nary_contact(leaves).must("the trimmed sill reaches R2");
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert_eq!(cover.regular().len(), 143);
@@ -2276,9 +2300,9 @@ mod tests {
             );
         }
         truck_shapeops::boolean::nsplit::nary_split(leaves, &contacts)
-            .expect("the complete trimmed sill cover splits");
+            .must("the complete trimmed sill cover splits");
 
-        let again = super::super::build_leaf(&recipe, &place).expect("rebuilt");
+        let again = super::super::build_leaf(&recipe, &place).must("rebuilt");
         assert_eq!(
             again.witness(),
             leaf.witness(),
@@ -2300,8 +2324,8 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement");
-        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        .must("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).must("leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }

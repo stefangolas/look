@@ -1623,6 +1623,30 @@ mod tests {
     use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
     use truck_shapeops::boolean::nary::realize_nary;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn make_box_leaf(cx: f64, cy: f64, cz: f64, hx: f64, hy: f64, hz: f64) -> LeafSolid {
         let rmf = compute_rmf(
             &[[cx, cy, cz - hz], [cx, cy, cz + hz]],
@@ -1630,9 +1654,9 @@ mod tests {
             Some([1.0, 0.0, 0.0]),
             HolonomyPolicy::Open,
         )
-        .expect("box rmf");
+        .must("box rmf");
         let prof = vec![[-hx, -hy], [hx, -hy], [hx, hy], [-hx, hy]];
-        build_centerline_loft_leaf(&prof, &rmf, false).expect("box leaf")
+        build_centerline_loft_leaf(&prof, &rmf, false).must("box leaf")
     }
 
     #[test]
@@ -1656,7 +1680,7 @@ mod tests {
             }]),
             1.0e-6,
         )
-        .expect("explicit anchor succeeds");
+        .must("explicit anchor succeeds");
         assert_eq!(sol.sections, vec![(1, true)]);
 
         // Asymmetric square shifted by 2 resolves uniquely to shift 2.
@@ -1672,7 +1696,7 @@ mod tests {
             [0.0, 0.0, 1.0],
             [2.0, 0.0, 1.0],
         ];
-        let sol2 = resolve_correspondence(&sq0, &[sq1], None, 1.0e-6).expect("unique shift");
+        let sol2 = resolve_correspondence(&sq0, &[sq1], None, 1.0e-6).must("unique shift");
         assert_eq!(sol2.sections, vec![(2, false)]);
     }
 
@@ -1689,14 +1713,14 @@ mod tests {
                 [4.0, 0.0, 1.0, 1.0],
             ],
         )
-        .expect("curve");
+        .must("curve");
         let a = [0.0, 0.3, 0.75, 1.0];
         let b = [0.0, 0.5, 0.8, 1.0];
-        let c_phi = reparameterize_piecewise_affine(&c, &a, &b).expect("reparam");
+        let c_phi = reparameterize_piecewise_affine(&c, &a, &b).must("reparam");
         assert_eq!(c_phi.degree, c.degree);
         for (&ai, &bi) in a.iter().zip(b.iter()) {
-            let p_orig = c.eval(ai).expect("orig");
-            let p_new = c_phi.eval(bi).expect("new");
+            let p_orig = c.eval(ai).must("orig");
+            let p_new = c_phi.eval(bi).must("new");
             assert!(norm(sub(p_orig, p_new)) < 1.0e-12);
         }
         // Check interior points along each affine segment.
@@ -1705,8 +1729,8 @@ mod tests {
                 let s = k as f64 / 4.0;
                 let bt = b[seg] + s * (b[seg + 1] - b[seg]);
                 let at = a[seg] + s * (a[seg + 1] - a[seg]);
-                let p_orig = c.eval(at).expect("orig");
-                let p_new = c_phi.eval(bt).expect("new");
+                let p_orig = c.eval(at).must("orig");
+                let p_new = c_phi.eval(bt).must("new");
                 assert!(norm(sub(p_orig, p_new)) < 1.0e-12);
             }
         }
@@ -1723,7 +1747,7 @@ mod tests {
             pts.push([3.0 * t.cos(), 3.0 * t.sin(), 1.5 * t]);
             tans.push([-3.0 * t.sin(), 3.0 * t.cos(), 1.5]);
         }
-        let rmf = compute_rmf(&pts, &tans, None, HolonomyPolicy::Open).expect("rmf");
+        let rmf = compute_rmf(&pts, &tans, None, HolonomyPolicy::Open).must("rmf");
         assert!(rmf.max_ortho_error < 1.0e-13);
 
         // Non-planar closed space curve with nonzero torsion/holonomy (trefoil-like loop).
@@ -1760,14 +1784,14 @@ mod tests {
             None,
             HolonomyPolicy::DistributeLinearTwist,
         )
-        .expect("distribute twist");
+        .must("distribute twist");
         let u_start = distributed.frames[0].u_axis;
         let u_end = distributed.frames[n_cl - 1].u_axis;
         assert!(norm(sub(u_start, u_end)) < 1.0e-12);
 
         // Build curved RMF centerline loft and subtract a box via R2-R6 Boolean!
         let profile = vec![[-0.4, -0.4], [0.4, -0.4], [0.4, 0.4], [-0.4, 0.4]];
-        let leaf = build_centerline_loft_leaf(&profile, &rmf, false).expect("rmf leaf");
+        let leaf = build_centerline_loft_leaf(&profile, &rmf, false).must("rmf leaf");
         let cutter = make_box_leaf(0.0, 3.0, 2.35, 1.5, 1.5, 1.5);
         let diff = BoolFn::new(Expr::And(vec![
             Expr::Var(0),
@@ -1798,7 +1822,7 @@ mod tests {
                 let z1 = z_fn(1.0, v);
                 let zc = 2.0 * zm - 0.5 * (z0 + z1);
                 HomCurve::from_points(2, qk.clone(), &[[0.0, v, z0], [0.5, v, zc], [1.0, v, z1]])
-                    .expect("profile")
+                    .must("profile")
             })
             .collect();
         let guides: Vec<HomCurve> = stations_u
@@ -1809,7 +1833,7 @@ mod tests {
                 let z1 = z_fn(u, 1.0);
                 let zc = 2.0 * zm - 0.5 * (z0 + z1);
                 HomCurve::from_points(2, qk.clone(), &[[u, 0.0, z0], [u, 0.5, zc], [u, 1.0, z1]])
-                    .expect("guide")
+                    .must("guide")
             })
             .collect();
 
@@ -1820,21 +1844,21 @@ mod tests {
             &stations_v,
             CrossingPolicy::Strict { tol: 1.0e-9 },
         )
-        .expect("gordon surface");
+        .must("gordon surface");
         assert!(report.denominator_certified_positive);
         assert!(report.max_crossing_gap < 1.0e-12);
         // Verify exact interpolation of every profile AND every guide!
         for &v in &stations_v {
             for k in 0..=8 {
                 let u = k as f64 / 8.0;
-                let p = net.eval_uv([u, v]).expect("eval");
+                let p = net.eval_uv([u, v]).must("eval");
                 assert!((p[2] - z_fn(u, v)).abs() < 1.0e-11);
             }
         }
         for &u in &stations_u {
             for k in 0..=8 {
                 let v = k as f64 / 8.0;
-                let p = net.eval_uv([u, v]).expect("eval");
+                let p = net.eval_uv([u, v]).must("eval");
                 assert!((p[2] - z_fn(u, v)).abs() < 1.0e-11);
             }
         }
@@ -1882,8 +1906,8 @@ mod tests {
         // Metamorphic test: redundant knot insertion on a profile leaves the Gordon
         // surface pointwise identical!
         let mut knot_profs = profiles.clone();
-        knot_profs[0].insert_knot(0.25).expect("insert knot");
-        knot_profs[2].insert_knot(0.75).expect("insert knot");
+        knot_profs[0].insert_knot(0.25).must("insert knot");
+        knot_profs[2].insert_knot(0.75).must("insert knot");
         let (net_k, _) = gordon_surface(
             &knot_profs,
             &guides,
@@ -1891,12 +1915,12 @@ mod tests {
             &stations_v,
             CrossingPolicy::Strict { tol: 1.0e-9 },
         )
-        .expect("gordon with redundant knots");
+        .must("gordon with redundant knots");
         for iu in 0..=4 {
             for iv in 0..=4 {
                 let uv = [iu as f64 / 4.0, iv as f64 / 4.0];
-                let p0 = net.eval_uv(uv).expect("p0");
-                let p1 = net_k.eval_uv(uv).expect("p1");
+                let p0 = net.eval_uv(uv).must("p0");
+                let p1 = net_k.eval_uv(uv).must("p1");
                 assert!(norm(sub(p0, p1)) < 1.0e-11);
             }
         }
@@ -1925,7 +1949,7 @@ mod tests {
                         2.0 * m[1] - 0.5 * (a[1] + b[1]),
                         2.0 * m[2] - 0.5 * (a[2] + b[2]),
                     ];
-                    HomCurve::from_points(2, qk.clone(), &[a, c, b]).expect("side prof")
+                    HomCurve::from_points(2, qk.clone(), &[a, c, b]).must("side prof")
                 })
                 .collect();
             let g_fam: Vec<HomCurve> = stations_u
@@ -1939,7 +1963,7 @@ mod tests {
                         2.0 * m[1] - 0.5 * (a[1] + b[1]),
                         2.0 * m[2] - 0.5 * (a[2] + b[2]),
                     ];
-                    HomCurve::from_points(2, qk.clone(), &[a, c, b]).expect("side guide")
+                    HomCurve::from_points(2, qk.clone(), &[a, c, b]).must("side guide")
                 })
                 .collect();
             let (panel_net, rep) = gordon_surface(
@@ -1949,11 +1973,11 @@ mod tests {
                 &stations_v,
                 CrossingPolicy::Strict { tol: 1.0e-9 },
             )
-            .expect("panel");
+            .must("panel");
             assert!(rep.denominator_certified_positive);
             panels.push(panel_net);
         }
-        let gordon_leaf = build_gordon_solid_leaf(&panels).expect("gordon solid");
+        let gordon_leaf = build_gordon_solid_leaf(&panels).must("gordon solid");
         let cutter = make_box_leaf(0.0, 0.0, 1.5, 0.5, 2.0, 0.5);
         let diff = BoolFn::new(Expr::And(vec![
             Expr::Var(0),
