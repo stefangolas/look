@@ -55,7 +55,7 @@ use truck_base::evidence::{
     Budget, Certificate, Certified, Collapse, CollapseReason, ContradictionWitness, EnvelopeCase,
     Margin, Method, Modulus, Outcome, Prop, PropMap, Refusal, Truth,
 };
-use truck_geometry::arrange::{arrange, ArrRegion, Arrangement};
+use truck_geometry::arrange::{arrange_float, ArrRegion, Arrangement};
 use truck_geometry::recognize::{recognize_curve, recognize_surface, CanonicalCarrierWitness};
 use truck_geotrait::ParametricCurve;
 
@@ -251,7 +251,7 @@ fn extrude_interval(
     let top_arranged: Option<Certified<Arrangement>> = if d == 0.0 {
         None
     } else {
-        match arrange(&offset_profile, None) {
+        match arrange_float(&offset_profile, None) {
             Ok(ok) => Some(ok),
             // An arrangement refusal of the offset profile (e.g. the
             // exactly-collinear inset) is a topology event of the offset.
@@ -770,11 +770,14 @@ fn extrude_interval(
     props.set(Prop::CoedgePairing, Truth::True);
     props.set(Prop::VertexLink, Truth::True);
     props.set(Prop::AnalyticCarrier, Truth::True);
+    let method = top_arranged
+        .as_ref()
+        .map_or(Method::Exact, |arranged| arranged.cert.method);
     Ok(Certified::new(
         solid,
         Certificate {
             props,
-            method: Method::Exact,
+            method,
             budget_left: Budget::new(0, 0, 0),
             margin: Margin::UNBOUNDED,
             modulus: Modulus::Unbounded,
@@ -2005,5 +2008,28 @@ mod tests {
             );
         }
         assert_shell_closes(&solid);
+    }
+
+    #[test]
+    fn non_dyadic_taper_angle_extrudes_closed_frustum() -> Result<(), String> {
+        let (profile, arrangement) = rect_profile(3.0);
+        let taper = 15.0_f64.to_radians();
+        let d = taper.tan();
+        let certified = extrude_profile_taper(&profile, &arrangement, 1.0, taper)
+            .map_err(|e| format!("non_dyadic_taper_angle_extrudes_closed_frustum: {e:?}"))?;
+        assert_eq!(certified.cert.method, Method::Float);
+        let solid = certified.value;
+        let top = cap_at(&solid, 1.0).ok_or_else(|| "expected a top cap on z = 1".to_string())?;
+        let top_pts = face_corner_points(&top);
+        assert_eq!(top_pts.len(), 4);
+        let expected_top = [(d, d), (d, 3.0 - d), (3.0 - d, d), (3.0 - d, 3.0 - d)];
+        for (p, (x, y)) in top_pts.iter().zip(expected_top.iter()) {
+            assert!(
+                (p.x - x).abs() <= TOLERANCE && (p.y - y).abs() <= TOLERANCE && p.z == 1.0,
+                "top corner {p:?} is not the expected inset corner ({x}, {y})"
+            );
+        }
+        assert_shell_closes(&solid);
+        Ok(())
     }
 }

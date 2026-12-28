@@ -192,7 +192,21 @@ pub fn arrange(
     if let Some(violation) = dyadic_lattice_preflight(profile) {
         return Err(violation);
     }
-    arrange_inner(profile, domain).map_err(ArrangeError::Kernel)
+    arrange_inner(profile, domain, false).map_err(ArrangeError::Kernel)
+}
+
+/// Builds the planar arrangement using exact dyadic intersections where
+/// representable and falling back to `f64` carrier intersections when a
+/// crossing is non-dyadic or overflows intermediate `i128` arithmetic.
+///
+/// The returned certificate preserves the exact grade: `Method::Exact` if every
+/// carrier intersection remained dyadic-exact, or `Method::Float` if any
+/// intersection used floating-point arithmetic.
+pub fn arrange_float(
+    profile: &[Curve],
+    domain: Option<BoundingBox<Point2>>,
+) -> Outcome<Arrangement> {
+    arrange_inner(profile, domain, true)
 }
 
 /// The dyadic-lattice preflight of [`arrange`].
@@ -272,6 +286,7 @@ fn approximate_crossing(a: &Carrier2D, b: &Carrier2D) -> Point2 {
 fn arrange_inner(
     profile: &[Curve],
     domain: Option<BoundingBox<Point2>>,
+    allow_float: bool,
 ) -> S1Result<Certified<Arrangement>> {
     // Stage 1 — recognition, the z = 0 plane, and the loop structure.
     let mut carriers = Vec::with_capacity(profile.len());
@@ -318,6 +333,7 @@ fn arrange_inner(
     // self-intersecting single loop, refused. The split parameters and points
     // are exact (dyadic) or an honest refusal.
     let mut splits: Vec<Vec<(f64, Point3)>> = vec![Vec::new(); profile.len()];
+    let mut used_float = false;
     for i in 0..profile.len() {
         for j in (i + 1)..profile.len() {
             let ci = match carriers.get(i) {
@@ -328,7 +344,8 @@ fn arrange_inner(
                 Some(c) => c,
                 None => continue,
             };
-            let contacts = intersect(ci, cj)?;
+            let (contacts, pair_used_float) = intersect_with_mode(ci, cj, allow_float)?;
+            used_float |= pair_used_float;
             let same_chain = chain_of.get(i) == chain_of.get(j);
             for (ti, tj, pt) in contacts {
                 let int_i = interior_param(ci, ti);
@@ -542,7 +559,11 @@ fn arrange_inner(
         arrangement,
         Certificate {
             props,
-            method: Method::Exact,
+            method: if used_float {
+                Method::Float
+            } else {
+                Method::Exact
+            },
             budget_left: Budget::new(0, 0, 0),
             margin: Margin::UNBOUNDED,
             modulus: Modulus::Unbounded,
@@ -1527,27 +1548,206 @@ fn f64_bits(x: f64) -> u64 {
 /// parameter). A contact the predicates cannot certify — a non-dyadic
 /// crossing parameter or an overlapping collinear pair — is a typed refusal,
 /// never a guess (H-6).
+fn swap_contacts(contacts: Vec<(f64, f64, Point3)>) -> Vec<(f64, f64, Point3)> {
+    contacts.into_iter().map(|(t, u, p)| (u, t, p)).collect()
+}
+
 fn intersect(a: &Carrier2D, b: &Carrier2D) -> S1Result<Vec<(f64, f64, Point3)>> {
     match (a, b) {
         (Carrier2D::Line(l1), Carrier2D::Line(l2)) => line_line_intersection(*l1, *l2),
         (Carrier2D::Line(l), Carrier2D::Circle(c)) => line_circle_intersection(*l, c),
         (Carrier2D::Circle(c), Carrier2D::Line(l)) => {
-            let contacts = line_circle_intersection(*l, c)?;
-            Ok(contacts.into_iter().map(|(t, u, p)| (u, t, p)).collect())
+            Ok(swap_contacts(line_circle_intersection(*l, c)?))
         }
         (Carrier2D::Circle(c1), Carrier2D::Circle(c2)) => circle_circle_intersection(c1, c2),
         (Carrier2D::Line(l), Carrier2D::Chart(ch)) => chart_line_contacts(ch, *l),
         (Carrier2D::Chart(ch), Carrier2D::Line(l)) => {
-            let contacts = chart_line_contacts(ch, *l)?;
-            Ok(contacts.into_iter().map(|(t, u, p)| (u, t, p)).collect())
+            Ok(swap_contacts(chart_line_contacts(ch, *l)?))
         }
         (Carrier2D::Circle(c), Carrier2D::Chart(ch)) => chart_circle_contacts(ch, c),
         (Carrier2D::Chart(ch), Carrier2D::Circle(c)) => {
-            let contacts = chart_circle_contacts(ch, c)?;
-            Ok(contacts.into_iter().map(|(t, u, p)| (u, t, p)).collect())
+            Ok(swap_contacts(chart_circle_contacts(ch, c)?))
         }
         (Carrier2D::Chart(a), Carrier2D::Chart(b)) => chart_chart_contacts(a, b),
     }
+}
+
+/// Evaluates exact dyadic carrier intersections first and falls back to `f64`
+/// analytic intersection only when `allow_float` is true and the exact pass
+/// refuses with `NumericallyUnresolved` (non-dyadic vertex or `i128` overflow).
+fn intersect_with_mode(
+    a: &Carrier2D,
+    b: &Carrier2D,
+    allow_float: bool,
+) -> S1Result<(Vec<(f64, f64, Point3)>, bool)> {
+    match intersect(a, b) {
+        Ok(contacts) => Ok((contacts, false)),
+        Err(err @ Refusal::NumericallyUnresolved { .. }) if allow_float => {
+            let contacts = match (a, b) {
+                (Carrier2D::Line(l1), Carrier2D::Line(l2)) => float_line_line(*l1, *l2)?,
+                (Carrier2D::Line(l), Carrier2D::Circle(c)) => float_line_circle(*l, c)?,
+                (Carrier2D::Circle(c), Carrier2D::Line(l)) => {
+                    swap_contacts(float_line_circle(*l, c)?)
+                }
+                (Carrier2D::Circle(c1), Carrier2D::Circle(c2)) => float_circle_circle(c1, c2)?,
+                _ => return Err(err),
+            };
+            Ok((contacts, true))
+        }
+        Err(err) => Err(err),
+    }
+}
+
+/// Floating-point line/line intersection used by `arrange_float` after exact
+/// `orient2d` signs determine crossing vs collinearity.
+fn float_line_line(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f64, Point3)>> {
+    let o1 = sign_of(orient2d(l1.0, l1.1, l2.0))?;
+    let o2 = sign_of(orient2d(l1.0, l1.1, l2.1))?;
+    let o3 = sign_of(orient2d(l2.0, l2.1, l1.0))?;
+    let o4 = sign_of(orient2d(l2.0, l2.1, l1.1))?;
+    let proper = o1 != 0 && o2 != 0 && o3 != 0 && o4 != 0 && o1 == -o2 && o3 == -o4;
+    let r = l1.1 - l1.0;
+    let s = l2.1 - l2.0;
+    if !proper && o1 == 0 && o2 == 0 && o3 == 0 && o4 == 0 {
+        let rr = r.dot(r);
+        if !rr.is_finite() || rr == 0.0 {
+            return Err(Refusal::Empty);
+        }
+        let tc = (l2.0 - l1.0).dot(r) / rr;
+        let td = (l2.1 - l1.0).dot(r) / rr;
+        if !tc.is_finite() || !td.is_finite() {
+            return Err(numerically_unresolved());
+        }
+        let o_lo = tc.min(td).max(0.0);
+        let o_hi = tc.max(td).min(1.0);
+        return if o_hi > o_lo {
+            Err(Refusal::Empty)
+        } else {
+            Ok(vec![])
+        };
+    }
+    let denom = r.x * s.y - r.y * s.x;
+    if !denom.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    if denom == 0.0 {
+        return if proper {
+            Err(numerically_unresolved())
+        } else {
+            Ok(vec![])
+        };
+    }
+    let q = l2.0 - l1.0;
+    let mut t = (q.x * s.y - q.y * s.x) / denom;
+    let mut u = (q.x * r.y - q.y * r.x) / denom;
+    if !t.is_finite() || !u.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    if !proper && (!(0.0..=1.0).contains(&t) || !(0.0..=1.0).contains(&u)) {
+        return Ok(vec![]);
+    }
+    if proper {
+        // `orient2d` already proved a strict interior crossing; clamp away
+        // rounding onto an endpoint so `interior_param` agrees.
+        t = t.clamp(f64::MIN_POSITIVE, 1.0 - f64::EPSILON);
+        u = u.clamp(f64::MIN_POSITIVE, 1.0 - f64::EPSILON);
+    }
+    let px = if s.x == 0.0 {
+        l2.0.x
+    } else if r.x == 0.0 {
+        l1.0.x
+    } else {
+        l1.0.x + t * r.x
+    };
+    let py = if s.y == 0.0 {
+        l2.0.y
+    } else if r.y == 0.0 {
+        l1.0.y
+    } else {
+        l1.0.y + t * r.y
+    };
+    if !px.is_finite() || !py.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    Ok(vec![(t, u, Point3::new(px, py, 0.0))])
+}
+
+/// Floating-point line/circle intersection fallback used by `arrange_float`.
+fn float_line_circle(
+    line: Line<Point2>,
+    circle: &CircleCarrier,
+) -> S1Result<Vec<(f64, f64, Point3)>> {
+    let Line(a, b) = line;
+    let r = b - a;
+    let dd = r.dot(r);
+    if !dd.is_finite() || dd == 0.0 {
+        return Err(Refusal::Empty);
+    }
+    let f = a - circle.center;
+    let fd = f.dot(r);
+    let c_ = f.dot(f) - circle.radius * circle.radius;
+    let disc = fd * fd - dd * c_;
+    if !disc.is_finite() || !fd.is_finite() || !c_.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    if disc < 0.0 {
+        return Ok(vec![]);
+    }
+    let s = disc.sqrt();
+    let t1 = (-fd + s) / dd;
+    let t2 = (-fd - s) / dd;
+    let mut contacts = Vec::new();
+    for t in [Some(t1), (disc > 0.0).then_some(t2)].into_iter().flatten() {
+        if !(0.0..=1.0).contains(&t) {
+            continue;
+        }
+        let p = a + r * t;
+        if circle.on_arc(p) {
+            contacts.push((t, circle.param_of_point(p), pt3(p)));
+        }
+    }
+    Ok(contacts)
+}
+
+/// Floating-point circle/circle intersection fallback used by `arrange_float`.
+fn float_circle_circle(
+    c1: &CircleCarrier,
+    c2: &CircleCarrier,
+) -> S1Result<Vec<(f64, f64, Point3)>> {
+    let n = c2.center - c1.center;
+    let a = n.dot(n);
+    if !a.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    if a == 0.0 {
+        if c1.radius == c2.radius {
+            return Err(Refusal::Empty);
+        }
+        return Ok(vec![]);
+    }
+    let r1_2 = c1.radius * c1.radius;
+    let r2_2 = c2.radius * c2.radius;
+    let x = (a + r1_2 - r2_2) / (2.0 * a);
+    let h_sq = r1_2 / a - x * x;
+    if !x.is_finite() || !h_sq.is_finite() {
+        return Err(numerically_unresolved());
+    }
+    if h_sq < 0.0 {
+        return Ok(vec![]);
+    }
+    let h = h_sq.sqrt();
+    let base = c1.center + n * x;
+    let perp = Vector2::new(-n.y, n.x) * h;
+    let mut contacts = Vec::new();
+    for p in [Some(base + perp), (h > 0.0).then_some(base - perp)]
+        .into_iter()
+        .flatten()
+    {
+        if c1.on_arc(p) && c2.on_arc(p) {
+            contacts.push((c1.param_of_point(p), c2.param_of_point(p), pt3(p)));
+        }
+    }
+    Ok(contacts)
 }
 
 /// Whether `t` is strictly interior to the curve's parameter range.
@@ -3091,6 +3291,44 @@ mod tests {
         assert_eq!(ta, 0.5);
         assert_eq!(tb, 2.5);
         assert_eq!(pt, pt2(1.0, 1.0));
+    }
+
+    #[test]
+    fn arrange_float_resolves_non_dyadic_crossings_and_preserves_exact_grade(
+    ) -> std::result::Result<(), String> {
+        // An extended-line square with non-dyadic segment lengths (`d` from
+        // `atan(0.5).tan()` on Linux libm or `15_f64.to_radians().tan()`) is
+        // refused by `arrange` under `SEM-ARRANGE-DYADIC-CONTRACT-001`, while
+        // `arrange_float` resolves it and stamps `Method::Float`.
+        let d = 15.0_f64.to_radians().tan();
+        let ext = 2.0 * d;
+        let non_dyadic_offset = vec![
+            line(pt2(-ext, d), pt2(4.0 + ext, d)),
+            line(pt2(4.0 - d, -ext), pt2(4.0 - d, 4.0 + ext)),
+            line(pt2(4.0 + ext, 4.0 - d), pt2(-ext, 4.0 - d)),
+            line(pt2(d, 4.0 + ext), pt2(d, -ext)),
+        ];
+        assert!(arrange(&non_dyadic_offset, None).is_err());
+        let ok = arrange_float(&non_dyadic_offset, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(ok.cert.method, Method::Float);
+        let bounded: Vec<&ArrRegion> = ok
+            .value
+            .regions
+            .iter()
+            .filter(|r| r.bounded && r.winding == 1)
+            .collect();
+        assert_eq!(bounded.len(), 1);
+
+        // Exact dyadic inputs stay `Method::Exact`.
+        let dyadic = vec![
+            line(pt2(0.0, 0.0), pt2(4.0, 0.0)),
+            line(pt2(4.0, 0.0), pt2(4.0, 4.0)),
+            line(pt2(4.0, 4.0), pt2(0.0, 4.0)),
+            line(pt2(0.0, 4.0), pt2(0.0, 0.0)),
+        ];
+        let exact_ok = arrange_float(&dyadic, None).map_err(|e| format!("{e:?}"))?;
+        assert_eq!(exact_ok.cert.method, Method::Exact);
+        Ok(())
     }
 }
 
