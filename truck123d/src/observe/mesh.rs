@@ -44,11 +44,13 @@ impl Mesh {
     }
 
     /// The triangle count.
+    #[cfg(test)]
     pub(crate) const fn triangles(&self) -> usize {
         self.triangles
     }
 
     /// Whether every edge is shared by exactly two triangles.
+    #[cfg(test)]
     pub(crate) const fn watertight(&self) -> bool {
         self.watertight
     }

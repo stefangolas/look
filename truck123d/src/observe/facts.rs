@@ -262,11 +262,13 @@ impl Facts {
     }
 
     /// The world bounding box of the realized solid.
+    #[cfg(test)]
     pub(crate) const fn bbox(&self) -> [[f64; 3]; 2] {
         self.bbox
     }
 
     /// The measured volume (report only; P4 never gates).
+    #[cfg(test)]
     pub(crate) const fn volume(&self) -> f64 {
         self.volume
     }
@@ -278,6 +280,7 @@ impl Facts {
     }
 
     /// The measured face count.
+    #[cfg(test)]
     pub(crate) const fn faces(&self) -> usize {
         self.faces
     }
