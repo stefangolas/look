@@ -176,7 +176,9 @@ where
         }
     };
     let create_pre_divisor = move |(wire, poly_wire): ZippedWire<'_>| {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let (urange, vrange) = surface.try_range_tuple();
         let (up, vp) = (surface.u_period(), surface.v_period());
         let p = poly_wire[0][0];
@@ -354,7 +356,10 @@ fn intersections_between_line_polyline(
     line: Line<Point2>,
     param_edge: &PolylineCurve<Point2>,
 ) -> Vec<f64> {
-    let ctx = ToleranceCtx::unscaled_legacy();
+    let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return Vec::new();
+    };
+    let ctx = ctx.value;
     let filter = |p: &[Point2]| {
         let (s, t, _) = line.intersection(Line(p[0], p[1]))?;
         let unit = 0.0..1.0;
@@ -409,7 +414,9 @@ where
     C: ParametricCurve3D + SearchNearestParameter<D1, Point = Point3>,
     S: ParametricSurface3D,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
+    let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()?
+        .value;
     let mut previous0 = t0;
     let mut previous1 = None;
     for _ in 0..100 {
@@ -611,7 +618,6 @@ fn get_mindiff(u: f64, u0: f64, up: f64) -> f64 {
 }
 
 fn boundary_into_domain<S: ParametricSurface3D>(vec: &mut Vec<Point2>, surface: &S) {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let (up, vp) = (surface.u_period(), surface.v_period());
     let (urange, vrange) = surface.try_range_tuple();
     let grav = vec.iter().fold(Point2::origin(), |g, p| g + p.to_vec()) / vec.len() as f64;
@@ -624,6 +630,36 @@ fn boundary_into_domain<S: ParametricSurface3D>(vec: &mut Vec<Point2>, surface: 
         vec.iter_mut().for_each(|p| p.y -= quot * vp);
     }
     let last = *vec.last().unwrap();
+    let (lo, hi) = vec
+        .iter()
+        .map(|p| surface.subs(p.x, p.y))
+        .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+        .fold(
+            (
+                Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(lo, hi), p| {
+                (
+                    Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                    Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+                )
+            },
+        );
+    let diag = if lo.x <= hi.x {
+        (hi - lo).magnitude()
+    } else {
+        0.0
+    };
+    let scale = if diag.is_finite() && diag > 0.0 {
+        diag.max(1.0)
+    } else {
+        1.0
+    };
+    let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return;
+    };
+    let ctx = ctx.value;
     if !ctx.is_small_ratio((vec[0] - last).magnitude()) {
         // BG-TOL-001: param
         let Point2 { x: u0, y: v0 } = last;
@@ -663,7 +699,9 @@ fn enumerate_vertices_on_divisor<S: ParametricSurface>(
     param_vertices: &HashMap<usize, Point2>,
     surface: &S,
 ) -> Option<Vec<(f64, (usize, Point2))>> {
-    let ctx = ToleranceCtx::unscaled_legacy();
+    let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()?
+        .value;
     let (v0, v1) = divisor;
     let (p, q) = (*param_vertices.get(&v0)?, *param_vertices.get(&v1)?);
     let periods = (surface.u_period(), surface.v_period());

@@ -26,7 +26,35 @@ where
     S1: ParametricSurface3D + SearchNearestParameter<D2, Point = Point3>,
 {
     pub fn try_new(surface0: S0, surface1: S1, poly: PolylineCurve<Point3>) -> Option<Self> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let (lo, hi) = poly
+            .iter()
+            .copied()
+            .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+            .fold(
+                (
+                    Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                    Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+                ),
+                |(lo, hi), p| {
+                    (
+                        Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                        Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+                    )
+                },
+            );
+        let diag = if lo.x <= hi.x {
+            (hi - lo).magnitude()
+        } else {
+            0.0
+        };
+        let scale = if diag.is_finite() && diag > 0.0 {
+            diag.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let ic = IntersectionCurve::new(&surface0, &surface1, poly);
         let poly = ic.leader();
         let len = poly.len();
