@@ -3231,6 +3231,30 @@ mod tests {
     use super::super::FragmentDecision;
     use super::nary_assemble;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn selected(decisions: &[FragmentDecision]) -> super::super::nary::Selected {
         super::super::nary::Selected::new(decisions.to_vec())
     }
@@ -3249,7 +3273,7 @@ mod tests {
             vec![loop_.to_vec()],
             ids.to_vec(),
         )
-        .expect("an audited cell geometry");
+        .must("an audited cell geometry");
         Fragment::certified(Signature::from_bits(&[true]), geometry)
     }
 
@@ -3299,11 +3323,8 @@ mod tests {
         for (offset, shared) in [([1.0; 3], vec![(6, 0)]), ([2.0; 3], vec![])] {
             let fragments = two_boxes(offset, &shared);
             let result = nary_assemble(&fragments, &selected(&kept))
-                .expect("each edge-connected shell is closed");
-            assert_eq!(
-                result.assembled().expect("assembled boxes").faces().len(),
-                12
-            );
+                .must("each edge-connected shell is closed");
+            assert_eq!(result.assembled().must("assembled boxes").faces().len(), 12);
         }
     }
 
@@ -3329,8 +3350,8 @@ mod tests {
         let fragments = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)]);
         let kept = [FragmentDecision::Keep { flip: false }; 12];
         let result =
-            nary_assemble(&fragments, &selected(&kept)).expect("line contact of closed shells");
-        let boundary = result.assembled().expect("assembled boxes");
+            nary_assemble(&fragments, &selected(&kept)).must("line contact of closed shells");
+        let boundary = result.assembled().must("assembled boxes");
         assert_eq!(boundary.faces().len(), 12);
         assert_eq!(
             boundary.vertices().len(),
@@ -3370,7 +3391,7 @@ mod tests {
                 .collect(),
         );
         let kept = [FragmentDecision::Keep { flip: false }; 4];
-        let realized = nary_assemble(&fragments, &selected(&kept)).expect("a closed tetra");
+        let realized = nary_assemble(&fragments, &selected(&kept)).must("a closed tetra");
         assert!(realized.assembled().is_some());
         assert_eq!(realized.provenance().len(), 4);
         assert!(realized
@@ -3458,7 +3479,7 @@ mod tests {
                 loops,
                 ids.clone(),
             )
-            .expect("valid fragment geometry");
+            .must("valid fragment geometry");
             Fragment::certified(Signature::from_bits(&[true]), geom)
         };
         let frags = vec![
@@ -3482,8 +3503,8 @@ mod tests {
         let fragments = Fragments::new(frags);
         let kept = [FragmentDecision::Keep { flip: false }; 16];
         let realized = nary_assemble(&fragments, &selected(&kept))
-            .expect("the edge contact separates into two shells");
-        let boundary = realized.assembled().expect("assembled boundary");
+            .must("the edge contact separates into two shells");
+        let boundary = realized.assembled().must("assembled boundary");
         assert_eq!(boundary.faces().len(), 16);
         assert_eq!(
             boundary.vertices().len(),
@@ -3529,7 +3550,7 @@ mod tests {
                 loops,
                 ids.clone(),
             )
-            .expect("valid fragment geometry");
+            .must("valid fragment geometry");
             Fragment::certified(Signature::from_bits(&[true]), geom)
         };
         let frags = vec![
@@ -3551,8 +3572,8 @@ mod tests {
         let fragments = Fragments::new(frags);
         let kept = [FragmentDecision::Keep { flip: false }; 10];
         let realized = nary_assemble(&fragments, &selected(&kept))
-            .expect("genus-1 cube with through-hole assembles and passes mod2_homology");
-        let boundary = realized.assembled().expect("assembled boundary");
+            .must("genus-1 cube with through-hole assembles and passes mod2_homology");
+        let boundary = realized.assembled().must("assembled boundary");
         assert_eq!(
             boundary.faces().len(),
             10,
@@ -3608,7 +3629,7 @@ mod tests {
         let weights = vec![1.0; 16];
         let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let net = RationalNet::from_parts(3, 3, knots.clone(), knots, pts, weights, loop_uv)
-            .expect("valid bicubic dome net");
+            .must("valid bicubic dome net");
         let face_in = |loop_: Vec<usize>, net: Option<RationalNet>| LeafFaceInput {
             carriers: vec![
                 if net.is_some() {
@@ -3638,7 +3659,7 @@ mod tests {
                 face_in(vec![3, 0, 4, 7], None),
             ],
         )
-        .expect("closed curved-top box");
+        .must("closed curved-top box");
 
         let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 1);
@@ -3708,7 +3729,7 @@ mod tests {
                 face_in(vec![3, 0, 4, 7]),
             ],
         )
-        .expect("closed warped box");
+        .must("closed warped box");
         let (_verts, _tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 0);
         assert_eq!(report.unrefined_curved_faces, 1);

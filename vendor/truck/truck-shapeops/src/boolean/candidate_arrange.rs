@@ -1872,6 +1872,30 @@ pub mod curved {
             AnalyticSurface, CanalDef, CubicCurve3, DraftDef, RadiusLaw,
         };
 
+        trait TestExpect<T> {
+            #[track_caller]
+            fn must(self, msg: &str) -> T;
+        }
+
+        impl<T> TestExpect<T> for Option<T> {
+            #[track_caller]
+            fn must(self, msg: &str) -> T {
+                match self {
+                    Some(v) => v,
+                    None => panic!("{msg}"),
+                }
+            }
+        }
+
+        impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+            #[track_caller]
+            fn must(self, msg: &str) -> T {
+                match self {
+                    Ok(v) => v,
+                    Err(err) => panic!("{msg}: {err:?}"),
+                }
+            }
+        }
         #[test]
         fn theorem_1_3_locality_frontier_skips_untouched_and_expands_on_overflow() {
             let faces = vec![
@@ -1922,7 +1946,7 @@ pub mod curved {
                 u_axis: [1.0 / 1.0_f64.hypot(0.4), 0.0, 0.4 / 1.0_f64.hypot(0.4)],
                 v_axis: [0.0, 1.0, 0.0],
             });
-            let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 6.0]).expect("dom_cyl");
+            let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 6.0]).must("dom_cyl");
             let cfg = ProceduralMarchConfig {
                 step_length: 0.4,
                 max_steps: 30,
@@ -1941,7 +1965,7 @@ pub mod curved {
                 1.0,
                 &cfg,
             )
-            .expect("oblique SSI");
+            .must("oblique SSI");
 
             let mut sheet = CurvedCandidateSheet::from_domain(
                 SheetId(0),
@@ -1965,7 +1989,7 @@ pub mod curved {
             });
 
             let res = arrange_curved_sheet_uv(&sheet, &dag, &selector, 1.0e-3, 1.0e-6)
-                .expect("curved arrange");
+                .must("curved arrange");
             // 4 UV cells (left/right of seam × below/above oblique cut); ONLY the 2 lower cells survive!
             assert_eq!(
                 res.total_uv_cells, 4,
@@ -1985,7 +2009,7 @@ pub mod curved {
             // Disappearing face check: if material is strictly outside cylinder everywhere, 0 cells survive!
             let empty_sel = FnSelector(|_| CellMembership::Unselected);
             let vanished = arrange_curved_sheet_uv(&sheet, &dag, &empty_sel, 1.0e-3, 1.0e-6)
-                .expect("vanished arrange");
+                .must("vanished arrange");
             assert!(vanished.face_disappeared);
             assert!(vanished.surviving_cells.is_empty());
         }
@@ -2006,7 +2030,7 @@ pub mod curved {
                 pull_dir: [0.0, 0.0, 1.0],
                 draft_angle: 10.0_f64.to_radians(),
             });
-            let dom = DomainBox::new([0.0, 1.0], [0.0, 4.0]).expect("draft dom");
+            let dom = DomainBox::new([0.0, 1.0], [0.0, 4.0]).must("draft dom");
             let mut sheet = CurvedCandidateSheet::from_domain(
                 SheetId(1),
                 draft,
@@ -2025,8 +2049,8 @@ pub mod curved {
                     CellMembership::Unselected
                 }
             });
-            let res =
-                arrange_curved_sheet_uv(&sheet, &dag, &sel, 1.0e-3, 1.0e-6).expect("draft arrange");
+            let res = arrange_curved_sheet_uv(&sheet, &dag, &sel, 1.0e-3, 1.0e-6) // H-3: test fixture tolerances
+                .must("draft arrange");
             assert_eq!(res.total_uv_cells, 2);
             assert_eq!(res.surviving_cells.len(), 1);
             assert!(res.surviving_cells[0].interior_point[2] < 2.0);
@@ -2045,7 +2069,7 @@ pub mod curved {
                 ref_dir: [0.0, 0.0, 1.0],
                 outward_radial: true,
             });
-            let dom_c = DomainBox::new([0.0, 1.0], [-1.0, 1.0]).expect("canal dom");
+            let dom_c = DomainBox::new([0.0, 1.0], [-1.0, 1.0]).must("canal dom");
             let mut c_sheet = CurvedCandidateSheet::from_domain(
                 SheetId(2),
                 canal,
@@ -2061,7 +2085,7 @@ pub mod curved {
                 }
             });
             let c_res = arrange_curved_sheet_uv(&c_sheet, &dag, &c_sel, 1.0e-3, 1.0e-6)
-                .expect("canal arrange");
+                .must("canal arrange");
             assert_eq!(c_res.total_uv_cells, 2);
             assert_eq!(c_res.surviving_cells.len(), 1);
             assert!(c_res.surviving_cells[0].interior_point[0] < 4.5);
@@ -2076,6 +2100,31 @@ mod tests {
     use crate::boolean::nary::realize_nary;
 
     /// Extrudes a CCW 2-D polygon along Z in `[z0, z1]` into a closed `ResultTable`.
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn extrude_poly_2d(poly: &[[f64; 2]], z0: f64, z1: f64) -> ResultTable {
         let n = poly.len();
         let mut verts = Vec::with_capacity(2 * n);
@@ -2114,7 +2163,7 @@ mod tests {
                 span_uv_domain: None,
             });
         }
-        let boundary = LeafBoundary::from_face_inputs(verts, faces).expect("extruded boundary");
+        let boundary = LeafBoundary::from_face_inputs(verts, faces).must("extruded boundary");
         ResultTable::from_assembly(None, &boundary, &[])
     }
 
@@ -2141,7 +2190,7 @@ mod tests {
                             face: fi,
                         },
                     )
-                    .expect("sheet"),
+                    .must("sheet"),
                 );
                 id += 1;
             }
@@ -2154,7 +2203,7 @@ mod tests {
             func: &diff,
             operands: &[&a, &b],
         };
-        let (res, rep) = arrange_candidate_sheets(&sheets, &selector).expect("bool arrange");
+        let (res, rep) = arrange_candidate_sheets(&sheets, &selector).must("bool arrange");
         let (vol, _) = res.exact_volume_and_area();
         assert!(
             (vol - 32.0).abs() < 1.0e-6,
@@ -2191,7 +2240,7 @@ mod tests {
         // 1. Sub-critical thickness t = -0.8 (2|t| = 1.6 < W = 2.0):
         //    Inner cavity stays ONE connected component (2 total shells: outer + 1 inner cavity)!
         let (sub_crit, rep_sub) =
-            global_shell_solid(&solid, -0.8, ShellRegionMode::InwardHollow).expect("sub-critical");
+            global_shell_solid(&solid, -0.8, ShellRegionMode::InwardHollow).must("sub-critical");
         assert_eq!(
             rep_sub.shell_components, 2,
             "sub-critical hollow dumbbell must have 1 outer + 1 connected inner shell"
@@ -2220,7 +2269,7 @@ mod tests {
         //    The neck pinches completely shut -> interior cavity SPLITS into TWO disconnected chambers!
         //    (3 total shells: 1 outer + 2 inner cavities!).
         let (split, rep_split) =
-            global_shell_solid(&solid, -1.2, ShellRegionMode::InwardHollow).expect("split cavity");
+            global_shell_solid(&solid, -1.2, ShellRegionMode::InwardHollow).must("split cavity");
         assert_eq!(
             rep_split.shell_components, 3,
             "super-critical dumbbell must split into 1 outer + 2 disconnected inner cavities!"
@@ -2253,7 +2302,7 @@ mod tests {
         // The rib vanishes from the inner cavity, leaving a clean cavity [0.8, 5.2]^3 (V = 4.4^3 = 85.184)!
         // Shell volume = 234.0 - 85.184 = 148.816!
         let (shelled, rep) =
-            global_shell_solid(&body, -0.8, ShellRegionMode::InwardHollow).expect("rib shell");
+            global_shell_solid(&body, -0.8, ShellRegionMode::InwardHollow).must("rib shell");
         assert_eq!(rep.shell_components, 2);
         let (vol, _) = shelled.exact_volume_and_area();
         assert!(
@@ -2262,21 +2311,21 @@ mod tests {
         );
 
         // Downstream R2-R6 Boolean re-entry: slice in half at z >= 3.0!
-        let leaf = shelled.to_leaf_solid().expect("to_leaf_solid");
+        let leaf = shelled.to_leaf_solid().must("to_leaf_solid");
         let cutter = extrude_poly_2d(
             &[[-1.0, -1.0], [10.0, -1.0], [10.0, 7.0], [-1.0, 7.0]],
             3.0,
             8.0,
         )
         .to_leaf_solid()
-        .expect("cutter");
+        .must("cutter");
         let diff = BoolFn::new(Expr::And(vec![
             Expr::Var(0),
             Expr::Not(Box::new(Expr::Var(1))),
         ]));
-        let halved = realize_nary(&diff, &[leaf, cutter]).expect("M7 shell Boolean re-entry");
+        let halved = realize_nary(&diff, &[leaf, cutter]).must("M7 shell Boolean re-entry");
         let h_tbl = halved.result_table().cloned().unwrap_or_else(|| {
-            ResultTable::from_assembly(None, halved.assembled().expect("asm"), &[])
+            ResultTable::from_assembly(None, halved.assembled().must("asm"), &[])
         });
         let (h_vol, _) = h_tbl.exact_volume_and_area();
         assert!(
