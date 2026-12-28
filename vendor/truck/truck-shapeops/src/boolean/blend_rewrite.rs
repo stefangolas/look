@@ -2203,19 +2203,21 @@ fn rewrite_circular_rim(
             }
 
             let net = build_torus_rim_patch_net(
-                center,
-                plane_n,
+                &RimPatchRing {
+                    center,
+                    plane_n,
+                    rad_hats: &rad_hats,
+                    i_start,
+                    i_end,
+                    ring_len,
+                    ring_ccw: ring_ccw_around_plane_n,
+                },
                 r_center,
                 z_center,
                 size,
                 cyl_side,
                 radial_sign,
-                &rad_hats,
-                i_start,
-                i_end,
-                ring_len,
                 n_lat,
-                ring_ccw_around_plane_n,
             );
             let fid = hash_authored_face(
                 table.revision(),
@@ -2264,16 +2266,18 @@ fn rewrite_circular_rim(
                 loop_verts.push(c_ring[k % ring_len]);
             }
             let net = build_cone_rim_patch_net(
-                center,
-                plane_n,
+                &RimPatchRing {
+                    center,
+                    plane_n,
+                    rad_hats: &rad_hats,
+                    i_start,
+                    i_end,
+                    ring_len,
+                    ring_ccw: ring_ccw_around_plane_n,
+                },
                 r_plane,
                 big_r,
                 z_cyl,
-                &rad_hats,
-                i_start,
-                i_end,
-                ring_len,
-                ring_ccw_around_plane_n,
             );
             let fid = hash_authored_face(
                 table.revision(),
@@ -2300,25 +2304,37 @@ fn rewrite_circular_rim(
     table.replace_faces(pool, &affected, new_faces)
 }
 
+struct RimPatchRing<'a> {
+    center: [f64; 3],
+    plane_n: [f64; 3],
+    rad_hats: &'a [[f64; 3]],
+    i_start: usize,
+    i_end: usize,
+    ring_len: usize,
+    ring_ccw: bool,
+}
+
 /// Builds an exact degree-(2,2) rational torus patch net for one rim chunk
 /// matching the loop `[p_ring[i_end..=i_start], down meridian at i_start,
 /// c_ring[i_start+1..=i_end], up meridian at i_end]`.
-#[allow(clippy::too_many_arguments)]
 fn build_torus_rim_patch_net(
-    center: [f64; 3],
-    plane_n: [f64; 3],
+    ring: &RimPatchRing<'_>,
     r_center: f64,
     z_center: f64,
     r_minor: f64,
     cyl_side: f64,
     radial_sign: f64,
-    rad_hats: &[[f64; 3]],
-    i_start: usize,
-    i_end: usize,
-    ring_len: usize,
     n_lat: usize,
-    ring_ccw: bool,
 ) -> Option<RationalNet> {
+    let RimPatchRing {
+        center,
+        plane_n,
+        rad_hats,
+        i_start,
+        i_end,
+        ring_len,
+        ring_ccw,
+    } = *ring;
     let segs = i_end - i_start;
     let r_a = rad_hats[i_start % ring_len];
     let r_b = rad_hats[i_end % ring_len];
@@ -2408,19 +2424,21 @@ fn build_torus_rim_patch_net(
 }
 
 /// Builds an exact degree-(2,1) rational cone frustum patch net for a chamfer rim chunk.
-#[allow(clippy::too_many_arguments)]
 fn build_cone_rim_patch_net(
-    center: [f64; 3],
-    plane_n: [f64; 3],
+    ring: &RimPatchRing<'_>,
     r_plane: f64,
     r_cyl: f64,
     z_cyl: f64,
-    rad_hats: &[[f64; 3]],
-    i_start: usize,
-    i_end: usize,
-    ring_len: usize,
-    ring_ccw: bool,
 ) -> Option<RationalNet> {
+    let RimPatchRing {
+        center,
+        plane_n,
+        rad_hats,
+        i_start,
+        i_end,
+        ring_len,
+        ring_ccw,
+    } = *ring;
     let segs = i_end - i_start;
     let r_a = rad_hats[i_start % ring_len];
     let r_b = rad_hats[i_end % ring_len];

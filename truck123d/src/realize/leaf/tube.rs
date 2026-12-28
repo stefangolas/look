@@ -23,8 +23,8 @@ use crate::bd_bridge::{
 };
 
 use super::{
-    AuthoredK, Cause, EdgeGeom, LeafBuilt, P3, conic_arc_u, conic_ruled_arc_net,
-    emit_conic_disk_cap_ogrid, orient_outward, refuse,
+    AuthoredK, Cause, ConicAxes, ConicRingEnd, EdgeGeom, LeafBuilt, P3, conic_arc_u,
+    conic_ruled_arc_net, emit_conic_disk_cap_ogrid, orient_outward, refuse,
 };
 
 fn add(a: P3, b: P3) -> P3 {
@@ -178,16 +178,21 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
                 for q in 0..4 {
                     let th_a = quarter * q as f64;
                     let net = conic_ruled_arc_net(
-                        frame.o,
-                        radius,
-                        radius,
-                        next.o,
-                        radius,
-                        radius,
-                        frame.ax,
-                        frame.ay,
-                        th_a,
-                        th_a + quarter,
+                        ConicRingEnd {
+                            center: frame.o,
+                            rx: radius,
+                            ry: radius,
+                        },
+                        ConicRingEnd {
+                            center: next.o,
+                            rx: radius,
+                            ry: radius,
+                        },
+                        ConicAxes {
+                            ax: frame.ax,
+                            ay: frame.ay,
+                        },
+                        [th_a, th_a + quarter],
                         &u_params,
                     )
                     .ok_or_else(|| refuse(RefusalKind::ProfileCollapse, "tube line band net"))?;
@@ -234,22 +239,30 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
     }
     if !emit_conic_disk_cap_ogrid(
         &mut k,
-        start.o,
-        start.ax,
-        start.ay,
-        radius,
-        radius,
+        ConicRingEnd {
+            center: start.o,
+            rx: radius,
+            ry: radius,
+        },
+        ConicAxes {
+            ax: start.ax,
+            ay: start.ay,
+        },
         &first_ring,
         0.0,
         EdgeGeom::Conic,
         true,
     ) || !emit_conic_disk_cap_ogrid(
         &mut k,
-        frame.o,
-        frame.ax,
-        frame.ay,
-        radius,
-        radius,
+        ConicRingEnd {
+            center: frame.o,
+            rx: radius,
+            ry: radius,
+        },
+        ConicAxes {
+            ax: frame.ax,
+            ay: frame.ay,
+        },
         &ring,
         0.0,
         EdgeGeom::Conic,

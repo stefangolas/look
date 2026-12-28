@@ -1259,24 +1259,42 @@ fn ellipse_pt(center: P3, ax: P3, ay: P3, rx: f64, ry: f64, theta: f64) -> P3 {
 /// co-phased circular/elliptical arcs over `[theta_a, theta_b]`
 /// (`0 < |theta_b - theta_a| <= pi/2 + 1e-9`).
 ///
-/// Row `v = 0` is `(c0, rx0, ry0)`; row `v = 1` is `(c1, rx1, ry1)`.
+#[derive(Clone, Copy)]
+pub(crate) struct ConicRingEnd {
+    pub(crate) center: P3,
+    pub(crate) rx: f64,
+    pub(crate) ry: f64,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct ConicAxes {
+    pub(crate) ax: P3,
+    pub(crate) ay: P3,
+}
+
+/// Row `v = 0` is `end0`; row `v = 1` is `end1`.
 /// `u_params` are the exact `u` parameters of the `n_sub + 1` rim vertices
 /// along `[theta_a, theta_b]`. The returned `loop_uv` follows the closed loop
 /// `[bot_0..=bot_n, top_n..=top_0]`.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn conic_ruled_arc_net(
-    c0: P3,
-    rx0: f64,
-    ry0: f64,
-    c1: P3,
-    rx1: f64,
-    ry1: f64,
-    ax: P3,
-    ay: P3,
-    theta_a: f64,
-    theta_b: f64,
+    end0: ConicRingEnd,
+    end1: ConicRingEnd,
+    axes: ConicAxes,
+    theta: [f64; 2],
     u_params: &[f64],
 ) -> Option<RationalNet> {
+    let ConicRingEnd {
+        center: c0,
+        rx: rx0,
+        ry: ry0,
+    } = end0;
+    let ConicRingEnd {
+        center: c1,
+        rx: rx1,
+        ry: ry1,
+    } = end1;
+    let ConicAxes { ax, ay } = axes;
+    let [theta_a, theta_b] = theta;
     let delta = theta_b - theta_a;
     let alpha = 0.5 * delta;
     let w_mid = alpha.cos();
@@ -1316,19 +1334,17 @@ pub(crate) fn conic_ruled_arc_net(
 /// Every shared edge between the rim walls, wings, and center diamond carries
 /// identical rational control points and weights, giving zero shared-edge side
 /// gap and strictly non-singular Jacobian everywhere.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_conic_disk_cap_ogrid(
     k: &mut AuthoredK,
-    center: P3,
-    ax: P3,
-    ay: P3,
-    rx: f64,
-    ry: f64,
+    end: ConicRingEnd,
+    axes: ConicAxes,
     rim_verts: &[usize],
     start_theta: f64,
     rim_geom: EdgeGeom,
     flip_winding: bool,
 ) -> bool {
+    let ConicRingEnd { center, rx, ry } = end;
+    let ConicAxes { ax, ay } = axes;
     let n = rim_verts.len();
     if n < 4 || n % 4 != 0 {
         return false;
@@ -1728,11 +1744,12 @@ fn revolve_profile_conic(
             let rim: Vec<usize> = (0..steps).map(|st| vid[st][rim_idx]).collect();
             let ok = emit_conic_disk_cap_ogrid(
                 &mut k,
-                [0.0, 0.0, z],
-                ax,
-                ay,
-                r,
-                r,
+                ConicRingEnd {
+                    center: [0.0, 0.0, z],
+                    rx: r,
+                    ry: r,
+                },
+                ConicAxes { ax, ay },
                 &rim,
                 start_rad,
                 EdgeGeom::Circle,
@@ -1757,16 +1774,18 @@ fn revolve_profile_conic(
             let th_a = start_rad + (q as f64) * chunk_rad;
             let th_b = th_a + chunk_rad;
             let net = conic_ruled_arc_net(
-                [0.0, 0.0, zi],
-                xi,
-                xi,
-                [0.0, 0.0, zj],
-                xj,
-                xj,
-                ax,
-                ay,
-                th_a,
-                th_b,
+                ConicRingEnd {
+                    center: [0.0, 0.0, zi],
+                    rx: xi,
+                    ry: xi,
+                },
+                ConicRingEnd {
+                    center: [0.0, 0.0, zj],
+                    rx: xj,
+                    ry: xj,
+                },
+                ConicAxes { ax, ay },
+                [th_a, th_b],
                 &u_params,
             );
             let mut verts = Vec::with_capacity(2 * (chunk_steps + 1));
