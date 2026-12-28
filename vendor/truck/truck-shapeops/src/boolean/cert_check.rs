@@ -999,7 +999,7 @@ impl NonzeroWitness {
         if !box_ordered(cell)
             || components
                 .iter()
-                .any(|&(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo > hi)
+                .any(|&interval| !interval_ordered(interval))
             || !denominator_lower.is_finite()
             || denominator_lower <= 0.0
             || !(sign == -1 || sign == 1)
@@ -1552,9 +1552,9 @@ pub fn check_completeness(certificate: &CompletenessCertificate) -> Result<(), C
         .filter(|leaf| leaf.kind() == LeafKind::Exclude)
     {
         let mut found = false;
-        for (index, witness) in certificate.exclusions.iter().enumerate() {
+        for (witness, slot) in certificate.exclusions.iter().zip(matched.iter_mut()) {
             if clip_cell(witness.cell(), certificate.domain) == leaf.cell() {
-                matched[index] = true;
+                *slot = true;
                 found = true;
                 break;
             }
@@ -1713,7 +1713,7 @@ pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> Arran
         } else {
             format!("{}: {} refusal(s)", stage.label(), failures.len())
         };
-        refusals.extend(failures.iter().cloned());
+        refusals.extend(failures);
         stages.push(StageVerdict {
             stage,
             accepted,
@@ -2094,14 +2094,21 @@ fn trim_polygons_overlap(left: &ClippedRegularLeaf, right: &ClippedRegularLeaf) 
         || point_in_polygon_strict(centroid(&right_polygon), &left_polygon)
 }
 
+fn closed_edges(points: &[Point2]) -> impl Iterator<Item = (Point2, Point2)> + '_ {
+    points.iter().copied().zip(
+        points
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(points.first().copied()),
+    )
+}
+
 /// Strict point-in-polygon (boundary points count as outside), for the
 /// cross-pair positive-area overlap test.
 fn point_in_polygon_strict(point: Point2, polygon: &[Point2]) -> bool {
-    let count = polygon.len();
     let mut inside = false;
-    for index in 0..count {
-        let current = polygon[index];
-        let next = polygon[(index + 1) % count];
+    for (current, next) in closed_edges(polygon) {
         if point_on_segment(point, current, next) {
             return false;
         }
@@ -2126,13 +2133,13 @@ fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<
     let mut graph_refs = vec![0usize; certificate.preimages.len()];
     let mut typed_refs = vec![0usize; certificate.preimages.len()];
     for (index, preimage) in certificate.preimages.iter().enumerate() {
-        if !box4_ordered(preimage.cell) {
+        if !box_ordered(preimage.cell) {
             failures.push(format!(
                 "stage 1: preimage {index} is not an ordered 4D cell"
             ));
             continue;
         }
-        if !box2_ordered(preimage.projected) {
+        if !box_ordered(preimage.projected) {
             failures.push(format!(
                 "stage 1: preimage {index} is not an ordered 2D projection"
             ));
@@ -2207,7 +2214,7 @@ fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<
         if let Some(slot) = typed_refs.get_mut(hole.preimage) {
             *slot += 1;
         }
-        if !box2_ordered(hole.projected) || !box2_inside(hole.projected, domain) {
+        if !box_ordered(hole.projected) || !box2_inside(hole.projected, domain) {
             failures.push(format!(
                 "stage 1: hole {index} is not a closed rectangle inside the domain"
             ));
@@ -2723,7 +2730,10 @@ fn check_arrangement_unresolved(certificate: &FaceArrangementCertificate) -> Vec
         if certificate.domain_covered_by_holes {
             failures.push("stage 5: a hole-free arrangement cannot cover the domain".to_string());
         }
-    } else if certificate.holes.is_empty() || !(certificate.hole_area > 0.0) {
+    } else if certificate.holes.is_empty()
+        || certificate.hole_area.is_nan()
+        || certificate.hole_area <= 0.0
+    {
         failures.push("stage 5: the excised region is vacuous".to_string());
     }
     if certificate.hole_area > 1.0 + 1.0e-9 {
@@ -2806,18 +2816,6 @@ fn domain_ordered(domain: [Point2; 2]) -> bool {
         && domain[0][1] < domain[1][1]
 }
 
-fn box4_ordered(box_: [[f64; 2]; 4]) -> bool {
-    box_.iter().all(|interval| {
-        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
-    })
-}
-
-fn box2_ordered(box_: [[f64; 2]; 2]) -> bool {
-    box_.iter().all(|interval| {
-        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
-    })
-}
-
 fn box2_inside(box_: [[f64; 2]; 2], domain: [Point2; 2]) -> bool {
     box_[0][0] >= domain[0][0]
         && box_[0][1] <= domain[1][0]
@@ -2835,12 +2833,12 @@ fn box2_close(left: [[f64; 2]; 2], right: [[f64; 2]; 2]) -> bool {
 fn projected_2d(cell: [[f64; 2]; 4], domain: [Point2; 2]) -> [[f64; 2]; 2] {
     [
         [
-            cell[0][0].max(domain[0][0]).min(domain[1][0]),
-            cell[0][1].max(domain[0][0]).min(domain[1][0]),
+            cell[0][0].clamp(domain[0][0], domain[1][0]),
+            cell[0][1].clamp(domain[0][0], domain[1][0]),
         ],
         [
-            cell[1][0].max(domain[0][1]).min(domain[1][1]),
-            cell[1][1].max(domain[0][1]).min(domain[1][1]),
+            cell[1][0].clamp(domain[0][1], domain[1][1]),
+            cell[1][1].clamp(domain[0][1], domain[1][1]),
         ],
     ]
 }
@@ -3095,9 +3093,7 @@ fn edge_between(edge: &crate::face_arrangement::DcelEdge, first: usize, second: 
 
 fn polygon_area(points: &[Point2]) -> f64 {
     let mut area = 0.0;
-    for index in 0..points.len() {
-        let current = points[index];
-        let next = points[(index + 1) % points.len()];
+    for (current, next) in closed_edges(points) {
         area += current[0] * next[1] - next[0] * current[1];
     }
     0.5 * area
@@ -3198,16 +3194,17 @@ fn interval_ordered(interval: (f64, f64)) -> bool {
 }
 
 fn interval_ordered_iv(interval: Iv) -> bool {
-    interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+    interval_ordered((interval[0], interval[1]))
 }
 
-fn box_ordered(box_: [[f64; 2]; 4]) -> bool {
+fn box_ordered<const N: usize>(box_: [[f64; 2]; N]) -> bool {
     box_.iter().copied().all(interval_ordered_iv)
 }
 
-fn units_box(box_: [[f64; 2]; 4]) -> bool {
+fn units_box<const N: usize>(box_: [[f64; 2]; N]) -> bool {
     box_.iter()
-        .all(|interval| interval_ordered_iv(*interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
+        .copied()
+        .all(|interval| interval_ordered_iv(interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
 }
 
 fn box_inside(inner: [[f64; 2]; 4], outer: [[f64; 2]; 4]) -> bool {
@@ -3278,10 +3275,10 @@ fn defect_from(inverse: [[f64; 3]; 3], jacobian: [[[f64; 2]; 3]; 3]) -> [[[f64; 
 
 fn contraction_of(defect: [[[f64; 2]; 3]; 3]) -> f64 {
     let mut norm: f64 = 0.0;
-    for row in 0..3 {
+    for row in defect {
         let mut sum = 0.0;
-        for column in 0..3 {
-            sum += iv_sup(defect[row][column]);
+        for entry in row {
+            sum += iv_sup(entry);
         }
         norm = norm.max(sum);
     }
@@ -3361,7 +3358,7 @@ pub fn check_exclude(witness: &NonzeroWitness) -> Result<f64, CertFailure> {
             ));
         }
         let component_margin = if witness.sign() > 0 { lo } else { -hi };
-        if !(component_margin > 0.0) || !component_margin.is_finite() {
+        if component_margin <= 0.0 || !component_margin.is_finite() {
             return reject(format!(
                 "component {index} does not certify the recorded sign"
             ));
@@ -3372,7 +3369,7 @@ pub fn check_exclude(witness: &NonzeroWitness) -> Result<f64, CertFailure> {
         NonzeroKind::Bernstein => margin / witness.denominator_lower(),
         NonzeroKind::Interval => margin,
     };
-    if !(lower > 0.0) || !lower.is_finite() {
+    if lower <= 0.0 || !lower.is_finite() {
         return reject("the recomputed exclusion lower bound is not strictly positive".to_string());
     }
     if !approx_eq(lower, witness.lower_bound()) {
@@ -3416,12 +3413,7 @@ fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFai
             "the continuation interval is not a non-degenerate unit interval".to_string(),
         );
     }
-    if !witness
-        .variables()
-        .iter()
-        .copied()
-        .all(|interval| interval_ordered_iv(interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
-    {
+    if !units_box(witness.variables()) {
         return reject("the variable boxes are not finite ordered unit intervals".to_string());
     }
     if witness
@@ -3434,7 +3426,8 @@ fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFai
     }
     let defect = defect_from(witness.inverse(), *witness.jacobian());
     let contraction = contraction_of(defect);
-    if !(contraction < 1.0) || !approx_eq(contraction, witness.contraction()) {
+    if contraction.is_nan() || contraction >= 1.0 || !approx_eq(contraction, witness.contraction())
+    {
         return reject(format!(
             "the uniform contraction {contraction} does not reproduce the stored {}",
             witness.contraction()
@@ -3600,7 +3593,7 @@ pub fn check_margin(separator: &SeparatorWitness) -> Result<(), CertFailure> {
         }
         let first_lower = first.0;
         let second_lower = second.0;
-        if !(first_lower > 0.0) || !(second_lower > 0.0) {
+        if first_lower <= 0.0 || second_lower <= 0.0 {
             return Err(CertFailure::new(
                 CertFamily::Margin,
                 None,
