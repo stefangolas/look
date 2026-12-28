@@ -1084,18 +1084,13 @@ fn project_step_to_uv(dp: [f64; 3], su: [f64; 3], sv: [f64; 3]) -> Option<[f64; 
 ///
 /// Emits the exact same [`MarchOutcome`] schema as `float_march::march_intersection_with`
 /// so callers can swap or fall back seamlessly.
-#[allow(clippy::too_many_arguments)]
 pub fn march_scalar_ssi<S, FL, FR, FP>(
     surface: &S,
     implicit: &ImplicitSurface,
-    start_uv: [f64; 2],
-    start_partner_uv: [f64; 2],
+    start: ([f64; 2], [f64; 2]),
     direction: Vector3,
-    inside_left: FL,
-    inside_right: FR,
-    project_partner: FP,
-    tau_in: f64,
-    config: MarchStepConfig,
+    predicates: (FL, FR, FP),
+    step: (f64, MarchStepConfig),
 ) -> MarchOutcome
 where
     S: ParametricSurface3D,
@@ -1103,6 +1098,9 @@ where
     FR: Fn([f64; 2]) -> bool,
     FP: Fn(Point3) -> Option<[f64; 2]>,
 {
+    let (start_uv, start_partner_uv) = start;
+    let (inside_left, inside_right, project_partner) = predicates;
+    let (tau_in, config) = step;
     super::witness::event("m3", "scalar_ssi_calls");
     let p0 = surface.subs(start_uv[0], start_uv[1]);
     let res0 = implicit.geometric_residual([p0.x, p0.y, p0.z]);
@@ -1763,25 +1761,18 @@ mod tests {
         let scalar_out = march_scalar_ssi(
             &dome,
             &imp,
-            [u_start, 0.5],
-            start_p_uv,
+            ([u_start, 0.5], start_p_uv),
             dir,
-            inside,
-            inside,
-            partner_uv,
-            1.0e-2,
-            cfg,
+            (inside, inside, partner_uv),
+            (1.0e-2, cfg), // H-3: unit-test fixture
         );
         let general_out = march_intersection_with(
             &dome,
             &plane_surf,
             ([u_start, 0.5], start_p_uv),
             dir,
-            inside,
-            inside,
-            |_| false,
-            1.0e-2,
-            cfg,
+            (inside, inside, |_| false),
+            (1.0e-2, cfg), // H-3: unit-test fixture
         );
 
         assert_eq!(scalar_out.stop, MarchStop::ClosedLoop);

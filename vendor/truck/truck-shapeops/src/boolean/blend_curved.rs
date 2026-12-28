@@ -869,17 +869,16 @@ fn agree_shared_edge(
         }
         Some(worst)
     }
-    #[allow(clippy::too_many_arguments)]
     fn split(
-        canal: &RationalNet,
+        surfaces: (&RationalNet, &RationalNet),
         u: f64,
         v: (f64, f64),
-        support: &RationalNet,
         s: ([f64; 2], [f64; 2]),
         depth: usize,
         out: &mut Vec<EdgeSample>,
         worst: &mut f64,
     ) -> Option<()> {
+        let (canal, support) = surfaces;
         let g = gap(canal, u, v, support, s)?;
         let (a, b) = (canal.eval_uv([u, v.0])?, canal.eval_uv([u, v.1])?);
         if g <= super::incidence::band_between(a, b) {
@@ -898,10 +897,9 @@ fn agree_shared_edge(
             return None;
         }
         split(
-            canal,
+            (canal, support),
             u,
             (v.0, vm),
-            support,
             (s.0, sm),
             depth - 1,
             out,
@@ -913,10 +911,9 @@ fn agree_shared_edge(
             support_uv: sm,
         });
         split(
-            canal,
+            (canal, support),
             u,
             (vm, v.1),
-            support,
             (sm, s.1),
             depth - 1,
             out,
@@ -926,10 +923,9 @@ fn agree_shared_edge(
     let mut out = Vec::new();
     let mut worst = 0.0_f64;
     split(
-        canal,
+        (canal, support),
         u,
         (v0, v1),
-        support,
         (s0, s1),
         AGREEMENT_DEPTH,
         &mut out,
