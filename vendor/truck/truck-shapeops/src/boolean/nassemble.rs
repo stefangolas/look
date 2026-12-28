@@ -2255,6 +2255,25 @@ fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
     })
 }
 
+/// Flushes sub-`2^-142` (`spade::MIN_ALLOWED_VALUE`) residual noise around zero
+/// before passing scaled UV coordinates to `spade` CDT.
+#[inline]
+fn sanitize_spade_uv(uv: [f64; 2]) -> [f64; 2] {
+    const SPADE_MIN_ALLOWED: f64 = f64::from_bits(0x3710_0000_0000_0000);
+    [
+        if uv[0].abs() < SPADE_MIN_ALLOWED {
+            0.0
+        } else {
+            uv[0]
+        },
+        if uv[1].abs() < SPADE_MIN_ALLOWED {
+            0.0
+        } else {
+            uv[1]
+        },
+    ]
+}
+
 /// Adaptively tessellates a [`LeafBoundary`] so every curved face carrying a
 /// non-planar [`super::nary::RationalNet`] meets `tol` across both shared
 /// topological edges and curved face interiors, without cracking seams.
@@ -2491,8 +2510,10 @@ pub fn tessellate_boundary_adaptive(
             let max_s = scale_u.max(scale_v).max(1.0e-9);
             let su = (scale_u / max_s).clamp(0.02, 1.0);
             let sv = (scale_v / max_s).clamp(0.02, 1.0);
-            let exp_uv_scaled: Vec<[f64; 2]> =
-                exp_uv.iter().map(|&[u, v]| [u * su, v * sv]).collect();
+            let exp_uv_scaled: Vec<[f64; 2]> = exp_uv
+                .iter()
+                .map(|&[u, v]| sanitize_spade_uv([u * su, v * sv]))
+                .collect();
 
             // Seed a lightweight coarse interior lattice proportional to the 3D
             // aspect ratio so Round 0 avoids 100:1 sliver triangles. Points that
@@ -2528,8 +2549,10 @@ pub fn tessellate_boundary_adaptive(
             const MAX_INTERIOR: usize = 8192;
 
             for round in 0..=MAX_ROUNDS {
-                let interior_uv_scaled: Vec<[f64; 2]> =
-                    interior_uv.iter().map(|&[u, v]| [u * su, v * sv]).collect();
+                let interior_uv_scaled: Vec<[f64; 2]> = interior_uv
+                    .iter()
+                    .map(|&[u, v]| sanitize_spade_uv([u * su, v * sv]))
+                    .collect();
                 let (outer_end, hole_slices): (usize, Vec<&[[f64; 2]]>) = (
                     loop_ranges[0].1,
                     loop_ranges[1..]
@@ -3675,6 +3698,107 @@ mod tests {
         );
         // Verify zero cracks: every undirected edge appears exactly twice with
         // opposite half-edge orientations.
+        let mut uses: std::collections::BTreeMap<(usize, usize), (usize, usize)> =
+            std::collections::BTreeMap::new();
+        for [a, b, c] in &tris {
+            for &(u, v) in &[(*a, *b), (*b, *c), (*c, *a)] {
+                let e = uses.entry((u.min(v), u.max(v))).or_default();
+                e.0 += 1;
+                if u < v {
+                    e.1 += 1;
+                }
+            }
+        }
+        assert!(
+            uses.values().all(|&(total, fwd)| total == 2 && fwd == 1),
+            "adaptive mesh must remain closed, oriented, and crack-free"
+        );
+    }
+
+    #[test]
+    fn adaptive_tessellation_refines_with_sub_spade_underflow_boundary_uv() {
+        use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
+        // High-aspect curved-top box [0,10]x[0,40]x[0,2] (`su=0.25, sv=1.0`) with an
+        // edge vertex whose boundary UV sits just above 2^-142 before metric scaling
+        // (`3e-43 * 0.25 < 1.79366e-43`), reproducing STEP projection underflow.
+        let vertices = vec![
+            [0.0, 0.0, 0.0],
+            [10.0, 0.0, 0.0],
+            [10.0, 40.0, 0.0],
+            [0.0, 40.0, 0.0],
+            [0.0, 0.0, 2.0],
+            [10.0, 0.0, 2.0],
+            [10.0, 40.0, 2.0],
+            [0.0, 40.0, 2.0],
+            [0.0, 20.0, 2.0],
+        ];
+        let mut pts = Vec::with_capacity(16);
+        for j in 0..4 {
+            let v = j as f64 / 3.0;
+            for i in 0..4 {
+                let u = i as f64 / 3.0;
+                let dome = if (i == 1 || i == 2) && (j == 1 || j == 2) {
+                    1.6
+                } else {
+                    0.0
+                };
+                pts.push([10.0 * u, 40.0 * v, 2.0 + dome]);
+            }
+        }
+        let knots = vec![0.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0];
+        let weights = vec![1.0; 16];
+        let loop_uv = vec![
+            [0.0, 0.0],
+            [1.0, 0.0],
+            [1.0, 1.0],
+            [0.0, 1.0],
+            [3.0e-43, 0.5], // H-3: synthetic boundary UV residual scaled below 2^-142
+        ];
+        let net = RationalNet::from_parts(3, 3, knots.clone(), knots, pts, weights, loop_uv)
+            .must("valid bicubic dome net");
+        let face_in = |loop_: Vec<usize>, net: Option<RationalNet>| LeafFaceInput {
+            carriers: vec![
+                if net.is_some() {
+                    CarrierClass::Spline
+                } else {
+                    CarrierClass::Line
+                };
+                loop_.len()
+            ],
+            loop_,
+            holes: Vec::new(),
+            hole_carriers: Vec::new(),
+            net,
+            outer_uv: Vec::new(),
+            hole_uvs: Vec::new(),
+            carrier_id: None,
+            span_uv_domain: None,
+        };
+        let boundary = LeafBoundary::from_face_inputs(
+            vertices,
+            vec![
+                face_in(vec![0, 3, 2, 1], None),
+                face_in(vec![4, 5, 6, 7, 8], Some(net)),
+                face_in(vec![0, 1, 5, 4], None),
+                face_in(vec![1, 2, 6, 5], None),
+                face_in(vec![2, 3, 7, 6], None),
+                face_in(vec![3, 0, 4, 8, 7], None),
+            ],
+        )
+        .must("closed curved-top box with split seam vertex");
+
+        let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
+        assert_eq!(report.curved_faces, 1);
+        assert_eq!(report.unrefined_curved_faces, 0);
+        assert!(
+            report.interior_points_added > 0,
+            "curved dome interior must insert Steiner points despite near-zero UV underflow"
+        );
+        assert!(
+            report.max_deviation <= 0.01,
+            "adaptive deviation {} exceeded 0.01",
+            report.max_deviation
+        );
         let mut uses: std::collections::BTreeMap<(usize, usize), (usize, usize)> =
             std::collections::BTreeMap::new();
         for [a, b, c] in &tris {
