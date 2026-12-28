@@ -25,7 +25,6 @@ impl NodeId {
     /// of the normalized subtree. Visible only inside `truck123d::csg`, where
     /// `normalize_tree` computes the bottom-up digest (RZ-20); no other module
     /// can mint an identity.
-    #[allow(dead_code)] // producer-only: first used by normalize (RZ-20)
     pub(in crate::csg) const fn from_digest(bytes: [u8; 32]) -> Self {
         Self(bytes)
     }

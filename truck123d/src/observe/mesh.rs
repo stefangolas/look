@@ -36,7 +36,6 @@ pub struct Mesh {
 
 impl Mesh {
     /// The producer-only constructor (R8 `tessellate_realized`).
-    #[allow(dead_code)] // producer-only: first used by the R8 tessellation
     pub(crate) const fn from_witness(triangles: usize, watertight: bool) -> Self {
         Self {
             triangles,

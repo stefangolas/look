@@ -27,7 +27,6 @@ pub struct Affine3 {
 
 impl Affine3 {
     /// The producer-visible constructor from raw rows.
-    #[allow(dead_code)] // producer-only: first used by normalize (RZ-20)
     pub(in crate::csg) const fn from_rows(rows: [[f64; 4]; 4]) -> Self {
         Self { rows }
     }
@@ -64,7 +63,6 @@ pub struct Placement {
 impl Placement {
     /// The producer-only constructor (N2). `det_sign` is derived from `m`, so
     /// the recorded parity is always the map's true parity.
-    #[allow(dead_code)] // producer-only: first used by normalize (RZ-20)
     pub(in crate::csg) fn new(m: Affine3) -> Self {
         let det_sign = if m.linear_det() < 0.0 { -1 } else { 1 };
         Self { m, det_sign }
