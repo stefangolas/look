@@ -594,12 +594,26 @@ fn map_axis(p: P3, axis: &str) -> P3 {
 
 #[cfg(test)]
 mod tests {
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+        match r {
+            Ok(v) => v,
+            Err(e) => panic!("{msg}: {e:?}"),
+        }
+    }
+
+    fn must_some<T>(o: Option<T>, msg: &str) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+
     use super::*;
     use crate::bd_bridge::SolidSpec;
     use truck_epistemics::realize::ClaimVerdict;
 
     fn round_trip(spec: SolidSpec) -> LeafBuilt {
-        build(&spec).expect("analytic family builds")
+        must_ok(build(&spec), "analytic family builds")
     }
 
     #[test]
@@ -658,14 +672,16 @@ mod tests {
         assert_eq!(s.k.faces.len(), 24);
         assert!(s.k.validate().is_ok());
         for (fi, net) in s.k.nets.iter().enumerate() {
-            let net = net
-                .as_ref()
-                .expect("every sphere patch carries an exact RationalNet");
+            let net = must_some(
+                net.as_ref(),
+                "every sphere patch carries an exact RationalNet",
+            );
             for ui in 0..=4 {
                 for vi in 0..=4 {
-                    let pt = net
-                        .eval_uv([ui as f64 / 4.0, vi as f64 / 4.0])
-                        .expect("patch evaluates");
+                    let pt = must_some(
+                        net.eval_uv([ui as f64 / 4.0, vi as f64 / 4.0]),
+                        "patch evaluates",
+                    );
                     let r = (pt[0] * pt[0] + pt[1] * pt[1] + pt[2] * pt[2]).sqrt();
                     assert!(
                         (r - 2.0).abs() < 1.0e-12,
@@ -683,14 +699,16 @@ mod tests {
         assert_eq!(t.k.faces.len(), 16);
         assert!(t.k.validate().is_ok());
         for (fi, net) in t.k.nets.iter().enumerate() {
-            let net = net
-                .as_ref()
-                .expect("every torus patch carries an exact RationalNet");
+            let net = must_some(
+                net.as_ref(),
+                "every torus patch carries an exact RationalNet",
+            );
             for ui in 0..=4 {
                 for vi in 0..=4 {
-                    let pt = net
-                        .eval_uv([ui as f64 / 4.0, vi as f64 / 4.0])
-                        .expect("torus patch evaluates");
+                    let pt = must_some(
+                        net.eval_uv([ui as f64 / 4.0, vi as f64 / 4.0]),
+                        "torus patch evaluates",
+                    );
                     let rho = pt[0].hypot(pt[1]);
                     let r_tube = (rho - 3.0).hypot(pt[2]);
                     assert!(
@@ -710,13 +728,15 @@ mod tests {
             height: 4.0,
             axis: "z".to_string(),
         });
-        let place: Placement = serde_json::from_value(serde_json::json!({
-            "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
-                           [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
-            "det_sign": 1
-        }))
-        .expect("identity placement");
-        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        let place: Placement = must_ok(
+            serde_json::from_value(serde_json::json!({
+                "m": {"rows": [[1.0, 0.0, 0.0, 0.0], [0.0, 1.0, 0.0, 0.0],
+                               [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
+                "det_sign": 1
+            })),
+            "identity placement",
+        );
+        let leaf = must_ok(super::super::build_leaf(&recipe, &place), "leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }
