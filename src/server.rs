@@ -487,7 +487,11 @@ fn render_on_server(
                 })
                 .collect::<Vec<_>>()
                 .into_iter()
-                .map(|handle| handle.join().expect("PNG encoder thread panicked"))
+                .map(|handle| {
+                    handle
+                        .join()
+                        .map_err(|_| anyhow::anyhow!("PNG encoder thread panicked"))?
+                })
                 .collect::<anyhow::Result<Vec<_>>>()
         })?
     };

@@ -22,14 +22,58 @@ pub enum MaterialMode {
     Source,
 }
 
-/// Named lighting/camera compatibility profiles. `F3dMatch` is pinned to the
-/// default vtkLightKit values used by F3D 3.5 rather than tracking an
-/// unspecified future F3D release.
+/// Named lighting/camera profiles. `F3dMatch` is pinned to the default
+/// vtkLightKit values used by F3D 3.5 rather than tracking an unspecified
+/// future F3D release. `Studio`, `Gallery`, and `CadArt` are deterministic
+/// camera-relative five-light rigs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "snake_case")]
 pub enum LightingPreset {
     Technical,
     F3dMatch,
+    Studio,
+    Gallery,
+    CadArt,
+}
+
+impl LightingPreset {
+    /// Default background color (`#RRGGBB`) for this lighting profile.
+    pub const fn default_background(self) -> &'static str {
+        match self {
+            Self::Technical => "#252525",
+            Self::F3dMatch => "#333333",
+            Self::Studio => "#1f2329",
+            Self::Gallery => "#141416",
+            Self::CadArt => "#e8ecf0",
+        }
+    }
+
+    /// Default scalar ambient term for this lighting profile.
+    pub const fn default_ambient(self) -> f32 {
+        match self {
+            Self::Technical => 0.35,
+            Self::F3dMatch => 0.0,
+            Self::Studio => 0.08,
+            Self::Gallery => 0.04,
+            Self::CadArt => 0.12,
+        }
+    }
+
+    /// Default directional intensity multiplier for this lighting profile.
+    pub const fn default_intensity(self) -> f32 {
+        match self {
+            Self::Technical => 0.85,
+            Self::F3dMatch | Self::Studio | Self::Gallery | Self::CadArt => 1.0,
+        }
+    }
+
+    /// Default material mode when `--material-mode` is omitted on the CLI.
+    pub const fn default_material_mode(self) -> MaterialMode {
+        match self {
+            Self::Technical => MaterialMode::Technical,
+            Self::F3dMatch | Self::Studio | Self::Gallery | Self::CadArt => MaterialMode::Source,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -288,6 +332,12 @@ impl NormalizedConfig {
         if self.views.iter().any(|view| view.padding <= 0.0) {
             bail!("camera padding must be positive");
         }
+        if !self.lighting.ambient.is_finite() || self.lighting.ambient < 0.0 {
+            bail!("lighting ambient must be finite and non-negative");
+        }
+        if !self.lighting.intensity.is_finite() || self.lighting.intensity < 0.0 {
+            bail!("lighting intensity must be finite and non-negative");
+        }
         parse_hex_color(&self.render.background)?;
         parse_hex_color(&self.render.base_color)?;
         parse_hex_color(&self.lighting.color)?;
@@ -411,5 +461,141 @@ mod tests {
         let black = parse_hex_color("#000000").unwrap();
         assert_eq!(white, [1.0, 1.0, 1.0, 1.0]);
         assert_eq!(black, [0.0, 0.0, 0.0, 1.0]);
+    }
+
+    #[test]
+    fn lighting_preset_yaml_round_trip() {
+        let cases = [
+            ("technical", LightingPreset::Technical),
+            ("f3d_match", LightingPreset::F3dMatch),
+            ("studio", LightingPreset::Studio),
+            ("gallery", LightingPreset::Gallery),
+            ("cad_art", LightingPreset::CadArt),
+        ];
+        for (name, expected) in cases {
+            let yaml = format!(
+                "version: 1\nscene:\n  source: part.glb\nlighting:\n  preset: {name}\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n"
+            );
+            let job: JobFile = serde_yaml::from_str(&yaml).unwrap();
+            assert_eq!(job.lighting.preset, expected);
+            let config = NormalizedConfig {
+                scene: job.scene,
+                render: job.render,
+                lighting: job.lighting,
+                views: job.views,
+                output: job.output,
+            };
+            config.validate().unwrap();
+            let serialized = serde_yaml::to_string(&config.lighting.preset).unwrap();
+            assert_eq!(serialized.trim(), name);
+        }
+    }
+
+    #[test]
+    fn unknown_yaml_field_is_rejected() {
+        let yaml = "version: 1\nscene:\n  source: part.glb\nlighting:\n  preset: studio\n  exposure: 1.5\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(serde_yaml::from_str::<JobFile>(yaml).is_err());
+
+        let top_level = "version: 1\nscene:\n  source: part.glb\nunknown_section: true\nviews:\n  - id: iso\n    direction: [1.0, 1.0, 1.0]\n";
+        assert!(serde_yaml::from_str::<JobFile>(top_level).is_err());
+    }
+
+    #[test]
+    fn lighting_validation_rejects_negative_or_non_finite() {
+        let base = |lighting: LightingConfig| NormalizedConfig {
+            scene: SceneConfig {
+                source: PathBuf::from("part.glb"),
+                up_axis: UpAxis::Y,
+                units: None,
+            },
+            render: RenderConfig::default(),
+            lighting,
+            views: vec![ViewConfig::named(NamedView::Iso, CameraKind::Perspective)],
+            output: OutputConfig::default(),
+        };
+        let neg_ambient = LightingConfig {
+            ambient: -0.01,
+            ..LightingConfig::default()
+        };
+        assert!(base(neg_ambient).validate().is_err());
+        let nan_intensity = LightingConfig {
+            intensity: f32::NAN,
+            ..LightingConfig::default()
+        };
+        assert!(base(nan_intensity).validate().is_err());
+    }
+
+    #[test]
+    fn lighting_preset_defaults_are_valid() {
+        for preset in [
+            LightingPreset::Technical,
+            LightingPreset::F3dMatch,
+            LightingPreset::Studio,
+            LightingPreset::Gallery,
+            LightingPreset::CadArt,
+        ] {
+            assert!(parse_hex_color(preset.default_background()).is_ok());
+            assert!(preset.default_ambient().is_finite() && preset.default_ambient() >= 0.0);
+            assert!(preset.default_intensity().is_finite() && preset.default_intensity() >= 0.0);
+        }
+    }
+
+    #[test]
+    fn parse_helpers_handle_edge_cases() {
+        assert_eq!(parse_resolution("320X240").unwrap(), [320, 240]);
+        assert!(parse_resolution("0x240").is_err());
+        assert!(parse_resolution("320x0").is_err());
+
+        assert_eq!(parse_vec3(" -1, 2.5 , -3 ").unwrap(), [-1.0, 2.5, -3.0]);
+        assert!(parse_vec3("1,2").is_err());
+        assert!(parse_vec3("1,2,3,4").is_err());
+        assert!(parse_vec3("1,bad,3").is_err());
+
+        assert!(parse_hex_color("abcdef").is_ok());
+        assert!(parse_hex_color("#fff").is_err());
+        assert!(parse_hex_color("#zzzzzz").is_err());
+
+        assert_eq!("isometric".parse::<NamedView>().unwrap(), NamedView::Iso);
+        assert_eq!("rear".parse::<NamedView>().unwrap(), NamedView::Rear);
+        assert!("diagonal".parse::<NamedView>().is_err());
+    }
+
+    #[test]
+    fn validate_rejects_invalid_render_and_view_settings() {
+        let valid = || NormalizedConfig {
+            scene: SceneConfig {
+                source: PathBuf::from("part.glb"),
+                up_axis: UpAxis::Y,
+                units: None,
+            },
+            render: RenderConfig::default(),
+            lighting: LightingConfig::default(),
+            views: vec![ViewConfig::named(NamedView::Iso, CameraKind::Perspective)],
+            output: OutputConfig::default(),
+        };
+
+        let mut cfg = valid();
+        cfg.views.clear();
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.resolution = [0, 512];
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.resolution = [16_385, 512];
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.render.atlas_columns = Some(0);
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.views[0].fov_degrees = 180.0;
+        assert!(cfg.validate().is_err());
+
+        let mut cfg = valid();
+        cfg.views[0].padding = 0.0;
+        assert!(cfg.validate().is_err());
     }
 }
