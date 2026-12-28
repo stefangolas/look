@@ -2112,11 +2112,10 @@ pub(crate) fn record_realized_edge(role: ConstraintRole, semantic_segment_id: u6
     }
     FACE_DIAGNOSIS_SINK.with(|sink| {
         let sink = &mut *sink.borrow_mut();
-        let semantic_segment = sink
-            .segments
-            .get(semantic_segment_id as usize)
-            .cloned()
-            .expect("semantic segment id must be valid");
+        let semantic_segment = match sink.segments.get(semantic_segment_id as usize).cloned() {
+            Some(segment) => segment,
+            None => panic!("semantic segment id must be valid"),
+        };
         sink.realized_chain.push(RealizedConstraintMetadata {
             role,
             semantic_segment,
