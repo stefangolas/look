@@ -1,4 +1,3 @@
-#![allow(dead_code)]
 // groups()/Group::chart/lift: the co-surface chart overlay, kept for curved-on-curved imprint; the default path uses same_carrier_pairs.
 //! P5 (incidence authority plan, section 5): the exact carrier of each face,
 //! read from the authored net R1 produced, and the co-surface groups it
@@ -211,6 +210,7 @@ pub(super) fn face_carrier(leaf: &LeafSolid, face: u32, extent: f64) -> Option<C
 /// overlaps). `seam` is an angle (radians, about `axis` from `reference`)
 /// inside no face of the group: the chart is cut there, so the group is a
 /// plain plane region in (axial, arc length) coordinates.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(super) struct Group {
     pub(super) carrier: Carrier,
@@ -219,6 +219,7 @@ pub(super) struct Group {
     pub(super) faces: Vec<FaceKey>,
 }
 
+#[cfg(test)]
 impl Group {
     /// The chart coordinates of a model point: (axial distance along the
     /// axis from the foot, arc length from the seam, in [0, 2 pi r)).
@@ -250,6 +251,7 @@ impl Group {
 }
 
 /// The angle of `v` about `axis`, from `reference` (both normal to `axis`).
+#[cfg(test)]
 fn angle_about(axis: P, reference: P, v: P) -> f64 {
     let other = cross(axis, reference);
     dot(v, other).atan2(dot(v, reference))
@@ -257,6 +259,7 @@ fn angle_about(axis: P, reference: P, v: P) -> f64 {
 
 /// A face's region in its carrier's raw chart: axial interval and angular
 /// interval (start, sweep >= 0, counter-clockwise about the axis).
+#[cfg(test)]
 #[derive(Clone, Copy, Debug)]
 struct Span {
     axial: (f64, f64),
@@ -264,6 +267,7 @@ struct Span {
     sweep: f64,
 }
 
+#[cfg(test)]
 fn face_span(leaf: &LeafSolid, face: u32, carrier: &Carrier, reference: P) -> Option<Span> {
     let Carrier::Cylinder { axis, foot, .. } = carrier.clone() else {
         return None;
@@ -310,6 +314,7 @@ fn face_span(leaf: &LeafSolid, face: u32, carrier: &Carrier, reference: P) -> Op
 
 /// Whether two spans overlap with positive area (beyond `band` mm axially
 /// and `band / radius` in angle).
+#[cfg(test)]
 fn spans_overlap(a: &Span, b: &Span, band: f64, radius: f64) -> bool {
     let axial = a.axial.1.min(b.axial.1) - a.axial.0.max(b.axial.0);
     if axial <= band {
@@ -328,6 +333,7 @@ fn spans_overlap(a: &Span, b: &Span, band: f64, radius: f64) -> bool {
 /// The co-surface groups of one evaluation, and the face pairs (of
 /// different leaves) they make coincident. A group whose faces close the
 /// whole circle has no seam and is refused (left to the trace).
+#[cfg(test)]
 pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
     let extent = super::support_audit::model_extent(leaves);
     let band = super::incidence::SAME_POINT * extent;
@@ -797,6 +803,7 @@ pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(
 }
 
 /// The face pairs (sorted, different leaves) of every group.
+#[cfg(test)]
 pub(super) fn co_surface_pairs(groups: &[Group]) -> BTreeSet<(FaceKey, FaceKey)> {
     let mut out = BTreeSet::new();
     for group in groups {
@@ -870,5 +877,6 @@ mod tests {
         assert!(!spans_overlap(&a, &touching, 1e-6, 1.0));
         assert!(spans_overlap(&a, &crossing_zero, 1e-6, 1.0));
         assert!(!spans_overlap(&a, &end_to_end, 1e-6, 1.0));
+        assert!(co_surface_pairs(&groups(&[])).is_empty());
     }
 }

@@ -6895,12 +6895,6 @@ pub(super) fn clamp_overshoot(value: f64) -> f64 {
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
     use crate::boolean::float_march::MarchPoint;
@@ -7002,7 +6996,7 @@ mod tests {
         assert!((range[0] - 1.0 / 6.0).abs() < 1e-12 && (range[1] - 5.0 / 6.0).abs() < 1e-12);
     }
 
-    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> LeafBoundary {
+    fn box_boundary(lo: [f64; 3], hi: [f64; 3]) -> Result<LeafBoundary, String> {
         let corners = [
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -7028,11 +7022,11 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the synthetic box is closed and oriented")
+        .ok_or_else(|| "the synthetic box is closed and oriented".to_string())
     }
 
-    fn box_leaf(lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
-        LeafSolid::from_boundary(0, box_boundary(lo, hi))
+    fn box_leaf(lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
+        Ok(LeafSolid::from_boundary(0, box_boundary(lo, hi)?))
     }
 
     fn synthetic_pair(left: FaceRef, right: FaceRef) -> FacePairContact {
@@ -7157,10 +7151,10 @@ mod tests {
     }
 
     #[test]
-    fn a_plane_through_a_box_has_two_edge_face_points_per_crossed_face() {
-        let a = box_leaf([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+    fn a_plane_through_a_box_has_two_edge_face_points_per_crossed_face() -> Result<(), String> {
+        let a = box_leaf([0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
         // B's x = 0.5 face is the cutting plane; all its other faces are far.
-        let b = box_leaf([0.5, -10.0, -10.0], [10.0, 10.0, 10.0]);
+        let b = box_leaf([0.5, -10.0, -10.0], [10.0, 10.0, 10.0])?;
         let leaves = [a, b];
         let pairs = vec![synthetic_pair(FaceRef::new(0, 0), FaceRef::new(1, 5))];
         let outcome = trace_operands(&leaves, &pairs, &all_crossed(&leaves));
@@ -7193,6 +7187,7 @@ mod tests {
             endpoints.push(seed.model);
         }
         assert_eq!(endpoints.len(), 4);
+        Ok(())
     }
 
     fn bowl_surface() -> NurbsSurface<Vector4> {
@@ -7213,7 +7208,7 @@ mod tests {
         ))
     }
 
-    fn cylinder_leaf(sides: usize, radius: f64, z0: f64, z1: f64) -> LeafSolid {
+    fn cylinder_leaf(sides: usize, radius: f64, z0: f64, z1: f64) -> Result<LeafSolid, String> {
         let mut vertices = Vec::with_capacity(2 * sides);
         for z in [z0, z1] {
             for index in 0..sides {
@@ -7234,19 +7229,20 @@ mod tests {
                 vec![CarrierClass::Line; 4],
             ));
         }
-        LeafSolid::from_boundary(
+        Ok(LeafSolid::from_boundary(
             0,
-            LeafBoundary::from_parts(vertices, faces)
-                .expect("the synthetic polygonal cylinder is closed and oriented"),
-        )
+            LeafBoundary::from_parts(vertices, faces).ok_or_else(|| {
+                "the synthetic polygonal cylinder is closed and oriented".to_string()
+            })?,
+        ))
     }
 
     #[test]
-    fn a_cylinder_passes_a_shared_edge_at_one_seed_of_degree_two() {
-        let cylinder = cylinder_leaf(32, 1.0, -1.0, 1.0);
+    fn a_cylinder_passes_a_shared_edge_at_one_seed_of_degree_two() -> Result<(), String> {
+        let cylinder = cylinder_leaf(32, 1.0, -1.0, 1.0)?;
         // The box corner edge y = 0.5, z = 0 crosses the cylinder at x ~ 0.866;
         // it is shared by the two adjacent planar faces y = 0.5 and z = 0.
-        let box_leaf = box_leaf([0.0, 0.5, 0.0], [10.0, 10.0, 1.0]);
+        let box_leaf = box_leaf([0.0, 0.5, 0.0], [10.0, 10.0, 1.0])?;
         let leaves = [cylinder, box_leaf];
         let pairs = vec![synthetic_pair(FaceRef::new(0, 0), FaceRef::new(1, 0))];
         let outcome = trace_operands(&leaves, &pairs, &all_crossed(&leaves));
@@ -7260,19 +7256,17 @@ mod tests {
                     && (0.5..1.0).contains(&seed.model[0])
             })
             .collect();
-        assert_eq!(
-            shared.len(),
-            1,
-            "the curve passes the shared box edge at exactly one edge–face point"
-        );
+        let [only_seed] = shared.as_slice() else {
+            return Err("the curve passes the shared box edge at exactly one point".to_string());
+        };
         let key = format!(
             "({},{},{},{},{},{})",
-            shared[0].id.edge_leaf,
-            shared[0].id.edge_lo,
-            shared[0].id.edge_hi,
-            shared[0].id.other_leaf,
-            shared[0].id.other_face,
-            shared[0].id.root
+            only_seed.id.edge_leaf,
+            only_seed.id.edge_lo,
+            only_seed.id.edge_hi,
+            only_seed.id.other_leaf,
+            only_seed.id.other_face,
+            only_seed.id.root
         );
         assert!(
             !outcome
@@ -7282,10 +7276,11 @@ mod tests {
                 .any(|item| item.contains(&key)),
             "the shared-edge seed has degree 2: {key}"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_closed_loop_inside_the_trim_is_found_by_interior_seeds() {
+    fn a_closed_loop_inside_the_trim_is_found_by_interior_seeds() -> Result<(), String> {
         let bowl = bowl_surface();
         let plane = Plane::new(
             Point3::new(0.0, 0.0, 0.7),
@@ -7308,8 +7303,9 @@ mod tests {
             },
             0.1,
         );
-        assert!(!seeds.is_empty(), "the interior loop carries a start point");
-        let start = seeds[0];
+        let start = *seeds
+            .first()
+            .ok_or_else(|| "the interior loop carries a start point".to_string())?;
         let direction = direction_into(
             &bowl,
             start.uv_left,
@@ -7339,6 +7335,7 @@ mod tests {
             let right = plane.subs(point.uv1[0], point.uv1[1]);
             assert!(distance(left, right) <= 1.0e-9);
         }
+        Ok(())
     }
     /// The cached presearch projection is bit-identical to truck's
     /// `search_nearest_parameter(point, None, 20)` on a curved rational patch
@@ -7454,7 +7451,7 @@ mod tests {
     }
 
     #[test]
-    fn t15_root_dedup_preserves_thin_wall_on_long_edge() {
+    fn t15_root_dedup_preserves_thin_wall_on_long_edge() -> Result<(), String> {
         // 1000 mm planar edge x=(0..1000) dipped through a 5e-5 mm thin bump
         // centered at tau=0.5 (dtau = 5e-8 < ROOT_TAU_TOL). Both // H-3: test comment
         // crossings must stay distinct rather than collapsing under ROOT_TAU_TOL.
@@ -7508,17 +7505,18 @@ mod tests {
                 0.1,
             )
         });
-        assert_eq!(
-            roots.len(),
-            2,
-            "5e-5 mm crossing pair on 1000 mm edge (dtau=5e-8 < ROOT_TAU_TOL) must stay distinct: {roots:?}"
-        );
-        assert!((roots[0].0 - 0.499_999_975).abs() < 1.0e-10); // H-3: test tolerance
-        assert!((roots[1].0 - 0.500_000_025).abs() < 1.0e-10); // H-3: test tolerance
+        let [first_root, second_root] = roots.as_slice() else {
+            return Err(format!(
+                "5e-5 mm crossing pair must stay distinct: {roots:?}"
+            ));
+        };
+        assert!((first_root.0 - 0.499_999_975).abs() < 1.0e-10); // H-3: test tolerance
+        assert!((second_root.0 - 0.500_000_025).abs() < 1.0e-10); // H-3: test tolerance
+        Ok(())
     }
 
     #[test]
-    fn edge_face_roots_corner_tangent_converges_without_premature_near2() {
+    fn edge_face_roots_corner_tangent_converges_without_premature_near2() -> Result<(), String> {
         let r = 3.0_f64;
         let d = 1.0e-6_f64; // H-3: corner-tangent penetration depth
         let s2 = std::f64::consts::SQRT_2;
@@ -7572,24 +7570,27 @@ mod tests {
         });
         let x_exact = cx - (r * r - (5.0 - cy) * (5.0 - cy)).sqrt();
         let tau_exact = (x_exact + 5.0) / 10.0;
-        assert_eq!(roots.len(), 1, "expected 1 root, got {roots:?}");
+        let [root] = roots.as_slice() else {
+            return Err(format!("expected 1 root, got {roots:?}"));
+        };
         let root_tol = 1.0e-13; // H-3: dimensionless machine-precision root convergence check
         assert!(
-            (roots[0].0 - tau_exact).abs() <= root_tol,
+            (root.0 - tau_exact).abs() <= root_tol,
             "tau={} vs exact={} (err={:e})",
-            roots[0].0,
+            root.0,
             tau_exact,
-            (roots[0].0 - tau_exact).abs()
+            (root.0 - tau_exact).abs()
         );
         assert!(
-            roots[0].3 <= root_tol,
+            root.3 <= root_tol,
             "residual gap {:e} exceeds {root_tol:e}",
-            roots[0].3
+            root.3
         );
+        Ok(())
     }
 
     #[test]
-    fn edge_face_roots_isolates_shallow_wave_crest_inside_subsample_step() {
+    fn edge_face_roots_isolates_shallow_wave_crest_inside_subsample_step() -> Result<(), String> {
         // 0.1 mm cubic Bezier span with a 5.0e-8 mm / 120 nm crest centered at
         // u_c = 0.5019, strictly between SUBSAMPLES = 8 stations 0.500000 and
         // 0.503788 (379 nm step), evaluated through edge_face_roots without
@@ -7641,30 +7642,31 @@ mod tests {
                 0.1,
             )
         });
-        assert_eq!(
-            roots.len(),
-            2,
-            "120 nm / 50 nm shallow wave crest inside one SUBSAMPLES=8 step must yield 2 roots, got {roots:?}"
-        );
+        let [left_root, right_root] = roots.as_slice() else {
+            return Err(format!(
+                "120 nm / 50 nm shallow wave crest inside one SUBSAMPLES=8 step must yield 2 roots, got {roots:?}"
+            ));
+        };
         let root_tau_tol = 1.0e-9_f64; // H-3: dimensionless parameter convergence tolerance
         let gap_tol = 1.0e-12_f64; // H-3: exact model-space residual tolerance
         assert!(
-            (roots[0].0 - (u_c - half_w_u)).abs() <= root_tau_tol,
+            (left_root.0 - (u_c - half_w_u)).abs() <= root_tau_tol,
             "left root tau={} vs exact={}",
-            roots[0].0,
+            left_root.0,
             u_c - half_w_u
         );
         assert!(
-            (roots[1].0 - (u_c + half_w_u)).abs() <= root_tau_tol,
+            (right_root.0 - (u_c + half_w_u)).abs() <= root_tau_tol,
             "right root tau={} vs exact={}",
-            roots[1].0,
+            right_root.0,
             u_c + half_w_u
         );
         assert!(
-            roots[0].3 <= gap_tol && roots[1].3 <= gap_tol,
+            left_root.3 <= gap_tol && right_root.3 <= gap_tol,
             "residual gaps exceed {gap_tol:e}: {:?}",
-            [roots[0].3, roots[1].3]
+            [left_root.3, right_root.3]
         );
+        Ok(())
     }
 }
 

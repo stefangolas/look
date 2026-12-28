@@ -2048,7 +2048,6 @@ where
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use std::f64::consts::{FRAC_1_SQRT_2, FRAC_PI_2, PI};
@@ -2114,7 +2113,7 @@ mod tests {
     }
 
     #[test]
-    fn a_newton_jittering_at_the_rounding_floor_is_accepted() {
+    fn a_newton_jittering_at_the_rounding_floor_is_accepted() -> Result<(), String> {
         // The iterate alternates by 1e-11 in every parameter (never meeting
         // near2) while the residual stays at 1e-12: on the curve to rounding.
         let flip = std::cell::Cell::new(false);
@@ -2133,8 +2132,9 @@ mod tests {
             hint,
             crate::boolean::incidence::exact_at(&[[0.5, 0.5, 0.5]]),
         )
-        .expect("on the curve");
+        .ok_or("on the curve")?;
         assert!((accepted - hint).magnitude() < 1.0e-9);
+        Ok(())
     }
 
     #[test]
@@ -2225,14 +2225,14 @@ mod tests {
     }
 
     #[test]
-    fn plane_cylinder_reaches_both_domain_boundaries() {
+    fn plane_cylinder_reaches_both_domain_boundaries() -> Result<(), String> {
         let plane = Plane::new(
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(0.0, 1.0, 0.0),
             Point3::new(0.0, 0.0, 1.0),
         );
         let cylinder = Cylinder::new(Point3::new(0.0, 0.0, 0.0), 0.5)
-            .expect("the cylinder admits")
+            .map_err(|err| format!("the cylinder admits: {err:?}"))?
             .value;
         let start = ([0.5, 0.5], [FRAC_PI_2, 0.5]);
         let cylinder_domain = |uv: [f64; 2]| (0.0..2.0 * PI).contains(&uv[0]);
@@ -2248,8 +2248,9 @@ mod tests {
         );
         assert_eq!(up.stop, MarchStop::LeftDomain);
         assert_on_both(&plane, &cylinder, &up);
+        let up_last = up.points.last().ok_or("up points non-empty")?;
         assert!(
-            up.points.last().unwrap().uv0[1] > 1.0 - 1.0e-9,
+            up_last.uv0[1] > 1.0 - 1.0e-9, // H-3: unit-square boundary test tolerance
             "the upward march reaches the plane boundary"
         );
         let down = march_intersection(
@@ -2264,21 +2265,23 @@ mod tests {
         );
         assert_eq!(down.stop, MarchStop::LeftDomain);
         assert_on_both(&plane, &cylinder, &down);
+        let down_last = down.points.last().ok_or("down points non-empty")?;
         assert!(
-            down.points.last().unwrap().uv0[1] < 1.0e-9,
+            down_last.uv0[1] < 1.0e-9, // H-3: unit-square boundary test tolerance
             "the downward march reaches the other plane boundary"
         );
         // Positive control: the truncated mesh arc only seeded the middle; the
         // two marches recover the full curve from v = 0 to v = 1.
         assert!(up.length > 0.4 && down.length > 0.4);
+        Ok(())
     }
 
     #[test]
-    fn truncated_cylinder_cylinder_arc_is_recovered_to_the_boundary() {
+    fn truncated_cylinder_cylinder_arc_is_recovered_to_the_boundary() -> Result<(), String> {
         let radius = 0.5_f64;
         let offset = 0.2_f64;
         let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("the first cylinder admits")
+            .map_err(|err| format!("the first cylinder admits: {err:?}"))?
             .value;
         let second = cylinder_along_y(offset, radius, -0.3, 0.3);
         let x = 0.45_f64;
@@ -2289,7 +2292,7 @@ mod tests {
         let uv_second = {
             let (u, v) = second
                 .search_nearest_parameter(model, None, 50)
-                .expect("the start projects onto the second cylinder");
+                .ok_or("the start projects onto the second cylinder")?;
             [u, v]
         };
         let near_x = x - 1.0e-3;
@@ -2310,21 +2313,23 @@ mod tests {
         );
         assert_eq!(outcome.stop, MarchStop::LeftDomain);
         assert_on_both(&second, &first, &outcome);
+        let last = outcome.points.last().ok_or("outcome points non-empty")?;
         assert!(
-            outcome.points.last().unwrap().uv0[1] > 1.0 - 1.0e-9,
+            last.uv0[1] > 1.0 - 1.0e-9, // H-3: unit-square boundary test tolerance
             "the march reaches the second cylinder's height boundary"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_start_off_the_intersection_is_refused_not_snapped() {
+    fn a_start_off_the_intersection_is_refused_not_snapped() -> Result<(), String> {
         let plane = Plane::new(
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(0.0, 1.0, 0.0),
             Point3::new(0.0, 0.0, 1.0),
         );
         let cylinder = Cylinder::new(Point3::new(0.0, 0.0, 0.0), 0.5)
-            .expect("the cylinder admits")
+            .map_err(|err| format!("the cylinder admits: {err:?}"))?
             .value;
         let outcome = march_intersection(
             &plane,
@@ -2339,6 +2344,7 @@ mod tests {
         assert_eq!(outcome.stop, MarchStop::OffIntersection);
         assert!(outcome.points.is_empty(), "no point is fabricated");
         assert!(outcome.eta > 0.1);
+        Ok(())
     }
 
     #[test]
@@ -2364,10 +2370,10 @@ mod tests {
     }
 
     #[test]
-    fn adaptive_march_reduces_steps_on_large_panel_while_honoring_sagitta() {
+    fn adaptive_march_reduces_steps_on_large_panel_while_honoring_sagitta() -> Result<(), String> {
         let radius = 500.0_f64;
         let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("the large cylinder admits")
+            .map_err(|err| format!("the large cylinder admits: {err:?}"))?
             .value;
         // Horizontal cut plane z = 0 over [-600, 600]^2 intersecting the cylinder
         // along a 500 mm-radius circular arc over a 90-degree quarter (length ~785 mm).
@@ -2431,21 +2437,22 @@ mod tests {
                 "segment sagitta {sag:.3e} exceeded {sag_tol:.3e}"
             );
         }
+        Ok(())
     }
 
     /// A cylinder of radius 0.04 (a curve narrower than tau_in = 0.1 all
     /// round) cut by the plane z = 0, marched from `(r, 0, 0)` toward +y.
-    fn march_tiny_circle(half_turn: bool, start_on_boundary: bool) -> MarchOutcome {
+    fn march_tiny_circle(half_turn: bool, start_on_boundary: bool) -> Result<MarchOutcome, String> {
         let radius = 0.04_f64;
         let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("the cylinder admits")
+            .map_err(|err| format!("the cylinder admits: {err:?}"))?
             .value;
         let plane = Plane::new(
             Point3::new(-1.0, -1.0, 0.0),
             Point3::new(1.0, -1.0, 0.0),
             Point3::new(-1.0, 1.0, 0.0),
         );
-        march_intersection_with(
+        Ok(march_intersection_with(
             &cyl,
             &plane,
             ([0.0, 0.0], [0.5 * (radius + 1.0), 0.5]),
@@ -2466,14 +2473,15 @@ mod tests {
                     start_on_boundary,
                 },
             ),
-        )
+        ))
     }
 
     #[test]
-    fn a_march_from_a_boundary_round_a_feature_narrower_than_tau_in_is_open() {
+    fn a_march_from_a_boundary_round_a_feature_narrower_than_tau_in_is_open() -> Result<(), String>
+    {
         // Half the tiny circle: the curve enters the half-cylinder at u = 0
         // and leaves it at u = pi, never farther than 0.08 from its start.
-        let outcome = march_tiny_circle(true, true);
+        let outcome = march_tiny_circle(true, true)?;
         assert_eq!(outcome.stop, MarchStop::LeftDomain);
         assert!(
             outcome.length > 0.9 * PI * 0.04,
@@ -2481,34 +2489,36 @@ mod tests {
             outcome.length,
             PI * 0.04
         );
+        Ok(())
     }
 
     #[test]
-    fn a_closed_loop_narrower_than_tau_in_still_closes() {
+    fn a_closed_loop_narrower_than_tau_in_still_closes() -> Result<(), String> {
         // The whole tiny circle, started on a boundary or in the interior:
         // either way the march comes back to its start and closes.
         for start_on_boundary in [true, false] {
-            let outcome = march_tiny_circle(false, start_on_boundary);
+            let outcome = march_tiny_circle(false, start_on_boundary)?;
             assert_eq!(
                 outcome.stop,
                 MarchStop::ClosedLoop,
                 "boundary start {start_on_boundary}"
             );
         }
-        let from_boundary = march_tiny_circle(false, true);
+        let from_boundary = march_tiny_circle(false, true)?;
         assert!(
             from_boundary.length > 0.9 * 2.0 * PI * 0.04,
             "closed after {:.4} of the circle's {:.4}",
             from_boundary.length,
             2.0 * PI * 0.04
         );
+        Ok(())
     }
 
     #[test]
-    fn adaptive_march_closes_loop_when_step_exceeds_tau_in() {
+    fn adaptive_march_closes_loop_when_step_exceeds_tau_in() -> Result<(), String> {
         let radius = 200.0_f64;
         let cyl = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("the cylinder admits")
+            .map_err(|err| format!("the cylinder admits: {err:?}"))?
             .value;
         let plane = Plane::new(
             Point3::new(-300.0, -300.0, 0.0),
@@ -2536,14 +2546,15 @@ mod tests {
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
         assert_on_both(&cyl, &plane, &outcome);
         assert!(outcome.length > 2.0 * PI * radius * 0.95);
+        Ok(())
     }
 
     #[test]
-    fn m8_cofactor_tangent_and_implicit_deriv_match_finite_difference() {
+    fn m8_cofactor_tangent_and_implicit_deriv_match_finite_difference() -> Result<(), String> {
         let radius = 0.5_f64;
         let offset = 0.2_f64;
         let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("first cylinder")
+            .map_err(|err| format!("first cylinder: {err:?}"))?
             .value;
         let second = cylinder_along_y(offset, radius, -0.4, 0.4);
         let x = 0.35_f64;
@@ -2553,13 +2564,13 @@ mod tests {
         let pt = first.subs(uv0[0], uv0[1]);
         let (u1, v1) = second
             .search_nearest_parameter(pt, None, 50)
-            .expect("project onto second cylinder");
+            .ok_or("project onto second cylinder")?;
         let uv1 = [u1, v1];
 
         let d0 = first.ders(1, uv0[0], uv0[1]);
         let d1 = second.ders(1, uv1[0], uv1[1]);
-        let (t4, free_axis) =
-            cofactor_tangent_4d(d0[1][0], d0[0][1], d1[1][0], d1[0][1]).expect("cofactor tangent");
+        let (t4, free_axis) = cofactor_tangent_4d(d0[1][0], d0[0][1], d1[1][0], d1[0][1])
+            .ok_or("cofactor tangent")?;
 
         // Exact nullspace identity: J * T = 0.
         let jt = d0[1][0] * t4[0] + d0[0][1] * t4[1] - d1[1][0] * t4[2] - d1[0][1] * t4[3];
@@ -2574,7 +2585,7 @@ mod tests {
         // Implicit derivative y' = -F_y^{-1} F_t matches central finite difference.
         let q0 = [uv0[0], uv0[1], uv1[0], uv1[1]];
         let base = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q0, 1.0e-2)
-            .expect("base 3x3 solve");
+            .ok_or("base 3x3 solve")?;
         assert!(base.residual < 1.0e-11);
         assert!((base.deriv_4d[free_axis.index()] - 1.0).abs() < 1.0e-15);
 
@@ -2586,9 +2597,9 @@ mod tests {
             q_minus[k] -= h * base.deriv_4d[k];
         }
         let p_plus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_plus, 1.0e-2)
-            .expect("plus solve");
+            .ok_or("plus solve")?;
         let p_minus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_minus, 1.0e-2)
-            .expect("minus solve");
+            .ok_or("minus solve")?;
         for k in 0..4 {
             let fd = (p_plus.q[k] - p_minus.q[k]) / (2.0 * h);
             assert!(
@@ -2600,16 +2611,17 @@ mod tests {
 
         // Scale invariance: scaling column 0 by 1000x selects the same free_axis.
         let (_, scaled_axis) = cofactor_tangent_4d(d0[1][0] * 1000.0, d0[0][1], d1[1][0], d1[0][1])
-            .expect("scaled cofactor");
+            .ok_or("scaled cofactor")?;
         assert_eq!(scaled_axis, free_axis);
+        Ok(())
     }
 
     #[test]
-    fn m8_monotone_march_matches_4x4_and_builds_procedural_arc_charts() {
+    fn m8_monotone_march_matches_4x4_and_builds_procedural_arc_charts() -> Result<(), String> {
         let radius = 0.5_f64;
         let offset = 0.2_f64;
         let first = Cylinder::new(Point3::new(0.0, 0.0, 0.0), radius)
-            .expect("first cylinder")
+            .map_err(|err| format!("first cylinder: {err:?}"))?
             .value;
         let second = cylinder_along_y(offset, radius, -0.3, 0.3);
         let x = 0.45_f64;
@@ -2619,7 +2631,7 @@ mod tests {
         let model = first.subs(uv_first[0], uv_first[1]);
         let (u, v) = second
             .search_nearest_parameter(model, None, 50)
-            .expect("project start");
+            .ok_or("project start")?;
         let uv_second = [u, v];
         let near_x = x - 1.0e-3;
         let near_y = (radius * radius - near_x * near_x).sqrt();
@@ -2668,7 +2680,7 @@ mod tests {
             let t_mid = 0.5 * (chart.domain[0] + chart.domain[1]);
             let eval = chart
                 .eval_at(&second, &first, t_mid, 0.1)
-                .unwrap_or_else(|| panic!("chart {idx} midpoint eval failed"));
+                .ok_or_else(|| format!("chart {idx} midpoint eval failed"))?;
             assert!(
                 eval.residual < 1.0e-11,
                 "chart {idx} midpoint residual {:.3e}",
@@ -2680,10 +2692,11 @@ mod tests {
                 eval.iterations
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn m8_monotone_near_tangent_grazing_cylinders_converge_cleanly() {
+    fn m8_monotone_near_tangent_grazing_cylinders_converge_cleanly() -> Result<(), String> {
         // Nearly tangent sphere (R = 1.0 at origin) and cylinder (r = 0.98 at x = 0.03):
         // at the apex (x = 0.675, z = 0) the surface normals meet at ~1.3 degrees
         // (sin(theta) ~ 0.023), exercising conditioned monotone continuation through
@@ -2693,7 +2706,7 @@ mod tests {
         let offset = 0.03_f64;
         let sphere = Sphere::new(Point3::new(0.0, 0.0, 0.0), r_sph);
         let cyl = Cylinder::new(Point3::new(offset, 0.0, 0.0), r_cyl)
-            .expect("grazing cylinder")
+            .map_err(|err| format!("grazing cylinder: {err:?}"))?
             .value;
         // Exact point on both at x = 0.0:
         let x = 0.0_f64;
@@ -2724,5 +2737,6 @@ mod tests {
         assert_eq!(outcome.stop, MarchStop::ClosedLoop);
         assert_on_both(&cyl, &sphere, &outcome);
         assert!(outcome.length > 2.0);
+        Ok(())
     }
 }

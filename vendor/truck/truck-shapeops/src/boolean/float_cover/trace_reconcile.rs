@@ -156,7 +156,7 @@ fn uv_edge_cover_distinguishes_subdivisions_from_an_interior_chord() {
 /// narrower than tau_in) in identity while the face's arrangement still
 /// carries it.
 fn collect_group_records(
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     indices: &[usize],
     root: usize,
     positions: &mut Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))>,
@@ -177,7 +177,7 @@ fn collect_group_records(
 }
 
 fn seed_groups_agree_members(
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     members_a: &[usize],
     members_b: &[usize],
     root_a: usize,
@@ -206,13 +206,9 @@ fn seed_groups_agree_members(
                 + (model_x[1] - model_y[1]).powi(2)
                 + (model_x[2] - model_y[2]).powi(2))
             .sqrt();
-            let partner_bound =
-                super::incidence::InputUncertainty::from_tau_in(PARTNER_REALIZATION_BOUND)
-                    .capped_by_feature(PARTNER_REALIZATION_BOUND, 1.0e-2) // H-3: bounded partner fraction
-                    .max(
-                        super::incidence::ArithmeticBound::of_coords(&[*model_x, *model_y])
-                            .as_f64(),
-                    );
+            let partner_bound = incidence::InputUncertainty::from_tau_in(PARTNER_REALIZATION_BOUND)
+                .capped_by_feature(PARTNER_REALIZATION_BOUND, 1.0e-2) // H-3: bounded partner fraction
+                .max(incidence::ArithmeticBound::of_coords(&[*model_x, *model_y]).as_f64());
             if gap > partner_bound {
                 if agree_trace {
                     eprintln!(
@@ -245,10 +241,10 @@ fn seed_groups_agree_members(
                     + (model_a[1] - model_b[1]).powi(2)
                     + (model_a[2] - model_b[2]).powi(2);
                 let same_edge_bound =
-                    super::incidence::InputUncertainty::from_tau_in(SAME_EDGE_AGREE_MM) // H-3: same-edge seam bound
+                    incidence::InputUncertainty::from_tau_in(SAME_EDGE_AGREE_MM) // H-3: same-edge seam bound
                         .capped_by_feature(SAME_EDGE_AGREE_MM, SAME_EDGE_AGREE_MM) // H-3: feature-scaled cap
                         .max(
-                            super::incidence::ArithmeticBound::of_coords(&[model_a, model_b])
+                            incidence::ArithmeticBound::of_coords(&[model_a, model_b])
                                 .as_f64(),
                         );
                 return d2 <= same_edge_bound * same_edge_bound;
@@ -295,7 +291,7 @@ fn seed_groups_agree_members(
 #[cfg(test)]
 pub(super) fn seed_groups_agree(
     parent: &mut [usize],
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     root_a: usize,
     root_b: usize,
 ) -> bool {
@@ -315,7 +311,7 @@ pub(super) fn seed_groups_agree(
         &members_b,
         root_a,
         root_b,
-        crate::boolean::diag::on("LOOK_AGREE_TRACE"),
+        diag::on("LOOK_AGREE_TRACE"),
     )
 }
 
@@ -348,14 +344,14 @@ pub(super) fn find_seed_root(parent: &mut [usize], mut index: usize) -> usize {
 /// product-space incidence test plus the recorded `tau_in` snap, never a
 /// model-space proximity merge. The representative is the smaller `SeedId::key`.
 pub(in crate::boolean) type SeedIdentityTables = (
-    BTreeMap<super::float_trace::SeedId, u64>,
-    BTreeMap<super::float_trace::SeedId, [f64; 3]>,
-    BTreeMap<super::float_trace::SeedId, usize>,
+    BTreeMap<float_trace::SeedId, u64>,
+    BTreeMap<float_trace::SeedId, [f64; 3]>,
+    BTreeMap<float_trace::SeedId, usize>,
     BTreeMap<usize, Vec<usize>>,
 );
 
 pub(super) fn seed_identities(
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     tau_in: f64,
     stats: &mut SeedConformity,
 ) -> SeedIdentityTables {
@@ -371,7 +367,7 @@ pub(super) fn seed_identities(
 /// `hi` vertices on that face.
 pub(super) struct EdgeSide {
     surface: SharedSurface,
-    encloser: super::enclosure::FaceEncloser,
+    encloser: enclosure::FaceEncloser,
     lo_uv: [f64; 2],
     hi_uv: [f64; 2],
 }
@@ -390,7 +386,7 @@ pub(super) fn edge_side(leaves: &[LeafSolid], edge: (usize, usize, usize)) -> Op
             let reference = FaceRef::new(leaf_index, face_index as u32);
             let uvs = authored_loop_uv(leaf, reference)?;
             let surface = face_surface(leaf, reference).ok()?.surface;
-            let encloser = super::enclosure::FaceEncloser::new(surface.nurbs())?;
+            let encloser = enclosure::FaceEncloser::new(surface.nurbs())?;
             let (lo_uv, hi_uv) = if x == lo {
                 (*uvs.get(i)?, *uvs.get((i + 1) % n)?)
             } else {
@@ -479,7 +475,7 @@ pub(super) fn seeds_at_one_edge_crossing(
     let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     let (la, lb) = (norm(da), norm(db));
     if !(la > 0.0 && lb > 0.0) || norm(cross) < 1.0e-3 * la * lb {
-        super::witness::event("cover", "seed_edges_parallel_no_crossing"); // @witness(cover.seed_edges_parallel_no_crossing)
+        witness::event("cover", "seed_edges_parallel_no_crossing"); // @witness(cover.seed_edges_parallel_no_crossing)
         return false;
     }
     let side_a = SideCurve {
@@ -494,7 +490,7 @@ pub(super) fn seeds_at_one_edge_crossing(
         a: b0,
         b: b1,
     };
-    let exact = super::incidence::exact_at(&seeds);
+    let exact = incidence::exact_at(&seeds);
     let edge_tangent_to_curved_other =
         |dir: [f64; 3], len: f64, other: &EdgeSide, uv0: [f64; 2], uv1: [f64; 2]| -> bool {
             if other.surface.is_affine_planar() {
@@ -531,15 +527,15 @@ pub(super) fn seeds_at_one_edge_crossing(
                 band.min(exact)
             };
             let near = dist3(seeds[0], at) <= tol_a && dist3(seeds[1], at) <= tol_b;
-            super::witness::event_if("cover", "seed_edge_crossing_certified", near); // @witness(cover.seed_edge_crossing_certified)
+            witness::event_if("cover", "seed_edge_crossing_certified", near); // @witness(cover.seed_edge_crossing_certified)
             near
         }
         Decision::Off { .. } => {
-            super::witness::event("cover", "seed_edges_certified_apart"); // @witness(cover.seed_edges_certified_apart)
+            witness::event("cover", "seed_edges_certified_apart"); // @witness(cover.seed_edges_certified_apart)
             false
         }
         Decision::Unresolved { .. } => {
-            super::witness::event("cover", "seed_edge_crossing_unresolved"); // @witness(cover.seed_edge_crossing_unresolved)
+            witness::event("cover", "seed_edge_crossing_unresolved"); // @witness(cover.seed_edge_crossing_unresolved)
             false
         }
     }
@@ -590,17 +586,15 @@ fn straight_edge_endpoints(
             (0..count).any(|i| {
                 let (x, y) = (loop_[i], loop_[(i + 1) % count]);
                 ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
-                    && (matches!(
-                        face.carriers().get(i),
-                        Some(super::nary::CarrierClass::Line)
-                    ) || (geometric
-                        && super::plane_overlay::side_is_straight(
-                            leaves,
-                            (edge.0, face_index as u32),
-                            face,
-                            edge.1,
-                            edge.2,
-                        ) == Some(true)))
+                    && (matches!(face.carriers().get(i), Some(nary::CarrierClass::Line))
+                        || (geometric
+                            && plane_overlay::side_is_straight(
+                                leaves,
+                                (edge.0, face_index as u32),
+                                face,
+                                edge.1,
+                                edge.2,
+                            ) == Some(true)))
             })
         });
     if !straight {
@@ -651,10 +645,7 @@ fn cached_line_edge(
                 let ring = face.loop_();
                 let n = ring.len();
                 for i in 0..n {
-                    if matches!(
-                        face.carriers().get(i),
-                        Some(super::nary::CarrierClass::Line)
-                    ) {
+                    if matches!(face.carriers().get(i), Some(nary::CarrierClass::Line)) {
                         let (u, v) = (ring[i], ring[(i + 1) % n]);
                         set.insert((u.min(v), u.max(v)));
                     }
@@ -696,8 +687,8 @@ pub(super) fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> b
     let geom_extent = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
         .sqrt()
         .max(1.0e-12); // H-3: non-zero extent floor
-    let arith_extent = super::incidence::ArithmeticBound::of_coords(&points).as_f64() / 1.0e-9; // H-3: dimensionless face_plane ratio
-    super::support_audit::face_plane(leaves, face, geom_extent.max(arith_extent)).is_some()
+    let arith_extent = incidence::ArithmeticBound::of_coords(&points).as_f64() / 1.0e-9; // H-3: dimensionless face_plane ratio
+    support_audit::face_plane(leaves, face, geom_extent.max(arith_extent)).is_some()
 }
 
 /// Invariant K6 (proposition Â§9 R3, R8): every authored edge shared by two
@@ -977,10 +968,10 @@ pub(super) fn cross_leaf_missing_splits(
 /// open arc from one seed to another, farther apart than rounding. The
 /// identity table must not merge them (slice 2, cannot-link).
 pub(in crate::boolean) fn distinct_arc_ends(
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    arcs: &[super::float_trace::TraceArc],
-) -> Vec<(super::float_trace::SeedId, super::float_trace::SeedId)> {
-    let model: rustc_hash::FxHashMap<super::float_trace::SeedId, [f64; 3]> =
+    seeds: &[float_trace::EdgeFaceSeed],
+    arcs: &[float_trace::TraceArc],
+) -> Vec<(float_trace::SeedId, float_trace::SeedId)> {
+    let model: rustc_hash::FxHashMap<float_trace::SeedId, [f64; 3]> =
         seeds.iter().map(|seed| (seed.id, seed.model)).collect();
     let mut out = Vec::new();
     for arc in arcs {
@@ -1010,19 +1001,19 @@ pub(super) enum UnionRule {
 }
 
 pub(in crate::boolean) fn seed_identities_with(
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     tau_in: f64,
     stats: &mut SeedConformity,
     leaves: Option<&[LeafSolid]>,
-    distinct: &[(super::float_trace::SeedId, super::float_trace::SeedId)],
+    distinct: &[(float_trace::SeedId, float_trace::SeedId)],
 ) -> SeedIdentityTables {
-    super::witness::event("ran", "seed_identities_with"); // @witness(ran.seed_identities_with)
-    let corner_trace = crate::boolean::diag::on("LOOK_CORNER_EDGE_TRACE");
-    let geometric_straight = !crate::boolean::diag::on("LOOK_CARRIER_STRAIGHT_ONLY");
+    witness::event("ran", "seed_identities_with"); // @witness(ran.seed_identities_with)
+    let corner_trace = diag::on("LOOK_CORNER_EDGE_TRACE");
+    let geometric_straight = !diag::on("LOOK_CARRIER_STRAIGHT_ONLY");
     let mut parent: Vec<usize> = (0..seeds.len()).collect();
     let mut nominated: Vec<(usize, usize, f64, UnionRule)> = Vec::new();
     // Shared memoized incidence table, resolved lazily if a curved corner needs it.
-    let mut curved_incidence: Option<std::sync::Arc<super::incidence::Incidence>> = None;
+    let mut curved_incidence: Option<std::sync::Arc<incidence::Incidence>> = None;
     let mut straight_edge_cache: rustc_hash::FxHashMap<
         (usize, usize, usize),
         Option<([f64; 3], [f64; 3])>,
@@ -1059,14 +1050,14 @@ pub(in crate::boolean) fn seed_identities_with(
             let dy = a.model[1] - b.model[1];
             let dz = a.model[2] - b.model[2];
             let distance = (dx * dx + dy * dy + dz * dz).sqrt();
-            super::witness::margin("cover.seed_corner", distance, tau_in); // @witness(cover.seed_corner)
+            witness::margin("cover.seed_corner", distance, tau_in); // @witness(cover.seed_corner)
             if distance > tau_in {
                 continue;
             }
             if let Some(leaves) = leaves {
                 // Each seed's point on the other's face must lie on the
                 // other's edge: then both are the one crossing of the edges.
-                let edge = |seed: &super::float_trace::EdgeFaceSeed| {
+                let edge = |seed: &float_trace::EdgeFaceSeed| {
                     (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
                 };
                 let ea = edge(a);
@@ -1103,31 +1094,30 @@ pub(in crate::boolean) fn seed_identities_with(
                         leaves,
                         (b.id.other_leaf, b.id.other_face),
                     );
-                let off = planar_pair && distance > super::incidence::exact_at(&[a.model, b.model]);
+                let off = planar_pair && distance > incidence::exact_at(&[a.model, b.model]);
                 if off {
-                    super::witness::event("cover", "seed_corner_off_edge_refused"); // @witness(cover.seed_corner_off_edge_refused)
+                    witness::event("cover", "seed_corner_off_edge_refused"); // @witness(cover.seed_corner_off_edge_refused)
                     continue;
                 }
                 // The corner union's incidence reason: two seeds are one corner only
                 // if each lies on the OTHER's edge, within the identity band. Then the
                 // class is one point on both edges and the edge table lists it on both.
                 // Seeds within tau_in whose edges do not meet there are two points.
-                super::witness::event("considered", "seed_corner_union"); // @witness(considered.seed_corner_union)
+                witness::event("considered", "seed_corner_union"); // @witness(considered.seed_corner_union)
                 {
                     let band = same_point(&[a.model, b.model]);
                     // straight edges by the chord, curved ones on their exact
                     // curve (the incidence authority)
                     let mut exact_gap =
                         |seed_idx: usize,
-                         seed: &super::float_trace::EdgeFaceSeed,
+                         seed: &float_trace::EdgeFaceSeed,
                          e: (usize, usize, usize)| {
                             let key = (seed_idx, e.0, e.1.min(e.2), e.1.max(e.2));
                             *exact_gap_cache.entry(key).or_insert_with(|| {
-                                let incidence = curved_incidence.get_or_insert_with(|| {
-                                    super::incidence::Incidence::cached(leaves)
-                                });
+                                let incidence = curved_incidence
+                                    .get_or_insert_with(|| incidence::Incidence::cached(leaves));
                                 incidence
-                                    .edge(super::incidence::EdgeKey::new(e.0, e.1, e.2))
+                                    .edge(incidence::EdgeKey::new(e.0, e.1, e.2))
                                     .map(|curve| curve.project(seed.model).gap)
                             })
                         };
@@ -1144,7 +1134,7 @@ pub(in crate::boolean) fn seed_identities_with(
                         }
                     }
                     if !on_each_other {
-                        super::witness::event("cover", "seed_corner_not_on_each_others_edge"); // @witness(cover.seed_corner_not_on_each_others_edge)
+                        witness::event("cover", "seed_corner_not_on_each_others_edge"); // @witness(cover.seed_corner_not_on_each_others_edge)
                         continue;
                     }
                 }
@@ -1186,7 +1176,7 @@ pub(in crate::boolean) fn seed_identities_with(
             .push(index);
     }
     let mut at_corner_cache: Vec<Option<bool>> = vec![None; seeds.len()];
-    let mut face_dom_cache: rustc_hash::FxHashMap<(usize, u32), super::UvDomain> =
+    let mut face_dom_cache: rustc_hash::FxHashMap<(usize, u32), UvDomain> =
         rustc_hash::FxHashMap::default();
     let mut leaf_line_edges: Vec<Option<rustc_hash::FxHashSet<(usize, usize)>>> = (0..leaves
         .map_or(0, <[LeafSolid]>::len))
@@ -1209,7 +1199,7 @@ pub(in crate::boolean) fn seed_identities_with(
             let dy = a.model[1] - b.model[1];
             let dz = a.model[2] - b.model[2];
             let distance = (dx * dx + dy * dy + dz * dz).sqrt();
-            let upper = tau_in.max(super::incidence::exact_at(&[a.model, b.model]));
+            let upper = tau_in.max(incidence::exact_at(&[a.model, b.model]));
             if distance > upper {
                 return;
             }
@@ -1229,15 +1219,11 @@ pub(in crate::boolean) fn seed_identities_with(
                             leaves
                                 .and_then(|ls| ls.get(face.0))
                                 .and_then(|leaf| leaf.boundary().face_net(face.1 as usize))
-                                .map(|net| {
-                                    super::UvDomain::from_slices(net.knots_u(), net.knots_v())
-                                })
-                                .unwrap_or(super::UvDomain::UNIT)
+                                .map(|net| UvDomain::from_slices(net.knots_u(), net.knots_v()))
+                                .unwrap_or(UvDomain::UNIT)
                         });
-                        let tol_u =
-                            super::incidence::exact_uv_for_span((dom.u[1] - dom.u[0]).abs());
-                        let tol_v =
-                            super::incidence::exact_uv_for_span((dom.v[1] - dom.v[0]).abs());
+                        let tol_u = incidence::exact_uv_for_span((dom.u[1] - dom.u[0]).abs());
+                        let tol_v = incidence::exact_uv_for_span((dom.v[1] - dom.v[0]).abs());
                         let near = |value: f64, bounds: [f64; 2], tol: f64| {
                             (value - bounds[0]).abs() <= tol || (value - bounds[1]).abs() <= tol
                         };
@@ -1269,12 +1255,13 @@ pub(in crate::boolean) fn seed_identities_with(
                 // tolerance and floored by coordinate ArithmeticBound):
                 // translation-invariant so far models do not merge crossings
                 // 50 nm off a vertex (drivetrain__m032).
-                let tol = super::incidence::InputUncertainty::from_tau_in(1.0e-8) // H-3: bounded vertex hit tol
-                    .capped_by_feature(1.0e-8, 1.0e-8) // H-3: feature-scaled vertex cap
-                    .max(
-                        super::incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model])
-                            .as_f64(),
-                    );
+                let tol =
+                    incidence::InputUncertainty::from_tau_in(1.0e-8) // H-3: bounded vertex hit tol
+                        .capped_by_feature(1.0e-8, 1.0e-8) // H-3: feature-scaled vertex cap
+                        .max(
+                            incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model])
+                                .as_f64(),
+                        );
                 let dist = |p: [f64; 3]| {
                     ((p[0] - v_pt[0]).powi(2) + (p[1] - v_pt[1]).powi(2) + (p[2] - v_pt[2]).powi(2))
                         .sqrt()
@@ -1311,11 +1298,11 @@ pub(in crate::boolean) fn seed_identities_with(
                     )
             });
             let limit = if straight_on_planar {
-                super::incidence::exact_at(&[a.model, b.model])
+                incidence::exact_at(&[a.model, b.model])
             } else if same_other_leaf {
                 tau_in
             } else {
-                super::incidence::exact_at(&[a.model, b.model])
+                incidence::exact_at(&[a.model, b.model])
             };
             if distance > limit {
                 return;
@@ -1328,11 +1315,10 @@ pub(in crate::boolean) fn seed_identities_with(
                 .flat_map(|&i| seeds[i].model.iter())
                 .filter(|x| x.is_finite())
                 .fold(0.0f64, |m, x| m.max(x.abs()));
-            let bucket_cell =
-                super::incidence::same_point_cell(members.iter().map(|&i| &seeds[i].model));
+            let bucket_cell = same_point_cell(members.iter().map(|&i| &seeds[i].model));
             let sweep_pad = tau_in
                 .max(bucket_cell)
-                .max(super::incidence::SAME_POINT * 4.0 * max_abs.max(1.0));
+                .max(incidence::SAME_POINT * 4.0 * max_abs.max(1.0));
             let mut sorted: Vec<(f64, usize)> = members
                 .iter()
                 .map(|&idx| (seeds[idx].model[0], idx))
@@ -1386,7 +1372,7 @@ pub(in crate::boolean) fn seed_identities_with(
                                 + (seed.model[1] - b.model[1]).powi(2)
                                 + (seed.model[2] - b.model[2]).powi(2))
                             .sqrt();
-                            if gap > super::incidence::exact_at(&[seed.model, b.model]) {
+                            if gap > incidence::exact_at(&[seed.model, b.model]) {
                                 continue;
                             }
                             let shares_vertex = seed.id.edge_leaf == b.id.edge_leaf
@@ -1437,9 +1423,9 @@ pub(in crate::boolean) fn seed_identities_with(
     // identity band (2*same_point): preserves real short arcs while still
     // allowing sub-band numerical micro-artefacts at near-touching vertices to
     // weld. LOOK_CANNOT_LINK=1 enforces cannot-links unconditionally.
-    let force_cannot_link = crate::boolean::diag::on("LOOK_CANNOT_LINK");
+    let force_cannot_link = diag::on("LOOK_CANNOT_LINK");
     {
-        let index_of: rustc_hash::FxHashMap<super::float_trace::SeedId, usize> = seeds
+        let index_of: rustc_hash::FxHashMap<float_trace::SeedId, usize> = seeds
             .iter()
             .enumerate()
             .map(|(index, seed)| (seed.id, index))
@@ -1462,8 +1448,8 @@ pub(in crate::boolean) fn seed_identities_with(
         }
     }
     let mut class_members: Vec<Vec<usize>> = (0..seeds.len()).map(|index| vec![index]).collect();
-    let union_trace = crate::boolean::diag::on("LOOK_SEED_UNION_TRACE");
-    let agree_trace = crate::boolean::diag::on("LOOK_AGREE_TRACE");
+    let union_trace = diag::on("LOOK_SEED_UNION_TRACE");
+    let agree_trace = diag::on("LOOK_AGREE_TRACE");
     let mut edge_sides: BTreeMap<(usize, usize, usize), Option<EdgeSide>> = BTreeMap::new();
     for &(a_index, b_index, distance, rule) in &nominated {
         let root_a = find_seed_root(&mut parent, a_index);
@@ -1480,9 +1466,9 @@ pub(in crate::boolean) fn seed_identities_with(
             agree_trace,
         ) {
             if rule == UnionRule::Round {
-                super::witness::event("cover", "seed_round_union_refused"); // @witness(cover.seed_round_union_refused)
+                witness::event("cover", "seed_round_union_refused"); // @witness(cover.seed_round_union_refused)
             } else {
-                super::witness::event("cover", "seed_union_refused_two_places");
+                witness::event("cover", "seed_union_refused_two_places");
                 // @witness(cover.seed_union_refused_two_places)
             }
             continue;
@@ -1520,12 +1506,12 @@ pub(in crate::boolean) fn seed_identities_with(
             let band = if matches!(rule, UnionRule::Corner) {
                 same_point(&[[max_abs, 0.0, 0.0]])
             } else {
-                super::incidence::InputUncertainty::from_tau_in(super::incidence::SAME_POINT)
-                    .capped_by_feature(super::incidence::SAME_POINT, super::incidence::SAME_POINT)
-                    .max(super::incidence::ArithmeticBound::of_magnitude(max_abs).as_f64())
+                incidence::InputUncertainty::from_tau_in(incidence::SAME_POINT)
+                    .capped_by_feature(incidence::SAME_POINT, incidence::SAME_POINT)
+                    .max(incidence::ArithmeticBound::of_magnitude(max_abs).as_f64())
             };
             if diameter > band {
-                super::witness::event("cover", "seed_union_refused_diameter"); // @witness(cover.seed_union_refused_diameter)
+                witness::event("cover", "seed_union_refused_diameter"); // @witness(cover.seed_union_refused_diameter)
                 if union_trace {
                     eprintln!(
                         "UNION refused_diameter rule={rule:?} a={a_index} b={b_index} distance={distance:e} diameter={diameter:e}"
@@ -1543,11 +1529,11 @@ pub(in crate::boolean) fn seed_identities_with(
         // within the band without meeting give two roots that are two points;
         // merging them would give one name two places on a thin face.
         let (sa, sb) = (&seeds[a_index], &seeds[b_index]);
-        let edge_of = |seed: &super::float_trace::EdgeFaceSeed| {
+        let edge_of = |seed: &float_trace::EdgeFaceSeed| {
             (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi)
         };
         if (rule == UnionRule::Corner || rule == UnionRule::Round)
-            && distance > super::incidence::exact_at(&[sa.model, sb.model])
+            && distance > incidence::exact_at(&[sa.model, sb.model])
             && !leaves.is_some_and(|leaves| {
                 // The edge whose crossing identifies the two roots: the other
                 // seed's edge, or, for two roots of one edge against two faces
@@ -1572,7 +1558,7 @@ pub(in crate::boolean) fn seed_identities_with(
                 })
             })
         {
-            super::witness::event("cover", "seed_corner_snapped_kept_apart"); // @witness(cover.seed_corner_snapped_kept_apart)
+            witness::event("cover", "seed_corner_snapped_kept_apart"); // @witness(cover.seed_corner_snapped_kept_apart)
             if union_trace {
                 eprintln!(
                     "UNION refused_snapped_corner a={a_index} b={b_index} distance={distance:e}"
@@ -1581,7 +1567,7 @@ pub(in crate::boolean) fn seed_identities_with(
             continue;
         }
         if separated {
-            super::witness::event("cover", "seed_union_refused_distinct"); // @witness(cover.seed_union_refused_distinct)
+            witness::event("cover", "seed_union_refused_distinct"); // @witness(cover.seed_union_refused_distinct)
             if union_trace {
                 eprintln!(
                     "UNION refused_distinct rule={rule:?} a={:?} b={:?} distance={distance:e}",
@@ -1593,7 +1579,7 @@ pub(in crate::boolean) fn seed_identities_with(
         let keep_left = if seeds[root_a].id.edge_leaf == seeds[root_b].id.edge_leaf {
             seeds[root_a].id.key() <= seeds[root_b].id.key()
         } else {
-            let mut corner_rep_rank = |seed: &super::float_trace::EdgeFaceSeed| {
+            let mut corner_rep_rank = |seed: &float_trace::EdgeFaceSeed| {
                 leaves.map_or((false, false), |ls| {
                     let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
                     let edge_straight = straight_edge_cache
@@ -1639,11 +1625,11 @@ pub(in crate::boolean) fn seed_identities_with(
                 stats.corner_eta_max = stats.corner_eta_max.max(distance);
             }
             UnionRule::SameEdgeOrVertex => {
-                super::witness::event("cover", "seed_same_edge_merged"); // @witness(cover.seed_same_edge_merged)
+                witness::event("cover", "seed_same_edge_merged"); // @witness(cover.seed_same_edge_merged)
             }
             UnionRule::Round => {
-                super::witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
-                super::witness::margin(
+                witness::event("cover", "seed_round_union"); // @witness(cover.seed_round_union)
+                witness::margin(
                     "cover.seed_round_union",
                     distance,
                     same_point(&[seeds[a_index].model, seeds[b_index].model]),
@@ -1651,9 +1637,9 @@ pub(in crate::boolean) fn seed_identities_with(
             }
         }
     }
-    let mut ids: BTreeMap<super::float_trace::SeedId, u64> = BTreeMap::new();
-    let mut models: BTreeMap<super::float_trace::SeedId, [f64; 3]> = BTreeMap::new();
-    let mut rep_of: BTreeMap<super::float_trace::SeedId, usize> = BTreeMap::new();
+    let mut ids: BTreeMap<float_trace::SeedId, u64> = BTreeMap::new();
+    let mut models: BTreeMap<float_trace::SeedId, [f64; 3]> = BTreeMap::new();
+    let mut rep_of: BTreeMap<float_trace::SeedId, usize> = BTreeMap::new();
     let mut members: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
     for (index, seed) in seeds.iter().enumerate() {
         let root = find_seed_root(&mut parent, index);
@@ -1765,7 +1751,7 @@ pub(in crate::boolean) fn snap_endpoint_to_side(
         .abs()
         .max((c_hi[1] - c_lo[1]).abs())
         .max(1.0);
-    if duv > super::incidence::exact_uv_for_span(span) {
+    if duv > incidence::exact_uv_for_span(span) {
         stats.snap_refused += 1;
         return;
     }
@@ -1777,11 +1763,11 @@ pub(in crate::boolean) fn snap_endpoint_to_side(
 pub(super) fn snap_arc_endpoint(
     leaves: &[LeafSolid],
     key: (usize, u32),
-    seed_id: super::float_trace::SeedId,
+    seed_id: float_trace::SeedId,
     uv: &mut [f64; 2],
     seed_ctx: (
-        &[super::float_trace::EdgeFaceSeed],
-        &BTreeMap<super::float_trace::SeedId, usize>,
+        &[float_trace::EdgeFaceSeed],
+        &BTreeMap<float_trace::SeedId, usize>,
         &BTreeMap<usize, Vec<usize>>,
     ),
     cache: &mut BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>>,
@@ -1839,9 +1825,9 @@ pub(super) const INTERIOR_RETRACE_RATIO: f64 = 5.0e-2;
 /// on both faces. Returns the largest ratio seen when it drops.
 pub(super) fn interior_retrace(
     ordinal: usize,
-    arc: &super::float_trace::TraceArc,
-    arcs: &[super::float_trace::TraceArc],
-    anchors: &super::sliver_cell::Anchors,
+    arc: &float_trace::TraceArc,
+    arcs: &[float_trace::TraceArc],
+    anchors: &sliver_cell::Anchors,
 ) -> Option<f64> {
     if arc.start.is_some() || arc.closed || arc.unmatched {
         return None;
@@ -1899,8 +1885,8 @@ pub(super) fn interior_retrace(
 /// meets face 56's border at no seed). Returns the largest ratio seen.
 pub(super) fn unseeded_retrace(
     ordinal: usize,
-    arc: &super::float_trace::TraceArc,
-    arcs: &[super::float_trace::TraceArc],
+    arc: &float_trace::TraceArc,
+    arcs: &[float_trace::TraceArc],
 ) -> Option<f64> {
     if arc.start.is_some() || arc.end.is_some() || arc.closed {
         return None;
@@ -1934,8 +1920,8 @@ pub(super) fn unseeded_retrace(
 /// 0.05 mm along arc 10310 and back to seed 49:74-82).
 pub(super) fn folded_retrace(
     ordinal: usize,
-    arc: &super::float_trace::TraceArc,
-    arcs: &[super::float_trace::TraceArc],
+    arc: &float_trace::TraceArc,
+    arcs: &[float_trace::TraceArc],
 ) -> bool {
     let Some(seed) = arc.start else {
         return false;
@@ -1972,10 +1958,10 @@ pub(super) fn split_edge_arc_at_corners(
     side: usize,
     arc: EdgeArcPiece,
     seeds_ctx: (
-        &[super::float_trace::EdgeFaceSeed],
+        &[float_trace::EdgeFaceSeed],
         Option<&[usize]>,
-        &BTreeMap<super::float_trace::SeedId, u64>,
-        &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+        &BTreeMap<float_trace::SeedId, u64>,
+        &BTreeMap<float_trace::SeedId, [f64; 3]>,
     ),
     host_surface: Option<&SharedSurface>,
     vertices: (
@@ -2060,7 +2046,7 @@ pub(super) fn split_edge_arc_at_corners(
         let Some((seg, t, _)) = best_seg else {
             continue;
         };
-        let check_seed = |seed: &super::float_trace::EdgeFaceSeed| {
+        let check_seed = |seed: &float_trace::EdgeFaceSeed| {
             if !seed.uv_on(partner).is_some_and(|uv| near(uv, corner)) {
                 return None;
             }
@@ -2103,7 +2089,7 @@ pub(super) fn split_edge_arc_at_corners(
                 + (img.y - model[1]).powi(2)
                 + (img.z - model[2]).powi(2))
             .sqrt();
-            let miss_tol = super::incidence::InputUncertainty::from_tau_in(1.0e-4) // H-3: corner projection bound
+            let miss_tol = incidence::InputUncertainty::from_tau_in(1.0e-4) // H-3: corner projection bound
                 .capped_by_feature(1.0e-4, 1.0e-4) // H-3: feature-scaled cap
                 .max(same_point(&[model]));
             if miss > miss_tol {
@@ -2211,7 +2197,7 @@ pub(super) const STUB_MARCH_UV: f64 = 1.0e-6;
 /// chord splitting the edge at a phantom point (corner_fl m007 arcs 4146,
 /// 4171, 4429). It becomes a point arc at the seed (end = start, both points
 /// the start), which the point-contact rule handles.
-pub(super) fn collapse_stub_marches(arcs: &mut [super::float_trace::TraceArc]) {
+pub(super) fn collapse_stub_marches(arcs: &mut [float_trace::TraceArc]) {
     for arc in arcs.iter_mut() {
         if arc.closed || arc.end.is_some() || arc.start.is_none() {
             continue;
@@ -2236,7 +2222,7 @@ pub(super) fn collapse_stub_marches(arcs: &mut [super::float_trace::TraceArc]) {
         arc.end = arc.start;
         arc.unmatched = false;
         arc.stop = "stub_point_contact";
-        super::witness::event("cover", "stub_march_point_contact"); // @witness(cover.stub_march_point_contact)
+        witness::event("cover", "stub_march_point_contact"); // @witness(cover.stub_march_point_contact)
     }
 }
 
@@ -2251,20 +2237,20 @@ pub(super) fn collapse_stub_marches(arcs: &mut [super::float_trace::TraceArc]) {
 /// truncated arc ends at that seed, matched, and a reversed copy of it is
 /// then dropped by the coincident-endpoint rule.
 pub(super) fn truncate_unmatched_at_seeds(
-    arcs: &[super::float_trace::TraceArc],
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    seed_ids: Option<&BTreeMap<super::float_trace::SeedId, u64>>,
-) -> Vec<super::float_trace::TraceArc> {
-    super::witness::event("ran", "truncate_unmatched_at_seeds"); // @witness(ran.truncate_unmatched_at_seeds)
-                                                                 // An unmatched arc that a re-trace rule already drops against a
-                                                                 // matched copy is left as it is, so the matched copy is the one kept.
-    let anchors = super::sliver_cell::seeded_anchors(arcs);
-    let mut out: Vec<super::float_trace::TraceArc> = arcs.to_vec();
+    arcs: &[float_trace::TraceArc],
+    seeds: &[float_trace::EdgeFaceSeed],
+    seed_ids: Option<&BTreeMap<float_trace::SeedId, u64>>,
+) -> Vec<float_trace::TraceArc> {
+    witness::event("ran", "truncate_unmatched_at_seeds"); // @witness(ran.truncate_unmatched_at_seeds)
+                                                          // An unmatched arc that a re-trace rule already drops against a
+                                                          // matched copy is left as it is, so the matched copy is the one kept.
+    let anchors = sliver_cell::seeded_anchors(arcs);
+    let mut out: Vec<float_trace::TraceArc> = arcs.to_vec();
     for (ordinal, arc) in out.iter_mut().enumerate() {
         if !arc.unmatched || arc.closed {
             continue;
         }
-        if super::sliver_cell::retrace_drop(arc, arcs, &anchors).is_some()
+        if sliver_cell::retrace_drop(arc, arcs, &anchors).is_some()
             || unmatched_retrace(ordinal, arc, arcs, &anchors).is_some()
         {
             continue;
@@ -2283,7 +2269,7 @@ pub(super) fn truncate_unmatched_at_seeds(
         if count < if start_id.is_some() { 2 } else { 3 } {
             continue;
         }
-        let mut best: Option<(f64, usize, super::float_trace::SeedId, [f64; 2], [f64; 2])> = None;
+        let mut best: Option<(f64, usize, float_trace::SeedId, [f64; 2], [f64; 2])> = None;
         for seed in seeds {
             if seed.id == start {
                 continue;
@@ -2331,7 +2317,7 @@ pub(super) fn truncate_unmatched_at_seeds(
             arc.end = Some(seed);
             arc.unmatched = false;
             arc.stop = "seed_truncated";
-            super::witness::event("cover", "unmatched_truncated_at_seed"); // @witness(cover.unmatched_truncated_at_seed)
+            witness::event("cover", "unmatched_truncated_at_seed"); // @witness(cover.unmatched_truncated_at_seed)
         }
     }
     out
@@ -2365,9 +2351,9 @@ pub(super) fn segment_ratio(point: [f64; 2], a: [f64; 2], b: [f64; 2]) -> Option
 /// no longer than its last segment (one march step of overshoot).
 pub(super) fn unmatched_retrace(
     ordinal: usize,
-    arc: &super::float_trace::TraceArc,
-    arcs: &[super::float_trace::TraceArc],
-    anchors: &super::sliver_cell::Anchors,
+    arc: &float_trace::TraceArc,
+    arcs: &[float_trace::TraceArc],
+    anchors: &sliver_cell::Anchors,
 ) -> Option<f64> {
     if !arc.unmatched || arc.closed {
         return None;
@@ -2581,9 +2567,9 @@ pub(super) fn chunked_chord_ratio_up_to(
     } else {
         1.0
     };
-    let margin = super::incidence::BroadPhasePad::from_band_and_arith(
+    let margin = incidence::BroadPhasePad::from_band_and_arith(
         1.0e-9 * uv_span, // H-3: dimensionless UV chunk padding ratio
-        super::incidence::ArithmeticBound::of_magnitude(max_uv),
+        incidence::ArithmeticBound::of_magnitude(max_uv),
     )
     .as_f64();
     let segments = anchored.len() - 1;
@@ -2919,7 +2905,7 @@ fn face_uv_tol(leaf: &LeafSolid, face: u32) -> f64 {
             (dom.u[1] - dom.u[0]).abs().max((dom.v[1] - dom.v[0]).abs())
         })
         .unwrap_or(1.0);
-    super::incidence::exact_uv_for_span(span)
+    incidence::exact_uv_for_span(span)
 }
 
 fn face_border_segments(leaf: &LeafSolid, face: (usize, u32)) -> Option<(Vec<BorderSegment>, f64)> {
@@ -3221,23 +3207,22 @@ pub(super) fn shared_edge_stations(
         let dv = (dom.v[1] - dom.v[0]).abs();
         let span_dir = (du * inward[0]).hypot(dv * inward[1]);
         let step = if span_dir > 0.0 {
-            super::incidence::SAMPLE_SAG * span_dir
+            incidence::SAMPLE_SAG * span_dir
         } else {
-            super::incidence::SAMPLE_SAG
+            incidence::SAMPLE_SAG
         };
         let base = surface.subs(uv[0], uv[1]);
         let probe = surface.subs(uv[0] + step * inward[0], uv[1] + step * inward[1]);
         let d = probe - base;
         let d = d - tangent * d.dot(tangent);
         let length = d.magnitude();
-        let min_len =
-            super::incidence::exact_at(&[[base.x, base.y, base.z]]) * super::incidence::SAMPLE_SAG;
+        let min_len = incidence::exact_at(&[[base.x, base.y, base.z]]) * incidence::SAMPLE_SAG;
         (length.is_finite() && length > min_len).then(|| d / length)
     };
     let uv_tol_of = |surface: &SharedSurface| -> f64 {
         let dom = surface.domain();
         let span = (dom.u[1] - dom.u[0]).abs().max((dom.v[1] - dom.v[0]).abs());
-        (super::incidence::SAME_POINT * span).max(super::incidence::exact_uv_for_span(span))
+        (incidence::SAME_POINT * span).max(incidence::exact_uv_for_span(span))
     };
     let invert_on_segment = |surface: &SharedSurface,
                              a: [f64; 2],
@@ -3246,7 +3231,7 @@ pub(super) fn shared_edge_stations(
                              previous: Option<[f64; 2]>|
      -> Option<[f64; 2]> {
         let target_arr = [target.x, target.y, target.z];
-        let point_tol = super::incidence::same_point(&[target_arr]);
+        let point_tol = same_point(&[target_arr]);
         let uv_tol = uv_tol_of(surface);
         let accept = |hint: (f64, f64)| -> Option<[f64; 2]> {
             let (u, v) = surface.search_nearest_parameter(target, Some(hint), 30)?;
@@ -3349,8 +3334,8 @@ pub(super) fn shared_edge_stations(
             .fold(f64::INFINITY, f64::min);
         let alternates = (0..4).all(|k| angles[k].1 != angles[(k + 1) % 4].1);
         if let Some(index) = trace {
-            if super::diag::face("LOOK_BB_ANGLES", pair.0 .0, pair.0 .1)
-                && super::diag::face("LOOK_BB_ANGLES", pair.1 .0, pair.1 .1)
+            if diag::face("LOOK_BB_ANGLES", pair.0 .0, pair.0 .1)
+                && diag::face("LOOK_BB_ANGLES", pair.1 .0, pair.1 .1)
             {
                 let raw: Vec<(usize, f64)> = dirs
                     .iter()
@@ -3485,7 +3470,7 @@ pub(super) fn shared_edge_stations(
                 edges,
             })
         })();
-        super::witness::event_if("cover", "shared_edge_switch_unresolved", found.is_none()); // @witness(cover.shared_edge_switch_unresolved)
+        witness::event_if("cover", "shared_edge_switch_unresolved", found.is_none()); // @witness(cover.shared_edge_switch_unresolved)
         if let Some(switch) = found {
             switches.push(switch);
         }
@@ -3513,11 +3498,11 @@ pub(super) fn invert_on_uv_segment(
     };
     let samples = 64usize;
     let step = 1.0 / samples as f64;
-    let best = super::incidence::first_least_sample(samples, gap);
+    let best = incidence::first_least_sample(samples, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-    (lo, hi) = super::incidence::golden_section(lo, hi, 90, &gap);
+    (lo, hi) = incidence::golden_section(lo, hi, 90, &gap);
     let t = 0.5 * (lo + hi);
-    let tol = super::incidence::same_point(&[target]);
+    let tol = same_point(&[target]);
     (gap(t).sqrt() <= tol).then(|| at(t))
 }
 
@@ -3588,7 +3573,7 @@ fn span_cross_or_touch(
 }
 
 fn chained_shared_edge_crosses(
-    stretches: &[&super::identity_table::SharedEdgeStretch],
+    stretches: &[&identity_table::SharedEdgeStretch],
     a: [f64; 3],
     b: [f64; 3],
     on_stretch: f64,
@@ -3728,19 +3713,19 @@ fn chained_shared_edge_crosses(
 /// stations excluded; the nearest interior station when none falls inside)
 /// is a crossing. Any touching station there, on any stretch, means no flip.
 pub(super) fn shared_edge_flip(
-    stretches: &[super::identity_table::SharedEdgeStretch],
+    stretches: &[identity_table::SharedEdgeStretch],
     a: [f64; 3],
     b: [f64; 3],
-) -> crate::boolean::nary::LeafSet {
+) -> nary::LeafSet {
     // The run predicate's chord tolerance (`incidence::SAMPLE_SAG`,
     // never tighter than the band at the ends), not a constant of its own.
-    let on_stretch = super::incidence::InputUncertainty::from_tau_in(super::incidence::SAMPLE_SAG)
-        .capped_by_feature(super::incidence::SAMPLE_SAG, 1.0e-3) // H-3: bounded stretch tolerance
-        .max(super::incidence::band_between(a, b));
-    let min_cell_span = super::incidence::exact_at(&[a, b]);
-    let mut crossing = crate::boolean::nary::LeafSet::new();
-    let mut touching = crate::boolean::nary::LeafSet::new();
-    let mut candidates = crate::boolean::nary::LeafSet::new();
+    let on_stretch = incidence::InputUncertainty::from_tau_in(incidence::SAMPLE_SAG)
+        .capped_by_feature(incidence::SAMPLE_SAG, 1.0e-3) // H-3: bounded stretch tolerance
+        .max(incidence::band_between(a, b));
+    let min_cell_span = incidence::exact_at(&[a, b]);
+    let mut crossing = nary::LeafSet::new();
+    let mut touching = nary::LeafSet::new();
+    let mut candidates = nary::LeafSet::new();
     for stretch in stretches {
         let count = stretch.points.len();
         if count < 3 || stretch.cross.len() != count {
@@ -3770,7 +3755,7 @@ pub(super) fn shared_edge_flip(
         if crossing.contains(leaf) || touching.contains(leaf) {
             continue;
         }
-        let leaf_stretches: Vec<&super::identity_table::SharedEdgeStretch> = stretches
+        let leaf_stretches: Vec<&identity_table::SharedEdgeStretch> = stretches
             .iter()
             .filter(|s| {
                 s.other_leaf == leaf && s.points.len() >= 3 && s.cross.len() == s.points.len()
@@ -3781,8 +3766,8 @@ pub(super) fn shared_edge_flip(
         }
     }
     let mixed = !touching.is_empty() && !crossing.is_empty();
-    super::witness::event_if("cover", "shared_edge_cell_mixed", mixed); // @witness(cover.shared_edge_cell_mixed)
-    let mut out = crate::boolean::nary::LeafSet::new();
+    witness::event_if("cover", "shared_edge_cell_mixed", mixed); // @witness(cover.shared_edge_cell_mixed)
+    let mut out = nary::LeafSet::new();
     for leaf in crossing.iter() {
         if !touching.contains(leaf) {
             out.insert(leaf);
@@ -3795,7 +3780,7 @@ pub(super) fn shared_edge_flip(
 /// pairs) along an authored edge E that the host's chords split, with every
 /// host leaf whose bit flips across that cell.
 pub(in crate::boolean) type EdgeTraceCells =
-    BTreeMap<(usize, u32), BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>;
+    BTreeMap<(usize, u32), BTreeMap<(u64, u64), nary::LeafSet>>;
 
 /// Which sides of `face`'s chart (`0 = u_min, 1 = u_max, 2 = v_min,
 /// 3 = v_max`) map to a single model point: a loft apex's pole.
@@ -3812,11 +3797,11 @@ fn collapsed_sides(leaves: &[LeafSolid], face: (usize, u32), domain: UvDomain) -
     let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
     let side = |a: Point3, b: Point3, c: Point3| {
         let tol = (1.0e-12 // H-3: collapsed-side model ratio
-            * super::incidence::current_model_extent()
+            * incidence::current_model_extent()
                 .unwrap_or(1.0)
                 .max(1.0e-12)) // H-3: non-zero extent floor
         .max(
-            super::incidence::ArithmeticBound::of_coords(&[
+            incidence::ArithmeticBound::of_coords(&[
                 [a.x, a.y, a.z],
                 [b.x, b.y, b.z],
                 [c.x, c.y, c.z],
@@ -3852,7 +3837,7 @@ fn on_collapsed_side(domain: UvDomain, collapsed: [bool; 4], uv: [f64; 2], tol: 
 /// points.
 fn border_meets_partner(
     surfaces: &BTreeMap<(usize, u32), SharedSurface>,
-    incidence: &super::incidence::Incidence,
+    incidence: &incidence::Incidence,
     face: (usize, u32),
     points: &[[f64; 2]],
     other: (usize, u32),
@@ -3874,10 +3859,10 @@ fn border_meets_partner(
         0.5 * (points[0][1] + points[1][1]),
     );
     let p = [p.x, p.y, p.z];
-    let band = super::incidence::same_point(&[p]);
+    let band = same_point(&[p]);
     !matches!(
         region.certified_on_surface(p, band),
-        Some((super::enclosure::Decision::Off { .. }, _))
+        Some((enclosure::Decision::Off { .. }, _))
     )
 }
 
@@ -3993,7 +3978,7 @@ fn project_onto_border_chain(
         };
         let lo = (t0 - 0.15).max(0.0);
         let hi = (t0 + 0.15).min(1.0);
-        let (a, b) = super::incidence::golden_section(lo, hi, 55, &gap);
+        let (a, b) = incidence::golden_section(lo, hi, 55, &gap);
         let t = 0.5 * (a + b);
         let uv = at(t);
         let pt = surface.subs(uv[0], uv[1]);
@@ -4048,8 +4033,8 @@ fn grazing_tangent_rim_on_borders(
                 return None;
             }
         }
-        let extent = super::incidence::current_model_extent()
-            .unwrap_or_else(|| super::incidence::local_span(canonical));
+        let extent =
+            incidence::current_model_extent().unwrap_or_else(|| incidence::local_span(canonical));
         let verify_and_project = |uv_l: [f64; 2],
                                   uv_r: [f64; 2],
                                   c: [f64; 3]|
@@ -4059,7 +4044,7 @@ fn grazing_tangent_rim_on_borders(
             let (uv_r_b, p_r) = project_onto_border_chain(s_r, &right_chain, uv_r, p_l)?;
             let p_l_arr = [p_l.x, p_l.y, p_l.z];
             let p_r_arr = [p_r.x, p_r.y, p_r.z];
-            let exact = super::incidence::exact_at(&[c, p_l_arr, p_r_arr]);
+            let exact = incidence::exact_at(&[c, p_l_arr, p_r_arr]);
             if (p_l - p_r).magnitude() > exact {
                 return None;
             }
@@ -4067,7 +4052,7 @@ fn grazing_tangent_rim_on_borders(
                 return None;
             }
             let grazing_bound = (10.0 * (2.0 * extent * exact).sqrt())
-                .min(super::incidence::SAMPLE_SAG * extent)
+                .min(incidence::SAMPLE_SAG * extent)
                 .max(exact);
             let arc_l = s_l.subs(uv_l[0], uv_l[1]);
             let arc_r = s_r.subs(uv_r[0], uv_r[1]);
@@ -4192,8 +4177,8 @@ fn is_one_sided_grazing_tangent_rim(
     }
     let border_trim =
         face_trim(border_leaf, FaceRef::new(border_face.0, border_face.1)).map(|t| t.polygon);
-    let extent = super::incidence::current_model_extent()
-        .unwrap_or_else(|| super::incidence::local_span(canonical));
+    let extent =
+        incidence::current_model_extent().unwrap_or_else(|| incidence::local_span(canonical));
     const TANGENT_SIN_TOL: f64 = 1.0e-3; // H-3: dimensionless sine of normal angle
     let normals_tangent = |uv_b: [f64; 2], uv_p: [f64; 2]| -> bool {
         let nb = s_border.normal(uv_b[0], uv_b[1]);
@@ -4230,9 +4215,9 @@ fn is_one_sided_grazing_tangent_rim(
             return false;
         };
         let p_chain_arr = [p_chain.x, p_chain.y, p_chain.z];
-        let exact = super::incidence::exact_at(&[c, p_chain_arr]);
+        let exact = incidence::exact_at(&[c, p_chain_arr]);
         let grazing_bound = (10.0 * (2.0 * extent * exact).sqrt())
-            .min(super::incidence::SAMPLE_SAG * extent)
+            .min(incidence::SAMPLE_SAG * extent)
             .max(exact);
         let arc_b = s_border.subs(uv_b[0], uv_b[1]);
         if (arc_b - p_chain).magnitude() > grazing_bound {
@@ -4279,7 +4264,7 @@ fn is_one_sided_grazing_tangent_rim(
             let n_p = s_partner.normal(pu, pv);
             let off = (p_in - foot).dot(n_p);
             let probe_exact =
-                super::incidence::exact_at(&[[p_in.x, p_in.y, p_in.z], [foot.x, foot.y, foot.z]]);
+                incidence::exact_at(&[[p_in.x, p_in.y, p_in.z], [foot.x, foot.y, foot.z]]);
             if off.is_finite() && off.abs() > probe_exact {
                 let pos = off > 0.0;
                 if let Some(prev) = side_sign {
@@ -4327,7 +4312,7 @@ fn chord_midpoint_on_both(
         let on_right = right.subs(hint_right.0, hint_right.1);
         let gap = (on_left - on_right).magnitude();
         let p = [on_left.x, on_left.y, on_left.z];
-        if gap <= super::incidence::exact_at(&[p]) {
+        if gap <= incidence::exact_at(&[p]) {
             return Some(([hint_left.0, hint_left.1], [hint_right.0, hint_right.1]));
         }
         target = Point3::new(
@@ -4342,11 +4327,11 @@ fn chord_midpoint_on_both(
 pub(super) fn trace_face_arcs(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
-    trace: &super::float_trace::TraceOutcome,
+    trace: &float_trace::TraceOutcome,
     tau_in: f64,
     conformity: &mut SeedConformity,
     edge_traces: &mut EdgeTraceCells,
-    table: &mut super::identity_table::IdentityTable,
+    table: &mut identity_table::IdentityTable,
 ) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
     // The one identity table of this evaluation (built by the caller), with
     // its one owned-uv table: the trace and the overlay share both.
@@ -4360,7 +4345,7 @@ pub(super) fn trace_face_arcs(
     // here, so a snapshot keeps them clear of the table's mutable uses.
     // Section times of the cover's main arc loop (PASSTIME main:<name>
     // under LOOK_TABLE_TIMING; timed records in the decision log).
-    let main_timing = super::diag::on("LOOK_TABLE_TIMING");
+    let main_timing = diag::on("LOOK_TABLE_TIMING");
     let main_clock = std::cell::Cell::new(std::time::Instant::now());
     let main_lap = |name: &'static str| {
         let started = main_clock.get();
@@ -4370,12 +4355,12 @@ pub(super) fn trace_face_arcs(
                 started.elapsed().as_secs_f64() * 1e3
             );
         }
-        super::dlog::timed("time", "cover_main", started)
+        dlog::timed("time", "cover_main", started)
             .text(|| name.to_string())
             .emit();
         main_clock.set(std::time::Instant::now());
     };
-    if super::diag::on("LOOK_TABLE_TIMING") {
+    if diag::on("LOOK_TABLE_TIMING") {
         eprintln!("PASSTIME enter_trace_face_arcs 0 ms");
     }
     let edge_lists = table.edge_lists.clone();
@@ -4395,8 +4380,8 @@ pub(super) fn trace_face_arcs(
     let owned = table.realizations.clone();
     let mut truncated = truncate_unmatched_at_seeds(&trace.arcs, &trace.seeds, Some(&seed_ids));
     collapse_stub_marches(&mut truncated);
-    let trace_arcs: &[super::float_trace::TraceArc] = &truncated;
-    let anchors = super::sliver_cell::seeded_anchors_in_classes(trace_arcs, &seed_ids);
+    let trace_arcs: &[float_trace::TraceArc] = &truncated;
+    let anchors = sliver_cell::seeded_anchors_in_classes(trace_arcs, &seed_ids);
     let mut seeds_by_face: rustc_hash::FxHashMap<(usize, u32), Vec<usize>> =
         rustc_hash::FxHashMap::default();
     for (idx, seed) in trace.seeds.iter().enumerate() {
@@ -4409,11 +4394,7 @@ pub(super) fn trace_face_arcs(
         }
     }
     let mut kept_by_endpoints: BTreeMap<
-        (
-            (super::float_trace::FaceKey, super::float_trace::FaceKey),
-            u64,
-            u64,
-        ),
+        ((float_trace::FaceKey, float_trace::FaceKey), u64, u64),
         Vec<usize>,
     > = BTreeMap::new();
     // Index seeded non-closed arcs by face pair so a sub-arc or mutual-cover
@@ -4421,7 +4402,7 @@ pub(super) fn trace_face_arcs(
     // e.g. two nearly-coincident seeds at each end of a shifted coaxial cut)
     // is caught and deduplicated to a single copy.
     let mut seeded_by_pair: rustc_hash::FxHashMap<
-        (super::float_trace::FaceKey, super::float_trace::FaceKey),
+        (float_trace::FaceKey, float_trace::FaceKey),
         Vec<usize>,
     > = rustc_hash::FxHashMap::default();
     for (idx, ta) in trace_arcs.iter().enumerate() {
@@ -4481,7 +4462,7 @@ pub(super) fn trace_face_arcs(
         let uv_span = (domain.u[1] - domain.u[0])
             .abs()
             .max((domain.v[1] - domain.v[0]).abs());
-        let uv_tol = super::incidence::exact_uv_for_span(uv_span);
+        let uv_tol = incidence::exact_uv_for_span(uv_span);
         let collapsed = collapsed_sides(leaves, face, domain);
         if !collapsed.iter().any(|&c| c) {
             return domain.side_of_points(points, uv_tol);
@@ -4508,7 +4489,7 @@ pub(super) fn trace_face_arcs(
     // along a loop segment's edge (every point within the edge's band of its
     // exact curve, parameter monotone). Marched uv drifts 1e-8..1e-4 off the
     // side (P2-I6 census d3_only) and the uv test cannot see it.
-    let i2_on = crate::boolean::diag::on("LOOK_INCIDENCE_I2");
+    let i2_on = diag::on("LOOK_INCIDENCE_I2");
     let incidence_i2 = Some(table.incidence.clone());
     let border_run =
         |face: (usize, u32), points: &[[f64; 2]]| -> Option<((usize, usize, usize), [f64; 2])> {
@@ -4527,7 +4508,7 @@ pub(super) fn trace_face_arcs(
                         .is_some_and(|incidence| {
                             incidence.run_along(
                                 face,
-                                super::incidence::EdgeKey::new(face.0, seg.edge.1, seg.edge.2),
+                                incidence::EdgeKey::new(face.0, seg.edge.1, seg.edge.2),
                                 points,
                             )
                         })
@@ -4543,10 +4524,10 @@ pub(super) fn trace_face_arcs(
     // LOOK_ARC_DUMP=<ordinals or leaf:face list>: every selected trace arc
     // with its seeds, stop reason and points, and its fate here (which
     // rule dropped it, or where it went).
-    let arc_fate = |ordinal: usize, arc: &super::float_trace::TraceArc, fate: &str| {
-        if super::diag::number("LOOK_ARC_DUMP", ordinal as u64)
-            || super::diag::face("LOOK_ARC_DUMP", arc.pair.0 .0, arc.pair.0 .1)
-            || super::diag::face("LOOK_ARC_DUMP", arc.pair.1 .0, arc.pair.1 .1)
+    let arc_fate = |ordinal: usize, arc: &float_trace::TraceArc, fate: &str| {
+        if diag::number("LOOK_ARC_DUMP", ordinal as u64)
+            || diag::face("LOOK_ARC_DUMP", arc.pair.0 .0, arc.pair.0 .1)
+            || diag::face("LOOK_ARC_DUMP", arc.pair.1 .0, arc.pair.1 .1)
         {
             eprintln!(
                 "ARCDUMP {ordinal} fate={fate} pair={:?} start={:?} end={:?} closed={} unmatched={} stop={} L={:?} R={:?}",
@@ -4596,7 +4577,7 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    let geom_extent = super::incidence::leaves_extent(leaves);
+    let geom_extent = incidence::leaves_extent(leaves);
     let planar_face = |face: (usize, u32)| -> bool {
         let Some(leaf) = leaves.get(face.0) else {
             return false;
@@ -4626,12 +4607,12 @@ pub(super) fn trace_face_arcs(
         }
         let n = [n[0] / len, n[1] / len, n[2] / len];
         let d = n[0] * points[0][0] + n[1] * points[0][1] + n[2] * points[0][2];
-        let tol = super::incidence::ExactBand::from_span(geom_extent)
-            .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
+        let tol = incidence::ExactBand::from_span(geom_extent)
+            .with_arithmetic(incidence::ArithmeticBound::of_coords(&points));
         points
             .iter()
             .all(|p| (n[0] * p[0] + n[1] * p[1] + n[2] * p[2] - d).abs() <= tol)
-            && super::support_audit::net_on_plane(leaves, face, n, d)
+            && support_audit::net_on_plane(leaves, face, n, d)
     };
     let on_own_edge = |host: (usize, u32), partner: (usize, u32)| {
         planar_face(host)
@@ -4795,35 +4776,35 @@ pub(super) fn trace_face_arcs(
         } else {
             (planar_drop_left, planar_drop_right)
         };
-        super::witness::event_if(
+        witness::event_if(
             "cover",
             "curved_own_edge_arc",
             drop_left && drop_right && !(planar_drop_left && planar_drop_right),
         ); // @witness(cover.curved_own_edge_arc)
         if drop_left && drop_right {
-            super::witness::event("cover", "coplanar_edge_arc_dropped"); // @witness(cover.coplanar_edge_arc_dropped)
+            witness::event("cover", "coplanar_edge_arc_dropped"); // @witness(cover.coplanar_edge_arc_dropped)
             arc_fate(ordinal, arc, "dropped:coplanar_own_edge");
             continue;
         }
-        super::witness::event_if(
+        witness::event_if(
             "cover",
             "coplanar_edge_copy_dropped",
             drop_left || drop_right,
         ); // @witness(cover.coplanar_edge_copy_dropped)
         arc_tick("retrace");
-        if let Some(drop) = super::sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
-            super::witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
-            super::witness::margin(
+        if let Some(drop) = sliver_cell::retrace_drop(arc, trace_arcs, &anchors) {
+            witness::event_by("cover", "retrace_dropped", 1); // @witness(cover.retrace_dropped)
+            witness::margin(
                 "cover.retrace_dropped",
                 drop.largest_distance,
-                super::sliver_cell::RETRACE_UV_BOUND,
+                sliver_cell::RETRACE_UV_BOUND,
             );
             arc_fate(ordinal, arc, "dropped:retrace");
             continue;
         }
         if let Some(ratio) = unmatched_retrace(ordinal, arc, trace_arcs, &anchors) {
-            super::witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
-            super::witness::margin(
+            witness::event_by("cover", "unmatched_retrace_dropped", 1); // @witness(cover.unmatched_retrace_dropped)
+            witness::margin(
                 "cover.unmatched_retrace_dropped",
                 ratio,
                 INTERIOR_RETRACE_RATIO,
@@ -4832,8 +4813,8 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         if let Some(ratio) = interior_retrace(ordinal, arc, trace_arcs, &anchors) {
-            super::witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
-            super::witness::margin(
+            witness::event_by("cover", "interior_retrace_dropped", 1); // @witness(cover.interior_retrace_dropped)
+            witness::margin(
                 "cover.interior_retrace_dropped",
                 ratio,
                 INTERIOR_RETRACE_RATIO,
@@ -4842,13 +4823,13 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         if folded_retrace(ordinal, arc, trace_arcs) {
-            super::witness::event_by("cover", "folded_retrace_dropped", 1); // @witness(cover.folded_retrace_dropped)
+            witness::event_by("cover", "folded_retrace_dropped", 1); // @witness(cover.folded_retrace_dropped)
             arc_fate(ordinal, arc, "dropped:folded_retrace");
             continue;
         }
         if let Some(ratio) = unseeded_retrace(ordinal, arc, trace_arcs) {
-            super::witness::event_by("cover", "unseeded_retrace_dropped", 1); // @witness(cover.unseeded_retrace_dropped)
-            super::witness::margin(
+            witness::event_by("cover", "unseeded_retrace_dropped", 1); // @witness(cover.unseeded_retrace_dropped)
+            witness::margin(
                 "cover.unseeded_retrace_dropped",
                 ratio,
                 INTERIOR_RETRACE_RATIO,
@@ -4871,8 +4852,8 @@ pub(super) fn trace_face_arcs(
             }
             _ => None,
         };
-        if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
-            let show = |seed: Option<super::float_trace::SeedId>| {
+        if diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
+            let show = |seed: Option<float_trace::SeedId>| {
                 seed.map(|seed| {
                     (
                         format!("{:?}", seed.key()),
@@ -4892,7 +4873,7 @@ pub(super) fn trace_face_arcs(
             let duplicate = kept_by_endpoints.get(&key).and_then(|kept: &Vec<usize>| {
                 kept.iter().find_map(|&index| {
                     let anchored = trace_arcs.get(index)?;
-                    let traced = super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64);
+                    let traced = diag::number("LOOK_RETRACE_TRACE", ordinal as u64);
                     if !traced {
                         if main_timing {
                             let mut cost = retrace_cost.get();
@@ -4950,7 +4931,7 @@ pub(super) fn trace_face_arcs(
                     // curves between the same seeds (halves of a loop) differ
                     // on BOTH charts, so one chart agreeing suffices.
                     let ratio = left.min(right);
-                    if super::diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
+                    if diag::number("LOOK_RETRACE_TRACE", ordinal as u64) {
                         eprintln!("RETRACE arc={ordinal} vs {index}: left={left:.3e} right={right:.3e} bound={INTERIOR_RETRACE_RATIO:e}");
                     }
                     if ratio <= INTERIOR_RETRACE_RATIO {
@@ -4975,8 +4956,8 @@ pub(super) fn trace_face_arcs(
                 })
             });
             if let Some(ratio) = duplicate {
-                super::witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
-                super::witness::margin(
+                witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
+                witness::margin(
                     "cover.coincident_seed_retrace_dropped",
                     ratio,
                     INTERIOR_RETRACE_RATIO,
@@ -5037,7 +5018,7 @@ pub(super) fn trace_face_arcs(
                             }
                             return Some(lr.max(rr));
                         }
-                        let uv_overshoot = |a: &super::float_trace::TraceArc| -> f64 {
+                        let uv_overshoot = |a: &float_trace::TraceArc| -> f64 {
                             let dom_l = surfaces
                                 .get(&a.pair.0)
                                 .map(|s| s.domain())
@@ -5076,8 +5057,8 @@ pub(super) fn trace_face_arcs(
                     })
                 });
                 if let Some(ratio) = sub_retrace {
-                    super::witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
-                    super::witness::margin(
+                    witness::event_by("cover", "coincident_seed_retrace_dropped", 1); // @witness(cover.coincident_seed_retrace_dropped)
+                    witness::margin(
                         "cover.coincident_seed_retrace_dropped",
                         ratio,
                         INTERIOR_RETRACE_RATIO,
@@ -5107,7 +5088,7 @@ pub(super) fn trace_face_arcs(
         let mut right_points = arc.right_points.clone();
         if let Some(start) = arc.start {
             if let Some(first) = left_points.first_mut() {
-                if !super::seed_uv::settle_seed_endpoint(
+                if !seed_uv::settle_seed_endpoint(
                     arc.pair.0,
                     start,
                     first,
@@ -5129,7 +5110,7 @@ pub(super) fn trace_face_arcs(
                 }
             }
             if let Some(first) = right_points.first_mut() {
-                if !super::seed_uv::settle_seed_endpoint(
+                if !seed_uv::settle_seed_endpoint(
                     arc.pair.1,
                     start,
                     first,
@@ -5153,7 +5134,7 @@ pub(super) fn trace_face_arcs(
         }
         if let Some(end) = arc.end {
             if let Some(last) = left_points.last_mut() {
-                if !super::seed_uv::settle_seed_endpoint(
+                if !seed_uv::settle_seed_endpoint(
                     arc.pair.0,
                     end,
                     last,
@@ -5175,7 +5156,7 @@ pub(super) fn trace_face_arcs(
                 }
             }
             if let Some(last) = right_points.last_mut() {
-                if !super::seed_uv::settle_seed_endpoint(
+                if !seed_uv::settle_seed_endpoint(
                     arc.pair.1,
                     end,
                     last,
@@ -5218,7 +5199,7 @@ pub(super) fn trace_face_arcs(
                 ) {
                     left_points.insert(1, mid.0);
                     right_points.insert(1, mid.1);
-                    super::witness::event("cover", "border_chord_midpoint"); // @witness(cover.border_chord_midpoint)
+                    witness::event("cover", "border_chord_midpoint"); // @witness(cover.border_chord_midpoint)
                 }
             }
         }
@@ -5253,7 +5234,7 @@ pub(super) fn trace_face_arcs(
                     canonical,
                     Some(surface),
                     None,
-                    super::realization::RealizationSource::TraceMarched,
+                    realization::RealizationSource::TraceMarched,
                     Some((seed.edge_leaf, seed.edge_lo, seed.edge_hi)),
                     false,
                 ) {
@@ -5278,7 +5259,7 @@ pub(super) fn trace_face_arcs(
             arc_fate(ordinal, arc, "dropped:non_finite_canonical");
             continue;
         }
-        if super::provenance::on() {
+        if provenance::on() {
             for (seed, point) in [
                 (arc.start, canonical.first().copied()),
                 (arc.end, canonical.last().copied()),
@@ -5287,7 +5268,7 @@ pub(super) fn trace_face_arcs(
                     if let (Some(&id), Some(model)) = (seed_ids.get(&seed), seed_models.get(&seed))
                     {
                         let gap = dist3(point, *model);
-                        super::provenance::note(id, || {
+                        provenance::note(id, || {
                             format!(
                                 "trace arc {ordinal} end on {:?}x{:?}: named by seed {:?}, the march point {gap:.3e} from the class model",
                                 arc.pair.0,
@@ -5332,16 +5313,16 @@ pub(super) fn trace_face_arcs(
                 let projection = region.project(model, Some(uv));
                 let band = same_point(&[model]);
                 if projection.gap > band {
-                    super::witness::event("cover", "end_uv_sync_unverified"); // @witness(cover.end_uv_sync_unverified)
+                    witness::event("cover", "end_uv_sync_unverified"); // @witness(cover.end_uv_sync_unverified)
                     continue;
                 }
                 let moved = ((projection.uv[0] - uv[0]).powi(2)
                     + (projection.uv[1] - uv[1]).powi(2))
                 .sqrt();
                 if moved > 1.0e-12 {
-                    super::witness::event("cover", "end_uv_synced"); // @witness(cover.end_uv_synced)
+                    witness::event("cover", "end_uv_synced"); // @witness(cover.end_uv_synced)
                     if moved > 1.0e-6 {
-                        super::witness::event("cover", "end_uv_synced_far");
+                        witness::event("cover", "end_uv_synced_far");
                         // @witness(cover.end_uv_synced_far)
                     }
                     points[k] = projection.uv;
@@ -5416,7 +5397,7 @@ pub(super) fn trace_face_arcs(
                 canonical = proj_canonical;
                 left_on_border = true;
                 right_on_border = true;
-                super::witness::event("cover", "grazing_tangent_rim_both_border");
+                witness::event("cover", "grazing_tangent_rim_both_border");
                 // @witness(cover.grazing_tangent_rim_both_border)
             } else if is_one_sided_grazing_tangent_rim(
                 leaves,
@@ -5426,7 +5407,7 @@ pub(super) fn trace_face_arcs(
                 &right_points,
                 &canonical,
             ) {
-                super::witness::event("cover", "one_sided_grazing_tangent_rim_dropped");
+                witness::event("cover", "one_sided_grazing_tangent_rim_dropped");
                 // @witness(cover.one_sided_grazing_tangent_rim_dropped)
                 arc_fate(ordinal, arc, "dropped:one_sided_grazing_rim");
                 continue;
@@ -5441,7 +5422,7 @@ pub(super) fn trace_face_arcs(
             && square_side(arc.pair.0, &arc.left_points).is_none()
             && square_side(arc.pair.1, &arc.right_points).is_none()
         {
-            super::witness::event("cover", "edge_arc_on_loop_segment"); // @witness(cover.edge_arc_on_loop_segment)
+            witness::event("cover", "edge_arc_on_loop_segment"); // @witness(cover.edge_arc_on_loop_segment)
         }
         // An arc on the border of BOTH faces is an authored edge of each
         // (two leaves sharing a boundary curve: airbox m000's lip loft
@@ -5466,7 +5447,7 @@ pub(super) fn trace_face_arcs(
                     .sqrt()
                 })
                 .sum();
-            let min_span = super::incidence::exact_at(&canonical);
+            let min_span = incidence::exact_at(&canonical);
             let found = if span > min_span && canonical.len() >= 3 {
                 shared_edge_stations(
                     leaves,
@@ -5523,7 +5504,7 @@ pub(super) fn trace_face_arcs(
                     })
                     .collect();
                 let any_cross = cross.iter().any(|c| *c == Some(true));
-                super::witness::event_if("cover", "shared_edge_crossing", any_cross); // @witness(cover.shared_edge_crossing)
+                witness::event_if("cover", "shared_edge_crossing", any_cross); // @witness(cover.shared_edge_crossing)
                 if any_cross && !res.switches.is_empty() {
                     for switch in &res.switches {
                         shared_switches.push((
@@ -5548,7 +5529,7 @@ pub(super) fn trace_face_arcs(
                                     + (model[1] - corner[1]).powi(2)
                                     + (model[2] - corner[2]).powi(2))
                                 .sqrt();
-                                if d <= super::incidence::exact_at(&[model, corner]) {
+                                if d <= incidence::exact_at(&[model, corner]) {
                                     return true;
                                 }
                             }
@@ -5703,7 +5684,7 @@ pub(super) fn trace_face_arcs(
                     }
                 }
             }
-            if crate::boolean::diag::on("LOOK_BB_TRACE") {
+            if diag::on("LOOK_BB_TRACE") {
                 let summary: String = match &found {
                     Some(res) => res
                         .stations
@@ -5727,7 +5708,7 @@ pub(super) fn trace_face_arcs(
                     ids.last()
                 );
             }
-            super::witness::event("cover", "border_both_arc_dropped"); // @witness(cover.border_both_arc_dropped)
+            witness::event("cover", "border_both_arc_dropped"); // @witness(cover.border_both_arc_dropped)
             arc_fate(ordinal, arc, "dropped:border_both");
             continue;
         }
@@ -5781,7 +5762,7 @@ pub(super) fn trace_face_arcs(
                     .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
                 (&table.vertex_ids, &table.vertex_points),
             );
-            super::witness::event_if("cover", "edge_arc_split_at_corner", pieces.len() > 1); // @witness(cover.edge_arc_split_at_corner)
+            witness::event_if("cover", "edge_arc_split_at_corner", pieces.len() > 1); // @witness(cover.edge_arc_split_at_corner)
             for piece in pieces {
                 let EdgeArcPiece {
                     left: mut left_points,
@@ -5808,29 +5789,28 @@ pub(super) fn trace_face_arcs(
                 // m012). The overlay's support nodes are the lists' first
                 // names, so the overlay's identities are kept.
                 // LOOK_OVERLAY_RAW_CHORD=1 = the old overlay path.
-                let from_table = if !overlay_faces.contains(&host)
-                    || !crate::boolean::diag::on("LOOK_OVERLAY_RAW_CHORD")
-                {
-                    let (host_side, edge_side_points) = if side == 1 {
-                        (&left_points, &right_points)
+                let from_table =
+                    if !overlay_faces.contains(&host) || !diag::on("LOOK_OVERLAY_RAW_CHORD") {
+                        let (host_side, edge_side_points) = if side == 1 {
+                            (&left_points, &right_points)
+                        } else {
+                            (&right_points, &left_points)
+                        };
+                        table_edge_chord(
+                            &incidence_authority,
+                            &edge_lists,
+                            partner,
+                            surfaces
+                                .get(&host)
+                                .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
+                            (host_side, edge_side_points),
+                            (&canonical, &ids),
+                        )
                     } else {
-                        (&right_points, &left_points)
+                        None
                     };
-                    table_edge_chord(
-                        &incidence_authority,
-                        &edge_lists,
-                        partner,
-                        surfaces
-                            .get(&host)
-                            .or_else(|| incidence_authority.region(host).map(|r| r.surface())),
-                        (host_side, edge_side_points),
-                        (&canonical, &ids),
-                    )
-                } else {
-                    None
-                };
                 let table_used = from_table.is_some();
-                super::witness::event_if("cover", "edge_chord_from_table", table_used); // @witness(cover.edge_chord_from_table)
+                witness::event_if("cover", "edge_chord_from_table", table_used); // @witness(cover.edge_chord_from_table)
                 let curved = if table_used {
                     from_table
                 } else {
@@ -5849,12 +5829,12 @@ pub(super) fn trace_face_arcs(
                         &ids,
                     )
                 };
-                super::witness::event_if("cover", "edge_arc_curved_kept", curved.is_some()); // @witness(cover.edge_arc_curved_kept)
-                                                                                             // Named points ON E between the kept points become vertices of
-                                                                                             // the host copy too (gridshell capcut_bare: the cutter's exact
-                                                                                             // crossing with the inner rim lies on E but between two marched
-                                                                                             // points; the polyline missed it by 4e-4 and the cutter line
-                                                                                             // met it at an unnamed vertex).
+                witness::event_if("cover", "edge_arc_curved_kept", curved.is_some()); // @witness(cover.edge_arc_curved_kept)
+                                                                                      // Named points ON E between the kept points become vertices of
+                                                                                      // the host copy too (gridshell capcut_bare: the cutter's exact
+                                                                                      // crossing with the inner rim lies on E but between two marched
+                                                                                      // points; the polyline missed it by 4e-4 and the cutter line
+                                                                                      // met it at an unnamed vertex).
                 let curved = match curved {
                     Some(chord) if table_used => Some(chord),
                     Some(mut chord) => {
@@ -5901,10 +5881,10 @@ pub(super) fn trace_face_arcs(
                         ids = vec![ids[0], ids[ids.len() - 1]];
                     }
                 }
-                super::witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
-                                                                  // LOOK_EDGE_CHORD_TRACE=<ordinals> (debug only): the host copy
-                                                                  // as it leaves this site.
-                if super::diag::number("LOOK_EDGE_CHORD_TRACE", ordinal as u64) {
+                witness::event("cover", "edge_arc_chord"); // @witness(cover.edge_arc_chord)
+                                                           // LOOK_EDGE_CHORD_TRACE=<ordinals> (debug only): the host copy
+                                                           // as it leaves this site.
+                if diag::number("LOOK_EDGE_CHORD_TRACE", ordinal as u64) {
                     let host_points = if side == 1 {
                         &left_points
                     } else {
@@ -5950,7 +5930,7 @@ pub(super) fn trace_face_arcs(
                     // the same face traced E twice
                 } else {
                     if !entry.edge_faces.is_empty() {
-                        super::witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
+                        witness::event("cover", "edge_arc_shared"); // @witness(cover.edge_arc_shared)
                     }
                     entry.edge_faces.push((partner, edge_points));
                 }
@@ -6171,16 +6151,16 @@ pub(super) fn trace_face_arcs(
                     20,
                 )?;
                 let offset = (point - host_surface.subs(hu, hv)).dot(host_surface.normal(hu, hv));
-                let exact = super::incidence::exact_at(&[[point.x, point.y, point.z]]);
+                let exact = incidence::exact_at(&[[point.x, point.y, point.z]]);
                 (offset.is_finite() && offset.abs() > exact).then_some(offset)
             })();
             if let Some(offset) = completed {
-                super::witness::event("cover", "edge_chord_side_completed"); // @witness(cover.edge_chord_side_completed)
+                witness::event("cover", "edge_chord_side_completed"); // @witness(cover.edge_chord_side_completed)
                 sides.push(offset);
             }
         }
         {
-            if super::diag::face("LOOK_FACE_ARCS", chord.host.0, chord.host.1) {
+            if diag::face("LOOK_FACE_ARCS", chord.host.0, chord.host.1) {
                 eprintln!(
                     "CHORDSIDE host={:?} faces={:?} offsets={:?}",
                     chord.host,
@@ -6196,8 +6176,8 @@ pub(super) fn trace_face_arcs(
         let touching = sides.len() >= 2
             && (sides.iter().all(|offset| *offset > 0.0)
                 || sides.iter().all(|offset| *offset < 0.0));
-        super::witness::event_if("cover", "edge_chord_sides_incomplete", sides.len() < 2); // @witness(cover.edge_chord_sides_incomplete)
-        super::witness::event_if("cover", "edge_chord_touching", touching); // @witness(cover.edge_chord_touching)
+        witness::event_if("cover", "edge_chord_sides_incomplete", sides.len() < 2); // @witness(cover.edge_chord_sides_incomplete)
+        witness::event_if("cover", "edge_chord_touching", touching); // @witness(cover.edge_chord_touching)
         if !touching {
             let edge = chord
                 .edge_faces
@@ -6232,27 +6212,24 @@ pub(super) fn trace_face_arcs(
     // those, flip that host's bit. One E can lie on hosts of several leaves
     // (a rim along faces of two other bodies), so the leaf belongs to the
     // stretch, not to E.
-    let mut edge_pairs: BTreeMap<
-        (usize, usize, usize),
-        BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
-    > = BTreeMap::new();
-    let note_pair = |pairs: &mut BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
-                     pair: (u64, u64),
-                     leaf: usize| {
-        let set = pairs.entry(pair).or_default();
-        let had_other = !set.is_empty() && !set.contains(leaf);
-        set.insert(leaf);
-        super::witness::event_if("cover", "edge_pair_two_host_leaves", had_other);
-        // @witness(cover.edge_pair_two_host_leaves)
-    };
+    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeMap<(u64, u64), nary::LeafSet>> =
+        BTreeMap::new();
+    let note_pair =
+        |pairs: &mut BTreeMap<(u64, u64), nary::LeafSet>, pair: (u64, u64), leaf: usize| {
+            let set = pairs.entry(pair).or_default();
+            let had_other = !set.is_empty() && !set.contains(leaf);
+            set.insert(leaf);
+            witness::event_if("cover", "edge_pair_two_host_leaves", had_other);
+            // @witness(cover.edge_pair_two_host_leaves)
+        };
     let mut emitted: Vec<((usize, u32), FaceArc)> = Vec::new();
     for (host, chords) in kept_chords {
         for (edge, chord) in &chords {
             if let Some(edge) = edge {
                 // LOOK_EDGE_HOST_TRACE=<vertex,..> (debug only): which host's
                 // chord makes an authored edge a crossing of that host.
-                if super::diag::number("LOOK_EDGE_HOST_TRACE", edge.1 as u64)
-                    || super::diag::number("LOOK_EDGE_HOST_TRACE", edge.2 as u64)
+                if diag::number("LOOK_EDGE_HOST_TRACE", edge.1 as u64)
+                    || diag::number("LOOK_EDGE_HOST_TRACE", edge.2 as u64)
                 {
                     eprintln!(
                         "EDGEHOST edge={edge:?} host={host:?} chord_ids={:x?} partner={:?} origin={:?}",
@@ -6301,7 +6278,7 @@ pub(super) fn trace_face_arcs(
                                 + (seed.model[1] - point[1]).powi(2)
                                 + (seed.model[2] - point[2]).powi(2))
                             .sqrt();
-                            if gap > super::incidence::exact_at(&[seed.model, point]) {
+                            if gap > incidence::exact_at(&[seed.model, point]) {
                                 return None;
                             }
                             let uv = seed.uv_on(host)?;
@@ -6321,7 +6298,7 @@ pub(super) fn trace_face_arcs(
                     .iter()
                     .any(|(id, _, _)| !group.iter().any(|chord| chord.ids.contains(id)));
             if extends {
-                super::witness::event("cover", "edge_chord_vertex_end"); // @witness(cover.edge_chord_vertex_end)
+                witness::event("cover", "edge_chord_vertex_end"); // @witness(cover.edge_chord_vertex_end)
             }
             // Both vertices of a straight authored edge on the host: the chord
             // is that edge, vertex to vertex. Interior points from partial
@@ -6336,10 +6313,7 @@ pub(super) fn trace_face_arcs(
                         (0..count).any(|i| {
                             let (a, b) = (loop_[i], loop_[(i + 1) % count]);
                             ((a == lo && b == hi) || (a == hi && b == lo))
-                                && matches!(
-                                    face.carriers().get(i),
-                                    Some(super::nary::CarrierClass::Line)
-                                )
+                                && matches!(face.carriers().get(i), Some(nary::CarrierClass::Line))
                         })
                     })
                 })
@@ -6365,8 +6339,8 @@ pub(super) fn trace_face_arcs(
                 emitted.extend(group.into_iter().map(|chord| (host, chord)));
                 continue;
             };
-            super::witness::event_by("cover", "edge_chords_merged", group.len() as u64); // @witness(cover.edge_chords_merged)
-                                                                                         // (t along the line, id, uv, model, partner, origin)
+            witness::event_by("cover", "edge_chords_merged", group.len() as u64); // @witness(cover.edge_chords_merged)
+                                                                                  // (t along the line, id, uv, model, partner, origin)
             let mut ends: Vec<(f64, u64, [f64; 2], [f64; 3])> = Vec::new();
             for chord in &group {
                 for (index, uv) in chord.points.iter().enumerate() {
@@ -6386,7 +6360,7 @@ pub(super) fn trace_face_arcs(
                 }
             }
             if whole {
-                super::witness::event("cover", "edge_chord_whole_edge"); // @witness(cover.edge_chord_whole_edge)
+                witness::event("cover", "edge_chord_whole_edge"); // @witness(cover.edge_chord_whole_edge)
                 ends.clear();
             }
             if extends || whole {
@@ -6511,14 +6485,14 @@ pub(super) fn trace_face_arcs(
                 let authority = incidence_i2.as_ref().map(|incidence| {
                     !incidence.chord_cuts(
                         host,
-                        super::incidence::EdgeKey::new(host.0, lo, hi),
+                        incidence::EdgeKey::new(host.0, lo, hi),
                         &chord.points,
                     )
                 });
                 let all_on = if let Some(along) = authority {
                     along
                 } else {
-                    !crate::boolean::diag::on("LOOK_BORDER_CHORD_INTERIOR")
+                    !diag::on("LOOK_BORDER_CHORD_INTERIOR")
                     // interior points: march noise along a border stays far
                     // under 1e-4 in uv; a curve that leaves the edge does not
                     || chord.points.iter().all(|p| uv_gap(*p, ua, ub) <= 1.0e-4)
@@ -6531,7 +6505,7 @@ pub(super) fn trace_face_arcs(
                 if uv_gap(a_uv, ua, ub) <= 1.0e-6
                     && uv_gap(b_uv, ua, ub) <= 1.0e-6
                     && !all_on
-                    && super::diag::on("LOOK_BORDER_CHORD_TRACE")
+                    && diag::on("LOOK_BORDER_CHORD_TRACE")
                 {
                     let worst = chord.points.iter().map(|p| uv_gap(*p, ua, ub)).fold(0.0f64, f64::max);
                     eprintln!(
@@ -6552,14 +6526,11 @@ pub(super) fn trace_face_arcs(
         let _ = (a_model, b_model);
         match along_border {
             Some((lo, hi, pa, pb)) => {
-                super::witness::event("cover", "chord_on_border_dropped"); // @witness(cover.chord_on_border_dropped)
+                witness::event("cover", "chord_on_border_dropped"); // @witness(cover.chord_on_border_dropped)
                 for (id, model) in chord.ids.iter().zip(chord.canonical.iter()) {
                     let m = Point3::new(model[0], model[1], model[2]);
-                    let corner_tol = super::incidence::exact_at(&[
-                        *model,
-                        [pa.x, pa.y, pa.z],
-                        [pb.x, pb.y, pb.z],
-                    ]);
+                    let corner_tol =
+                        incidence::exact_at(&[*model, [pa.x, pa.y, pa.z], [pb.x, pb.y, pb.z]]);
                     let at_corner =
                         (m - pa).magnitude() <= corner_tol || (m - pb).magnitude() <= corner_tol;
                     if !at_corner
@@ -6589,7 +6560,7 @@ pub(super) fn trace_face_arcs(
                 continue;
             };
             let edge = (seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
-            let edge_key = super::incidence::EdgeKey::new(edge.0, edge.1, edge.2);
+            let edge_key = incidence::EdgeKey::new(edge.0, edge.1, edge.2);
             let canonical_id = table
                 .edge_lists
                 .renamed(id)
@@ -6728,7 +6699,7 @@ pub(super) fn trace_face_arcs(
             }
         }
         if added > 0 {
-            super::witness::event_by("cover", "one_sided_edge_seed_split", added);
+            witness::event_by("cover", "one_sided_edge_seed_split", added);
             // @witness(cover.one_sided_edge_seed_split)
         }
     }
@@ -6841,7 +6812,7 @@ pub(super) fn trace_face_arcs(
                     if !(to_start + to_finish > 0.0) {
                         continue;
                     }
-                    super::witness::event("cover", "border_split_by_edge_length"); // @witness(cover.border_split_by_edge_length)
+                    witness::event("cover", "border_split_by_edge_length"); // @witness(cover.border_split_by_edge_length)
                     to_start / (to_start + to_finish)
                 }
             };
@@ -6860,7 +6831,7 @@ pub(super) fn trace_face_arcs(
                     let (found, gap) = side_param(surface, uv_a, uv_b, model);
                     if gap < miss {
                         t = found;
-                        super::witness::event("cover", "border_spike_side_param");
+                        witness::event("cover", "border_spike_side_param");
                         // @witness(cover.border_spike_side_param)
                     }
                 }
@@ -6879,14 +6850,15 @@ pub(super) fn trace_face_arcs(
                 ((at.x - model[0]).powi(2) + (at.y - model[1]).powi(2) + (at.z - model[2]).powi(2))
                     .sqrt();
             // A real split point lies on the edge to rounding (S9a).
-            let split_tol = super::incidence::InputUncertainty::from_tau_in(1.0e-6) // H-3: border split tolerance
-                .capped_by_feature(1.0e-6, 1.0e-6) // H-3: feature-scaled split cap
-                .max(super::incidence::ArithmeticBound::of_coords(&[model]).as_f64());
+            let split_tol =
+                incidence::InputUncertainty::from_tau_in(1.0e-6) // H-3: border split tolerance
+                    .capped_by_feature(1.0e-6, 1.0e-6) // H-3: feature-scaled split cap
+                    .max(incidence::ArithmeticBound::of_coords(&[model]).as_f64());
             if !(miss <= split_tol) {
-                super::witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
+                witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
                 continue;
             }
-            super::witness::event("cover", "border_split_point"); // @witness(cover.border_split_point)
+            witness::event("cover", "border_split_point"); // @witness(cover.border_split_point)
             out.entry(key)
                 .or_default()
                 .push(FaceArc::border_split(on_edge, id, model));
@@ -6948,7 +6920,7 @@ pub(super) fn trace_face_arcs(
                         continue;
                     };
                     let d = gap(*q);
-                    if crate::boolean::diag::on("LOOK_BB_TRACE") && d <= 1.0 {
+                    if diag::on("LOOK_BB_TRACE") && d <= 1.0 {
                         eprintln!(
                             "BBNEAR p={p:?} face={face:?} id={id:#x} d={d:.3e} seg_gap={:.3e}",
                             point_segment_gap_uv(uv, sa, sb)
@@ -6964,7 +6936,7 @@ pub(super) fn trace_face_arcs(
             }
         }
         let Some((id, distance, arc_slot, arc_uv)) = nearest else {
-            super::witness::event("cover", "shared_edge_switch_no_curve"); // @witness(cover.shared_edge_switch_no_curve)
+            witness::event("cover", "shared_edge_switch_no_curve"); // @witness(cover.shared_edge_switch_no_curve)
             continue;
         };
         // P': the curve end projected onto E on the arc's face (uv closest
@@ -6997,16 +6969,16 @@ pub(super) fn trace_face_arcs(
             Some((model, uvs))
         })();
         let Some((model, uvs)) = placed else {
-            super::witness::event("cover", "shared_edge_switch_unplaced"); // @witness(cover.shared_edge_switch_unplaced)
+            witness::event("cover", "shared_edge_switch_unplaced"); // @witness(cover.shared_edge_switch_unplaced)
             continue;
         };
-        if crate::boolean::diag::on("LOOK_BB_TRACE") {
+        if diag::on("LOOK_BB_TRACE") {
             eprintln!(
                 "BBSWITCH faces={faces:?} edges={edges:?} station={} p={p:?} id={id:#x} gap={distance:.3e} placed={model:?}",
                 switch.station
             );
         }
-        super::witness::event("cover", "shared_edge_switch_placed"); // @witness(cover.shared_edge_switch_placed)
+        witness::event("cover", "shared_edge_switch_placed"); // @witness(cover.shared_edge_switch_placed)
         placed_switches.push(p);
         let p = model;
         for (slot, face) in faces.iter().enumerate() {
@@ -7204,9 +7176,9 @@ pub(super) fn trace_face_arcs(
                         };
                         let samples = 32usize;
                         let step = 1.0 / samples as f64;
-                        let best = super::incidence::first_least_sample(samples, gap);
+                        let best = incidence::first_least_sample(samples, gap);
                         let (mut lo_t, mut hi_t) = ((best - step).max(0.0), (best + step).min(1.0));
-                        (lo_t, hi_t) = super::incidence::golden_section(lo_t, hi_t, 30, &gap);
+                        (lo_t, hi_t) = incidence::golden_section(lo_t, hi_t, 30, &gap);
                         let mut t = 0.5 * (lo_t + hi_t);
                         for _ in 0..6 {
                             let (u, v) = at(t);
@@ -7233,14 +7205,10 @@ pub(super) fn trace_face_arcs(
                         Some(at(t)).filter(|uv| verified(*uv))
                     })
                 };
-                super::witness::event_if(
-                    "cover",
-                    "edge_split_spike_on_segment",
-                    on_segment.is_some(),
-                ); // @witness(cover.edge_split_spike_on_segment)
-                   // The fallbacks run only when the segment search found no uv
-                   // (the chosen uv is the same; they were computed for every
-                   // point).
+                witness::event_if("cover", "edge_split_spike_on_segment", on_segment.is_some()); // @witness(cover.edge_split_spike_on_segment)
+                                                                                                 // The fallbacks run only when the segment search found no uv
+                                                                                                 // (the chosen uv is the same; they were computed for every
+                                                                                                 // point).
                 let found = if on_segment.is_some() {
                     on_segment
                 } else {
@@ -7257,13 +7225,13 @@ pub(super) fn trace_face_arcs(
                         })
                     });
                     let own = hint.filter(|uv| verified(*uv));
-                    super::witness::event_if("cover", "edge_split_spike_own_uv", own.is_some()); // @witness(cover.edge_split_spike_own_uv)
+                    witness::event_if("cover", "edge_split_spike_own_uv", own.is_some()); // @witness(cover.edge_split_spike_own_uv)
                     let first = surface.search_nearest_parameter(target, None, 20);
                     // A failed check on the fresh search is counted but not acted
                     // on: refusing those spikes left edges unsplit (corner_fl
                     // m009, R3).
                     if own.is_none() {
-                        super::witness::event_if(
+                        witness::event_if(
                             "cover",
                             "edge_split_spike_inversion_unverified",
                             !first.is_some_and(verified),
@@ -7317,23 +7285,19 @@ pub(super) fn trace_face_arcs(
                             };
                             let samples = 64usize;
                             let step = 1.0 / samples as f64;
-                            let best = super::incidence::first_least_sample(samples, gap);
+                            let best = incidence::first_least_sample(samples, gap);
                             let (mut lo_t, mut hi_t) =
                                 ((best - step).max(0.0), (best + step).min(1.0));
-                            (lo_t, hi_t) = super::incidence::golden_section(lo_t, hi_t, 80, &gap);
+                            (lo_t, hi_t) = incidence::golden_section(lo_t, hi_t, 80, &gap);
                             let found = Some(at(0.5 * (lo_t + hi_t))).filter(|uv| verified(*uv));
-                            super::witness::event_if(
+                            witness::event_if(
                                 "cover",
                                 "edge_split_spike_segment_search",
                                 found.is_some(),
                             ); // @witness(cover.edge_split_spike_segment_search)
                             found
                         });
-                        super::witness::event_if(
-                            "cover",
-                            "edge_split_spike_side_retry",
-                            retry.is_some(),
-                        ); // @witness(cover.edge_split_spike_side_retry)
+                        witness::event_if("cover", "edge_split_spike_side_retry", retry.is_some()); // @witness(cover.edge_split_spike_side_retry)
                         retry.or(first)
                     } else {
                         first
@@ -7361,7 +7325,7 @@ pub(super) fn trace_face_arcs(
                             continue;
                         }
                         on_edge = [uv_a[0] + t * dx, uv_a[1] + t * dy];
-                        super::witness::event("cover", "edge_split_spike_off_side");
+                        witness::event("cover", "edge_split_spike_off_side");
                         // @witness(cover.edge_split_spike_off_side)
                     }
                 }
@@ -7374,7 +7338,7 @@ pub(super) fn trace_face_arcs(
                 if at_corner || !on_this_segment || !key_domain.contains(on_edge) {
                     continue;
                 }
-                super::witness::event("cover", "edge_split_point"); // @witness(cover.edge_split_point)
+                witness::event("cover", "edge_split_point"); // @witness(cover.edge_split_point)
                 out.entry(key)
                     .or_default()
                     .push(FaceArc::border_split(on_edge, *id, *model));
@@ -7415,14 +7379,14 @@ pub(super) fn trace_face_arcs(
     // share_edge_splits, cross-leaf splits) are gone.
     main_lap("per_face_finish");
     out.retain(|_, arcs| !arcs.is_empty());
-    let audit = super::diag::on("LOOK_COPY_AUDIT");
-    let invariants = super::diag::on("LOOK_IDENTITY_INVARIANTS");
+    let audit = diag::on("LOOK_COPY_AUDIT");
+    let invariants = diag::on("LOOK_IDENTITY_INVARIANTS");
     // Postcondition of the identity table: no point class is wider than the
     // construction tolerance (its members are one point).
     let (worst, over) = table.diameter_census(trace, tau_in);
-    super::witness::event_by("check", "class_wider_than_tau", over as u64); // @witness(check.class_wider_than_tau)
+    witness::event_by("check", "class_wider_than_tau", over as u64); // @witness(check.class_wider_than_tau)
     if worst > 0.0 {
-        super::witness::margin("check.class_diameter", worst, tau_in); // @margin(check.class_diameter)
+        witness::margin("check.class_diameter", worst, tau_in); // @margin(check.class_diameter)
     }
     if invariants {
         let vertex_eta = table
@@ -7442,7 +7406,7 @@ pub(super) fn trace_face_arcs(
         );
     }
     let mut diverged: BTreeSet<usize> = BTreeSet::new();
-    let mut previous: Option<super::identity_table::InvariantCounts> = None;
+    let mut previous: Option<identity_table::InvariantCounts> = None;
     // LOOK_TRACK_ID=<hex id>@<leaf>:<face>: where that id sits on that face
     // after every pass (diagnostic: finds the pass that moves or mints it).
     let track: Option<(u64, (usize, u32))> = std::env::var("LOOK_TRACK_ID").ok().and_then(|spec| {
@@ -7455,10 +7419,10 @@ pub(super) fn trace_face_arcs(
     });
     // P4 census (LOOK_PASS_EFFECT=1): which passes change the arcs at all; a
     // pass that never changes them under the authorities is deleted.
-    let pass_effect = super::diag::on("LOOK_PASS_EFFECT");
+    let pass_effect = diag::on("LOOK_PASS_EFFECT");
     let mut pass_hash: Option<u64> = None;
     main_lap("coplanar_imprint");
-    let pass_timing = super::diag::on("LOOK_TABLE_TIMING");
+    let pass_timing = diag::on("LOOK_TABLE_TIMING");
     let mut pass_clock = std::time::Instant::now();
     // The table's lists as this cover extends them (table_point_rules adds
     // arc ends on edges): a working copy, because the pass-trace closure
@@ -7519,10 +7483,10 @@ pub(super) fn trace_face_arcs(
         // Runtime invariants K1-K3 after each pass (proposition Â§6): decides
         // nothing; a count that rises names the pass that broke it.
         if invariants {
-            let counts = super::identity_table::check_invariants(
+            let counts = identity_table::check_invariants(
                 table,
                 out.iter().flat_map(|(face, arcs)| {
-                    arcs.iter().map(move |arc| super::identity_table::ArcView {
+                    arcs.iter().map(move |arc| identity_table::ArcView {
                         face: *face,
                         origin: arc.origin.map(|origin| origin.0),
                         ids: &arc.ids,
@@ -7549,15 +7513,15 @@ pub(super) fn trace_face_arcs(
     // P2 table mode: one name per point, as the table decided it.
     {
         let renamed = edge_lists.apply_renames(&table.incidence, &mut out);
-        super::witness::event_by("cover", "table_renamed", renamed as u64); // @witness(cover.table_renamed)
+        witness::event_by("cover", "table_renamed", renamed as u64); // @witness(cover.table_renamed)
         stage("table_renames", &out, false);
         let (joined, ambiguous) =
-            super::incidence::join_arc_ends_to_lists(&table.incidence, &edge_lists, &mut out);
-        super::witness::event_by("cover", "arc_end_joined_to_list", joined as u64); // @witness(cover.arc_end_joined_to_list)
-        super::witness::event_by("cover", "arc_end_join_ambiguous", ambiguous as u64); // @witness(cover.arc_end_join_ambiguous)
+            incidence::join_arc_ends_to_lists(&table.incidence, &edge_lists, &mut out);
+        witness::event_by("cover", "arc_end_joined_to_list", joined as u64); // @witness(cover.arc_end_joined_to_list)
+        witness::event_by("cover", "arc_end_join_ambiguous", ambiguous as u64); // @witness(cover.arc_end_join_ambiguous)
         stage("arc_end_join", &out, false);
         // I6: a run along another leaf's edge is that edge's list
-        let (inserted, unverified) = super::incidence::complete_foreign_runs(
+        let (inserted, unverified) = incidence::complete_foreign_runs(
             &table.incidence,
             leaves,
             &edge_lists,
@@ -7565,21 +7529,21 @@ pub(super) fn trace_face_arcs(
             &table.vertex_points,
             &mut out,
         );
-        super::witness::event_by("cover", "foreign_run_replaced", inserted as u64); // @witness(cover.foreign_run_replaced)
-        super::witness::event_by("cover", "foreign_run_left_unverified", unverified as u64); // @witness(cover.foreign_run_left_unverified)
+        witness::event_by("cover", "foreign_run_replaced", inserted as u64); // @witness(cover.foreign_run_replaced)
+        witness::event_by("cover", "foreign_run_left_unverified", unverified as u64); // @witness(cover.foreign_run_left_unverified)
         stage("complete_foreign_runs", &out, false);
         // P2/P4: the table decides vertex and edge incidence of arc points
         // (replaces the corner snap, the incident-side placement and the
         // dangling-end snap, each of which decided it with its own tolerance)
-        let (to_vertex, to_edge) = super::incidence::table_point_rules(
+        let (to_vertex, to_edge) = incidence::table_point_rules(
             &table.incidence,
             leaves,
             &table.vertex_ids,
             &mut edge_lists,
             &mut out,
         );
-        super::witness::event_by("cover", "arc_point_is_vertex", to_vertex as u64); // @witness(cover.arc_point_is_vertex)
-        super::witness::event_by("cover", "arc_end_listed_on_edge", to_edge as u64); // @witness(cover.arc_end_listed_on_edge)
+        witness::event_by("cover", "arc_point_is_vertex", to_vertex as u64); // @witness(cover.arc_point_is_vertex)
+        witness::event_by("cover", "arc_end_listed_on_edge", to_edge as u64); // @witness(cover.arc_end_listed_on_edge)
         stage("table_point_rules", &out, false);
         // Rule B lists the first fresh exit name on an edge; another fresh
         // exit at the same point (the neighbouring face's march leaving
@@ -7587,19 +7551,19 @@ pub(super) fn trace_face_arcs(
         // face. Restricted to fresh exit names: other ends were named by their
         // construction and must not be renamed onto points listed after it.
         if !fresh_exit_ids.is_empty() {
-            let (joined, ambiguous) = super::incidence::join_arc_ends_to_lists_only(
+            let (joined, ambiguous) = incidence::join_arc_ends_to_lists_only(
                 &table.incidence,
                 &edge_lists,
                 &mut out,
                 Some(&fresh_exit_ids),
             );
-            super::witness::event_by("cover", "arc_end_joined_late", joined as u64); // @witness(cover.arc_end_joined_late)
-            super::witness::event_by("cover", "arc_end_join_late_ambiguous", ambiguous as u64); // @witness(cover.arc_end_join_late_ambiguous)
+            witness::event_by("cover", "arc_end_joined_late", joined as u64); // @witness(cover.arc_end_joined_late)
+            witness::event_by("cover", "arc_end_join_late_ambiguous", ambiguous as u64); // @witness(cover.arc_end_join_late_ambiguous)
             stage("arc_end_join_late", &out, false);
         }
     }
     // P2 shadow (incidence authority plan): the arcs as built, before any pass.
-    let built_snapshot = super::diag::on("LOOK_INCIDENCE_SHADOW").then(|| out.clone());
+    let built_snapshot = diag::on("LOOK_INCIDENCE_SHADOW").then(|| out.clone());
     weld_triple_points_with(&mut out, Some(&*surfaces));
     stage("weld_triple_points", &out, false);
     weld_coincident_arc_points(&mut out);
@@ -7633,7 +7597,7 @@ pub(super) fn trace_face_arcs(
     }
     let same_support = {
         let mut tags = coplanar_face_pairs(leaves);
-        tags.extend(super::membership::co_surface_pairs(leaves).iter().copied());
+        tags.extend(membership::co_surface_pairs(leaves).iter().copied());
         tags
     };
     insert_arc_t_junctions_with(&mut out, &same_support);
@@ -7695,9 +7659,9 @@ pub(super) fn trace_face_arcs(
     stage("clamp_arc_points_onto_square", &out, false);
     {
         let (added, unplaced) =
-            super::incidence::split_own_faces(&table.incidence, &mut edge_lists, &mut out);
-        super::witness::event_by("cover", "own_face_splits", added as u64); // @witness(cover.own_face_splits)
-        super::witness::event_by("cover", "own_face_splits_unplaced", unplaced as u64); // @witness(cover.own_face_splits_unplaced)
+            incidence::split_own_faces(&table.incidence, &mut edge_lists, &mut out);
+        witness::event_by("cover", "own_face_splits", added as u64); // @witness(cover.own_face_splits)
+        witness::event_by("cover", "own_face_splits_unplaced", unplaced as u64); // @witness(cover.own_face_splits_unplaced)
         stage("split_own_faces", &out, false);
     }
     // Theory doc A2: the ends split_own_faces creates or cuts are T-junctions
@@ -7730,10 +7694,7 @@ pub(super) fn trace_face_arcs(
             .filter(|arc| {
                 !arc.is_border_split()
                     && arc.points.len() >= 2
-                    && super::arc_postpass::dedup_face_arc((*arc).clone())
-                        .points
-                        .len()
-                        >= 2
+                    && dedup_face_arc((*arc).clone()).points.len() >= 2
             })
             .flat_map(|arc| {
                 let first = arc.ids.first().copied().zip(arc.points.first().copied());
@@ -7751,8 +7712,8 @@ pub(super) fn trace_face_arcs(
             let (id, uv) = (arc.ids[0], arc.points[0]);
             !arc_ends.iter().any(|&(end_id, end_uv)| {
                 end_id == id
-                    && (end_uv[0] - uv[0]).abs() <= crate::face_arrangement::POINT_TOL
-                    && (end_uv[1] - uv[1]).abs() <= crate::face_arrangement::POINT_TOL
+                    && (end_uv[0] - uv[0]).abs() <= POINT_TOL
+                    && (end_uv[1] - uv[1]).abs() <= POINT_TOL
             })
         });
     }
@@ -7888,13 +7849,15 @@ pub(super) fn trace_face_arcs(
             continue;
         }
         for target in [face, across_face] {
-            table.shared_edges.entry(target).or_default().push(
-                super::identity_table::SharedEdgeStretch {
+            table
+                .shared_edges
+                .entry(target)
+                .or_default()
+                .push(identity_table::SharedEdgeStretch {
                     other_leaf,
                     points: points.clone(),
                     cross: cross.clone(),
-                },
-            );
+                });
         }
     }
     // R3's pairing condition per edge (diagnostic, LOOK_PAIR_EDGES=N): the
@@ -7903,13 +7866,8 @@ pub(super) fn trace_face_arcs(
         .ok()
         .and_then(|v| v.parse::<usize>().ok())
     {
-        let (checked, differing) = super::incidence::compare_own_copies(
-            &table.incidence,
-            leaves,
-            &edge_lists,
-            &out,
-            print,
-        );
+        let (checked, differing) =
+            incidence::compare_own_copies(&table.incidence, leaves, &edge_lists, &out, print);
         eprintln!("PAIRS summary checked={checked} differing={differing}");
     }
     // Invariant checks, always counted as witnesses (LOOK_CHECKS=N prints
@@ -7921,8 +7879,8 @@ pub(super) fn trace_face_arcs(
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0);
         let (names, over) =
-            super::incidence::check_class_diameters(&trace.seeds, &table.ids, &edge_lists, print);
-        let (arcs, differ) = super::subdivision::arc_copies_disagree(&out, print);
+            incidence::check_class_diameters(&trace.seeds, &table.ids, &edge_lists, print);
+        let (arcs, differ) = subdivision::arc_copies_disagree(&out, print);
         if print > 0 {
             eprintln!(
                 "CHECKS i1 names={names} over_band={over} arcs={arcs} copies_disagree={differ}"
@@ -7936,15 +7894,15 @@ pub(super) fn trace_face_arcs(
         .and_then(|v| v.parse::<usize>().ok())
     {
         let (checked, differing) =
-            super::incidence::check_edge_copies(&table.incidence, leaves, &edge_lists, &out, print);
+            incidence::check_edge_copies(&table.incidence, leaves, &edge_lists, &out, print);
         eprintln!("IK2 summary checked={checked} differing={differing}");
-        super::witness::event_by("cover", "ik2_copies_differing", differing as u64);
+        witness::event_by("cover", "ik2_copies_differing", differing as u64);
         // @witness(cover.ik2_copies_differing)
     }
     // G1-G4 (identity_census): always recorded as witness counts, so every
     // sweep row carries them; the line and examples are diagnostics.
     {
-        let geometric = super::identity_census::geometric_census(
+        let geometric = identity_census::geometric_census(
             leaves,
             surfaces,
             &out,
@@ -7953,16 +7911,16 @@ pub(super) fn trace_face_arcs(
                 .as_deref()
                 == Some("G"),
         );
-        super::identity_census::record_witness(&geometric);
-        if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+        identity_census::record_witness(&geometric);
+        if diag::on("LOOK_IDENTITY_INVARIANTS") {
             eprintln!("INVARIANTS G {}", geometric.line());
         }
         // G5 segment realization (decides nothing). Opt-in (`LOOK_G5=1`): up
         // to 4 s on a 185k-segment hypercar brakes member.
-        if crate::boolean::diag::on("LOOK_G5") {
+        if diag::on("LOOK_G5") {
             let started = std::time::Instant::now();
             let authority = &table.incidence;
-            let segments = super::identity_census::segment_census(
+            let segments = identity_census::segment_census(
                 authority,
                 leaves,
                 surfaces,
@@ -7972,8 +7930,8 @@ pub(super) fn trace_face_arcs(
                     .as_deref()
                     == Some("G5"),
             );
-            super::identity_census::record_segment_witness(&segments);
-            if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+            identity_census::record_segment_witness(&segments);
+            if diag::on("LOOK_IDENTITY_INVARIANTS") {
                 eprintln!(
                     "INVARIANTS {} ms={}",
                     segments.line(),
@@ -7982,21 +7940,21 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    if super::diag::on("LOOK_INCIDENCE_SHADOW") {
-        eprintln!("{}", super::incidence::shadow_census(leaves));
+    if diag::on("LOOK_INCIDENCE_SHADOW") {
+        eprintln!("{}", incidence::shadow_census(leaves));
         if let Some(built) = built_snapshot.as_ref() {
-            eprintln!("{}", super::incidence::split_census(leaves, built, &out));
+            eprintln!("{}", incidence::split_census(leaves, built, &out));
         }
         eprintln!(
             "{}",
-            super::incidence::edge_copy_census(&table.incidence, leaves, &out)
+            incidence::edge_copy_census(&table.incidence, leaves, &out)
         );
         eprintln!(
             "{}",
-            super::incidence::edge_list_census(&edge_lists, &table.incidence, leaves, &out)
+            incidence::edge_list_census(&edge_lists, &table.incidence, leaves, &out)
         );
     }
-    if super::diag::on("LOOK_IDENTITY_INVARIANTS") {
+    if diag::on("LOOK_IDENTITY_INVARIANTS") {
         let (checked, disagree) = subdivision_census(
             leaves,
             &out,
@@ -8007,7 +7965,7 @@ pub(super) fn trace_face_arcs(
         );
         eprintln!("INVARIANTS K6 shared_edges={checked} split_sets_differ={disagree}");
         let (net_edges, curve_differ, curve_worst, curve_examples) =
-            super::plane_overlay::edge_curve_agreement(leaves);
+            plane_overlay::edge_curve_agreement(leaves);
         eprintln!(
             "INVARIANTS E1 net_edges={net_edges} curves_differ={curve_differ} worst={curve_worst:.3e} examples={curve_examples:?}"
         );
@@ -8024,11 +7982,11 @@ pub(super) fn trace_face_arcs(
             .ok()
             .as_deref()
             == Some("K6S");
-        let report = super::support_audit::census(leaves, &out, examples);
+        let report = support_audit::census(leaves, &out, examples);
         eprintln!("INVARIANTS K6S {}", report.line());
     }
-    if super::diag::on("LOOK_PLANE_OVERLAY") {
-        let overlay = super::plane_overlay::build_with(leaves, Some(&table.vertex_ids));
+    if diag::on("LOOK_PLANE_OVERLAY") {
+        let overlay = plane_overlay::build_with(leaves, Some(&table.vertex_ids));
         eprintln!("INVARIANTS PLANE_OVERLAY {}", overlay.stats.line());
         for (index, group) in overlay.groups.iter().enumerate() {
             if let Some(refusal) = &group.refused {
@@ -8040,16 +7998,16 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    if super::diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
+    if diag::on("LOOK_IDENTITY_TABLE_AUDIT") {
         identity_table_audit(leaves, &trace.seeds, &seed_ids, &seed_models, &out);
     }
-    if super::diag::on("LOOK_IDENTITY_CENSUS") {
+    if diag::on("LOOK_IDENTITY_CENSUS") {
         identity_census(leaves, tau_in, &out);
     }
-    if super::diag::on("LOOK_COINCIDENCE_CENSUS") {
-        super::coincidence::census(leaves, &same_support);
+    if diag::on("LOOK_COINCIDENCE_CENSUS") {
+        coincidence::census(leaves, &same_support);
     }
-    if super::diag::on("LOOK_RECIPE_CENSUS") {
+    if diag::on("LOOK_RECIPE_CENSUS") {
         recipe_census(leaves);
     }
     // I-2 (one place): see incidence::check_one_place.
@@ -8058,20 +8016,20 @@ pub(super) fn trace_face_arcs(
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0);
-        super::incidence::check_one_place(&table.incidence, &out, show);
+        incidence::check_one_place(&table.incidence, &out, show);
         // I-5: every arc end on a face side carries the record's incidence for
         // that side's edge.
         let show5 = std::env::var("LOOK_CHECK_I5")
             .ok()
             .and_then(|v| v.parse::<usize>().ok())
             .unwrap_or(0);
-        super::incidence::check_end_attachment(&table.incidence, &edge_lists, &out, show5);
+        incidence::check_end_attachment(&table.incidence, &edge_lists, &out, show5);
     }
-    if super::diag::on("LOOK_FACE_ARCS") {
+    if diag::on("LOOK_FACE_ARCS") {
         // LOOK_FACE_ARCS_FULL=1 adds every point, identity and model point.
-        let full = super::diag::on("LOOK_FACE_ARCS_FULL");
+        let full = diag::on("LOOK_FACE_ARCS_FULL");
         for (face, arcs) in &out {
-            if !super::diag::face("LOOK_FACE_ARCS", face.0, face.1) {
+            if !diag::face("LOOK_FACE_ARCS", face.0, face.1) {
                 continue;
             }
             for arc in arcs {
@@ -8094,7 +8052,7 @@ pub(super) fn trace_face_arcs(
             }
         }
     }
-    if crate::boolean::diag::on("LOOK_DANGLING_TRACE") {
+    if diag::on("LOOK_DANGLING_TRACE") {
         // Arc ends that meet neither another arc's end (by identity) nor the
         // unit-square boundary of their face: dead ends that leave a slit.
         let mut bins: BTreeMap<String, usize> = BTreeMap::new();
@@ -8212,7 +8170,7 @@ fn drop_point_contact_arcs(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32)
             if !is_degenerate_point_contact(arc) {
                 return true;
             }
-            crate::boolean::witness::event("cover", "point_contact_arc_dropped"); // @witness(cover.point_contact_arc_dropped)
+            witness::event("cover", "point_contact_arc_dropped"); // @witness(cover.point_contact_arc_dropped)
             let (Some(&uv), Some(&id), Some(&model)) =
                 (arc.points.first(), arc.ids.first(), arc.canonical.first())
             else {
@@ -8228,7 +8186,7 @@ fn drop_point_contact_arcs(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32)
             let split_already = arc_ends.iter().any(|end| {
                 (end[0] - uv[0]).abs() <= UV_BORDER_TOL && (end[1] - uv[1]).abs() <= UV_BORDER_TOL
             });
-            super::witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
+            witness::event_if("cover", "point_contact_at_arc_end", split_already); // @witness(cover.point_contact_at_arc_end)
             let segment_foot = if !on_square && !split_already {
                 loop_uv.as_ref().and_then(|loop_uv| {
                     let count = loop_uv.len();
@@ -8257,7 +8215,7 @@ fn drop_point_contact_arcs(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32)
             } else {
                 None
             };
-            super::witness::event_if(
+            witness::event_if(
                 "cover",
                 "point_contact_on_loop_segment",
                 segment_foot.is_some(),
@@ -8301,7 +8259,6 @@ fn drop_point_contact_arcs(leaves: &[LeafSolid], out: &mut BTreeMap<(usize, u32)
 }
 
 #[cfg(test)]
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
@@ -8319,7 +8276,8 @@ mod tests {
     }
 
     #[test]
-    fn multi_segment_border_picker_breaks_corner_ties_and_projects_along_chain() {
+    fn multi_segment_border_picker_breaks_corner_ties_and_projects_along_chain(
+    ) -> Result<(), &'static str> {
         let segs = [
             BorderSegment {
                 edge: (0, 10, 11),
@@ -8340,14 +8298,14 @@ mod tests {
                 inward: [1.0, 0.0],
             },
         ];
-        let uv_tol = super::incidence::exact_uv_for_span(1.0);
+        let uv_tol = incidence::exact_uv_for_span(1.0);
         // Corner [0.0, 1.0] moving along v=1 picks the first v=1 segment, not u=0.
         let at_corner = pick_border_segment_with_tol(&segs, uv_tol, [0.0, 1.0], Some([0.35, 1.0]))
-            .expect("corner segment");
+            .ok_or("corner segment")?;
         assert_eq!(at_corner.edge, (0, 10, 11));
         // Joint [0.5, 1.0] moving into the second v=1 segment picks the second segment.
         let at_joint = pick_border_segment_with_tol(&segs, uv_tol, [0.5, 1.0], Some([0.75, 1.0]))
-            .expect("joint segment");
+            .ok_or("joint segment")?;
         assert_eq!(at_joint.edge, (0, 11, 12));
 
         let plane = unit_plane(0.0, 1.0);
@@ -8357,21 +8315,22 @@ mod tests {
             [0.6, 1.0 - 1.0e-5], // H-3: dimensionless UV offset in test
             Point3::new(0.62, 1.0, 0.0),
         )
-        .expect("chain projection");
+        .ok_or("chain projection")?;
         assert!((uv[0] - 0.62).abs() <= uv_tol && (uv[1] - 1.0).abs() <= uv_tol);
         assert!((pt.x - 0.62).abs() <= uv_tol && (pt.y - 1.0).abs() <= uv_tol);
+        Ok(())
     }
 
     #[test]
     fn chained_shared_edge_flip_bridges_tangent_stall_and_rejects_mixed_touch() {
         let a = [0.0, 0.0, 0.0];
         let b = [1.0, 0.0, 0.0];
-        let first = super::identity_table::SharedEdgeStretch {
+        let first = identity_table::SharedEdgeStretch {
             other_leaf: 1,
             points: vec![[0.0, 0.0, 0.0], [0.1, 0.0, 0.0], [0.2, 0.0, 0.0]],
             cross: vec![Some(true), Some(true), Some(true)],
         };
-        let second = super::identity_table::SharedEdgeStretch {
+        let second = identity_table::SharedEdgeStretch {
             other_leaf: 1,
             points: vec![[0.22, 0.0, 0.0], [0.6, 0.0, 0.0], [1.0, 0.0, 0.0]],
             cross: vec![Some(true), Some(true), Some(true)],
@@ -8379,14 +8338,14 @@ mod tests {
         let flips = shared_edge_flip(&[first.clone(), second], a, b);
         assert!(flips.contains(1));
 
-        let mixed = super::identity_table::SharedEdgeStretch {
+        let mixed = identity_table::SharedEdgeStretch {
             other_leaf: 1,
             points: vec![[0.22, 0.0, 0.0], [0.6, 0.0, 0.0], [1.0, 0.0, 0.0]],
             cross: vec![Some(true), Some(false), Some(true)],
         };
         assert!(shared_edge_flip(&[first.clone(), mixed], a, b).is_empty());
 
-        let wide_gap = super::identity_table::SharedEdgeStretch {
+        let wide_gap = identity_table::SharedEdgeStretch {
             other_leaf: 1,
             points: vec![[0.4, 0.0, 0.0], [0.7, 0.0, 0.0], [1.0, 0.0, 0.0]],
             cross: vec![Some(true), Some(true), Some(true)],
@@ -8579,9 +8538,9 @@ mod tests {
         let mut sides_tan = BTreeMap::new();
         let at_tan = [3.0_f64, 0.0, -5.0];
         let drift_tan = [3.0_f64, 6.23e-7, -5.0]; // H-3: tangential grazing root spread under far_rot
-        let band_tan = crate::boolean::incidence::same_point(&[at_tan]);
+        let band_tan = same_point(&[at_tan]);
         assert!(
-            crate::boolean::incidence::with_leaves_extent(&leaves_tan, || {
+            incidence::with_leaves_extent(&leaves_tan, || {
                 seeds_at_one_edge_crossing(
                     &mut sides_tan,
                     &leaves_tan,
@@ -8609,9 +8568,9 @@ mod tests {
         let mut sides_trans = BTreeMap::new();
         let at_trans = [xy_cross, xy_cross, -8.0];
         let off_trans = [xy_cross + 1.0e-6, xy_cross, -8.0]; // H-3: 1 um transverse separation
-        let band_trans = crate::boolean::incidence::same_point(&[at_trans]);
+        let band_trans = same_point(&[at_trans]);
         assert!(
-            !crate::boolean::incidence::with_leaves_extent(&leaves_trans, || {
+            !incidence::with_leaves_extent(&leaves_trans, || {
                 seeds_at_one_edge_crossing(
                     &mut sides_trans,
                     &leaves_trans,

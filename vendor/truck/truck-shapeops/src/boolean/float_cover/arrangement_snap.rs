@@ -16,7 +16,7 @@ pub(super) fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<us
         let dx = candidate[0] - uv[0];
         let dy = candidate[1] - uv[1];
         let distance = dx * dx + dy * dy;
-        super::witness::margin("cover.find_dcel_vertex", distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
+        witness::margin("cover.find_dcel_vertex", distance.sqrt(), POINT_TOL); // @witness(cover.find_dcel_vertex)
         if distance <= POINT_TOL * POINT_TOL {
             match best {
                 Some((_, best_distance)) if best_distance <= distance => {}
@@ -85,7 +85,7 @@ impl DcelVertexIndex {
         &self,
         vertices: &[[f64; 2]],
         uv: [f64; 2],
-        margins: &mut super::witness::MarginRecord,
+        margins: &mut witness::MarginRecord,
     ) -> Option<usize> {
         let window = Self::WINDOW;
         let tol2 = POINT_TOL * POINT_TOL;
@@ -189,7 +189,7 @@ pub(super) fn fallback_end_edge_without_seed(
     uv: [f64; 2],
     end_model: [f64; 3],
     partner_leaf: usize,
-    seeds: &[super::float_trace::EdgeFaceSeed],
+    seeds: &[float_trace::EdgeFaceSeed],
     tau_in: f64,
 ) -> Option<(usize, usize)> {
     let (edge, distance) = authored_edge_for(leaf, FaceRef::new(key.0, key.1), uv)?;
@@ -234,7 +234,7 @@ fn canonical_vertices_vec(
     let mut out: Vec<Option<(u64, [f64; 3])>> = vec![None; n_verts];
     let mut named_count = 0usize;
     let dcel_index = DcelVertexIndex::new(&certificate.dcel.vertices);
-    let mut margins = super::witness::MarginRecord::default();
+    let mut margins = witness::MarginRecord::default();
     for (arc_index, record) in arc_records.iter().enumerate() {
         let Some((ids, coordinates)) = record else {
             continue;
@@ -253,9 +253,9 @@ fn canonical_vertices_vec(
                     named_count += 1;
                 }
                 let second = out[vertex].is_some_and(|existing| existing.0 != identity);
-                super::witness::event_if("cover", "vertex_second_identity", second);
+                witness::event_if("cover", "vertex_second_identity", second);
                 // @witness(cover.vertex_second_identity)
-                if second && crate::boolean::diag::on("LOOK_IDENTITY_COLLISION") {
+                if second && diag::on("LOOK_IDENTITY_COLLISION") {
                     let existing = out[vertex].unwrap_or((0, [0.0; 3]));
                     let place = certificate
                         .dcel
@@ -281,7 +281,7 @@ fn canonical_vertices_vec(
                     );
                 }
             } else {
-                super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
+                witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
             }
         }
     }
@@ -292,9 +292,9 @@ fn canonical_vertices_vec(
                 named_count += 1;
             }
             let second = out[vertex].is_some_and(|existing| existing.0 != identity);
-            super::witness::event_if("cover", "vertex_second_identity", second);
+            witness::event_if("cover", "vertex_second_identity", second);
             // @witness(cover.vertex_second_identity)
-            if second && crate::boolean::diag::on("LOOK_IDENTITY_COLLISION") {
+            if second && diag::on("LOOK_IDENTITY_COLLISION") {
                 let existing = out[vertex].unwrap_or((0, [0.0; 3]));
                 let place = certificate
                     .dcel
@@ -320,7 +320,7 @@ fn canonical_vertices_vec(
                 );
             }
         } else {
-            super::witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
+            witness::event("cover", "identity_vertex_missed"); // @witness(cover.identity_vertex_missed)
         }
     }
     // Authored vertices win over an arc endpoint at the same corner: both
@@ -342,12 +342,12 @@ fn canonical_vertices_vec(
                     }
                     out[dcel] = Some((identity, position));
                 } else {
-                    super::witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
+                    witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
                 }
             }
         }
     }
-    super::witness::margin_merge("cover.find_dcel_vertex", &margins);
+    witness::margin_merge("cover.find_dcel_vertex", &margins);
     // Census (decides nothing): what passes through each DCEL vertex that no
     // arc record or authored corner named (the future local ids). Single O(E)
     // pass over edges instead of O(V_unnamed * E).
@@ -385,7 +385,7 @@ fn canonical_vertices_vec(
                 (1, false, true) => "unnamed_arc_bridge",
                 _ => "unnamed_arc_arc",
             };
-            super::witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
+            witness::event("cover", kind); // @witness(cover.unnamed_ring_only) @witness(cover.unnamed_single_arc) @witness(cover.unnamed_arc_ring) @witness(cover.unnamed_arc_bridge) @witness(cover.unnamed_arc_arc)
         }
     }
     out
@@ -417,7 +417,7 @@ pub(super) fn cell_vertex_key(
 ) -> Option<Vec<usize>> {
     let mut key = Vec::with_capacity(cell.vertices().len());
     for coordinate in cell.vertices() {
-        super::witness::event_if(
+        witness::event_if(
             "cover",
             "cell_key_miss",
             !bits_to_vertex.contains_key(&bits3(*coordinate)),
@@ -432,7 +432,7 @@ pub(super) fn cell_vertex_key(
 fn authored_vertex_map_fast(
     leaf_solid: &LeafSolid,
     leaf: usize,
-    table: &super::identity_table::IdentityTable,
+    table: &identity_table::IdentityTable,
 ) -> rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])> {
     let mut map: rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])> =
         rustc_hash::FxHashMap::with_capacity_and_hasher(
@@ -462,7 +462,7 @@ fn authored_vertex_map_fast(
 pub(super) fn authored_vertex_map(
     leaf_solid: &LeafSolid,
     leaf: usize,
-    table: &super::identity_table::IdentityTable,
+    table: &identity_table::IdentityTable,
 ) -> BTreeMap<[u64; 3], (u64, [f64; 3])> {
     authored_vertex_map_fast(leaf_solid, leaf, table)
         .into_iter()
@@ -488,12 +488,12 @@ fn canonical_cell_identity_fast(
         Some(vertex) => match canonical.get(vertex).copied().flatten() {
             Some((identity, canonical_coordinate)) => (identity, canonical_coordinate),
             None => {
-                super::witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
+                witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
                 (local_vertex_identity(leaf, face, vertex), coordinate)
             }
         },
         None => {
-            super::witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
+            witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
             (
                 local_vertex_identity(leaf, face, 0x0f_ffff & position),
                 coordinate,
@@ -501,9 +501,9 @@ fn canonical_cell_identity_fast(
         }
     };
     if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
-        super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
+        witness::event_if("cover", "local_on_authored_edge", on_boundary);
         // @witness(cover.local_on_authored_edge)
-        if super::provenance::on() {
+        if provenance::on() {
             let distance = |other: [f64; 3]| {
                 ((other[0] - point[0]).powi(2)
                     + (other[1] - point[1]).powi(2)
@@ -516,14 +516,14 @@ fn canonical_cell_identity_fast(
                 .map(|(id, at)| (*id, distance(*at)))
                 .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
-            super::provenance::note(identity, || {
+            provenance::note(identity, || {
                 format!(
                     "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
                     named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
                 )
             });
         }
-        if super::diag::face("LOOK_LOCAL_TRACE", leaf, face) {
+        if diag::face("LOOK_LOCAL_TRACE", leaf, face) {
             let distance = |other: [f64; 3]| {
                 ((other[0] - point[0]).powi(2)
                     + (other[1] - point[1]).powi(2)
@@ -573,13 +573,13 @@ pub(super) fn canonical_cell_identity(
             Some((identity, canonical_coordinate)) => (*identity, *canonical_coordinate),
             None => {
                 // The DCEL vertex exists but no arc record gave it an identity.
-                super::witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
+                witness::event("cover", "identity_fallback_no_record"); // @witness(cover.identity_fallback_no_record)
                 (local_vertex_identity(leaf, face, vertex), coordinate)
             }
         },
         None => {
             // The coordinate has no DCEL vertex at all; identity is per-face local.
-            super::witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
+            witness::event("cover", "identity_fallback_no_vertex"); // @witness(cover.identity_fallback_no_vertex)
             (
                 local_vertex_identity(leaf, face, 0x0f_ffff & position),
                 coordinate,
@@ -589,9 +589,9 @@ pub(super) fn canonical_cell_identity(
     if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
         // A LOCAL id minted on the authored face boundary is the defect the
         // ladder measures; it is counted, never renamed here.
-        super::witness::event_if("cover", "local_on_authored_edge", on_boundary);
+        witness::event_if("cover", "local_on_authored_edge", on_boundary);
         // @witness(cover.local_on_authored_edge)
-        if super::provenance::on() {
+        if provenance::on() {
             let distance = |other: [f64; 3]| {
                 ((other[0] - point[0]).powi(2)
                     + (other[1] - point[1]).powi(2)
@@ -603,7 +603,7 @@ pub(super) fn canonical_cell_identity(
                 .map(|(id, at)| (*id, distance(*at)))
                 .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
                 .min_by(|a, b| a.1.total_cmp(&b.1));
-            super::provenance::note(identity, || {
+            provenance::note(identity, || {
                 format!(
                     "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
                     named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
@@ -613,7 +613,7 @@ pub(super) fn canonical_cell_identity(
         // LOOK_LOCAL_TRACE=leaf:face (debug only): why a vertex has no name.
         // A local id next to a named vertex is the "arrangement minted its own
         // crossing" signature (corner m015: 1.6e-5 mm from seed 0x15).
-        if super::diag::face("LOOK_LOCAL_TRACE", leaf, face) {
+        if diag::face("LOOK_LOCAL_TRACE", leaf, face) {
             let distance = |other: [f64; 3]| {
                 ((other[0] - point[0]).powi(2)
                     + (other[1] - point[1]).powi(2)
@@ -658,10 +658,10 @@ pub(super) fn remap_float_cell(
     owner: (usize, u32),
     conformity: &mut SeedConformity,
     traces: (
-        Option<&BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>>,
-        &BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>,
+        Option<&BTreeMap<(u64, u64), nary::LeafSet>>,
+        &BTreeMap<(u64, u64), nary::LeafSet>,
     ),
-    shared_edges: Option<&Vec<super::identity_table::SharedEdgeStretch>>,
+    shared_edges: Option<&Vec<identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let (authored, bits_to_vertex, canonical, partners) = maps;
     let (face_partner, on_boundary, reverse) = boundary;
@@ -712,7 +712,7 @@ pub(super) fn remap_float_cell(
 }
 
 type CellAuthoredMap = rustc_hash::FxHashMap<[u64; 3], (u64, [f64; 3])>;
-type PairLeafSetMap = BTreeMap<(u64, u64), crate::boolean::nary::LeafSet>;
+type PairLeafSetMap = BTreeMap<(u64, u64), nary::LeafSet>;
 
 struct ResolvedCellVertices {
     ids: Vec<u64>,
@@ -730,7 +730,7 @@ struct RemapFaceContext<'a> {
     face: u32,
     edge_traces: Option<&'a PairLeafSetMap>,
     also_by_pair: &'a PairLeafSetMap,
-    shared_edges: Option<&'a Vec<super::identity_table::SharedEdgeStretch>>,
+    shared_edges: Option<&'a Vec<identity_table::SharedEdgeStretch>>,
 }
 
 fn remap_float_cell_fast(
@@ -808,7 +808,7 @@ fn remap_float_cell_resolved(
         .iter()
         .map(|segment| segment.partner())
         .collect();
-    let arc_also: Vec<crate::boolean::nary::LeafSet> = cell
+    let arc_also: Vec<nary::LeafSet> = cell
         .segments()
         .iter()
         .map(|segment| segment.also().clone())
@@ -828,7 +828,7 @@ fn remap_float_cell_resolved(
             let mut source = match sources.get(cursor).copied() {
                 Some(source) => source,
                 None => {
-                    super::witness::event("cover", "segment_source_missing"); // @witness(cover.segment_source_missing)
+                    witness::event("cover", "segment_source_missing"); // @witness(cover.segment_source_missing)
                     CellSegmentSource::FaceBoundary
                 }
             };
@@ -920,7 +920,7 @@ fn remap_float_cell_resolved(
     }
     if slits_dropped_here > 0 {
         conformity.slits_dropped += slits_dropped_here;
-        super::witness::event_by("cover", "slit_dropped", slits_dropped_here as u64);
+        witness::event_by("cover", "slit_dropped", slits_dropped_here as u64);
         // @witness(cover.slit_dropped)
     }
     let mut position_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
@@ -935,7 +935,7 @@ fn remap_float_cell_resolved(
         let mut loop_ = Vec::with_capacity(edges.len());
         for &(from, to, source, produced, arc_partner, segment_index) in edges {
             let (Some(&id), Some(&to_id)) = (ids.get(from), ids.get(to)) else {
-                super::witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
+                witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
                 continue;
             };
             let position = *position_of.entry(id).or_insert_with(|| {
@@ -962,7 +962,7 @@ fn remap_float_cell_resolved(
                         .filter(|leaf| *leaf != usize::MAX)
                 };
                 let by_id = known(&id).or_else(|| known(&to_id)).or(face_partner);
-                super::witness::event_if(
+                witness::event_if(
                     "cover",
                     "trace_partner_disagrees",
                     matches!((arc_partner, by_id), (Some(a), Some(b)) if a != b),
@@ -974,14 +974,13 @@ fn remap_float_cell_resolved(
             // A boundary 1-cell along an authored edge where one or more other
             // leaves cross this face's leaf (EdgeTraceCells + shared_edge_flip)
             // becomes a trace 1-cell carrying the full LeafSet of crossed leaves.
-            let mut edge_trace_leaves = crate::boolean::nary::LeafSet::new();
+            let mut edge_trace_leaves = nary::LeafSet::new();
             if source == CellSegmentSource::FaceBoundary {
                 if let Some(leaves_set) =
                     edge_traces.and_then(|cells| cells.get(&(id.min(to_id), id.max(to_id))))
                 {
                     edge_trace_leaves.union_with(leaves_set);
-                    if !leaves_set.is_empty() && super::diag::face("LOOK_SHARED_TRACE", leaf, face)
-                    {
+                    if !leaves_set.is_empty() && diag::face("LOOK_SHARED_TRACE", leaf, face) {
                         eprintln!(
                             "EDGETRACECELL {leaf}:{face} {id:#x}->{to_id:#x} host_leaves={leaves_set:?} (chord coverage)"
                         );
@@ -990,7 +989,7 @@ fn remap_float_cell_resolved(
                 if let Some(stretches) = shared_edges {
                     if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
                         let found = shared_edge_flip(stretches, a, b);
-                        if super::diag::face("LOOK_SHARED_TRACE", leaf, face) {
+                        if diag::face("LOOK_SHARED_TRACE", leaf, face) {
                             let positions: Vec<_> = stretches
                                 .iter()
                                 .map(|st| {
@@ -1005,18 +1004,14 @@ fn remap_float_cell_resolved(
                                 "SHAREDCELL {leaf}:{face} {id:#x}->{to_id:#x} a={a:?} b={b:?} found={found:?} pos={positions:?}"
                             );
                         }
-                        super::witness::event_if(
-                            "cover",
-                            "shared_edge_retagged",
-                            !found.is_empty(),
-                        ); // @witness(cover.shared_edge_retagged)
+                        witness::event_if("cover", "shared_edge_retagged", !found.is_empty()); // @witness(cover.shared_edge_retagged)
                         edge_trace_leaves.union_with(&found);
                     }
                 }
             }
-            let mut extra_edge_leaves = crate::boolean::nary::LeafSet::new();
+            let mut extra_edge_leaves = nary::LeafSet::new();
             let (source, partner) = if let Some(first_leaf) = edge_trace_leaves.iter().next() {
-                super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
                 for other_leaf in edge_trace_leaves.iter().skip(1) {
                     extra_edge_leaves.insert(other_leaf);
                 }
@@ -1035,7 +1030,7 @@ fn remap_float_cell_resolved(
                 also.union_with(&extra_edge_leaves);
                 also
             } else {
-                crate::boolean::nary::LeafSet::new()
+                nary::LeafSet::new()
             };
             segments.push(CellSegment::with_partner(id, to_id, source, partner).with_also(also));
         }
@@ -1044,7 +1039,7 @@ fn remap_float_cell_resolved(
     let ids = rebuilt_ids;
     let vertices = rebuilt_vertices;
     let loops = rebuilt_loops;
-    super::witness::event_if(
+    witness::event_if(
         "cover",
         "rebuild_certified",
         matches!(cell.grade(), P2Grade::Certified),
@@ -1057,8 +1052,8 @@ fn remap_float_cell_resolved(
         distinct.dedup();
         distinct.len() < 3
     });
-    let rebuild_trace = crate::boolean::diag::on("LOOK_REBUILD_TRACE")
-        .then(|| (loops.clone(), ids.clone(), vertices.clone()));
+    let rebuild_trace =
+        diag::on("LOOK_REBUILD_TRACE").then(|| (loops.clone(), ids.clone(), vertices.clone()));
     let rebuilt = match cell.grade() {
         P2Grade::Certified => RegularLeaf::certified_with_cell(
             (leaf, face, cell.param()),
@@ -1085,11 +1080,11 @@ fn remap_float_cell_resolved(
                     "REBUILD_REJECTED leaf={leaf} face={face} loops={loops:?} ids={ids:x?} vertices={vertices:?}"
                 );
             }
-            super::witness::event("cover", "rebuild_fallback"); // @witness(cover.rebuild_fallback)
+            witness::event("cover", "rebuild_fallback"); // @witness(cover.rebuild_fallback)
             if collapsed {
                 // A zero-area cell is dropped; the raw cell would carry its
                 // provisional per-DCEL ids into the cover (r3_identity).
-                super::witness::event("cover", "degenerate_cell_dropped"); // @witness(cover.degenerate_cell_dropped)
+                witness::event("cover", "degenerate_cell_dropped"); // @witness(cover.degenerate_cell_dropped)
                 return None;
             }
             conformity.rebuild_rejected += 1;
@@ -1108,7 +1103,7 @@ pub fn float_cover(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> FloatCoverOutcome {
-    super::incidence::with_leaves_extent(leaves, || float_cover_inner(leaves, pairs, trace_state))
+    incidence::with_leaves_extent(leaves, || float_cover_inner(leaves, pairs, trace_state))
 }
 
 fn float_cover_inner(
@@ -1116,7 +1111,7 @@ fn float_cover_inner(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> FloatCoverOutcome {
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     let mut report = FloatCoverReport {
         tau_in,
         ..FloatCoverReport::default()
@@ -1175,8 +1170,8 @@ fn float_cover_inner(
     // The complete-start-set trace: edgeâ€“face seeds first, then arcs between
     // them glued by identity. No mesh SSI, no proximity joins.
     let cover_started = std::time::Instant::now();
-    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
-    super::witness::stage_time("R3.cover.trace_total", cover_started, "");
+    let trace = float_trace::trace_operands(leaves, pairs, trace_state);
+    witness::stage_time("R3.cover.trace_total", cover_started, "");
     let arcs_started = std::time::Instant::now();
     report.seeds = trace.report.seeds;
     report.degree_hist = trace.report.degree_hist.clone();
@@ -1238,7 +1233,7 @@ fn float_cover_inner(
     let mut conformity = SeedConformity::default();
     let mut edge_trace_cells = EdgeTraceCells::new();
     let mut identity_table =
-        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
+        identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let mut face_arcs: BTreeMap<(usize, u32), Vec<FaceArc>> = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -1295,17 +1290,13 @@ fn float_cover_inner(
     for (key, list) in &trace.per_face_residuals {
         for residual in list {
             let kind = match residual.kind {
-                super::float_trace::TraceResidualKind::UnmatchedExit => {
-                    FloatResidualKind::UnmatchedExit
-                }
-                super::float_trace::TraceResidualKind::Singular => FloatResidualKind::Singular,
-                super::float_trace::TraceResidualKind::OffIntersection => {
+                float_trace::TraceResidualKind::UnmatchedExit => FloatResidualKind::UnmatchedExit,
+                float_trace::TraceResidualKind::Singular => FloatResidualKind::Singular,
+                float_trace::TraceResidualKind::OffIntersection => {
                     FloatResidualKind::OffIntersection
                 }
-                super::float_trace::TraceResidualKind::Degenerate => FloatResidualKind::Degenerate,
-                super::float_trace::TraceResidualKind::EdgeSideGap => {
-                    FloatResidualKind::EdgeSideGap
-                }
+                float_trace::TraceResidualKind::Degenerate => FloatResidualKind::Degenerate,
+                float_trace::TraceResidualKind::EdgeSideGap => FloatResidualKind::EdgeSideGap,
             };
             residuals.entry(*key).or_default().push(FloatResidual::new(
                 kind,
@@ -1319,7 +1310,7 @@ fn float_cover_inner(
     // Keep certified arcs where the certified path carries them. They are used
     // for a face the trace did not reach, and every endpoint is checked
     // against the edgeâ€“face seeds (a disagreement is a finding, not a repair).
-    super::witness::stage_time("R3.cover.arcs_to_faces", arcs_started, "");
+    witness::stage_time("R3.cover.arcs_to_faces", arcs_started, "");
     let fallback_started = std::time::Instant::now();
     let mut raw_arcs: BTreeMap<(usize, u32), Vec<RawArc>> = BTreeMap::new();
     let mut next_run = 0usize;
@@ -1330,7 +1321,7 @@ fn float_cover_inner(
         // leaves, so the planar corner gate holds here too). A second table
         // without the leaves merged planar seeds the cover kept apart, and a
         // fallback end then named one point with another class's id.
-        let (seed_ids, seed_models) = if crate::boolean::diag::on("LOOK_FALLBACK_OWN_IDS") {
+        let (seed_ids, seed_models) = if diag::on("LOOK_FALLBACK_OWN_IDS") {
             let (ids, models, _, _) =
                 seed_identities(&trace.seeds, tau_in, &mut SeedConformity::default());
             (ids, models)
@@ -1433,7 +1424,7 @@ fn float_cover_inner(
                         .any(|&(leaf, face, kept)| leaf == key.0 && face != key.1 && kept == *id)
                 });
             if completes {
-                super::witness::event("cover", "fallback_pulled_for_edge"); // @witness(cover.fallback_pulled_for_edge)
+                witness::event("cover", "fallback_pulled_for_edge"); // @witness(cover.fallback_pulled_for_edge)
                 raw_arcs.entry(key).or_default().push(arc);
             }
         }
@@ -1484,7 +1475,7 @@ fn float_cover_inner(
         }
     }
 
-    super::witness::stage_time("R3.cover.fallback", fallback_started, "");
+    witness::stage_time("R3.cover.fallback", fallback_started, "");
     let faces_started = std::time::Instant::now();
     let (mut assemble_ns, mut lift_ns) = (0u128, 0u128);
     // (faces, assemble ns, arcs) for [spike-only, interior-arc] faces.
@@ -1558,8 +1549,8 @@ fn float_cover_inner(
         category: Option<(usize, u128, usize)>,
         slowest: (u128, usize, u32, usize),
     }
-    let per_face = super::contact::par_map(&work, |item| {
-        super::witness::capture(|| {
+    let per_face = contact::par_map(&work, |item| {
+        witness::capture(|| {
             let face_started = std::time::Instant::now();
             let leaf = item.leaf;
             let face = item.face;
@@ -1600,7 +1591,7 @@ fn float_cover_inner(
             if item.border_only {
                 out_res.faces_failed += 1;
                 out_res.faces_restored += 1;
-                super::witness::event("cover", "border_arcs_face_restored"); // @witness(cover.border_arcs_face_restored)
+                witness::event("cover", "border_arcs_face_restored"); // @witness(cover.border_arcs_face_restored)
                 face_residuals.push(FloatResidual::new(
                     FloatResidualKind::NoArcs,
                     None,
@@ -1664,8 +1655,7 @@ fn float_cover_inner(
                 out_res.outcome.residuals = face_residuals;
                 return out_res;
             }
-            let mut also_by_pair: BTreeMap<(u64, u64), crate::boolean::nary::LeafSet> =
-                BTreeMap::new();
+            let mut also_by_pair: BTreeMap<(u64, u64), nary::LeafSet> = BTreeMap::new();
             for polyline in &item.polylines {
                 for &(pair, leaf_also) in &polyline.also {
                     also_by_pair.entry(pair).or_default().insert(leaf_also);
@@ -1679,9 +1669,9 @@ fn float_cover_inner(
             let face_dom = leaf_solid
                 .boundary()
                 .face_net(face as usize)
-                .map(|net| super::UvDomain::from_slices(net.knots_u(), net.knots_v()))
-                .unwrap_or(super::UvDomain::UNIT);
-            let exact_uv = super::incidence::exact_uv_for_span(
+                .map(|net| UvDomain::from_slices(net.knots_u(), net.knots_v()))
+                .unwrap_or(UvDomain::UNIT);
+            let exact_uv = incidence::exact_uv_for_span(
                 (face_dom.u[1] - face_dom.u[0])
                     .abs()
                     .max((face_dom.v[1] - face_dom.v[0]).abs()),
@@ -1695,7 +1685,7 @@ fn float_cover_inner(
             out_res.trim_ns = trim_started.elapsed().as_nanos();
             let mut arcs = Vec::new();
             let mut arc_partners: Vec<Option<usize>> = Vec::new();
-            let mut arc_also_rows: Vec<Vec<crate::boolean::nary::LeafSet>> = Vec::new();
+            let mut arc_also_rows: Vec<Vec<nary::LeafSet>> = Vec::new();
             let mut arc_keys: Vec<Vec<u64>> = Vec::new();
             let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
             let mut ring_splits: Vec<[f64; 2]> = Vec::new();
@@ -1733,10 +1723,8 @@ fn float_cover_inner(
                     Vec::new()
                 };
                 arc_partners.push(face_arc.partner);
-                let mut seg_also: Vec<crate::boolean::nary::LeafSet> = vec![
-                        crate::boolean::nary::LeafSet::new();
-                        face_arc.points.len().saturating_sub(1)
-                    ];
+                let mut seg_also: Vec<nary::LeafSet> =
+                    vec![nary::LeafSet::new(); face_arc.points.len().saturating_sub(1)];
                 if !face_arc.also.is_empty() && ids.len() == face_arc.points.len() {
                     for (seg_idx, w) in ids.windows(2).enumerate() {
                         let pair = (w[0].min(w[1]), w[0].max(w[1]));
@@ -1757,7 +1745,7 @@ fn float_cover_inner(
                     for id in &ids {
                         match partners_by_id.get(id) {
                             Some(&existing) if existing != partner && existing != usize::MAX => {
-                                super::witness::event("cover", "partner_by_id_ambiguous"); // @witness(cover.partner_by_id_ambiguous)
+                                witness::event("cover", "partner_by_id_ambiguous"); // @witness(cover.partner_by_id_ambiguous)
                                 partners_by_id.insert(*id, usize::MAX);
                             }
                             Some(_) => {}
@@ -1792,7 +1780,7 @@ fn float_cover_inner(
             if arcs.is_empty() && ring_splits.is_empty() {
                 out_res.faces_failed += 1;
                 out_res.faces_restored += 1;
-                super::witness::event("cover", "point_arcs_face_restored"); // @witness(cover.point_arcs_face_restored)
+                witness::event("cover", "point_arcs_face_restored"); // @witness(cover.point_arcs_face_restored)
                 face_residuals.push(FloatResidual::new(
                     FloatResidualKind::NoArcs,
                     None,
@@ -1850,7 +1838,7 @@ fn float_cover_inner(
                         &split_records,
                         |bits| authored.get(bits).copied(),
                     );
-                    if super::dlog::on() {
+                    if dlog::on() {
                         let ends = |arc: usize| {
                             arc_records
                                 .get(arc)
@@ -1876,8 +1864,8 @@ fn float_cover_inner(
                                         Some((a, b)) => format!(
                                             "arc {arc} seg {} ({} .. {})",
                                             e.segment,
-                                            super::provenance::name(a),
-                                            super::provenance::name(b)
+                                            provenance::name(a),
+                                            provenance::name(b)
                                         ),
                                         None => {
                                             format!("arc {arc} seg {} (no record)", e.segment)
@@ -1889,7 +1877,7 @@ fn float_cover_inner(
                                     None => format!("boundary seg {}", e.segment),
                                 })
                                 .collect();
-                            let mut record = super::dlog::record("arrangement", "unnamed_vertex")
+                            let mut record = dlog::record("arrangement", "unnamed_vertex")
                                 .outcome("no_record")
                                 .face((leaf, face))
                                 .text(|| {
@@ -2009,7 +1997,7 @@ fn float_cover_inner(
                             })
                         }),
                     };
-                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
+                    if diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, (cell, _, _)) in raw_cells.iter().enumerate() {
                             eprintln!(
                                 "RAWCELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
@@ -2044,7 +2032,7 @@ fn float_cover_inner(
                             .map(|cell| cell.with_seed(seed))
                         })
                         .collect::<Vec<_>>();
-                    if super::diag::face("LOOK_FACE_CELLS", leaf, face) {
+                    if diag::face("LOOK_FACE_CELLS", leaf, face) {
                         for (index, cell) in cells.iter().enumerate() {
                             eprintln!(
                                 "CELL {leaf}:{face} #{index} ids={:x?} loops={:?}",
@@ -2101,7 +2089,7 @@ fn float_cover_inner(
     let mut slowest: (u128, usize, u32, usize) = (0, 0, 0, 0);
     let mut faces = Vec::with_capacity(crossed.len());
     for (res, captured) in per_face {
-        super::witness::replay(&captured);
+        witness::replay(&captured);
         conformity.merge(&res.conformity);
         report.faces_failed += res.faces_failed;
         report.faces_restored += res.faces_restored;
@@ -2134,7 +2122,7 @@ fn float_cover_inner(
         faces.push(res.outcome);
     }
 
-    if super::diag::on("LOOK_TABLE_TIMING") {
+    if diag::on("LOOK_TABLE_TIMING") {
         eprintln!(
             "ARRCAT spike_only_faces={} spike_only_ms={:.1} spike_only_arcs={} interior_faces={} interior_ms={:.1} interior_arcs={}",
             face_categories[0].0,
@@ -2145,7 +2133,7 @@ fn float_cover_inner(
             face_categories[1].2
         );
     }
-    if super::diag::on("LOOK_TABLE_TIMING") {
+    if diag::on("LOOK_TABLE_TIMING") {
         let take = |index: usize| {
             crate::face_arrangement::DCEL_SPLIT_NS[index]
                 .swap(0, std::sync::atomic::Ordering::Relaxed)
@@ -2162,7 +2150,7 @@ fn float_cover_inner(
             take(6)
         );
     }
-    super::witness::stage_time(
+    witness::stage_time(
         "R3.cover.face_arrangements",
         faces_started,
         &format!(
@@ -2249,7 +2237,7 @@ fn float_cover_inner(
         conformity.rebuild_rejected,
         dcel_dup_id_total(),
     );
-    eprintln!("{}", super::witness::g_line(&super::witness::snapshot()));
+    eprintln!("{}", witness::g_line(&witness::snapshot()));
     eprintln!(
         "EC1 residual: checked={} unverified={} unverified_endpoints={} differing={} owned_better={} arc_better={} equal={}",
         conformity.residual_checked,
@@ -2294,7 +2282,7 @@ fn float_cover_inner(
 /// preserving geometry, ids, grade, seed, and uvs unchanged.
 fn upgrade_restored_cell_shared_edges(
     cell: RegularLeaf,
-    shared_edges: &BTreeMap<(usize, u32), Vec<super::identity_table::SharedEdgeStretch>>,
+    shared_edges: &BTreeMap<(usize, u32), Vec<identity_table::SharedEdgeStretch>>,
 ) -> RegularLeaf {
     let Some(stretches) = shared_edges.get(&(cell.leaf(), cell.face())) else {
         return cell;
@@ -2314,10 +2302,10 @@ fn upgrade_restored_cell_shared_edges(
         if seg.source() == CellSegmentSource::FaceBoundary {
             if let (Some(&a), Some(&b)) = (pos_by_id.get(&seg.from()), pos_by_id.get(&seg.to())) {
                 let flips = shared_edge_flip(stretches, a, b);
-                super::witness::event_if("cover", "shared_edge_retagged", !flips.is_empty()); // @witness(cover.shared_edge_retagged)
+                witness::event_if("cover", "shared_edge_retagged", !flips.is_empty()); // @witness(cover.shared_edge_retagged)
                 let first_leaf = flips.iter().next();
                 if let Some(first_leaf) = first_leaf {
-                    super::witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
+                    witness::event("cover", "edge_trace_retagged"); // @witness(cover.edge_trace_retagged)
                     changed = true;
                     let mut also = seg.also().clone();
                     for other_leaf in flips.iter().skip(1) {
@@ -2403,7 +2391,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
     for face in &float.faces {
         if float.replaced_faces.contains(&(face.leaf, face.face)) && face.leaves.is_empty() {
             if let Some(failure) = &face.failure {
-                excluded.push(super::nary::ExcludedLeaf::new(
+                excluded.push(nary::ExcludedLeaf::new(
                     face.leaf,
                     face.face,
                     failure.clone(),
@@ -2428,11 +2416,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
             .find(|face| face.leaf == key.0 && face.face == key.1)
         {
             if let Some(failure) = &outcome.failure {
-                excluded.push(super::nary::ExcludedLeaf::new(
-                    key.0,
-                    key.1,
-                    failure.clone(),
-                ));
+                excluded.push(nary::ExcludedLeaf::new(key.0, key.1, failure.clone()));
             } else {
                 excluded.push(cell.clone());
             }
@@ -2440,7 +2424,7 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
             excluded.push(cell.clone());
         }
     }
-    if crate::boolean::diag::on("LOOK_EXCLUDED_TRACE") {
+    if diag::on("LOOK_EXCLUDED_TRACE") {
         for cell in &excluded {
             eprintln!(
                 "EXCLUDED leaf={} face={} detail={}",
@@ -2452,9 +2436,9 @@ pub fn merge_float_cover(base: &IntersectionCover, float: &FloatCoverOutcome) ->
     }
     covered.clear();
     let tier = if excluded.is_empty() {
-        super::nary::ExhaustivenessTier::Complete
+        nary::ExhaustivenessTier::Complete
     } else {
-        super::nary::ExhaustivenessTier::Incomplete
+        nary::ExhaustivenessTier::Incomplete
     };
     IntersectionCover::from_parts_with_singular(
         regular,

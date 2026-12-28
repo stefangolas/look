@@ -16,7 +16,7 @@
 //! measurement never consults the tree, and no `From<Bound> for Facts` exists
 //! (`super::bound::Bound` is a distinct tree-level estimate that can never
 //! masquerade as a measurement). The R6 producer binds a certified boundary to
-//! its opaque witness through [`intern`]; the measured [`Facts`] are then a
+//! its opaque witness through `intern`; the measured [`Facts`] are then a
 //! pure function of the realized value's witness.
 //!
 //! The volume is report-only (P4, spec section 5): a bad or coarse enclosure is
@@ -144,6 +144,7 @@ impl CertifiedBoundary {
 
     /// The content digest of the boundary: the opaque witness the R6 producer
     /// binds to the interned boundary (FNV-1a over the exact fields).
+    #[cfg(test)]
     fn digest(&self) -> u64 {
         let mut h: u64 = 0xcbf2_9ce4_8422_2325;
         let byte = |h: &mut u64, b: u8| {
@@ -195,7 +196,7 @@ fn table() -> &'static BoundaryTable {
 /// witness is the boundary's content digest, so equal boundaries intern to
 /// equal realized values. R6 calls this when it assembles a solid; the RZ-25
 /// fixtures call it directly.
-#[allow(dead_code)] // producer: first used by the RZ-25 fixtures; R6 wires it
+#[cfg(test)] // producer: first used by the RZ-25 fixtures; R6 wires it
 pub(crate) fn intern(boundary: CertifiedBoundary) -> Realized {
     let witness = boundary.digest();
     if let Ok(mut map) = table().lock() {

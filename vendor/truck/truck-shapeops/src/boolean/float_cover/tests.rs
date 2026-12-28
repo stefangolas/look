@@ -134,8 +134,8 @@ use truck_meshalgo::prelude::StructuredMesh;
 
 use super::super::float_trace::{EdgeFaceSeed, SeedId};
 
-fn rational_net() -> Result<super::super::nary::RationalNet, String> {
-    super::super::nary::RationalNet::from_parts(
+fn rational_net() -> Result<nary::RationalNet, String> {
+    nary::RationalNet::from_parts(
         2,
         1,
         vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
@@ -1379,7 +1379,7 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() -> Result<(), String> {
     let mut surfaces = BTreeMap::new();
     let mut stats = SeedConformity::default();
     let mut identity_table =
-        super::super::identity_table::IdentityTable::build(&trace, &leaves, 1.0e-6, &mut stats);
+        identity_table::IdentityTable::build(&trace, &leaves, 1.0e-6, &mut stats);
     let mut face_arcs = trace_face_arcs(
         &leaves,
         &mut surfaces,
@@ -1596,7 +1596,7 @@ fn seeds_without_incidence_beyond_rounding_stay_apart() {
 }
 
 fn witness_count(
-    snapshot: &crate::boolean::witness::WitnessSnapshot,
+    snapshot: &witness::WitnessSnapshot,
     site: &'static str,
     what: &'static str,
 ) -> u64 {
@@ -1724,8 +1724,8 @@ fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> Result<RegularLeaf, String> {
 
 #[test]
 fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
-    let _guard = crate::boolean::witness::test_lock();
-    let before = crate::boolean::witness::snapshot();
+    let _guard = witness::test_lock();
+    let before = witness::snapshot();
 
     // canonical_vertices: two arcs give one DCEL vertex two identities.
     let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
@@ -1844,7 +1844,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
         ),
     );
 
-    let after = crate::boolean::witness::snapshot();
+    let after = witness::snapshot();
     for what in [
         "vertex_second_identity",
         "cell_key_miss",
@@ -1868,7 +1868,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
         complete.insert(bits3(*coordinate), index);
     }
     assert!(cell_vertex_key(&clean, &complete).is_some());
-    let control = crate::boolean::witness::snapshot();
+    let control = witness::snapshot();
     assert_eq!(
         witness_count(&control, "cover", "cell_key_miss"),
         misses,
@@ -1882,8 +1882,8 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
 /// chosen identity and coordinate are unchanged by the witness.
 #[test]
 fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
-    let _guard = crate::boolean::witness::test_lock();
-    crate::boolean::witness::reset();
+    let _guard = witness::test_lock();
+    witness::reset();
     let coordinate = [0.25, 0.5, 0.75]; // H-3: unit-square fixture coordinate
     let mut bits_to_vertex = BTreeMap::new();
     bits_to_vertex.insert(bits3(coordinate), 3usize);
@@ -1905,7 +1905,7 @@ fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
         local_vertex_identity(1, 2, 3),
         "the witness changes no id"
     );
-    let snapshot = crate::boolean::witness::snapshot();
+    let snapshot = witness::snapshot();
     assert_eq!(
         witness_count(&snapshot, "cover", "identity_fallback_no_record"),
         1
@@ -1914,7 +1914,7 @@ fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
         witness_count(&snapshot, "cover", "local_on_authored_edge"),
         1
     );
-    crate::boolean::witness::reset();
+    witness::reset();
 }
 
 /// A coordinate with no DCEL vertex at all is the second fallback arm; it
@@ -1922,8 +1922,8 @@ fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
 /// really lies there.
 #[test]
 fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
-    let _guard = crate::boolean::witness::test_lock();
-    crate::boolean::witness::reset();
+    let _guard = witness::test_lock();
+    witness::reset();
     let coordinate = [0.25, 0.5, 0.75]; // H-3: unit-square fixture coordinate
     let bits_to_vertex = BTreeMap::new();
     let authored = BTreeMap::new();
@@ -1939,7 +1939,7 @@ fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
         false,
     );
     assert!(identity >= LOCAL_ID_BASE && identity < SHARED_ID_BASE);
-    let snapshot = crate::boolean::witness::snapshot();
+    let snapshot = witness::snapshot();
     assert_eq!(
         witness_count(&snapshot, "cover", "identity_fallback_no_vertex"),
         1
@@ -1948,32 +1948,32 @@ fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
         witness_count(&snapshot, "cover", "local_on_authored_edge"),
         0
     );
-    crate::boolean::witness::reset();
+    witness::reset();
 }
 
 /// A `find_dcel_vertex` miss returns `None` and records its margin instead
 /// of dropping the arc vertex silently.
 #[test]
 fn a_find_dcel_vertex_miss_records_a_margin() -> Result<(), String> {
-    let _guard = crate::boolean::witness::test_lock();
-    crate::boolean::witness::reset();
+    let _guard = witness::test_lock();
+    witness::reset();
     let vertices = vec![[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square fixture
     let miss = find_dcel_vertex(&vertices, [0.5, 0.5]); // H-3: midpoint
     assert!(miss.is_none(), "the midpoint is farther than POINT_TOL");
-    let snapshot = crate::boolean::witness::snapshot();
+    let snapshot = witness::snapshot();
     let record = snapshot
         .margins
         .get("cover.find_dcel_vertex")
         .ok_or_else(|| String::from("the miss records its tolerance margin"))?;
     assert_eq!(record.decisions, 2, "both candidates are measured");
-    crate::boolean::witness::reset();
+    witness::reset();
     Ok(())
 }
 
 /// Arc 143 and arc 144 of ladder/02 (leaf 3 face 314 against leaf 0 face
 /// 1526), face-314 polylines as traced. The partner-face polylines are not
 /// recorded, so the face-314 points stand in for both sides.
-fn ladder02_face314_arcs() -> Vec<super::super::float_trace::TraceArc> {
+fn ladder02_face314_arcs() -> Vec<float_trace::TraceArc> {
     let seed = |root| SeedId {
         edge_leaf: 3,
         edge_lo: 314,
@@ -2000,7 +2000,7 @@ fn ladder02_face314_arcs() -> Vec<super::super::float_trace::TraceArc> {
         [1.003664632e-1, 1.752340680e-4],
         [9.823151165e-2, 0.0],
     ];
-    let arc = |points: Vec<[f64; 2]>, start, end| super::super::float_trace::TraceArc {
+    let arc = |points: Vec<[f64; 2]>, start, end| float_trace::TraceArc {
         pair: ((0, 1526), (3, 314)),
         left_points: points.clone(),
         right_points: points,
@@ -2020,7 +2020,7 @@ fn ladder02_face314_arcs() -> Vec<super::super::float_trace::TraceArc> {
 #[test]
 fn an_interior_march_of_a_traced_open_curve_is_dropped() -> Result<(), String> {
     let arcs = ladder02_face314_arcs();
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     let ratio = interior_retrace(1, arc1, &arcs, &anchors)
@@ -2053,7 +2053,7 @@ fn an_interior_curve_off_the_anchored_arc_is_kept() -> Result<(), String> {
             point[1] += 2.0e-2;
         }
     }
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert!(interior_retrace(1, arc1, &arcs, &anchors).is_none());
     Ok(())
@@ -2073,7 +2073,7 @@ fn an_interior_curve_ending_at_an_unused_seed_is_kept() -> Result<(), String> {
         other_face: 1526,
         root: 7,
     });
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert!(interior_retrace(1, arc1, &arcs, &anchors).is_none());
     Ok(())
@@ -2147,9 +2147,7 @@ fn a_triple_point_gets_one_shared_id_on_all_six_arc_copies() -> Result<(), Strin
         .iter()
         .next()
         .ok_or_else(|| String::from("one id"))?;
-    assert!(crate::boolean::nassemble::is_shared_identity(
-        first_triple_id
-    ));
+    assert!(nassemble::is_shared_identity(first_triple_id));
     for (ordinal, copies) in sequences {
         assert_eq!(copies.len(), 2);
         assert_eq!(
@@ -2288,7 +2286,7 @@ fn two_faces_crossing_at_different_triples_are_not_welded() -> Result<(), String
 /// seed (8, 38-87) -> seed (8, 37-86); arc 213 leaves seed (8, 37-86) back
 /// along it, misses the far seed by chord sag and overshoots leaf 8 face 37
 /// to u = 1.0096 unmatched.
-fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
+fn ladder07_retrace_arcs() -> Vec<float_trace::TraceArc> {
     let seed = |edge_lo, edge_hi| SeedId {
         edge_leaf: 8,
         edge_lo,
@@ -2297,8 +2295,8 @@ fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
         other_face: 1108,
         root: 0,
     };
-    let arc = |left: Vec<[f64; 2]>, right: Vec<[f64; 2]>, start, end, unmatched| {
-        super::super::float_trace::TraceArc {
+    let arc =
+        |left: Vec<[f64; 2]>, right: Vec<[f64; 2]>, start, end, unmatched| float_trace::TraceArc {
             pair: ((0, 1108), (8, 37)),
             left_points: left,
             right_points: right,
@@ -2312,8 +2310,7 @@ fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
                 "partner_domain"
             },
             eta: 0.0,
-        }
-    };
+        };
     vec![
         arc(
             vec![
@@ -2407,7 +2404,7 @@ fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
 #[test]
 fn an_unmatched_march_back_along_a_traced_arc_is_dropped() -> Result<(), String> {
     let arcs = ladder07_retrace_arcs();
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     let ratio = unmatched_retrace(1, arc1, &arcs, &anchors)
@@ -2415,7 +2412,7 @@ fn an_unmatched_march_back_along_a_traced_arc_is_dropped() -> Result<(), String>
     assert!(ratio < 1.0e-2, "measured chord ratio {ratio} (~1e-3)");
     assert!(unmatched_retrace(0, arc0, &arcs, &anchors).is_none());
     // The existing absolute-bound rule misses it (the reason for this one).
-    assert!(super::super::sliver_cell::retrace_drop(arc1, &arcs, &anchors).is_none());
+    assert!(sliver_cell::retrace_drop(arc1, &arcs, &anchors).is_none());
     Ok(())
 }
 
@@ -2428,7 +2425,7 @@ fn an_unmatched_arc_off_the_traced_curve_is_kept() -> Result<(), String> {
     for point in shifted.left_points.iter_mut().skip(1) {
         point[0] -= 2.0e-2;
     }
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert!(unmatched_retrace(1, arc1, &arcs, &anchors).is_none());
     Ok(())
@@ -2437,7 +2434,7 @@ fn an_unmatched_arc_off_the_traced_curve_is_kept() -> Result<(), String> {
 /// The track_rod shape: one curve on face (0,5) x (1,18) between seed A
 /// (leaf 1 edge 18-44) and seed B (leaf 1 edge 19-45), marched from each
 /// end; each march passes the other seed and overshoots unmatched.
-fn track_rod_like() -> (Vec<super::super::float_trace::TraceArc>, Vec<EdgeFaceSeed>) {
+fn track_rod_like() -> (Vec<float_trace::TraceArc>, Vec<EdgeFaceSeed>) {
     let seed_id = |edge_lo, edge_hi| SeedId {
         edge_leaf: 1,
         edge_lo,
@@ -2465,7 +2462,7 @@ fn track_rod_like() -> (Vec<super::super::float_trace::TraceArc>, Vec<EdgeFaceSe
             })
             .collect()
     };
-    let arc = |left: Vec<[f64; 2]>, start| super::super::float_trace::TraceArc {
+    let arc = |left: Vec<[f64; 2]>, start| float_trace::TraceArc {
         pair: ((0, 5), (1, 18)),
         right_points: left.iter().map(|p| [p[0], 0.6 + 0.01 * p[0]]).collect(),
         left_points: left,
@@ -2555,7 +2552,7 @@ fn an_unmatched_march_is_truncated_at_the_seed_it_passes() -> Result<(), String>
 /// steering_rack m005, leaf 0 face 56 x leaf 2 face 6 (dumped with
 /// LOOK_ARC_DUMP=167,168): arc 167 runs seed to seed; arc 168 starts on
 /// it with no seed and overshoots face 6 to v=1.013.
-fn steering_rack_arcs() -> Vec<super::super::float_trace::TraceArc> {
+fn steering_rack_arcs() -> Vec<float_trace::TraceArc> {
     use super::super::float_trace::{SeedId, TraceArc};
     let seed = |edge_leaf, edge_lo, edge_hi, other_leaf, other_face| SeedId {
         edge_leaf,
@@ -2656,7 +2653,7 @@ fn an_unseeded_march_off_the_seeded_arc_is_kept() -> Result<(), String> {
 
 /// drivetrain m000 arcs 10309 (out from seed 49:74-82 and back) and
 /// 10310 (from seed 50:0-5 to 49:74-82), pair 49:135 x 50:33.
-fn folded_arcs() -> Vec<super::super::float_trace::TraceArc> {
+fn folded_arcs() -> Vec<float_trace::TraceArc> {
     use super::super::float_trace::{SeedId, TraceArc};
     let seed = |edge_leaf, edge_lo, edge_hi, other_leaf, other_face| SeedId {
         edge_leaf,
@@ -2737,7 +2734,7 @@ fn a_fold_alone_at_its_seed_or_a_point_contact_is_kept() -> Result<(), String> {
 /// A seeded arc on two faces, and an interior-start march ending at its
 /// end seed whose left polyline is shifted off it by `left` and right by
 /// `right` (in v, against segments 0.1 long).
-fn interior_retrace_pair(left: f64, right: f64) -> Vec<super::super::float_trace::TraceArc> {
+fn interior_retrace_pair(left: f64, right: f64) -> Vec<float_trace::TraceArc> {
     use super::super::float_trace::{SeedId, TraceArc};
     let seed = |edge_lo| SeedId {
         edge_leaf: 0,
@@ -2770,14 +2767,14 @@ fn interior_retrace_pair(left: f64, right: f64) -> Vec<super::super::float_trace
 #[test]
 fn an_interior_retrace_on_one_face_is_one_curve() -> Result<(), String> {
     let arcs = interior_retrace_pair(2.0e-2, 0.0);
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert!(
         interior_retrace(1, arc1, &arcs, &anchors).is_some(),
         "coincident on the right face: the same curve, dropped"
     );
     let arcs = interior_retrace_pair(2.0e-2, 2.0e-2);
-    let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let anchors = sliver_cell::seeded_anchors(&arcs);
     let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert_eq!(
         interior_retrace(1, arc1, &arcs, &anchors),
@@ -2884,12 +2881,12 @@ fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() -> Result<(
 fn a_chain_of_coincident_arc_points_welds_to_one_name() -> Result<(), String> {
     // A ~ C and C ~ B within `exact_at`, A and B farther apart: all three
     // are one point and take the least id, while `0.9e-6` apart stays separate.
-    let base = crate::boolean::nassemble::SHARED_ARC_BASE;
+    let base = SHARED_ARC_BASE;
     let (a, b, c) = (base + 1, base + 2, base + 3);
     let arc = |y: f64, x: f64, ids: [u64; 3], origin: usize| {
         run_arc(vec![[0.0, y], [x, 0.0], [10.0, y]], ids.to_vec(), origin)
     };
-    let step = 0.85 * super::incidence::exact_at(&[[5.0, 0.0, 0.0]]);
+    let step = 0.85 * incidence::exact_at(&[[5.0, 0.0, 0.0]]);
     let mut exact_out = BTreeMap::new();
     exact_out.insert(
         (0usize, 1u32),

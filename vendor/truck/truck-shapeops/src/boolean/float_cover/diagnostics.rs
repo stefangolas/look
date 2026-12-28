@@ -66,7 +66,7 @@ pub fn slit_chains(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Vec<SlitChainObservation> {
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {
         for (face, state) in row.iter().enumerate() {
@@ -77,7 +77,7 @@ pub fn slit_chains(
     }
     crossed.sort_unstable();
 
-    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    let trace = float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
     for &(leaf, face) in &crossed {
         if let Some(leaf_solid) = leaves.get(leaf) {
@@ -90,7 +90,7 @@ pub fn slit_chains(
     }
     let mut conformity = SeedConformity::default();
     let mut identity_table =
-        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
+        identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -465,7 +465,7 @@ pub fn slit_dcel_vertices(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Vec<SlitDcelVertex> {
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {
         for (face, state) in row.iter().enumerate() {
@@ -476,7 +476,7 @@ pub fn slit_dcel_vertices(
     }
     crossed.sort_unstable();
 
-    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    let trace = float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
     for &(leaf, face) in &crossed {
         if let Some(leaf_solid) = leaves.get(leaf) {
@@ -489,7 +489,7 @@ pub fn slit_dcel_vertices(
     }
     let mut conformity = SeedConformity::default();
     let mut identity_table =
-        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
+        identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,
@@ -914,7 +914,7 @@ pub fn gm4_identity_audit(
     pairs: &[FacePairContact],
     trace_state: &[Vec<u8>],
 ) -> Gm4IdentityAudit {
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     let mut audit = Gm4IdentityAudit::default();
     let mut crossed: Vec<(usize, u32)> = Vec::new();
     for (leaf, row) in trace_state.iter().enumerate() {
@@ -926,7 +926,7 @@ pub fn gm4_identity_audit(
     }
     crossed.sort_unstable();
 
-    let trace = super::float_trace::trace_operands(leaves, pairs, trace_state);
+    let trace = float_trace::trace_operands(leaves, pairs, trace_state);
     let mut surfaces: BTreeMap<(usize, u32), SharedSurface> = BTreeMap::new();
     for &(leaf, face) in &crossed {
         if let Some(leaf_solid) = leaves.get(leaf) {
@@ -937,7 +937,7 @@ pub fn gm4_identity_audit(
     }
     let mut conformity = SeedConformity::default();
     let mut identity_table =
-        super::identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
+        identity_table::IdentityTable::build(&trace, leaves, tau_in, &mut conformity);
     let face_arcs = trace_face_arcs(
         leaves,
         &mut surfaces,

@@ -379,7 +379,7 @@ fn runs_coincide_3d(canon_a: &[[f64; 3]], canon_b: &[[f64; 3]]) -> bool {
     let (Some(&b0), Some(&b1)) = (canon_b.first(), canon_b.last()) else {
         return false;
     };
-    let tol_3d = super::incidence::exact_at(&[a0, a1, b0, b1]);
+    let tol_3d = incidence::exact_at(&[a0, a1, b0, b1]);
     if polyline_gap_3d_within(canon_b, canon_a, tol_3d)
         && polyline_gap_3d_within(canon_a, canon_b, tol_3d)
     {
@@ -736,7 +736,7 @@ pub(super) fn drop_coincident_runs_with(
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
     if !out.values().any(|arcs| arcs.len() >= 2) {
-        super::witness::event_by("cover", "coincident_run_cut", 0); // @witness(cover.coincident_run_cut)
+        witness::event_by("cover", "coincident_run_cut", 0); // @witness(cover.coincident_run_cut)
         return;
     }
     synchronize_coincident_partner_runs(out, coplanar);
@@ -764,7 +764,7 @@ pub(super) fn drop_coincident_runs_with(
             work_faces.push((key, std::mem::take(arcs)));
         }
     }
-    let processed = super::contact::par_map(&work_faces, |(key, arcs_in)| {
+    let processed = contact::par_map(&work_faces, |(key, arcs_in)| {
         let mut local_cut = 0u64;
         let mut hit_stamp: Vec<u32> = Vec::new();
         let mut hit_count: Vec<u32> = Vec::new();
@@ -807,7 +807,7 @@ pub(super) fn drop_coincident_runs_with(
             admit(&mut carriers, &mut first_pos_maps, &first, 0);
             kept.push(first);
         }
-        let run_merge_trace = crate::boolean::diag::on("LOOK_RUN_MERGE_TRACE");
+        let run_merge_trace = diag::on("LOOK_RUN_MERGE_TRACE");
         while let Some(b) = work.pop() {
             let kept_len = kept.len();
             let mut replaced: Option<Vec<FaceArc>> = None;
@@ -910,7 +910,7 @@ pub(super) fn drop_coincident_runs_with(
                     }
                     let piece = |range: std::ops::RangeInclusive<usize>| {
                         let sub_ids = b.ids[range.clone()].to_vec();
-                        let sub_pairs: std::collections::BTreeSet<(u64, u64)> = sub_ids
+                        let sub_pairs: BTreeSet<(u64, u64)> = sub_ids
                             .windows(2)
                             .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
                             .collect();
@@ -951,8 +951,7 @@ pub(super) fn drop_coincident_runs_with(
                         .windows(2)
                         .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
                         .collect();
-                    let dropped_b_pairs: std::collections::BTreeSet<(u64, u64)> = b.ids
-                        [from_b..=to_b]
+                    let dropped_b_pairs: BTreeSet<(u64, u64)> = b.ids[from_b..=to_b]
                         .windows(2)
                         .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
                         .collect();
@@ -997,7 +996,7 @@ pub(super) fn drop_coincident_runs_with(
         cut += local_cut;
         out.insert(key, kept);
     }
-    super::witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
+    witness::event_by("cover", "coincident_run_cut", cut); // @witness(cover.coincident_run_cut)
 }
 
 /// An arc point whose model point is an authored corner of its face to
@@ -1021,7 +1020,7 @@ pub(super) fn with_table_points_frozen(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     pass: impl FnOnce(&mut BTreeMap<(usize, u32), Vec<FaceArc>>),
 ) {
-    super::witness::event("ran", "with_table_points_frozen"); // @witness(ran.with_table_points_frozen)
+    witness::event("ran", "with_table_points_frozen"); // @witness(ran.with_table_points_frozen)
     let mut saved: Vec<((usize, u32), usize, usize, u64, [f64; 2], [f64; 3])> = Vec::new();
     for (face, arcs) in out.iter() {
         for (a, arc) in arcs.iter().enumerate() {
@@ -1050,7 +1049,7 @@ pub(super) fn with_table_points_frozen(
             restored += 1;
         }
     }
-    super::witness::event_by("cover", "table_point_restored", restored); // @witness(cover.table_point_restored)
+    witness::event_by("cover", "table_point_restored", restored); // @witness(cover.table_point_restored)
 }
 
 /// Shared identities (seeds, triple points, arc points) whose model points
@@ -1065,12 +1064,12 @@ pub(super) fn unify_coincident_shared_points(
     owned: &rustc_hash::FxHashSet<u64>,
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
-    super::witness::event("ran", "unify_coincident_shared_points"); // @witness(ran.unify_coincident_shared_points)
+    witness::event("ran", "unify_coincident_shared_points"); // @witness(ran.unify_coincident_shared_points)
     let mut places: rustc_hash::FxHashMap<u64, [f64; 3]> = rustc_hash::FxHashMap::default();
     for arcs in out.values() {
         for arc in arcs {
             for (id, model) in arc.ids.iter().zip(&arc.canonical) {
-                if super::nassemble::is_shared_identity(*id) {
+                if nassemble::is_shared_identity(*id) {
                     places.entry(*id).or_insert(*model);
                 }
             }
@@ -1087,7 +1086,7 @@ pub(super) fn unify_coincident_shared_points(
     // Only exactly coincident names collapse (1e-9 of scale). Two names
     // within the band but not exact are two points the table kept apart;
     // merging them here would also move each without its uv.
-    let coincide = |p: [f64; 3], q: [f64; 3]| super::incidence::exact_at(&[p, q]);
+    let coincide = |p: [f64; 3], q: [f64; 3]| incidence::exact_at(&[p, q]);
     // the band cell x 1e-3 = 1e-9 x (1 + max abs x)
     let cell = (1.0e-3 * same_point_cell(coords.iter())).max(1.0e-12);
     // Tilted-axis 1D sort-and-sweep: `cell` upper-bounds `coincide(p, q)` for
@@ -1131,8 +1130,8 @@ pub(super) fn unify_coincident_shared_points(
                 // Never merge an artificial border-split spike tip (kind 2) onto a
                 // non-spike point (e.g. its own base on a tiny face at large coordinates),
                 // while still merging coincident spike tips with each other.
-                if (super::identity_census::id_kind(keys[i]) == 2)
-                    != (super::identity_census::id_kind(keys[j]) == 2)
+                if (identity_census::id_kind(keys[i]) == 2)
+                    != (identity_census::id_kind(keys[j]) == 2)
                 {
                     continue;
                 }
@@ -1140,9 +1139,9 @@ pub(super) fn unify_coincident_shared_points(
                 let b = census_root(&mut parent, j);
                 if a != b {
                     let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
-                    let max_diag = 2.0 * super::incidence::exact_at(&[merged.0, merged.1]);
+                    let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
                     if point_box_diag(merged) > max_diag {
-                        super::witness::event("cover", "shared_point_weld_chain_refused"); // @witness(cover.shared_point_weld_chain_refused)
+                        witness::event("cover", "shared_point_weld_chain_refused"); // @witness(cover.shared_point_weld_chain_refused)
                         continue;
                     }
                     parent[a] = b;
@@ -1182,11 +1181,11 @@ pub(super) fn unify_coincident_shared_points(
     if rename.is_empty() {
         return;
     }
-    super::witness::event_by("cover", "coincident_point_renamed", rename.len() as u64); // @witness(cover.coincident_point_renamed)
-    if super::provenance::on() {
+    witness::event_by("cover", "coincident_point_renamed", rename.len() as u64); // @witness(cover.coincident_point_renamed)
+    if provenance::on() {
         for (old, (rep, _)) in &rename {
             let rep = *rep;
-            super::provenance::note(*old, || {
+            provenance::note(*old, || {
                 format!("unify_coincident_shared_points: renamed to {rep:#x} (exact)")
             });
         }
@@ -1318,7 +1317,7 @@ pub(super) fn insert_named_on_edge(
         kept.insert(at, id);
         added += 1;
     }
-    super::witness::event_by("cover", "edge_seed_inserted", added); // @witness(cover.edge_seed_inserted)
+    witness::event_by("cover", "edge_seed_inserted", added); // @witness(cover.edge_seed_inserted)
 }
 
 /// Host uv, edge uv, 3D model points, and vertex ids along a table edge chord.
@@ -1332,8 +1331,8 @@ type EdgeChord = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>);
 /// exact side uv. `None` when E cannot be identified in 3D or a point does
 /// not invert (the caller keeps its own reconstruction).
 pub(super) fn table_edge_chord(
-    incidence: &super::incidence::Incidence,
-    lists: &super::incidence::EdgeLists,
+    incidence: &incidence::Incidence,
+    lists: &incidence::EdgeLists,
     partner: (usize, u32),
     host_surface: Option<&SharedSurface>,
     uv_points: (&[[f64; 2]], &[[f64; 2]]),
@@ -1360,13 +1359,13 @@ pub(super) fn table_edge_chord(
         }
         let band = curve.band();
         let on = |p: [f64; 3], slack: f64| curve.project(p).gap <= slack;
-        (on(a, band) && on(b, band) && on(canonical[n / 2], band.max(super::incidence::SAMPLE_SAG)))
+        (on(a, band) && on(b, band) && on(canonical[n / 2], band.max(incidence::SAMPLE_SAG)))
             .then_some((*key, curve))
     })?;
     let band = curve.band();
     let (ta, tb) = (curve.project(a).t, curve.project(b).t);
     let (lo, hi) = (ta.min(tb), ta.max(tb));
-    let mut inside: Vec<super::incidence::EdgePoint> = lists
+    let mut inside: Vec<incidence::EdgePoint> = lists
         .points(key)
         .iter()
         .filter(|q| q.t > lo && q.t < hi && gap(q.point, a) > band && gap(q.point, b) > band)
@@ -1458,7 +1457,7 @@ pub(super) fn exact_curved_chord(
     {
         return None;
     }
-    super::witness::event_if("cover", "edge_chord_chart_bow", bows); // @witness(cover.edge_chord_chart_bow)
+    witness::event_if("cover", "edge_chord_chart_bow", bows); // @witness(cover.edge_chord_chart_bow)
     let mut host_uv = vec![host_points[0]];
     let mut edge_uv = vec![edge_points[0]];
     let mut models = vec![a];
@@ -1519,8 +1518,8 @@ pub(super) fn unify_face_placements(
         One(usize, usize, [f64; 2], [f64; 3]),
         Many(Vec<(usize, usize, [f64; 2], [f64; 3])>),
     }
-    super::witness::event("ran", "unify_face_placements"); // @witness(ran.unify_face_placements)
-    let trace = super::diag::on("LOOK_PLACEMENT_TRACE");
+    witness::event("ran", "unify_face_placements"); // @witness(ran.unify_face_placements)
+    let trace = diag::on("LOOK_PLACEMENT_TRACE");
     let mut moved = 0u64;
     let mut unrealized = 0u64;
     let mut places: rustc_hash::FxHashMap<u64, PlaceSlot> = rustc_hash::FxHashMap::default();
@@ -1531,8 +1530,7 @@ pub(super) fn unify_face_placements(
         };
         let dom = surface.domain();
         let uv_span = (dom.u[1] - dom.u[0]).abs().max((dom.v[1] - dom.v[0]).abs());
-        let one_place_uv =
-            super::incidence::exact_uv_for_span(if uv_span > 0.0 { uv_span } else { 1.0 });
+        let one_place_uv = incidence::exact_uv_for_span(if uv_span > 0.0 { uv_span } else { 1.0 });
         let miss = |uv: [f64; 2], point: [f64; 3]| {
             let image = surface.subs(uv[0], uv[1]);
             ((image.x - point[0]).powi(2)
@@ -1547,11 +1545,7 @@ pub(super) fn unify_face_placements(
             if arc.canonical.len() != arc.points.len() || arc.ids.len() != arc.points.len() {
                 continue;
             }
-            if arc.is_border_split()
-                || arc
-                    .ids
-                    .iter()
-                    .any(|id| super::identity_census::id_kind(*id) == 2)
+            if arc.is_border_split() || arc.ids.iter().any(|id| identity_census::id_kind(*id) == 2)
             {
                 continue;
             }
@@ -1625,7 +1619,7 @@ pub(super) fn unify_face_placements(
                     if uv != target && gap <= one_place_uv {
                         updates.push((list[i].0, list[i].1, target));
                         moved += 1;
-                        super::witness::event("cover", "one_place_unified");
+                        witness::event("cover", "one_place_unified");
                         // @witness(cover.one_place_unified)
                     }
                 }
@@ -1657,7 +1651,7 @@ pub(super) fn unify_face_placements(
                         updates.push((list[i].0, list[i].1, list[j].2));
                         moved += 1;
                         let (from, to, missed) = (list[i].2, list[j].2, misses[i]);
-                        super::provenance::note(id, || {
+                        provenance::note(id, || {
                             format!("unify_face_placements: face {face:?} uv {from:?} -> {to:?} (missed its point by {missed:.3e})")
                         });
                     }
@@ -1671,8 +1665,8 @@ pub(super) fn unify_face_placements(
             }
         }
     }
-    super::witness::event_by("cover", "placement_unified", moved); // @witness(cover.placement_unified)
-    super::witness::event_by("cover", "placement_unrealized", unrealized); // @witness(cover.placement_unrealized)
+    witness::event_by("cover", "placement_unified", moved); // @witness(cover.placement_unified)
+    witness::event_by("cover", "placement_unrealized", unrealized); // @witness(cover.placement_unrealized)
 }
 
 /// The parameter `t` of the point of a face's uv side `uv_a -> uv_b` (the
@@ -1695,9 +1689,9 @@ pub(in crate::boolean) fn side_param<S: truck_geometry::prelude::ParametricSurfa
     };
     const SAMPLES: usize = 64;
     let step = 1.0 / SAMPLES as f64;
-    let best = super::incidence::first_least_sample(SAMPLES, gap);
+    let best = incidence::first_least_sample(SAMPLES, gap);
     let (mut lo, mut hi) = ((best - step).max(0.0), (best + step).min(1.0));
-    (lo, hi) = super::incidence::golden_section(lo, hi, 80, &gap);
+    (lo, hi) = incidence::golden_section(lo, hi, 80, &gap);
     let t = 0.5 * (lo + hi);
     (t, gap(t).sqrt())
 }
@@ -1735,7 +1729,7 @@ pub(super) fn clamp_arc_points_onto_domain(
             }
         }
     }
-    super::witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
+    witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
 }
 
 /// Unit-square specialization retained for unit tests without `LeafSolid` context.
@@ -1755,7 +1749,7 @@ pub(super) fn clamp_arc_points_onto_square(out: &mut BTreeMap<(usize, u32), Vec<
             }
         }
     }
-    super::witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
+    witness::event_by("cover", "arc_uv_clamped_onto_square", clamped); // @witness(cover.arc_uv_clamped_onto_square)
 }
 
 /// LOOK_RECIPE_CENSUS (debug only, decides nothing): coincidences between
@@ -1771,7 +1765,7 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     // (leaf, face, unit normal, offset, bbox lo, bbox hi, vertices)
     let mut planes: Vec<(usize, u32, P, f64, P, P, Vec<P>)> = Vec::new();
-    let geom_extent = super::incidence::leaves_extent(leaves);
+    let geom_extent = incidence::leaves_extent(leaves);
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let boundary = leaf.boundary();
         let vertices = boundary.vertices();
@@ -1797,8 +1791,8 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
             }
             let n = [n[0] / len, n[1] / len, n[2] / len];
             let d = dot(n, points[0]);
-            let flat_tol = super::incidence::ExactBand::from_span(geom_extent)
-                .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
+            let flat_tol = incidence::ExactBand::from_span(geom_extent)
+                .with_arithmetic(incidence::ArithmeticBound::of_coords(&points));
             let flat = points.iter().all(|p| (dot(n, *p) - d).abs() <= flat_tol);
             if !flat {
                 continue;
@@ -1920,19 +1914,19 @@ pub(in crate::boolean) fn coplanar_face_pairs(
             static MEMO: std::cell::RefCell<Option<(u64, std::rc::Rc<BTreeSet<((usize, u32), (usize, u32))>>)>> =
                 const { std::cell::RefCell::new(None) };
         }
-        let key = super::membership::leaf_set_key(leaves);
+        let key = membership::leaf_set_key(leaves);
         if let Some(hit) = MEMO.with(|m| {
             m.borrow()
                 .as_ref()
                 .filter(|(k, _)| *k == key)
                 .map(|(_, v)| v.clone())
         }) {
-            super::witness::event_by("cover", "coplanar_face_pairs", hit.len() as u64);
+            witness::event_by("cover", "coplanar_face_pairs", hit.len() as u64);
             return (*hit).clone();
         }
         let computed = std::rc::Rc::new(compute_coplanar_face_pairs(leaves));
         MEMO.with(|m| *m.borrow_mut() = Some((key, computed.clone())));
-        super::witness::event_by("cover", "coplanar_face_pairs", computed.len() as u64);
+        witness::event_by("cover", "coplanar_face_pairs", computed.len() as u64);
         return (*computed).clone();
     }
     let out = compute_coplanar_face_pairs(leaves);
@@ -1944,7 +1938,7 @@ pub(super) fn compute_coplanar_face_pairs(
 ) -> BTreeSet<((usize, u32), (usize, u32))> {
     type P = [f64; 3];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let geom_extent = super::incidence::leaves_extent(leaves);
+    let geom_extent = incidence::leaves_extent(leaves);
     let mut planes: Vec<((usize, u32), P, f64, P, P, Vec<P>)> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let vertices = leaf.boundary().vertices();
@@ -1978,15 +1972,10 @@ pub(super) fn compute_coplanar_face_pairs(
                 n = [-n[0], -n[1], -n[2]];
             }
             let d = dot(n, points[0]);
-            let flat_tol = super::incidence::ExactBand::from_span(geom_extent)
-                .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&points));
+            let flat_tol = incidence::ExactBand::from_span(geom_extent)
+                .with_arithmetic(incidence::ArithmeticBound::of_coords(&points));
             if !points.iter().all(|p| (dot(n, *p) - d).abs() <= flat_tol)
-                || !super::support_audit::net_on_plane(
-                    leaves,
-                    (leaf_index, face_index as u32),
-                    n,
-                    d,
-                )
+                || !support_audit::net_on_plane(leaves, (leaf_index, face_index as u32), n, d)
             {
                 continue;
             }
@@ -2013,8 +2002,8 @@ pub(super) fn compute_coplanar_face_pairs(
         }
     }
     let max_offset = planes.iter().map(|p| p.2.abs()).fold(0.0f64, f64::max);
-    let offset_step = super::incidence::ExactBand::from_span(geom_extent)
-        .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_offset))
+    let offset_step = incidence::ExactBand::from_span(geom_extent)
+        .with_arithmetic(incidence::ArithmeticBound::of_magnitude(max_offset))
         .max(1.0e-3); // H-3: minimum bucket offset grid step
     let mut buckets: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
     for (index, plane) in planes.iter().enumerate() {
@@ -2049,21 +2038,21 @@ pub(super) fn compute_coplanar_face_pairs(
                             let b = &planes[j];
                             if a.0 .0 == b.0 .0
                                 || dot(a.1, b.1) < 1.0 - 1.0e-12 // H-3: dimensionless normal dot threshold
-                                || !super::interact::leaves_interact(a.0 .0, b.0 .0)
+                                || !interact::leaves_interact(a.0 .0, b.0 .0)
                             {
                                 continue;
                             }
                             let box_pts = [a.3, a.4, b.3, b.4];
-                            let pad = super::incidence::BroadPhasePad::from_band_and_arith(
-                                super::incidence::ExactBand::from_span(geom_extent)
-                                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(
+                            let pad = incidence::BroadPhasePad::from_band_and_arith(
+                                incidence::ExactBand::from_span(geom_extent)
+                                    .with_arithmetic(incidence::ArithmeticBound::of_coords(
                                         &box_pts,
                                     ))
                                     .max(
-                                        super::incidence::InputUncertainty::from_tau_in(1.0e-6) // H-3: bounded broadphase cushion
+                                        incidence::InputUncertainty::from_tau_in(1.0e-6) // H-3: bounded broadphase cushion
                                             .capped_by_feature(1.0e-6, 1.0e-6), // H-3: bounded broadphase cushion
                                     ),
-                                super::incidence::ArithmeticBound::of_coords(&box_pts),
+                                incidence::ArithmeticBound::of_coords(&box_pts),
                             )
                             .as_f64();
                             if !(0..3).all(|k| a.3[k] <= b.4[k] + pad && b.3[k] <= a.4[k] + pad) {
@@ -2072,7 +2061,7 @@ pub(super) fn compute_coplanar_face_pairs(
                             let coplanar_tol =
                                 (1.0e-12 * geom_extent.max(1.0e-12)) // H-3: exact-plane coplanarity below sub-nanometre slabs
                                     .max(
-                                        super::incidence::ArithmeticBound::of_coords(&b.5).as_f64(),
+                                        incidence::ArithmeticBound::of_coords(&b.5).as_f64(),
                                     );
                             if b.5
                                 .iter()
@@ -2109,7 +2098,7 @@ pub(super) fn identity_kind(id: u64) -> &'static str {
 /// The census key of an identity: shared identities weld across leaves, so
 /// they are global; every other identity is keyed by its leaf.
 pub(super) fn census_key(leaf: usize, id: u64) -> (usize, u64) {
-    if super::nassemble::is_shared_identity(id) {
+    if nassemble::is_shared_identity(id) {
         (usize::MAX, id)
     } else {
         (leaf, id)
@@ -2272,7 +2261,7 @@ pub(super) fn identity_census(
 /// earlier arc's, either way round, is the same curve on that face and is
 /// kept once; otherwise its 1-cells are counted twice and never pair.
 pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>) {
-    super::witness::event("ran", "drop_duplicate_arcs"); // @witness(ran.drop_duplicate_arcs)
+    witness::event("ran", "drop_duplicate_arcs"); // @witness(ran.drop_duplicate_arcs)
     let mut dropped = 0u64;
     for arcs in out.values_mut() {
         let mut seen: Vec<(Vec<u64>, Option<[f64; 2]>)> = Vec::new();
@@ -2336,7 +2325,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
         });
     }
     if dropped > 0 {
-        super::witness::event_by("cover", "duplicate_arc_dropped", dropped); // @witness(cover.duplicate_arc_dropped)
+        witness::event_by("cover", "duplicate_arc_dropped", dropped); // @witness(cover.duplicate_arc_dropped)
     }
 }
 
@@ -2380,7 +2369,7 @@ pub(super) fn insert_arc_t_junctions_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
 ) {
-    let tagged_trace = crate::boolean::diag::on("LOOK_COPLANAR_TJ_TRACE");
+    let tagged_trace = diag::on("LOOK_COPLANAR_TJ_TRACE");
     let mut tagged_ids: BTreeSet<u64> = BTreeSet::new();
     // (origin, segment index, parameter, id, model), found per face.
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
@@ -2430,7 +2419,7 @@ pub(super) fn insert_arc_t_junctions_with(
         let uv_span = (face_bb[1] - face_bb[0])
             .max(face_bb[3] - face_bb[2])
             .max(1.0);
-        let uv_gap = super::incidence::exact_uv_for_span(uv_span);
+        let uv_gap = incidence::exact_uv_for_span(uv_span);
         for (hit_index, hit) in arcs.iter().enumerate() {
             if hit.points.len() < 2 || is_spike_arc(hit) {
                 continue;
@@ -2493,13 +2482,13 @@ pub(super) fn insert_arc_t_junctions_with(
                                 _ => 0.0,
                             }
                         };
-                        let weld_gap = super::incidence::arc_point_weld_gap(
+                        let weld_gap = incidence::arc_point_weld_gap(
                             model[0].abs().max(model[1].abs()).max(model[2].abs()),
                         );
                         let end_margin = if model_length > 0.0 {
-                            (weld_gap / model_length).min(super::incidence::SAME_POINT)
+                            (weld_gap / model_length).min(incidence::SAME_POINT)
                         } else {
-                            super::incidence::SAME_POINT
+                            incidence::SAME_POINT
                         };
                         if !(t > end_margin && t < 1.0 - end_margin) {
                             continue;
@@ -2541,7 +2530,7 @@ pub(super) fn insert_arc_t_junctions_with(
                         let curve = hit.origin.map(|o| o.0);
                         if (gap <= uv_gap || tagged) && insert_keys.insert((curve, key, id)) {
                             if tagged {
-                                super::witness::event("cover", "coplanar_t_junction"); // @witness(cover.coplanar_t_junction)
+                                witness::event("cover", "coplanar_t_junction"); // @witness(cover.coplanar_t_junction)
                                 tagged_ids.insert(id);
                             }
                             inserts.push((curve, key, t, id, model));
@@ -2554,11 +2543,11 @@ pub(super) fn insert_arc_t_junctions_with(
     if inserts.is_empty() {
         return;
     }
-    super::witness::event_by("cover", "arc_t_junction_inserted", inserts.len() as u64); // @witness(cover.arc_t_junction_inserted)
-    let mut obligations: Vec<super::subdivision::Obligation> = inserts
+    witness::event_by("cover", "arc_t_junction_inserted", inserts.len() as u64); // @witness(cover.arc_t_junction_inserted)
+    let mut obligations: Vec<subdivision::Obligation> = inserts
         .into_iter()
         .map(
-            |(curve, (from, to), t, id, model)| super::subdivision::Obligation {
+            |(curve, (from, to), t, id, model)| subdivision::Obligation {
                 from,
                 to,
                 t,
@@ -2570,7 +2559,7 @@ pub(super) fn insert_arc_t_junctions_with(
             },
         )
         .collect();
-    super::subdivision::close(out, &mut obligations);
+    subdivision::close(out, &mut obligations);
     // A tagged junction's point was placed on the hit arc by its parameter,
     // chord sag away from where the other arc ends on the same face. One
     // identity is one place on a face: it takes the uv of the arc that ends
@@ -2892,7 +2881,7 @@ fn segment_inside_polygon(
         if denom.abs() > 1.0e-12 * len * (e[0] * e[0] + e[1] * e[1]).sqrt() {
             let t = cross2(ap, e) / denom;
             let s = cross2(ap, d) / denom;
-            let seg_tol = super::incidence::exact_uv_for_span(1.0);
+            let seg_tol = incidence::exact_uv_for_span(1.0);
             if (0.0..=1.0).contains(&t) && (-seg_tol..=1.0 + seg_tol).contains(&s) {
                 cuts.push(t);
             }
@@ -2959,15 +2948,12 @@ pub(super) fn coplanar_imprint(
     mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
     bow: &mut ImprintBow,
     mut surfaces: Option<&mut BTreeMap<(usize, u32), SharedSurface>>,
-    lists: Option<(&super::incidence::Incidence, &super::incidence::EdgeLists)>,
+    lists: Option<(&incidence::Incidence, &incidence::EdgeLists)>,
     replaceable: &BTreeSet<((usize, u32), usize)>,
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
-    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
-    overlay: Option<(
-        &super::plane_consume::Plan,
-        &super::realization::Realizations,
-    )>,
+    seeds: &[float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<float_trace::SeedId, u64>,
+    seed_models: &BTreeMap<float_trace::SeedId, [f64; 3]>,
+    overlay: Option<(&plane_consume::Plan, &realization::Realizations)>,
 ) -> BTreeSet<((usize, u32), (usize, u32))> {
     let mut resolved: BTreeSet<((usize, u32), (usize, u32))> = BTreeSet::new();
     type P = [f64; 3];
@@ -2984,7 +2970,7 @@ pub(super) fn coplanar_imprint(
     let on = if seed_models_list.is_empty() {
         same_point_cell(seeds.iter().map(|seed| &seed.model))
     } else {
-        super::incidence::exact_at(&seed_models_list)
+        incidence::exact_at(&seed_models_list)
     };
     let pairs = coplanar_face_pairs(leaves);
     if pairs.is_empty() {
@@ -3045,7 +3031,7 @@ pub(super) fn coplanar_imprint(
                         .then(|| seed_ids.get(&seed.id).map(|id| (*id, model)))?
                 })?;
                 let uv = affine_chart_uv(leaves, host, model)?;
-                super::witness::event("cover", "coplanar_imprint_affine_end"); // @witness(cover.coplanar_imprint_affine_end)
+                witness::event("cover", "coplanar_imprint_affine_end"); // @witness(cover.coplanar_imprint_affine_end)
                 Some((id, uv, model))
             })
     };
@@ -3072,7 +3058,7 @@ pub(super) fn coplanar_imprint(
             // hole in H would leave a chord across it, where H has no face.
             // Such a host is left to the marched trace, as a non-convex one is.
             if leaves[host.0].boundary().faces()[host.1 as usize].has_holes() {
-                super::witness::event("cover", "imprint_holed_host_left_to_trace"); // @witness(cover.imprint_holed_host_left_to_trace)
+                witness::event("cover", "imprint_holed_host_left_to_trace"); // @witness(cover.imprint_holed_host_left_to_trace)
                 continue;
             }
             if h.len() < 3 || g.len() < 2 {
@@ -3113,16 +3099,11 @@ pub(super) fn coplanar_imprint(
                     let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
                     let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
                     let face = &leaves[guest.0].boundary().faces()[guest.1 as usize];
-                    if !crate::boolean::diag::on("LOOK_IMPRINT_CURVED_CHORD")
-                        && super::plane_overlay::side_is_straight(
-                            leaves,
-                            guest,
-                            face,
-                            a.min(b),
-                            a.max(b),
-                        ) != Some(true)
+                    if !diag::on("LOOK_IMPRINT_CURVED_CHORD")
+                        && plane_overlay::side_is_straight(leaves, guest, face, a.min(b), a.max(b))
+                            != Some(true)
                     {
-                        super::witness::event("cover", "imprint_curved_side_left_to_trace"); // @witness(cover.imprint_curved_side_left_to_trace)
+                        witness::event("cover", "imprint_curved_side_left_to_trace"); // @witness(cover.imprint_curved_side_left_to_trace)
                         unresolved = true;
                         break;
                     }
@@ -3143,7 +3124,7 @@ pub(super) fn coplanar_imprint(
                     let (Some(start), Some(end)) = (seed_at(host, pa), seed_at(host, pb)) else {
                         missing += 1;
                         unresolved = true;
-                        if crate::boolean::diag::on("LOOK_IMPRINT_TRACE") {
+                        if diag::on("LOOK_IMPRINT_TRACE") {
                             eprintln!(
                             "IMPRINTMISS host={host:?} guest={guest:?} a={pa:?} b={pb:?} found=({},{})",
                             seed_at(host, pa).is_some(),
@@ -3191,14 +3172,14 @@ pub(super) fn coplanar_imprint(
                         if bow.chords.contains_key(&key) {
                             continue;
                         }
-                        let edge_key = super::incidence::EdgeKey::new(edge.0, edge.1, edge.2);
+                        let edge_key = incidence::EdgeKey::new(edge.0, edge.1, edge.2);
                         let Some(curve) = incidence.edge(edge_key) else {
                             continue;
                         };
                         let band = curve.band();
                         let (ta, tb) = (curve.project(start.2).t, curve.project(end.2).t);
                         let (lo, hi) = (ta.min(tb), ta.max(tb));
-                        let mut inside: Vec<super::incidence::EdgePoint> = lists
+                        let mut inside: Vec<incidence::EdgePoint> = lists
                             .points(edge_key)
                             .iter()
                             .filter(|q| {
@@ -3245,7 +3226,7 @@ pub(super) fn coplanar_imprint(
                             }
                             interior.push((q.id, [u, v], q.point));
                         }
-                        super::witness::event_if("cover", "imprint_from_table", ok); // @witness(cover.imprint_from_table)
+                        witness::event_if("cover", "imprint_from_table", ok); // @witness(cover.imprint_from_table)
                         if !ok || interior.is_empty() {
                             continue;
                         }
@@ -3258,10 +3239,9 @@ pub(super) fn coplanar_imprint(
                         bow.chords.insert(key, interior);
                     }
                 }
-            } else if let (Some(surfaces), true) = (
-                surfaces.as_deref_mut(),
-                crate::boolean::diag::on("LOOK_IMPRINT_BOW"),
-            ) {
+            } else if let (Some(surfaces), true) =
+                (surfaces.as_deref_mut(), diag::on("LOOK_IMPRINT_BOW"))
+            {
                 if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(host) {
                     if let Ok(face) = face_surface(&leaves[host.0], FaceRef::new(host.0, host.1)) {
                         slot.insert(face.surface);
@@ -3394,17 +3374,17 @@ pub(super) fn coplanar_imprint(
                             fresh.extend(interior[before..].iter().map(|p| (p.0, p.2)));
                         }
                         if !ok {
-                            super::witness::event("cover", "imprint_chart_bow_unplaced"); // @witness(cover.imprint_chart_bow_unplaced)
+                            witness::event("cover", "imprint_chart_bow_unplaced"); // @witness(cover.imprint_chart_bow_unplaced)
                             continue;
                         }
                         if fresh.is_empty() {
                             continue;
                         }
-                        super::witness::event("cover", "imprint_chart_bow"); // @witness(cover.imprint_chart_bow)
-                        super::witness::event_by("cover", "imprint_bow_points", fresh.len() as u64); // @witness(cover.imprint_bow_points)
-                                                                                                     // Every interior point, named ones too: a seed on the
-                                                                                                     // line that E's faces do not carry would be a vertex on
-                                                                                                     // the host copy only (gridshell capcut: seed 0x215).
+                        witness::event("cover", "imprint_chart_bow"); // @witness(cover.imprint_chart_bow)
+                        witness::event_by("cover", "imprint_bow_points", fresh.len() as u64); // @witness(cover.imprint_bow_points)
+                                                                                              // Every interior point, named ones too: a seed on the
+                                                                                              // line that E's faces do not carry would be a vertex on
+                                                                                              // the host copy only (gridshell capcut: seed 0x215).
                         let list = bow.edges.entry(*edge).or_default();
                         for point in interior.iter().map(|p| (p.0, p.2)) {
                             if !list.iter().any(|existing| existing.0 == point.0) {
@@ -3433,7 +3413,7 @@ pub(super) fn coplanar_imprint(
                     // swallow distinct nearby arcs.
                     let chord = sub(end.2, start.2);
                     let chord2 = dot(chord, chord);
-                    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+                    let tau_in = incidence::default_scaled_tau_in();
                     let along = |arc: &FaceArc| {
                         let tol = (COPLANAR_RUN_RATIO * chord2.sqrt())
                             .min(tau_in.max(10.0 * same_point(&[start.2, end.2])));
@@ -3462,7 +3442,7 @@ pub(super) fn coplanar_imprint(
                                 .origin
                                 .is_some_and(|origin| replaceable.contains(&(host, origin.0))))
                     });
-                    super::witness::event_by(
+                    witness::event_by(
                         "cover",
                         "coplanar_imprint_replaced",
                         (before - arcs.len()) as u64,
@@ -3506,7 +3486,7 @@ pub(super) fn coplanar_imprint(
                             }
                             spliced += 1;
                         }
-                        super::witness::event_by("cover", "imprint_bow_spliced", spliced);
+                        witness::event_by("cover", "imprint_bow_spliced", spliced);
                         // @witness(cover.imprint_bow_spliced)
                     }
                     continue;
@@ -3542,8 +3522,8 @@ pub(super) fn coplanar_imprint(
         }
     }
     if out.is_some() {
-        super::witness::event_by("cover", "coplanar_imprint_chord", added); // @witness(cover.coplanar_imprint_chord)
-        super::witness::event_by("cover", "coplanar_imprint_no_seed", missing); // @witness(cover.coplanar_imprint_no_seed)
+        witness::event_by("cover", "coplanar_imprint_chord", added); // @witness(cover.coplanar_imprint_chord)
+        witness::event_by("cover", "coplanar_imprint_no_seed", missing); // @witness(cover.coplanar_imprint_no_seed)
     }
     resolved
 }
@@ -3559,9 +3539,9 @@ pub(super) fn coplanar_imprint(
 /// vertex of another leaf (the R6 position weld). Prints IDTABLE lines.
 pub(super) fn identity_table_audit(
     leaves: &[LeafSolid],
-    seeds: &[super::float_trace::EdgeFaceSeed],
-    seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
-    seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    seeds: &[float_trace::EdgeFaceSeed],
+    seed_ids: &BTreeMap<float_trace::SeedId, u64>,
+    seed_models: &BTreeMap<float_trace::SeedId, [f64; 3]>,
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
     type P = [f64; 3];
@@ -3586,10 +3566,7 @@ pub(super) fn identity_table_audit(
             (0..count).any(|i| {
                 let (x, y) = (loop_[i], loop_[(i + 1) % count]);
                 ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
-                    && matches!(
-                        face.carriers().get(i),
-                        Some(super::nary::CarrierClass::Line)
-                    )
+                    && matches!(face.carriers().get(i), Some(nary::CarrierClass::Line))
             })
         });
         if !straight {
@@ -3656,7 +3633,7 @@ pub(super) fn identity_table_audit(
         let mut flagged: BTreeSet<u64> = BTreeSet::new();
         for arc in arcs {
             for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
-                if !super::nassemble::is_shared_identity(*id) {
+                if !nassemble::is_shared_identity(*id) {
                     continue;
                 }
                 match at.get(id) {
@@ -3861,7 +3838,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         .flat_map(|p| p.iter())
         .filter(|x| x.is_finite())
         .fold(0.0f64, |m, x| m.max(x.abs()));
-    let gap_limit = super::incidence::arc_point_weld_gap(max_abs);
+    let gap_limit = incidence::arc_point_weld_gap(max_abs);
     // Spike tips (arc ordinals 0x00d0_0000 and up) only split a border and
     // are dropped as slits; two tips a fraction of gap_limit from one border point
     // on two faces are different points and never weld.
@@ -3907,7 +3884,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         }
     }
     if trimmed > 0 {
-        super::witness::event_by("cover", "arc_end_microstep_dropped", trimmed);
+        witness::event_by("cover", "arc_end_microstep_dropped", trimmed);
         // @witness(cover.arc_end_microstep_dropped)
     }
     let mut points: Vec<(u64, [f64; 3])> = Vec::new();
@@ -3934,7 +3911,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     // Cross-arc interior `0x5...` points weld only when exact (`exact_at`),
     // matching `unify_coincident_shared_points` so distinct micrometre curves stay separate.
     const SWEEP_DIR: [f64; 3] = [0.8023039618207144, 0.4958511160448078, 0.3323251789861733];
-    let exact_cell = super::incidence::exact_at(&[[max_abs, max_abs, max_abs]]).max(1.0e-12); // H-3: floor matches unify_coincident_shared_points sweep cell
+    let exact_cell = incidence::exact_at(&[[max_abs, max_abs, max_abs]]).max(1.0e-12); // H-3: floor matches unify_coincident_shared_points sweep cell
     let sweep_tol = exact_cell * (1.0 + 1.0e-9) + 1.0e-15; // H-3: dimensionless Cauchy-Schwarz margin
     let mut swept: Vec<(f64, usize)> = points
         .iter()
@@ -4003,14 +3980,14 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             + (model[1] - other_model[1]).powi(2)
             + (model[2] - other_model[2]).powi(2))
         .sqrt();
-        let pair_limit = super::incidence::exact_at(&[*model, *other_model]);
+        let pair_limit = incidence::exact_at(&[*model, *other_model]);
         if gap <= pair_limit {
             let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
             if a != b {
                 let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
-                let max_diag = 2.0 * super::incidence::exact_at(&[merged.0, merged.1]);
+                let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
                 if point_box_diag(merged) > max_diag {
-                    super::witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
+                    witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
                     continue;
                 }
                 let (keep, drop) = if points[a].0 <= points[b].0 {
@@ -4034,7 +4011,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     if target.is_empty() {
         return;
     }
-    super::witness::event_by("cover", "coincident_arc_points_welded", target.len() as u64); // @witness(cover.coincident_arc_points_welded)
+    witness::event_by("cover", "coincident_arc_points_welded", target.len() as u64); // @witness(cover.coincident_arc_points_welded)
     for arcs in out.values_mut() {
         for arc in arcs.iter_mut() {
             for (id, model) in arc.ids.iter_mut().zip(arc.canonical.iter_mut()) {
@@ -4084,7 +4061,7 @@ pub(super) const TRIPLE_POINT_BASE: u64 = 0x6000_0000_0000_0000;
 
 #[inline]
 fn crossing_interior_param(x: f64) -> bool {
-    let margin = super::incidence::exact_uv_for_span(1.0);
+    let margin = incidence::exact_uv_for_span(1.0);
     x > margin && x < 1.0 - margin
 }
 
@@ -4143,10 +4120,10 @@ pub(super) fn weld_triple_points_with(
     }
     if crossings.is_empty() {
         let mut next_id = 0u64;
-        let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
+        let mut obligations: Vec<subdivision::Obligation> = Vec::new();
         collect_same_pair_crossings(out, solve, &mut next_id, &mut obligations);
         if !obligations.is_empty() {
-            super::subdivision::close(out, &mut obligations);
+            subdivision::close(out, &mut obligations);
         }
         return;
     }
@@ -4211,19 +4188,19 @@ pub(super) fn weld_triple_points_with(
         groups.entry(root).or_default().push(index);
     }
 
-    let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
+    let mut obligations: Vec<subdivision::Obligation> = Vec::new();
     let mut next_id = 0u64;
     let mut welded_members: BTreeSet<usize> = BTreeSet::new();
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     for members in groups.values() {
         let group: Vec<&ArcCrossing> = members.iter().filter_map(|&m| crossings.get(m)).collect();
         if group.len() < 2 {
-            super::witness::event("cover", "triple_point_single"); // @witness(cover.triple_point_single)
+            witness::event("cover", "triple_point_single"); // @witness(cover.triple_point_single)
             continue;
         }
         let faces: BTreeSet<FaceKey2> = group.iter().map(|c| c.face).collect();
         if faces.len() != group.len() {
-            super::witness::event("cover", "triple_point_ambiguous"); // @witness(cover.triple_point_ambiguous)
+            witness::event("cover", "triple_point_ambiguous"); // @witness(cover.triple_point_ambiguous)
             continue;
         }
         // Only a complete group welds: one copy on each face of its triple.
@@ -4235,7 +4212,7 @@ pub(super) fn weld_triple_points_with(
                     && first.triple.iter().all(|face| faces.contains(face))
             });
         if !complete {
-            super::witness::event("cover", "triple_point_incomplete"); // @witness(cover.triple_point_incomplete)
+            witness::event("cover", "triple_point_incomplete"); // @witness(cover.triple_point_incomplete)
             continue;
         }
         let mut model = [0.0f64; 3];
@@ -4261,7 +4238,7 @@ pub(super) fn weld_triple_points_with(
                             && uv[1] <= dom.v[1] + 1.0e-9
                     })
                 };
-                match super::realization::solve_triple_point([s0, s1, s2], [g0.uv, g1.uv, g2.uv]) {
+                match realization::solve_triple_point([s0, s1, s2], [g0.uv, g1.uv, g2.uv]) {
                     Some((uvs, point))
                         if in_domains(&uvs)
                             && ((point[0] - model[0]).powi(2)
@@ -4270,11 +4247,11 @@ pub(super) fn weld_triple_points_with(
                             .sqrt()
                                 <= tau_in =>
                     {
-                        super::witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
-                                                                               // M3c non-blocking coverage: when all 3 carriers carry a
-                                                                               // multi-span SpanIndex, attempt coupled 6x6 Krawczyk
-                                                                               // certification around the solved root (emits
-                                                                               // `m3.triple_6x6_certified` without gating construction).
+                        witness::event("cover", "triple_point_solved"); // @witness(cover.triple_point_solved)
+                                                                        // M3c non-blocking coverage: when all 3 carriers carry a
+                                                                        // multi-span SpanIndex, attempt coupled 6x6 Krawczyk
+                                                                        // certification around the solved root (emits
+                                                                        // `m3.triple_6x6_certified` without gating construction).
                         if let (Some(i0), Some(i1), Some(i2)) =
                             (s0.span_index(), s1.span_index(), s2.span_index())
                         {
@@ -4321,11 +4298,11 @@ pub(super) fn weld_triple_points_with(
                         }
                     }
                     Some(_) => {
-                        super::witness::event("cover", "triple_point_solve_rejected");
+                        witness::event("cover", "triple_point_solve_rejected");
                         // @witness(cover.triple_point_solve_rejected)
                     }
                     None => {
-                        super::witness::event("cover", "triple_point_solve_failed");
+                        witness::event("cover", "triple_point_solve_failed");
                         // @witness(cover.triple_point_solve_failed)
                     }
                 }
@@ -4352,7 +4329,7 @@ pub(super) fn weld_triple_points_with(
             let [(f0, p0, uv0), (f1, mut p1, uv1)] = match list.as_slice() {
                 [a, b] if a.0 != b.0 => [*a, *b],
                 _ => {
-                    super::witness::event("cover", "triple_point_incomplete_arc"); // @witness(cover.triple_point_incomplete_arc)
+                    witness::event("cover", "triple_point_incomplete_arc"); // @witness(cover.triple_point_incomplete_arc)
                     continue;
                 }
             };
@@ -4381,16 +4358,16 @@ pub(super) fn weld_triple_points_with(
             // Copies that see the crossing on different segments of the arc
             // resolve the stations between them to the crossing.
             let skew = hi - lo > 1;
-            super::witness::event_if("cover", "triple_point_skew", skew); // @witness(cover.triple_point_skew)
+            witness::event_if("cover", "triple_point_skew", skew); // @witness(cover.triple_point_skew)
             let ends = f0_arc.and_then(|arc| Some((*arc.ids.get(lo)?, *arc.ids.get(hi)?)));
             let Some((from, to)) = ends else {
-                super::witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
+                witness::event("cover", "triple_point_copy_mismatch"); // @witness(cover.triple_point_copy_mismatch)
                 continue;
             };
             let mut uv = BTreeMap::new();
             uv.insert(f0, uv0);
             uv.insert(f1, uv1);
-            obligations.push(super::subdivision::Obligation {
+            obligations.push(subdivision::Obligation {
                 from,
                 to,
                 t: 0.5 * (p0 + p1) - lo as f64,
@@ -4402,7 +4379,7 @@ pub(super) fn weld_triple_points_with(
             });
             applied = true;
         }
-        super::witness::event_if("cover", "triple_point_welded", applied); // @witness(cover.triple_point_welded)
+        witness::event_if("cover", "triple_point_welded", applied); // @witness(cover.triple_point_welded)
         if applied {
             welded_members.extend(members.iter().copied());
         }
@@ -4429,7 +4406,7 @@ pub(super) fn weld_triple_points_with(
         };
         let ((a, sa, _), (b, sb, _)) = (crossing.arcs[0], crossing.arcs[1]);
         let (Some(pa), Some(pb)) = (partner_of(a), partner_of(b)) else {
-            super::witness::event("cover", "unwelded_no_partner"); // @witness(cover.unwelded_no_partner)
+            witness::event("cover", "unwelded_no_partner"); // @witness(cover.unwelded_no_partner)
             continue;
         };
         let sine = match (segment_dir(a, sa), segment_dir(b, sb)) {
@@ -4459,8 +4436,8 @@ pub(super) fn weld_triple_points_with(
         } else {
             "unwelded_no_third"
         };
-        super::witness::event("cover", kind); // @witness(cover.unwelded_same_partner_leaf) @witness(cover.unwelded_near_parallel) @witness(cover.unwelded_third_exists) @witness(cover.unwelded_no_third)
-        if kind == "unwelded_third_exists" && crate::boolean::diag::on("LOOK_UNWELDED_TRACE") {
+        witness::event("cover", kind); // @witness(cover.unwelded_same_partner_leaf) @witness(cover.unwelded_near_parallel) @witness(cover.unwelded_third_exists) @witness(cover.unwelded_no_third)
+        if kind == "unwelded_third_exists" && diag::on("LOOK_UNWELDED_TRACE") {
             let mut nearest: Option<(f64, u64, FaceKey2)> = None;
             for (key, arcs) in out.iter() {
                 for arc in arcs {
@@ -4486,7 +4463,7 @@ pub(super) fn weld_triple_points_with(
     }
 
     collect_same_pair_crossings(out, solve, &mut next_id, &mut obligations);
-    super::subdivision::close(out, &mut obligations);
+    subdivision::close(out, &mut obligations);
     if let Some(surfaces) = solve {
         resolve_parallel_same_leaf_crossings(out, surfaces);
     }
@@ -4507,7 +4484,7 @@ fn resolve_parallel_same_leaf_crossings(
     // (0x00d0_0000), so synchronized points read as interior arc points (id_kind == 1)
     // and arcs carrying them still participate in weld/T-junction/unify passes.
     const PARALLEL_ARC_ORDINAL_BASE: u64 = 0x00ca_0000;
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     let mut serial: u64 = 0;
 
     let partner_segment_uv =
@@ -4542,7 +4519,7 @@ fn resolve_parallel_same_leaf_crossings(
                 .push((sa, sb, c.model));
         }
 
-        let mut obligations: Vec<super::subdivision::Obligation> = Vec::new();
+        let mut obligations: Vec<subdivision::Obligation> = Vec::new();
         let mut projection_ok: BTreeMap<(usize, usize, usize, usize), bool> = BTreeMap::new();
         let mut inserted_t: BTreeMap<(usize, usize), Vec<f64>> = BTreeMap::new();
 
@@ -4595,7 +4572,7 @@ fn resolve_parallel_same_leaf_crossings(
                                         target_seg: usize,
                                         seed_uv_face: Option<[f64; 2]>,
                                         c_model: [f64; 3]|
-             -> Option<super::subdivision::Obligation> {
+             -> Option<subdivision::Obligation> {
                 let (Some(&q0), Some(&q1)) = (
                     target_face_arc.points.get(target_seg),
                     target_face_arc.points.get(target_seg + 1),
@@ -4672,7 +4649,7 @@ fn resolve_parallel_same_leaf_crossings(
                     )
                 })?;
 
-                let accept = super::incidence::same_point(&[c_model]).min(tau_in);
+                let accept = same_point(&[c_model]).min(tau_in);
                 if !(res.residual.is_finite() && res.residual <= accept) {
                     return None;
                 }
@@ -4728,7 +4705,7 @@ fn resolve_parallel_same_leaf_crossings(
                 let mut uv_map = BTreeMap::new();
                 uv_map.insert(face, uv_f);
                 uv_map.insert(target_partner_face, uv_p);
-                Some(super::subdivision::Obligation {
+                Some(subdivision::Obligation {
                     from: from_id,
                     to: to_id,
                     t: t_solved,
@@ -4752,7 +4729,7 @@ fn resolve_parallel_same_leaf_crossings(
                 let seg_len = |p: [f64; 3], q: [f64; 3]| {
                     ((q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2) + (q[2] - p[2]).powi(2)).sqrt()
                 };
-                let exact = super::incidence::exact_at(&[c_model]);
+                let exact = incidence::exact_at(&[c_model]);
                 if seg_len(a0, a1) <= 2.0 * exact && seg_len(b0, b1) <= 2.0 * exact {
                     continue;
                 }
@@ -4879,7 +4856,7 @@ fn resolve_parallel_same_leaf_crossings(
         if obligations.is_empty() {
             break;
         }
-        let inserted = super::subdivision::close(out, &mut obligations);
+        let inserted = subdivision::close(out, &mut obligations);
         if inserted == 0 {
             break;
         }
@@ -4895,7 +4872,7 @@ fn collect_same_pair_crossings(
     out: &BTreeMap<FaceKey2, Vec<FaceArc>>,
     surfaces: Option<&BTreeMap<FaceKey2, SharedSurface>>,
     next_id: &mut u64,
-    obligations: &mut Vec<super::subdivision::Obligation>,
+    obligations: &mut Vec<subdivision::Obligation>,
 ) {
     #[derive(Clone)]
     struct PairHit {
@@ -4966,7 +4943,7 @@ fn collect_same_pair_crossings(
             && a0.ids.first() != a0.ids.last()
     };
 
-    let tau_in = crate::boolean::incidence::default_scaled_tau_in();
+    let tau_in = incidence::default_scaled_tau_in();
     // Group traced arcs by unordered face pair (f0 < f1).
     let mut pairs: BTreeSet<(FaceKey2, FaceKey2)> = BTreeSet::new();
     for (&face, arcs) in out {
@@ -5159,7 +5136,7 @@ fn collect_same_pair_crossings(
                         let mut uv = BTreeMap::new();
                         uv.insert(f0, uv0);
                         uv.insert(f1, uv1);
-                        obligations.push(super::subdivision::Obligation {
+                        obligations.push(subdivision::Obligation {
                             from,
                             to,
                             t: 0.5 * (p0 + p1) - lo as f64,
@@ -5170,7 +5147,7 @@ fn collect_same_pair_crossings(
                             replaces: hi - lo > 1,
                         });
                     }
-                    super::witness::event("cover", "pair_self_crossing_welded");
+                    witness::event("cover", "pair_self_crossing_welded");
                 }
             }
         }
@@ -5630,7 +5607,7 @@ mod tests {
     #[test]
     fn unify_coincident_shared_points_bounds_transitive_chain_diameter() {
         let base = [10.0_f64, 0.0, 0.0];
-        let step = 0.75 * crate::boolean::incidence::exact_at(&[base]);
+        let step = 0.75 * incidence::exact_at(&[base]);
         let pts = [
             base,
             [base[0] + step, 0.0, 0.0],
@@ -5712,10 +5689,10 @@ mod tests {
 
     #[test]
     fn drop_coincident_runs_syncs_staggered_concurrent_arcs_within_exact_at() {
-        crate::boolean::incidence::with_optional_model_extent(Some(7.2), || {
+        incidence::with_optional_model_extent(Some(7.2), || {
             let (s_bot, s_top) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
             let lat_gap = 1.0e-15_f64; // H-3: exact coincident junction lateral residual
-            let exact = crate::boolean::incidence::exact_at(&[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]);
+            let exact = incidence::exact_at(&[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]);
             let seed_off = 1.5 * exact;
             let build = |rev: bool| -> BTreeMap<(usize, u32), Vec<FaceArc>> {
                 let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
@@ -5852,7 +5829,7 @@ mod tests {
 
     #[test]
     fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct_under_model_extent() {
-        crate::boolean::incidence::with_optional_model_extent(Some(7.2), || {
+        incidence::with_optional_model_extent(Some(7.2), || {
             let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
             let (s0, s1) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
             let (a1, a2) = (shared_arc_identity(11, 1), shared_arc_identity(11, 2));
@@ -6070,7 +6047,7 @@ mod tests {
 
     #[test]
     fn weld_triple_points_resolves_parallel_thin_wall_chord_crossings() {
-        crate::boolean::incidence::with_optional_model_extent(Some(70.0), || {
+        incidence::with_optional_model_extent(Some(70.0), || {
             let f_cut = (1usize, 0u32);
             let (mut out, surfaces, _, _, _) = thin_wall_cut_fixture();
 
@@ -6087,16 +6064,13 @@ mod tests {
                 "synchronized stations must eliminate spurious UV chord crossings: {:?}",
                 out[&f_cut]
             );
-            assert_eq!(
-                crate::boolean::float_cover::subdivision::arc_copies_disagree(&out, 0).1,
-                0
-            );
+            assert_eq!(subdivision::arc_copies_disagree(&out, 0).1, 0);
             assert!(out[&f_cut][1].ids.iter().all(|&id| id < TRIPLE_POINT_BASE));
             assert!(
                 out[&f_cut]
                     .iter()
                     .flat_map(|arc| arc.ids.iter())
-                    .all(|&id| crate::boolean::identity_census::id_kind(id) != 2),
+                    .all(|&id| identity_census::id_kind(id) != 2),
                 "parallel crossing stations must keep interior arc kind, not spike tip kind 2"
             );
         });
@@ -6104,7 +6078,7 @@ mod tests {
 
     #[test]
     fn unify_face_placements_includes_parallel_crossing_synchronized_arcs() {
-        crate::boolean::incidence::with_optional_model_extent(Some(70.0), || {
+        incidence::with_optional_model_extent(Some(70.0), || {
             let (f_out, f_cut) = ((0usize, 1u32), (1usize, 0u32));
             let (mut out, surfaces, exact_seed_uv, sib_end_uv, sib_end_model) =
                 thin_wall_cut_fixture();
