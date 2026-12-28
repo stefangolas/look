@@ -2043,17 +2043,41 @@ impl StepTrimmedCurve {
         }
     }
 
+    fn trim_ctx(&self, extra_scales: &[f64]) -> Result<ToleranceCtx, StepConvertingError> {
+        let mut scale = 1.0_f64;
+        for coords in [
+            &self.trim_1.point_coordinates,
+            &self.trim_2.point_coordinates,
+        ]
+        .into_iter()
+        .flatten()
+        {
+            let mag = coords.iter().map(|x| x * x).sum::<f64>().sqrt();
+            if mag.is_finite() && mag > scale {
+                scale = mag;
+            }
+        }
+        for &s in extra_scales {
+            if s.is_finite() && s > scale {
+                scale = s;
+            }
+        }
+        Ok(ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value)
+    }
+
     /// Realize a `TRIMMED_CURVE` in 3D.
     ///
     /// The basis is converted whole and the trim selects are resolved in the
     /// basis' own parameterization (conics: radians on the unit conic). A
     /// periodic basis gets the conic wrap rule and refuses a multi-period trim.
     pub fn realize_curve3d(&self) -> Result<Curve3D, StepConvertingError> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let mut curve = match &self.basis_curve {
             CurveAny::Line(line) => {
                 let pnt = Point3::from(&line.pnt);
                 let dir = Vector3::from(&line.dir);
+                let ctx = self.trim_ctx(&[pnt.to_vec().magnitude(), dir.magnitude()])?;
                 let (t0, t1) = self.resolve_pair(
                     &ctx,
                     |point| {
@@ -2078,6 +2102,7 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a circle placement".to_string())?;
+                    let ctx = self.trim_ctx(&[mat[3].truncate().magnitude(), circle.radius])?;
                     let (t0, mut t1) = self.resolve_pair(
                         &ctx,
                         |point| {
@@ -2111,6 +2136,11 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert an ellipse placement".to_string())?;
+                    let ctx = self.trim_ctx(&[
+                        mat[3].truncate().magnitude(),
+                        ellipse.semi_axis_1,
+                        ellipse.semi_axis_2,
+                    ])?;
                     let (t0, mut t1) = self.resolve_pair(
                         &ctx,
                         |point| {
@@ -2144,6 +2174,11 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a hyperbola placement".to_string())?;
+                    let ctx = self.trim_ctx(&[
+                        mat[3].truncate().magnitude(),
+                        hyperbola.semi_axis,
+                        hyperbola.semi_imag_axis,
+                    ])?;
                     let (t0, t1) = self.resolve_pair(
                         &ctx,
                         |point| {
@@ -2163,6 +2198,8 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a parabola placement".to_string())?;
+                    let ctx =
+                        self.trim_ctx(&[mat[3].truncate().magnitude(), parabola.focal_dist])?;
                     let (t0, t1) = self.resolve_pair(
                         &ctx,
                         |point| {
@@ -2192,11 +2229,11 @@ impl StepTrimmedCurve {
 
     /// Realize a `TRIMMED_CURVE` in 2D.
     pub fn realize_curve2d(&self) -> Result<Curve2D, StepConvertingError> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let mut curve = match &self.basis_curve {
             CurveAny::Line(line) => {
                 let pnt = Point2::from(&line.pnt);
                 let dir = Vector2::from(&line.dir);
+                let ctx = self.trim_ctx(&[pnt.to_vec().magnitude(), dir.magnitude()])?;
                 let (t0, t1) = self.resolve_pair_2d(
                     &ctx,
                     |point| {
@@ -2218,6 +2255,7 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a circle placement".to_string())?;
+                    let ctx = self.trim_ctx(&[mat[2].truncate().magnitude(), circle.radius])?;
                     let (t0, mut t1) = self.resolve_pair_2d(
                         &ctx,
                         |point| {
@@ -2247,6 +2285,11 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert an ellipse placement".to_string())?;
+                    let ctx = self.trim_ctx(&[
+                        mat[2].truncate().magnitude(),
+                        ellipse.semi_axis_1,
+                        ellipse.semi_axis_2,
+                    ])?;
                     let (t0, mut t1) = self.resolve_pair_2d(
                         &ctx,
                         |point| {
@@ -2279,6 +2322,11 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a hyperbola placement".to_string())?;
+                    let ctx = self.trim_ctx(&[
+                        mat[2].truncate().magnitude(),
+                        hyperbola.semi_axis,
+                        hyperbola.semi_imag_axis,
+                    ])?;
                     let (t0, t1) = self.resolve_pair_2d(
                         &ctx,
                         |point| {
@@ -2298,6 +2346,8 @@ impl StepTrimmedCurve {
                     let inv_mat = mat
                         .invert()
                         .ok_or_else(|| "failed to invert a parabola placement".to_string())?;
+                    let ctx =
+                        self.trim_ctx(&[mat[2].truncate().magnitude(), parabola.focal_dist])?;
                     let (t0, t1) = self.resolve_pair_2d(
                         &ctx,
                         |point| {
@@ -2465,7 +2515,9 @@ impl<P: for<'a> From<&'a CartesianPoint>> TryFrom<&BSplineCurveWithKnots> for BS
     type Error = StepConvertingError;
     #[inline(always)]
     fn try_from(curve: &BSplineCurveWithKnots) -> Result<Self, StepConvertingError> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value;
         let knots = curve.knots.clone();
         let multi = curve
             .knot_multiplicities
@@ -3393,7 +3445,9 @@ impl TryFrom<&BSplineSurfaceWithKnots> for BSplineSurface<Point3> {
 
         let u_degree = surface.u_degree as usize;
         let u_ctrl_count = ctrls.len();
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value;
         let mut u_kv = ValidatedKnotVector::validate(
             uknots.clone(),
             umulti.clone(),
@@ -3818,7 +3872,9 @@ impl EdgeCurve {
         q: Point2,
         same_sense: bool,
     ) -> Result<Curve2D, StepConvertingError> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value;
         let mut curve = match curve {
             CurveAny::Line(line) => {
                 let line = truck::Line::<Point2>::from(line.as_ref());
@@ -3937,7 +3993,14 @@ impl EdgeCurve {
             true => (p, q),
             false => (q, p),
         };
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = [p, q]
+            .into_iter()
+            .map(|pt| pt.to_vec().magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value;
         // OCCT-HIGH-ROI-CLUSTER-001 C2: the converted curve must reconcile with
         // the two vertex positions. A folded-anchor realization puts its
         // endpoint on the wrong side of a seam, at a residual on the order of
@@ -4037,7 +4100,14 @@ impl EdgeCurve {
         q: Point3,
         same_sense: bool,
     ) -> Result<Curve3D, StepConvertingError> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = [p, q]
+            .into_iter()
+            .map(|pt| pt.to_vec().magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .map_err(|e| format!("ToleranceCtx refused: {e:?}"))?
+            .value;
         let mut curve = match curve {
             CurveAny::Line(_) => Curve3D::Line(Line(p, q)),
             CurveAny::BoundedCurve(b) => b.as_ref().try_into()?,

@@ -34,7 +34,10 @@ impl out::StepSurface for Processor<DegenerateTorus, Matrix4> {
 
 impl out::DisplayByStep for Processor<DegenerateTorus, Matrix4> {
     fn fmt(&self, idx: usize, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return Err(std::fmt::Error);
+        };
+        let ctx = ctx.value;
         let carrier = self.entity();
         let torus = carrier.inner();
         let transform = self.transform();
