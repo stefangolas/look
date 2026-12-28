@@ -33,6 +33,8 @@ use truck_certified::formal::planar_holes::{
 };
 use truck_geometry::prelude::Point2;
 
+use super::geomap::dist3;
+
 use super::nary::{
     assembled_carriers, CarrierId, CarrierProjection, FaceProvenance, Fragments, LeafBoundary,
     LeafFaceInput, LeafSolid, Selected,
@@ -807,8 +809,4 @@ fn signed_area_2d(poly: &[[f64; 2]]) -> f64 {
 
 fn dist2d(a: [f64; 2], b: [f64; 2]) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
-}
-
-fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }

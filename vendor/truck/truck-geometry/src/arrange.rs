@@ -124,6 +124,8 @@ const POLY_SAMPLES: usize = 16;
 /// `Result<T>` (whose error is `Error`) shadowing the standard two-parameter
 /// form.
 type S1Result<T> = std::result::Result<T, Refusal>;
+type CarrierContacts = Vec<(f64, f64, Point3)>;
+type CycleWalks = Vec<Vec<usize>>;
 
 /// The typed refusal of the profile arrangement entry.
 ///
@@ -1548,11 +1550,11 @@ fn f64_bits(x: f64) -> u64 {
 /// parameter). A contact the predicates cannot certify — a non-dyadic
 /// crossing parameter or an overlapping collinear pair — is a typed refusal,
 /// never a guess (H-6).
-fn swap_contacts(contacts: Vec<(f64, f64, Point3)>) -> Vec<(f64, f64, Point3)> {
+fn swap_contacts(contacts: CarrierContacts) -> CarrierContacts {
     contacts.into_iter().map(|(t, u, p)| (u, t, p)).collect()
 }
 
-fn intersect(a: &Carrier2D, b: &Carrier2D) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn intersect(a: &Carrier2D, b: &Carrier2D) -> S1Result<CarrierContacts> {
     match (a, b) {
         (Carrier2D::Line(l1), Carrier2D::Line(l2)) => line_line_intersection(*l1, *l2),
         (Carrier2D::Line(l), Carrier2D::Circle(c)) => line_circle_intersection(*l, c),
@@ -1579,7 +1581,7 @@ fn intersect_with_mode(
     a: &Carrier2D,
     b: &Carrier2D,
     allow_float: bool,
-) -> S1Result<(Vec<(f64, f64, Point3)>, bool)> {
+) -> S1Result<(CarrierContacts, bool)> {
     match intersect(a, b) {
         Ok(contacts) => Ok((contacts, false)),
         Err(err @ Refusal::NumericallyUnresolved { .. }) if allow_float => {
@@ -1600,7 +1602,7 @@ fn intersect_with_mode(
 
 /// Floating-point line/line intersection used by `arrange_float` after exact
 /// `orient2d` signs determine crossing vs collinearity.
-fn float_line_line(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn float_line_line(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<CarrierContacts> {
     let o1 = sign_of(orient2d(l1.0, l1.1, l2.0))?;
     let o2 = sign_of(orient2d(l1.0, l1.1, l2.1))?;
     let o3 = sign_of(orient2d(l2.0, l2.1, l1.0))?;
@@ -1673,10 +1675,7 @@ fn float_line_line(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f64
 }
 
 /// Floating-point line/circle intersection fallback used by `arrange_float`.
-fn float_line_circle(
-    line: Line<Point2>,
-    circle: &CircleCarrier,
-) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn float_line_circle(line: Line<Point2>, circle: &CircleCarrier) -> S1Result<CarrierContacts> {
     let Line(a, b) = line;
     let r = b - a;
     let dd = r.dot(r);
@@ -1710,10 +1709,7 @@ fn float_line_circle(
 }
 
 /// Floating-point circle/circle intersection fallback used by `arrange_float`.
-fn float_circle_circle(
-    c1: &CircleCarrier,
-    c2: &CircleCarrier,
-) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn float_circle_circle(c1: &CircleCarrier, c2: &CircleCarrier) -> S1Result<CarrierContacts> {
     let n = c2.center - c1.center;
     let a = n.dot(n);
     if !a.is_finite() {
@@ -1765,7 +1761,7 @@ fn interior_param(c: &Carrier2D, t: f64) -> bool {
 /// Line/Line: the crossing decision from `orient2d` (the four endpoint
 /// configurations), the parameters and point from Cramer's rule in scaled
 /// integer arithmetic. Collinear interval overlap is `Err(Refusal::Empty)`.
-fn line_line_intersection(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn line_line_intersection(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<CarrierContacts> {
     let da = d2_result(D2::from_point2(l1.0))?;
     let db = d2_result(D2::from_point2(l1.1))?;
     let dc = d2_result(D2::from_point2(l2.0))?;
@@ -1820,7 +1816,7 @@ fn cramer_params(da: &D2, r: &D2, q: &D2, s: &D2, denom: &Dyad) -> S1Result<(f64
 
 /// Collinear segments: a positive-length overlap is the S5.3 2-D overlap case,
 /// refused as `Empty`; otherwise no vertex is added.
-fn collinear_overlap(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn collinear_overlap(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<CarrierContacts> {
     let Line(a, b) = l1;
     let da = d2_result(D2::from_point2(a))?;
     let db = d2_result(D2::from_point2(b))?;
@@ -1849,7 +1845,7 @@ fn collinear_overlap(l1: Line<Point2>, l2: Line<Point2>) -> S1Result<Vec<(f64, f
 fn line_circle_intersection(
     line: Line<Point2>,
     circle: &CircleCarrier,
-) -> S1Result<Vec<(f64, f64, Point3)>> {
+) -> S1Result<CarrierContacts> {
     let Line(a, b) = line;
     let da = d2_result(D2::from_point2(a))?;
     let db = d2_result(D2::from_point2(b))?;
@@ -1909,10 +1905,7 @@ fn line_point(da: &D2, r: &D2, num_t: &Dyad, denom: &Dyad) -> S1Result<Point2> {
 
 /// Circle/Circle via the radical axis. Coincident circles are refused as
 /// `Empty`; the roots are exact when the discriminant is a perfect square.
-fn circle_circle_intersection(
-    c1: &CircleCarrier,
-    c2: &CircleCarrier,
-) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn circle_circle_intersection(c1: &CircleCarrier, c2: &CircleCarrier) -> S1Result<CarrierContacts> {
     let d1 = d2_result(D2::from_point2(c1.center))?;
     let d2 = d2_result(D2::from_point2(c2.center))?;
     let n = d2_result(d2.sub(&d1))?;
@@ -2074,10 +2067,7 @@ fn contradiction() -> Refusal {
 /// Traces the face walks: open boundary walks start at degree-1-origin
 /// half-edges and terminate at `NO_NEXT`; the remaining half-edges form closed
 /// face cycles.
-fn trace_faces(
-    vertices: &[ArrVertex],
-    half_edges: &[ArrHalfEdge],
-) -> (Vec<Vec<usize>>, Vec<Vec<usize>>) {
+fn trace_faces(vertices: &[ArrVertex], half_edges: &[ArrHalfEdge]) -> (CycleWalks, CycleWalks) {
     let mut visited = vec![false; half_edges.len()];
     let mut closed = Vec::new();
     let mut open = Vec::new();
@@ -2257,7 +2247,7 @@ fn nest_cycles(
     merged: &[Vec<usize>],
     half_edges: &[ArrHalfEdge],
     carriers: &[Carrier2D],
-) -> (Vec<Vec<usize>>, Vec<usize>) {
+) -> (CycleWalks, Vec<usize>) {
     let n = merged.len();
     let mut parent = vec![None; n];
     let sizes: Vec<f64> = (0..n)
@@ -2755,8 +2745,8 @@ fn sort_contacts(out: &mut [(f64, f64, Point3)]) {
 
 /// Removes exact duplicate contacts after sorting (a contact on a shared
 /// sample vertex is reported once per adjacent segment).
-fn dedup_contacts(out: &mut Vec<(f64, f64, Point3)>) {
-    let mut kept: Vec<(f64, f64, Point3)> = Vec::new();
+fn dedup_contacts(out: &mut CarrierContacts) {
+    let mut kept: CarrierContacts = Vec::new();
     for c in out.drain(..) {
         let dup = kept
             .last()
@@ -2773,7 +2763,7 @@ fn dedup_contacts(out: &mut Vec<(f64, f64, Point3)>) {
 /// `l`: `(parameter on l, global chart parameter, point)`. Every segment pair
 /// is decided by the landed exact line/line sign test; the chart parameter is
 /// the dyadic `segment index + local parameter` (H-3).
-fn chart_line_contacts(ch: &ChartCurve, l: Line<Point2>) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn chart_line_contacts(ch: &ChartCurve, l: Line<Point2>) -> S1Result<CarrierContacts> {
     let mut out = Vec::new();
     for (k, seg) in ch.segments().iter().enumerate() {
         for (t, u, pt) in line_line_intersection(l, *seg)? {
@@ -2789,10 +2779,7 @@ fn chart_line_contacts(ch: &ChartCurve, l: Line<Point2>) -> S1Result<Vec<(f64, f
 /// `circle`: `(circle parameter, global chart parameter, point)`. Roots off a
 /// segment's own span are dropped; a vertex contact is reported once after
 /// dedup.
-fn chart_circle_contacts(
-    ch: &ChartCurve,
-    circle: &CircleCarrier,
-) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn chart_circle_contacts(ch: &ChartCurve, circle: &CircleCarrier) -> S1Result<CarrierContacts> {
     let mut out = Vec::new();
     for (k, seg) in ch.segments().iter().enumerate() {
         for (t_seg, u_circ, pt) in line_circle_intersection(*seg, circle)? {
@@ -2808,7 +2795,7 @@ fn chart_circle_contacts(
 
 /// Certified contacts between two chart carriers: `(global parameter on a,
 /// global parameter on b, point)`.
-fn chart_chart_contacts(a: &ChartCurve, b: &ChartCurve) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn chart_chart_contacts(a: &ChartCurve, b: &ChartCurve) -> S1Result<CarrierContacts> {
     let segs_a = a.segments();
     let segs_b = b.segments();
     let mut out = Vec::new();
@@ -2830,7 +2817,7 @@ fn chart_chart_contacts(a: &ChartCurve, b: &ChartCurve) -> S1Result<Vec<(f64, f6
 /// segments share a corner vertex (a chain's own angle, never a
 /// self-crossing); for a closed ring the first/last segments share the seam
 /// vertex and are likewise excluded.
-fn chart_self_contacts(c: &ChartCurve) -> S1Result<Vec<(f64, f64, Point3)>> {
+fn chart_self_contacts(c: &ChartCurve) -> S1Result<CarrierContacts> {
     let segs = c.segments();
     let n = segs.len();
     let mut out = Vec::new();

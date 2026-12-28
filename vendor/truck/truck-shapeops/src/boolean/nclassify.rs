@@ -670,9 +670,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 // surface is decided by the neighbour vote rather than rays.
                 // When both owner and partner are all-planar, there is zero
                 // chord sag, so the exact surface band suffices.
-                let other_extent = enclosures[other]
-                    .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
-                    .unwrap_or(1.0);
+                let other_extent = enclosure_extent(&enclosures, other);
                 let exact_band = super::incidence::ExactBand::from_span(other_extent)
                     .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[sample]));
                 let both_planar = planar_leaves[*owner] && planar_leaves[other];
@@ -898,9 +896,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     if other == *owner || labels[fragment][other].is_some() {
                         continue;
                     }
-                    let extent = enclosures[other]
-                        .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
-                        .unwrap_or(1.0);
+                    let extent = enclosure_extent(&enclosures, other);
                     let tier2_clearance = tier2_clearance(
                         extent,
                         super::incidence::ArithmeticBound::of_coords(&[sample]),
@@ -1656,6 +1652,16 @@ pub(crate) fn leaf_enclosure(leaf: &LeafSolid) -> Option<[[f64; 3]; 2]> {
         });
     }
     enclosure
+}
+
+/// Maximum axis extent of one leaf enclosure box (fallback `1.0` when absent).
+fn enclosure_extent(enclosures: &[Option<[[f64; 3]; 2]>], leaf: usize) -> f64 {
+    enclosures
+        .get(leaf)
+        .copied()
+        .flatten()
+        .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
+        .unwrap_or(1.0)
 }
 
 /// Strict axis-aligned separation: every point of one box is outside the other.

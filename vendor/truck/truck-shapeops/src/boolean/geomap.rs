@@ -2508,6 +2508,11 @@ fn point_triangle_distance(point: Point, a: Point, b: Point, c: Point) -> f64 {
     minimum
 }
 
+#[inline]
+pub(crate) fn dist3(a: Point, b: Point) -> f64 {
+    distance(a, b)
+}
+
 pub(crate) fn point_segment_distance(point: Point, a: Point, b: Point) -> f64 {
     let ab = sub(b, a);
     let length2 = dot(ab, ab);
