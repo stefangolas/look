@@ -2517,7 +2517,23 @@ mod tests {
     use super::*;
     use crate::boolean::nary::{FaceIncidencePair, FaceRef, LeafBoundary, LeafSolid, RationalNet};
 
-    fn quad_boundary(spline: bool) -> LeafBoundary {
+    trait TestResultExt<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String>;
+    }
+
+    impl<T> TestResultExt<T> for Option<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestResultExt<T> for Result<T, E> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
+        }
+    }
+
+    fn quad_boundary(spline: bool) -> Result<LeafBoundary, String> {
         let vertices = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -2552,20 +2568,20 @@ mod tests {
                 (vec![3, 0, 4, 7], vec![CarrierClass::Line; 4]),
             ],
         )
-        .expect("the cube is closed and oriented")
+        .or_fail("the cube is closed and oriented")
     }
 
-    fn quad_leaf(spline: bool) -> LeafSolid {
-        LeafSolid::from_boundary(1, quad_boundary(spline))
+    fn quad_leaf(spline: bool) -> Result<LeafSolid, String> {
+        Ok(LeafSolid::from_boundary(1, quad_boundary(spline)?))
     }
 
     /// The spline quad with a carried degree-`(2, 2)` rational net whose centre
     /// control point is raised to `z = 1`. The corner controls are the authored
     /// loop corners, so the net is the patch R1 authored, not a loop resample.
-    fn quad_leaf_with_net() -> LeafSolid {
-        let plain = quad_boundary(true);
+    fn quad_leaf_with_net() -> Result<LeafSolid, String> {
+        let plain = quad_boundary(true)?;
         let vertices = plain.vertices().to_vec();
-        let face = plain.faces().first().expect("face 0");
+        let face = plain.faces().first().or_fail("face 0")?;
         let corner = |index: usize| vertices[face.loop_()[index]];
         let mid = |a: [f64; 3], b: [f64; 3]| {
             [
@@ -2594,7 +2610,7 @@ mod tests {
             vec![1.0; 9],
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("a raised unit-weight net admits");
+        .or_fail("a raised unit-weight net admits")?;
         let faces = plain
             .faces()
             .iter()
@@ -2608,89 +2624,93 @@ mod tests {
             })
             .collect();
         let boundary = LeafBoundary::from_parts_with_nets(vertices, faces)
-            .expect("the authored net rides the closed boundary");
-        LeafSolid::from_boundary(1, boundary)
+            .or_fail("the authored net rides the closed boundary")?;
+        Ok(LeafSolid::from_boundary(1, boundary))
     }
 
     #[test]
-    fn the_seam_patch_is_the_bilinear_control_net() {
-        let leaf = quad_leaf(true);
+    fn the_seam_patch_is_the_bilinear_control_net() -> Result<(), String> {
+        let leaf = quad_leaf(true)?;
         let carrier = BSplineCarrier;
         let face = FaceRef::new(0, 0);
         assert_eq!(
-            carrier.eval(&leaf, face, [0.0, 0.0]).expect("corner"),
+            carrier.eval(&leaf, face, [0.0, 0.0]).or_fail("corner")?,
             [0.0, 0.0, 0.0]
         );
         assert_eq!(
-            carrier.eval(&leaf, face, [1.0, 0.0]).expect("corner"),
+            carrier.eval(&leaf, face, [1.0, 0.0]).or_fail("corner")?,
             [0.0, 1.0, 0.0]
         );
         assert_eq!(
-            carrier.eval(&leaf, face, [0.0, 1.0]).expect("corner"),
+            carrier.eval(&leaf, face, [0.0, 1.0]).or_fail("corner")?,
             [1.0, 0.0, 0.0]
         );
         assert_eq!(
-            carrier.eval(&leaf, face, [1.0, 1.0]).expect("corner"),
+            carrier.eval(&leaf, face, [1.0, 1.0]).or_fail("corner")?,
             [1.0, 1.0, 0.0]
         );
+        Ok(())
     }
 
     #[test]
-    fn the_carrier_evaluates_the_authored_net_not_the_loop_bilinear() {
-        let leaf = quad_leaf_with_net();
+    fn the_carrier_evaluates_the_authored_net_not_the_loop_bilinear() -> Result<(), String> {
+        let leaf = quad_leaf_with_net()?;
         let carrier = BSplineCarrier;
         let face = FaceRef::new(0, 0);
         // The legacy loop bilinear is flat at z = 0; the carried net raises its
         // centre control point, so the two agree at the corners and differ at
         // the patch centre.
         assert_eq!(
-            carrier.eval(&leaf, face, [0.0, 0.0]).expect("corner"),
+            carrier.eval(&leaf, face, [0.0, 0.0]).or_fail("corner")?,
             [0.0, 0.0, 0.0]
         );
-        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).expect("centre");
+        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).or_fail("centre")?;
         assert!(
             (centre[2] - 0.25).abs() < 1.0e-12,
             "the carried quadratic net is the evaluated geometry: {centre:?}"
         );
-        let legacy = quad_leaf(true);
+        let legacy = quad_leaf(true)?;
         let flat = carrier
             .eval(&legacy, face, [0.5, 0.5])
-            .expect("legacy centre");
+            .or_fail("legacy centre")?;
         assert_eq!(flat[2], 0.0, "the loop bilinear stays flat");
+        Ok(())
     }
 
     #[test]
-    fn the_jet_is_the_bilinear_derivative() {
-        let leaf = quad_leaf(true);
+    fn the_jet_is_the_bilinear_derivative() -> Result<(), String> {
+        let leaf = quad_leaf(true)?;
         let carrier = BSplineCarrier;
         let jet = carrier
             .jet(&leaf, FaceRef::new(0, 0), [0.25, 0.75])
-            .expect("jet");
+            .or_fail("jet")?;
         assert_eq!(jet.du(), [0.0, 1.0, 0.0]);
         assert_eq!(jet.dv(), [1.0, 0.0, 0.0]);
+        Ok(())
     }
 
     #[test]
-    fn the_enclosure_contains_the_evaluated_image() {
-        let leaf = quad_leaf(true);
+    fn the_enclosure_contains_the_evaluated_image() -> Result<(), String> {
+        let leaf = quad_leaf(true)?;
         let carrier = BSplineCarrier;
         let face = FaceRef::new(0, 0);
         let box_ = carrier
             .enclose(&leaf, face, [[0.25, 0.25], [0.75, 0.75]])
-            .expect("enclosure");
+            .or_fail("enclosure")?;
         for u in [0.25, 0.5, 0.75] {
             for v in [0.25, 0.5, 0.75] {
-                let point = carrier.eval(&leaf, face, [u, v]).expect("sample");
+                let point = carrier.eval(&leaf, face, [u, v]).or_fail("sample")?;
                 for axis in 0..3 {
                     assert!(point[axis] >= box_[0][axis]);
                     assert!(point[axis] <= box_[1][axis]);
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn the_interval_restriction_contains_values_on_the_cell_edges() {
+    fn the_interval_restriction_contains_values_on_the_cell_edges() -> Result<(), String> {
         let patch = RationalPatch::new(
             vec![
                 [-500.0, 50.0, 650.0],
@@ -2706,7 +2726,7 @@ mod tests {
             3,
             1,
         )
-        .expect("the patch admits");
+        .or_fail("the patch admits")?;
         let cells = [
             ([0.749999925, 0.9999999], [0.375, 0.5]),
             ([0.0, 0.9999999], [0.0, 1.0]),
@@ -2715,7 +2735,7 @@ mod tests {
         for (u, v) in cells {
             let values = patch
                 .interval_restricted_values(u, v)
-                .expect("the interval restriction evaluates");
+                .or_fail("the interval restriction evaluates")?;
             let mut low = [f64::INFINITY; 3];
             let mut high = [f64::NEG_INFINITY; 3];
             for (i, row) in values[0].iter().enumerate() {
@@ -2724,7 +2744,7 @@ mod tests {
                     assert!(weight[0] > 0.0);
                     for axis in 0..3 {
                         let value =
-                            iv_div(values[axis][i][j], weight).expect("the weight is positive");
+                            iv_div(values[axis][i][j], weight).or_fail("the weight is positive")?;
                         low[axis] = low[axis].min(value[0]);
                         high[axis] = high[axis].max(value[1]);
                     }
@@ -2732,7 +2752,7 @@ mod tests {
             }
             for uu in [u[0], 0.5 * (u[0] + u[1]), u[1]] {
                 for vv in [v[0], 0.5 * (v[0] + v[1]), v[1]] {
-                    let point = patch.eval(uu, vv).expect("the patch evaluates");
+                    let point = patch.eval(uu, vv).or_fail("the patch evaluates")?;
                     for axis in 0..3 {
                         assert!(
                             low[axis] <= point[axis] && point[axis] <= high[axis],
@@ -2743,10 +2763,11 @@ mod tests {
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn the_restricted_net_hull_excludes_where_the_natural_extension_cannot() {
+    fn the_restricted_net_hull_excludes_where_the_natural_extension_cannot() -> Result<(), String> {
         // A cubic in `u` whose control ordinates are [-1000, 3000, 3000, -1000]
         // and a constant right patch at x = 0. Over u in [0.25, 0.75] the left
         // curve is strictly positive, but the natural Bernstein-basis extension
@@ -2767,7 +2788,7 @@ mod tests {
             3,
             1,
         )
-        .expect("the left patch admits");
+        .or_fail("the left patch admits")?;
         let right = RationalPatch::new(
             vec![
                 [0.0, 0.0, 0.0],
@@ -2783,7 +2804,7 @@ mod tests {
             3,
             1,
         )
-        .expect("the right patch admits");
+        .or_fail("the right patch admits")?;
         let system = PairExclusionSystem { left, right };
         let cell = [[0.25, 0.75], [0.0, 1.0], [0.25, 0.75], [0.0, 1.0]];
         let (_, natural) = interval_jacobian(
@@ -2794,32 +2815,34 @@ mod tests {
             cell[2],
             cell[3],
         )
-        .expect("the natural extension evaluates");
+        .or_fail("the natural extension evaluates")?;
         assert!(
             natural.iter().all(|component| iv_contains_zero(*component)),
             "the natural-basis extension cannot exclude this cell: {natural:?}"
         );
         let witness = system
             .bernstein(cell)
-            .expect("the restricted-net hull excludes the cell");
+            .or_fail("the restricted-net hull excludes the cell")?;
         assert!(witness.lower_bound() > 0.0);
         assert!(witness.sign() != 0);
+        Ok(())
     }
 
     #[test]
-    fn a_non_spline_face_still_carries_the_not_built_link() {
-        let leaf = quad_leaf(false);
+    fn a_non_spline_face_still_carries_the_not_built_link() -> Result<(), String> {
+        let leaf = quad_leaf(false)?;
         let cause = BSplineCarrier
             .eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5])
             .expect_err("a line face is not this carrier's input");
         assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
         assert_eq!(cause.backing(), Backing::NotBuilt);
+        Ok(())
     }
 
     #[test]
-    fn a_disjoint_pair_is_certified_refuted() {
-        let left = quad_leaf(true);
-        let mut shifted = quad_boundary(true);
+    fn a_disjoint_pair_is_certified_refuted() -> Result<(), String> {
+        let left = quad_leaf(true)?;
+        let mut shifted = quad_boundary(true)?;
         let mut vertices = shifted.vertices().to_vec();
         for vertex in &mut vertices {
             vertex[0] += 10.0;
@@ -2832,15 +2855,16 @@ mod tests {
                 .map(|face| (face.loop_().to_vec(), face.carriers().to_vec()))
                 .collect(),
         )
-        .expect("the shifted cube is closed");
+        .or_fail("the shifted cube is closed")?;
         let right = LeafSolid::from_boundary(2, shifted);
         let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(1, 0));
         let verdict = BSplineCarrier.invert(&[left, right], pair, &IntersectionCover::default());
         assert!(matches!(verdict, ClaimVerdict::Refuted(_)));
+        Ok(())
     }
 
     #[test]
-    fn a_transverse_crossing_certifies_a_chart() {
+    fn a_transverse_crossing_certifies_a_chart() -> Result<(), String> {
         let left = RationalPatch::new(
             vec![
                 [0.0, 0.0, 0.5],
@@ -2852,7 +2876,7 @@ mod tests {
             1,
             1,
         )
-        .expect("the horizontal patch admits");
+        .or_fail("the horizontal patch admits")?;
         let right = RationalPatch::new(
             vec![
                 [0.5, 0.0, 0.0],
@@ -2864,9 +2888,9 @@ mod tests {
             1,
             1,
         )
-        .expect("the vertical patch admits");
-        let charts =
-            certify_intersection_with(&left, &right, true, true).expect("the crossing certifies");
+        .or_fail("the vertical patch admits")?;
+        let charts = certify_intersection_with(&left, &right, true, true)
+            .or_fail("the crossing certifies")?;
         assert!(!charts.is_empty());
         let upgraded = charts.graph_cell_count();
         eprintln!(
@@ -2879,28 +2903,31 @@ mod tests {
         );
         for cell in charts.cells() {
             crate::boolean::cert_check::check_graph_cell(cell)
-                .expect("the carrier's graph cell satisfies check_graph");
+                .or_fail("the carrier's graph cell satisfies check_graph")?;
         }
         let again = certify_intersection_with(&left, &right, true, true)
-            .expect("the crossing certifies again");
+            .or_fail("the crossing certifies again")?;
         assert_eq!(charts, again, "two runs carry identical GraphCells (G11)");
+        Ok(())
     }
 
     #[test]
-    fn rational_admission_normalizes_negative_weights() {
+    fn rational_admission_normalizes_negative_weights() -> Result<(), String> {
         let points = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
             [1.0, 1.0, 0.0],
         ];
-        let positive = RationalPatch::new(points.clone(), vec![1.0; 4], 1, 1).expect("admitted");
-        let negative = RationalPatch::new(points, vec![-1.0; 4], 1, 1).expect("normalized");
+        let positive =
+            RationalPatch::new(points.clone(), vec![1.0; 4], 1, 1).or_fail("admitted")?;
+        let negative = RationalPatch::new(points, vec![-1.0; 4], 1, 1).or_fail("normalized")?;
         assert_eq!(
-            positive.eval(0.25, 0.6).expect("point"),
-            negative.eval(0.25, 0.6).expect("point")
+            positive.eval(0.25, 0.6).or_fail("point")?,
+            negative.eval(0.25, 0.6).or_fail("point")?
         );
         assert!(negative.denominator_margin() > 0.0);
+        Ok(())
     }
 
     #[test]
@@ -2950,7 +2977,7 @@ mod tests {
 
     /// A bilinear patch over the unit square in x, y with the given corner
     /// heights (corners in (0,0), (1,0), (0,1), (1,1) order).
-    fn sheet(heights: [f64; 4]) -> RationalPatch {
+    fn sheet(heights: [f64; 4]) -> Result<RationalPatch, String> {
         RationalPatch::new(
             vec![
                 [0.0, 0.0, heights[0]],
@@ -2962,7 +2989,7 @@ mod tests {
             1,
             1,
         )
-        .expect("bilinear sheet")
+        .or_fail("bilinear sheet")
     }
 
     /// Two parallel tilted sheets 0.5 apart in z have overlapping whole
@@ -2970,26 +2997,27 @@ mod tests {
     /// by subdivision; crossing sheets and tolerance-coincident sheets are
     /// never proven apart.
     #[test]
-    fn subdivision_separates_only_pairs_that_do_not_meet() {
-        let low = sheet([0.0, 1.0, 1.0, 2.0]);
-        let high = sheet([0.5, 1.5, 1.5, 2.5]);
-        let low_box = low.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
-        let high_box = high.enclose(0.0, 1.0, 0.0, 1.0).expect("box");
+    fn subdivision_separates_only_pairs_that_do_not_meet() -> Result<(), String> {
+        let low = sheet([0.0, 1.0, 1.0, 2.0])?;
+        let high = sheet([0.5, 1.5, 1.5, 2.5])?;
+        let low_box = low.enclose(0.0, 1.0, 0.0, 1.0).or_fail("box")?;
+        let high_box = high.enclose(0.0, 1.0, 0.0, 1.0).or_fail("box")?;
         assert!((0..3)
             .all(|axis| low_box[0][axis] <= high_box[1][axis]
                 && high_box[0][axis] <= low_box[1][axis]));
         assert!(subdivision_separates(&low, &high));
         assert!(subdivision_separates(&high, &low));
 
-        let flat = sheet([0.5, 0.5, 0.5, 0.5]);
-        let ramp = sheet([0.0, 1.0, 0.0, 1.0]);
+        let flat = sheet([0.5, 0.5, 0.5, 0.5])?;
+        let ramp = sheet([0.0, 1.0, 0.0, 1.0])?;
         assert!(!subdivision_separates(&flat, &ramp));
 
-        let glued = sheet([1.0e-9, 1.0 + 1.0e-9, 1.0 + 1.0e-9, 2.0 + 1.0e-9]);
+        let glued = sheet([1.0e-9, 1.0 + 1.0e-9, 1.0 + 1.0e-9, 2.0 + 1.0e-9])?; // H-3: unit-test coincidence band
         assert!(!subdivision_separates(&low, &glued));
 
-        let verdict = certify_intersection(&low, &high).expect("separated pair is decided");
+        let verdict = certify_intersection(&low, &high).or_fail("separated pair is decided")?;
         assert!(verdict.is_empty());
+        Ok(())
     }
 
     #[test]

@@ -895,7 +895,7 @@ mod tests {
     }
 
     #[test]
-    fn a_union_tessellates_its_untouched_cylinder_like_the_cylinder_alone() {
+    fn a_union_tessellates_its_untouched_cylinder_like_the_cylinder_alone() -> Result<(), String> {
         // The box does not touch the cylinder, so every cylinder face reaches
         // the result whole. Each must still be refined on its source surface,
         // not triangulated from its corners.
@@ -903,10 +903,12 @@ mod tests {
         let tree: TreeNode = serde_json::from_str(&format!(
             r#"{{"boolean": {{"a": {cylinder}, "b": {{"part": {{"solid": {{"kind": "box", "length": 1, "width": 1, "height": 1}}, "x": 100, "y": 0, "z": 0}}}}, "mode": "union"}}}}"#
         ))
-        .expect("tree");
-        let set = crate::realize::realize_tree(&tree).expect("the union builds");
+        .map_err(|err| format!("tree: {err:?}"))?;
+        let set = crate::realize::realize_tree(&tree)
+            .map_err(|err| format!("the union builds: {err:?}"))?;
         let realized = set.members()[0].realized();
-        let (mesh, report) = realized_to_glb_mesh_with_tol(realized, Some(1.0e-2)).expect("a mesh");
+        let (mesh, report) = realized_to_glb_mesh_with_tol(realized, Some(1.0e-2)) // H-3: unit-test tolerance
+            .map_err(|err| format!("a mesh: {err:?}"))?;
         assert_eq!(report.unrefined_curved_faces, 0);
         assert!(report.curved_faces > 0);
         let exact = std::f64::consts::PI * 13.0 * 13.0 * 104.0 + 1.0;
@@ -915,6 +917,7 @@ mod tests {
             (volume - exact).abs() <= 1.0e-3 * exact,
             "mesh volume {volume} against {exact}"
         );
+        Ok(())
     }
 }
 
@@ -922,26 +925,27 @@ mod tests {
 mod holed_face_tests {
     use super::*;
 
-    fn exact_volume(tree: &str) -> f64 {
-        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
-        let set = crate::realize::realize_tree(&tree).expect("the tree builds");
+    fn exact_volume(tree: &str) -> Result<f64, String> {
+        let tree: TreeNode = serde_json::from_str(tree).map_err(|err| format!("tree: {err:?}"))?;
+        let set = crate::realize::realize_tree(&tree)
+            .map_err(|err| format!("the tree builds: {err:?}"))?;
         let volume = solid_set_facts(&set).volume;
         // The rendered mesh refines every curved face, holes included, and
         // encloses the exact volume to within its sag.
         let (mesh, report) =
             realized_to_glb_mesh_with_tol(set.members()[0].realized(), Some(1.0e-2))
-                .expect("a mesh");
+                .map_err(|err| format!("a mesh: {err:?}"))?;
         assert_eq!(report.unrefined_curved_faces, 0);
         let meshed = super::tests::mesh_volume(&mesh);
         assert!(
             (meshed - volume).abs() <= 1.0e-3 * volume,
             "mesh volume {meshed} against exact {volume}"
         );
-        volume
+        Ok(volume)
     }
 
     #[test]
-    fn a_curved_face_with_a_hole_keeps_its_exact_volume() {
+    fn a_curved_face_with_a_hole_keeps_its_exact_volume() -> Result<(), String> {
         // A bolt crosses the wall of a large cylinder radially, away from its
         // seams: the union's wall face has a hole where the bolt leaves it,
         // the intersection's pieces have none. Union plus intersection is
@@ -950,10 +954,10 @@ mod holed_face_tests {
         let bolt = r#"{"part": {"solid": {"kind": "cylinder", "radius": 13.0, "height": 40.0, "axis": "z"}, "x": 43.84062043356595, "y": 43.84062043356595, "z": 0, "rotation": {"x_dir": [0.0, 0.0, 1.0], "y_dir": [0.7071067811865476, -0.7071067811865476, 0.0], "z_dir": [0.7071067811865476, 0.7071067811865476, 0.0]}}}"#;
         let union = exact_volume(&format!(
             r#"{{"boolean": {{"a": {wall}, "b": {bolt}, "mode": "union"}}}}"#
-        ));
+        ))?;
         let meet = exact_volume(&format!(
             r#"{{"boolean": {{"a": {wall}, "b": {bolt}, "mode": "intersect"}}}}"#
-        ));
+        ))?;
         let pi = std::f64::consts::PI;
         let expected = pi * 62.0 * 62.0 * 300.0 + pi * 13.0 * 13.0 * 40.0;
         assert!(meet > 0.0 && meet < pi * 13.0 * 13.0 * 40.0);
@@ -961,6 +965,7 @@ mod holed_face_tests {
             (union + meet - expected).abs() <= 1.0e-6 * expected,
             "union {union} + intersection {meet} is not {expected}"
         );
+        Ok(())
     }
 }
 
@@ -968,14 +973,16 @@ mod holed_face_tests {
 mod lathe_fit_tests {
     use super::*;
 
-    fn report(tree: &str) -> AccuracyReport {
-        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
-        let set = crate::realize::realize_tree(&tree).expect("the lathe builds");
-        solid_set_accuracy(&set, Some(&tree), 1.0e-2, None).expect("a report")
+    fn report(tree: &str) -> Result<AccuracyReport, String> {
+        let tree: TreeNode = serde_json::from_str(tree).map_err(|err| format!("tree: {err:?}"))?;
+        let set = crate::realize::realize_tree(&tree)
+            .map_err(|err| format!("the lathe builds: {err:?}"))?;
+        solid_set_accuracy(&set, Some(&tree), 1.0e-2, None) // H-3: unit-test tolerance
+            .map_err(|err| format!("a report: {err:?}"))
     }
 
     #[test]
-    fn a_lathe_ring_reports_no_chord_sag() {
+    fn a_lathe_ring_reports_no_chord_sag() -> Result<(), String> {
         // The ring is exact: the report carries no chord sag.
         let ring = report(
             r#"{"part": {"solid": {"kind": "lathe", "profile": [
@@ -984,17 +991,18 @@ mod lathe_fit_tests {
                 {"kind": "line", "a": [30.0, -50.0], "b": [20.0, -50.0]},
                 {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
                 "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
-        );
+        )?;
         assert!(
             ring.max_fit_error.abs() <= 1.0e-12,
             "{}",
             ring.max_fit_error
         );
         assert_ne!(ring.grade, "exact_planar");
+        Ok(())
     }
 
     #[test]
-    fn a_lathe_with_a_chorded_spline_profile_is_unbounded() {
+    fn a_lathe_with_a_chorded_spline_profile_is_unbounded() -> Result<(), String> {
         let ring = report(
             r#"{"part": {"solid": {"kind": "lathe", "profile": [
                 {"kind": "line", "a": [20.0, 0.0], "b": [30.0, 0.0]},
@@ -1002,8 +1010,9 @@ mod lathe_fit_tests {
                 {"kind": "line", "a": [30.0, -50.0], "b": [20.0, -50.0]},
                 {"kind": "line", "a": [20.0, -50.0], "b": [20.0, 0.0]}],
                 "arc_deg": 360.0}, "x": 0, "y": 0, "z": 0}}"#,
-        );
+        )?;
         assert_eq!(ring.grade, "unbounded");
+        Ok(())
     }
 }
 
@@ -1012,7 +1021,7 @@ mod profile_tests {
     use super::*;
 
     #[test]
-    fn a_lathe_profile_that_touches_itself_refuses_at_its_leaf() {
+    fn a_lathe_profile_that_touches_itself_refuses_at_its_leaf() -> Result<(), String> {
         // A wall that steps out by more than its thickness: the band r 50..64
         // below s = 10 and r 72..86 above it meet only along r 64..72 at
         // s = 10, where the two step edges run along each other.
@@ -1039,18 +1048,19 @@ mod profile_tests {
             r#"{{"part": {{"solid": {{"kind": "lathe", "profile": [{}], "arc_deg": 180.0}}, "x": 0, "y": 0, "z": 0}}}}"#,
             edges.join(", ")
         ))
-        .expect("tree");
+        .map_err(|err| format!("tree: {err:?}"))?;
         let error = format!(
             "{:?}",
             crate::realize::realize_tree(&tree)
                 .err()
-                .expect("a refusal")
+                .ok_or_else(|| "a refusal".to_string())?
         );
         assert!(error.contains("touches itself"), "{error}");
+        Ok(())
     }
 
     #[test]
-    fn a_prism_profile_that_doubles_back_refuses_at_its_leaf() {
+    fn a_prism_profile_that_doubles_back_refuses_at_its_leaf() -> Result<(), String> {
         // A square with a zero-width spike: up from (5, 10) to (5, 15) and
         // straight back. Its two spike sides would be two coincident faces.
         let line = |a: [f64; 2], b: [f64; 2]| {
@@ -1075,14 +1085,15 @@ mod profile_tests {
             r#"{{"part": {{"solid": {{"kind": "prism", "profile": [{}], "amount": 3.0, "both": false}}, "x": 0, "y": 0, "z": 0}}}}"#,
             edges.join(", ")
         ))
-        .expect("tree");
+        .map_err(|err| format!("tree: {err:?}"))?;
         let error = format!(
             "{:?}",
             crate::realize::realize_tree(&tree)
                 .err()
-                .expect("a refusal")
+                .ok_or_else(|| "a refusal".to_string())?
         );
         assert!(error.contains("doubles back"), "{error}");
+        Ok(())
     }
 }
 
@@ -1090,10 +1101,11 @@ mod profile_tests {
 mod analytic_flux_tests {
     use super::*;
 
-    fn exact_volume(tree: &str) -> f64 {
-        let tree: TreeNode = serde_json::from_str(tree).expect("tree");
-        let set = crate::realize::realize_tree(&tree).expect("the lathe builds");
-        solid_set_facts(&set).volume
+    fn exact_volume(tree: &str) -> Result<f64, String> {
+        let tree: TreeNode = serde_json::from_str(tree).map_err(|err| format!("tree: {err:?}"))?;
+        let set = crate::realize::realize_tree(&tree)
+            .map_err(|err| format!("the lathe builds: {err:?}"))?;
+        Ok(solid_set_facts(&set).volume)
     }
 
     /// A lathe of `profile` (radius, axial) pairs, placed off the origin and
@@ -1116,22 +1128,23 @@ mod analytic_flux_tests {
     }
 
     #[test]
-    fn a_tilted_cylinder_far_from_the_origin_keeps_its_volume() {
+    fn a_tilted_cylinder_far_from_the_origin_keeps_its_volume() -> Result<(), String> {
         // Each side face's flux holds an origin term r * c . rho over the
         // face; on a ruling the chart angle barely moves, and the closed form
         // must not divide rounding noise by that tiny step (it lost 3 % of
         // this cylinder 2 m from the origin).
         let cylinder = r#"{"part": {"solid": {"kind": "cylinder", "radius": 1.8, "height": 30.0, "axis": "z"}, "x": 342.26107971280794, "y": 7.07893767274513, "z": -2116.0447436290783, "rotation": {"x_dir": [-0.5, 0.8660254037844387, 0.0], "y_dir": [-0.28609185996551896, -0.16517521236405306, 0.9438583563660174], "z_dir": [0.8174053141871969, 0.47192917818300867, 0.33035042472810467]}}}"#;
-        let volume = exact_volume(cylinder);
+        let volume = exact_volume(cylinder)?;
         let exact = std::f64::consts::PI * 1.8 * 1.8 * 30.0;
         assert!(
             (volume - exact).abs() <= 1.0e-9 * exact,
             "cylinder {volume} vs {exact}"
         );
+        Ok(())
     }
 
     #[test]
-    fn revolved_volumes_are_exact_off_the_origin() {
+    fn revolved_volumes_are_exact_off_the_origin() -> Result<(), String> {
         use std::f64::consts::PI;
         // A ring r 20..30 over 50: pi (30^2 - 20^2) 50.
         let ring = exact_volume(&placed_lathe(&[
@@ -1139,7 +1152,7 @@ mod analytic_flux_tests {
             (30.0, 0.0),
             (30.0, 50.0),
             (20.0, 50.0),
-        ]));
+        ]))?;
         let ring_exact = PI * (900.0 - 400.0) * 50.0;
         assert!(
             (ring - ring_exact).abs() <= 1.0e-9 * ring_exact,
@@ -1151,11 +1164,12 @@ mod analytic_flux_tests {
             (30.0, 0.0),
             (18.0, 40.0),
             (10.0, 40.0),
-        ]));
+        ]))?;
         let frustum_exact = PI * 40.0 / 3.0 * (900.0 + 540.0 + 324.0) - PI * 100.0 * 40.0;
         assert!(
             (frustum - frustum_exact).abs() <= 1.0e-9 * frustum_exact,
             "frustum {frustum} vs {frustum_exact}"
         );
+        Ok(())
     }
 }

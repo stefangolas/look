@@ -2807,7 +2807,7 @@ pub mod procedural {
         use crate::boolean::proc_geom::{AnalyticSurface, CanalDef, CubicCurve3, RadiusLaw};
 
         #[test]
-        fn constant_radius_offset_ssi_fillet_springs_agree_structurally() {
+        fn constant_radius_offset_ssi_fillet_springs_agree_structurally() -> Result<(), String> {
             let mut dag = SurfaceDag::new();
             // Horizontal plane z = 0 (outward +z) meeting vertical cylinder R = 10 (outward radial)
             // -> concave boss-root fillet of radius r = 2 has exact offset SSI circle of radius 12 at z = 2.
@@ -2841,10 +2841,12 @@ pub mod procedural {
                 ([12.0, 0.0, 0.0, 2.0], 1.0),
                 &cfg,
             )
-            .expect("offset SSI blend");
+            .map_err(|err| format!("offset SSI blend: {err:?}"))?;
             assert!(blend.spine.is_closed_loop());
             for s in [0.0, 0.25, 0.5, 0.75] {
-                let st = blend.eval_station(&dag, s, 1.0e-12).expect("station");
+                let st = blend
+                    .eval_station(&dag, s, 1.0e-12) // H-3: unit-test tolerance
+                    .map_err(|err| format!("station: {err:?}"))?;
                 assert!(st.residual < 1.0e-11);
                 assert!((norm(sub(st.center, st.spring_0)) - 2.0).abs() < 1.0e-11);
                 assert!((norm(sub(st.center, st.spring_1)) - 2.0).abs() < 1.0e-11);
@@ -2852,10 +2854,12 @@ pub mod procedural {
                 let rho1 = st.spring_1[0].hypot(st.spring_1[1]);
                 assert!((rho1 - 10.0).abs() < 1.0e-11, "spring on cylinder R=10");
             }
+            Ok(())
         }
 
         #[test]
-        fn curved_triple_corner_contact3_inherits_incidence_into_all_three_spines() {
+        fn curved_triple_corner_contact3_inherits_incidence_into_all_three_spines(
+        ) -> Result<(), String> {
             let mut dag = SurfaceDag::new();
             let pl_z = dag.add_analytic(AnalyticSurface::Plane {
                 origin: [0.0, 0.0, 0.0],
@@ -2886,7 +2890,7 @@ pub mod procedural {
                 [[4.0, 6.5], [1.0, 2.0], [6.5, 2.0]],
                 1.0e-13,
             )
-            .expect("contact3 corner");
+            .map_err(|err| format!("contact3 corner: {err:?}"))?;
 
             // Check every characteristic arc lies on the exact radius-2 sphere around center
             // and meets its incident contacts with zero gap!
@@ -2922,15 +2926,19 @@ pub mod procedural {
                 (triple.inherited_spine_seeds[0], 1.0),
                 &cfg,
             )
-            .expect("inherited spine 0-1");
-            let st0 = spine01.eval_station(&dag, 0.0, 1.0e-12).expect("s=0");
+            .map_err(|err| format!("inherited spine 0-1: {err:?}"))?;
+            let st0 = spine01
+                .eval_station(&dag, 0.0, 1.0e-12) // H-3: unit-test tolerance
+                .map_err(|err| format!("s=0: {err:?}"))?;
             assert!(norm(sub(st0.center, triple.corner.center)) < 1.0e-11);
             assert!(norm(sub(st0.spring_0, triple.corner.contacts[0])) < 1.0e-11);
             assert!(norm(sub(st0.spring_1, triple.corner.contacts[1])) < 1.0e-11);
+            Ok(())
         }
 
         #[test]
-        fn variable_radius_canal_hits_exact_contacts_and_refuses_envelope_singularity() {
+        fn variable_radius_canal_hits_exact_contacts_and_refuses_envelope_singularity(
+        ) -> Result<(), String> {
             let mut dag = SurfaceDag::new();
             let pl = dag.add_analytic(AnalyticSurface::Plane {
                 origin: [0.0, 0.0, 0.0],
@@ -2957,7 +2965,7 @@ pub mod procedural {
                 |s| (s[4] - (1.0 + 0.4 * s[2]), [0.0, 0.0, -0.4, 0.0, 1.0]),
                 1.0e-12,
             )
-            .expect("variable canal");
+            .map_err(|err| format!("variable canal: {err:?}"))?;
             assert_eq!(sections.len(), 5);
             for sec in &sections {
                 // Both ends of the characteristic circle arc MUST hit the exact support contacts!
@@ -2975,10 +2983,11 @@ pub mod procedural {
                 // Midpoint lies on the rolling sphere of radius r(t) centered at c(t)!
                 assert!((norm(sub(pm, sec.state.center)) - sec.state.state[4]).abs() < 1.0e-10);
             }
+            Ok(())
         }
 
         #[test]
-        fn ordered_mixed_convex_concave_reentry_on_procedural_canal() {
+        fn ordered_mixed_convex_concave_reentry_on_procedural_canal() -> Result<(), String> {
             let mut dag = SurfaceDag::new();
             // First blend: convex fillet canal along X with R = 2.0 (outward_radial = true).
             let canal1 = dag.add_canal(CanalDef {
@@ -3024,11 +3033,14 @@ pub mod procedural {
                 ([0.2, v_seed, 1.8, z_seed], 1.0),
                 &cfg,
             )
-            .expect("second ordered blend on procedural canal");
-            let st = blend2.eval_station(&dag, 0.5, 1.0e-9).expect("mid");
+            .map_err(|err| format!("second ordered blend on procedural canal: {err:?}"))?;
+            let st = blend2
+                .eval_station(&dag, 0.5, 1.0e-9) // H-3: unit-test tolerance
+                .map_err(|err| format!("mid: {err:?}"))?;
             assert!(st.residual < 1.0e-8);
             assert!((norm(sub(st.center, st.spring_0)) - 0.5).abs() < 1.0e-7);
             assert!((norm(sub(st.center, st.spring_1)) - 0.5).abs() < 1.0e-7);
+            Ok(())
         }
     }
 }
@@ -3038,7 +3050,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn plane_cylinder_station_matches_the_torus_closed_form() {
+    fn plane_cylinder_station_matches_the_torus_closed_form() -> Result<(), String> {
         // Boss of radius 2 on the plane z = 0 (material below the plane and
         // inside the cylinder above): concave root, ball outside.
         let plane = Field::Plane {
@@ -3052,15 +3064,16 @@ mod tests {
             sign: 1.0,
         };
         let r = 0.5;
-        let st =
-            solve_station(&plane, &cyl, [2.0, 0.0, 0.0], [0.0, 1.0, 0.0], r, 1.0).expect("station");
+        let st = solve_station(&plane, &cyl, [2.0, 0.0, 0.0], [0.0, 1.0, 0.0], r, 1.0)
+            .ok_or("station")?;
         assert!(norm(sub(st.center, [2.5, 0.0, 0.5])) < 1e-14);
         assert!(norm(sub(st.spring_a, [2.5, 0.0, 0.0])) < 1e-14);
         assert!(norm(sub(st.spring_b, [2.0, 0.0, 0.5])) < 1e-14);
+        Ok(())
     }
 
     #[test]
-    fn crossing_cylinders_station_lies_on_both_offsets() {
+    fn crossing_cylinders_station_lies_on_both_offsets() -> Result<(), String> {
         let a = Field::Cylinder {
             origin: [0.0; 3],
             axis: [0.0, 1.0, 0.0],
@@ -3079,21 +3092,22 @@ mod tests {
         let v = [x, y, z];
         // Tangent of the intersection: cross of the two normals.
         let t = normalize(cross(
-            a.value_grad(v).expect("a").1,
-            b.value_grad(v).expect("b").1,
+            a.value_grad(v).ok_or("a")?.1,
+            b.value_grad(v).ok_or("b")?.1,
         ))
-        .expect("t");
+        .ok_or("t")?;
         let r = 0.4;
-        let st = solve_station(&a, &b, v, t, r, 3.0).expect("station");
-        assert!((a.value_grad(st.center).expect("a").0 - r).abs() < 1e-12);
-        assert!((b.value_grad(st.center).expect("b").0 - r).abs() < 1e-12);
-        assert!(a.value_grad(st.spring_a).expect("a").0.abs() < 1e-12);
-        assert!(b.value_grad(st.spring_b).expect("b").0.abs() < 1e-12);
+        let st = solve_station(&a, &b, v, t, r, 3.0).ok_or("station")?;
+        assert!((a.value_grad(st.center).ok_or("a")?.0 - r).abs() < 1e-12); // H-3: unit-test tolerance
+        assert!((b.value_grad(st.center).ok_or("b")?.0 - r).abs() < 1e-12); // H-3: unit-test tolerance
+        assert!(a.value_grad(st.spring_a).ok_or("a")?.0.abs() < 1e-12); // H-3: unit-test tolerance
+        assert!(b.value_grad(st.spring_b).ok_or("b")?.0.abs() < 1e-12); // H-3: unit-test tolerance
         assert!((norm(sub(st.spring_a, st.center)) - r).abs() < 1e-12);
+        Ok(())
     }
 
     #[test]
-    fn cone_and_torus_fields_are_signed_distances() {
+    fn cone_and_torus_fields_are_signed_distances() -> Result<(), String> {
         let alpha: f64 = 0.5;
         let cone = Field::Cone {
             apex: [0.0; 3],
@@ -3103,9 +3117,9 @@ mod tests {
         };
         // A point on the cone, pushed out along the normal by 0.3.
         let p = [2.0 * alpha.tan(), 0.0, 2.0];
-        let (v0, g) = cone.value_grad(p).expect("on cone");
+        let (v0, g) = cone.value_grad(p).ok_or("on cone")?;
         assert!(v0.abs() < 1e-14);
-        let (v1, _) = cone.value_grad(add(p, scale(g, 0.3))).expect("off");
+        let (v1, _) = cone.value_grad(add(p, scale(g, 0.3))).ok_or("off")?;
         assert!((v1 - 0.3).abs() < 1e-14);
         let torus = Field::Torus {
             center: [0.0; 3],
@@ -3114,12 +3128,13 @@ mod tests {
             minor: 1.0,
             sign: 1.0,
         };
-        let (v, _) = torus.value_grad([4.5, 0.0, 0.0]).expect("torus");
+        let (v, _) = torus.value_grad([4.5, 0.0, 0.0]).ok_or("torus")?;
         assert!((v - 0.5).abs() < 1e-14);
+        Ok(())
     }
 
     #[test]
-    fn homogeneous_interpolation_reproduces_station_arcs() {
+    fn homogeneous_interpolation_reproduces_station_arcs() -> Result<(), String> {
         let st = |z: f64, w: f64| Station {
             center: [0.0, 0.0, z],
             spring_a: [w, 0.0, z],
@@ -3129,24 +3144,25 @@ mod tests {
         let stations: Vec<Station> = (0..6).map(|k| st(k as f64, 1.0)).collect();
         let arcs: Vec<_> = stations
             .iter()
-            .map(|s| station_arc(s, 1.0).expect("arc"))
-            .collect();
+            .map(|s| station_arc(s, 1.0).ok_or("arc"))
+            .collect::<Result<Vec<_>, _>>()?;
         let centers: Vec<_> = stations.iter().map(|s| s.center).collect();
-        let (net, params) = canal_net(&arcs, &centers).expect("net");
+        let (net, params) = canal_net(&arcs, &centers).ok_or("net")?;
         for (k, &v) in params.iter().enumerate() {
             for j in 0..=10 {
-                let x = net.eval_uv([j as f64 / 10.0, v]).expect("eval");
+                let x = net.eval_uv([j as f64 / 10.0, v]).ok_or("eval")?;
                 let rel = sub(x, [0.0, 0.0, k as f64]);
                 assert!((norm(rel) - 1.0).abs() < 1e-12, "station {k} off the arc");
             }
         }
         // A cylinder quarter is exact between stations too.
-        let x = net.eval_uv([0.3, 0.55]).expect("eval");
+        let x = net.eval_uv([0.3, 0.55]).ok_or("eval")?;
         assert!(((x[0] * x[0] + x[1] * x[1]).sqrt() - 1.0).abs() < 1e-12);
+        Ok(())
     }
 
     #[test]
-    fn refined_sections_converge_on_a_circular_rim() {
+    fn refined_sections_converge_on_a_circular_rim() -> Result<(), String> {
         let plane = Field::Plane {
             origin: [0.0, 0.0, 6.0],
             normal: [0.0, 0.0, 1.0],
@@ -3167,11 +3183,11 @@ mod tests {
             let mut dense = Vec::new();
             for k in 0..3 {
                 let t =
-                    edge_tangent(&plane, &cyl, pt(k), sub(pt(k + 1), pt(k + n - 1))).expect("t");
-                dense.push(solve_station(&plane, &cyl, pt(k), t, d, 6.0).expect("st"));
+                    edge_tangent(&plane, &cyl, pt(k), sub(pt(k + 1), pt(k + n - 1))).ok_or("t")?;
+                dense.push(solve_station(&plane, &cyl, pt(k), t, d, 6.0).ok_or("st")?);
                 if k < 2 {
-                    let t0 = edge_tangent(&plane, &cyl, pt(k), [0.0, 1.0, 0.0]).expect("t0");
-                    let t1 = edge_tangent(&plane, &cyl, pt(k + 1), t0).expect("t1");
+                    let t0 = edge_tangent(&plane, &cyl, pt(k), [0.0, 1.0, 0.0]).ok_or("t0")?;
+                    let t1 = edge_tangent(&plane, &cyl, pt(k + 1), t0).ok_or("t1")?;
                     let t0 = if dot(t0, sub(pt(k + 1), pt(k))) > 0.0 {
                         t0
                     } else {
@@ -3185,8 +3201,8 @@ mod tests {
                     for j in 1..sub_n {
                         let f = j as f64 / sub_n as f64;
                         let at = add(pt(k), scale(sub(pt(k + 1), pt(k)), f));
-                        let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f))).expect("t");
-                        dense.push(solve_station(&plane, &cyl, at, t, d, 6.0).expect("inner"));
+                        let t = normalize(add(scale(t0, 1.0 - f), scale(t1, f))).ok_or("t")?;
+                        dense.push(solve_station(&plane, &cyl, at, t, d, 6.0).ok_or("inner")?);
                     }
                 }
             }
@@ -3199,15 +3215,15 @@ mod tests {
             }
             let arcs: Vec<_> = dense
                 .iter()
-                .map(|s| station_arc(s, 1.0).expect("arc"))
-                .collect();
+                .map(|s| station_arc(s, 1.0).ok_or("arc"))
+                .collect::<Result<Vec<_>, _>>()?;
             let centers: Vec<_> = dense.iter().map(|s| s.center).collect();
-            let (net, params) = canal_net(&arcs, &centers).expect("net");
+            let (net, params) = canal_net(&arcs, &centers).ok_or("net")?;
             let mut worst = 0.0_f64;
             for j in 0..dense.len() - 1 {
                 let v = 0.5 * (params[j] + params[j + 1]);
                 for u in [0.0, 0.5, 1.0] {
-                    let x = net.eval_uv([u, v]).expect("x");
+                    let x = net.eval_uv([u, v]).ok_or("x")?;
                     // Exact torus distance: tube centre circle radius 3 at z = 5.
                     let rho = (x[0] * x[0] + x[1] * x[1]).sqrt();
                     let dev = (((rho - 3.0).powi(2) + (x[2] - 5.0).powi(2)).sqrt() - 1.0).abs();
@@ -3221,10 +3237,11 @@ mod tests {
                 .unwrap_or(0)];
             assert!(worst < bound, "sub={sub_n} torus_dev={worst:e}");
         }
+        Ok(())
     }
 
     #[test]
-    fn krawczyk_certifies_a_true_station_and_rejects_a_wrong_box() {
+    fn krawczyk_certifies_a_true_station_and_rejects_a_wrong_box() -> Result<(), String> {
         let a = Field::Cylinder {
             origin: [0.0; 3],
             axis: [0.0, 1.0, 0.0],
@@ -3240,19 +3257,20 @@ mod tests {
         let ang: f64 = 0.7;
         let (x, y) = (1.5 * ang.cos(), 1.5 * ang.sin());
         let v = [x, y, (9.0 - x * x).sqrt()];
-        let t = edge_tangent(&a, &b, v, [-y, x, 0.0]).expect("t");
-        let st = solve_station(&a, &b, v, t, 0.4, 3.0).expect("station");
-        let cert = certify_station(&a, &b, v, t, 0.4, st.center, 1.0e-9).expect("certified");
+        let t = edge_tangent(&a, &b, v, [-y, x, 0.0]).ok_or("t")?;
+        let st = solve_station(&a, &b, v, t, 0.4, 3.0).ok_or("station")?;
+        let cert = certify_station(&a, &b, v, t, 0.4, st.center, 1.0e-9).ok_or("certified")?; // H-3: unit-test tolerance
         assert!(cert.center_radius < 1.0e-9 && cert.spring_radius < 1.0e-8);
         // A box that misses the root cannot certify.
         let off = add(st.center, [1.0e-6, 0.0, 0.0]);
         assert!(certify_station(&a, &b, v, t, 0.4, off, 1.0e-9).is_none());
+        Ok(())
     }
 
     /// A support carried only by its rational net solves the same station as
     /// the analytic carrier it represents.
     #[test]
-    fn net_field_matches_the_analytic_cylinder() {
+    fn net_field_matches_the_analytic_cylinder() -> Result<(), String> {
         // Exact quarter cylinder r = 2 about z, angle 0..pi/2, z in 0..4.
         let w = 0.5_f64.sqrt();
         let ring = [[2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
@@ -3272,8 +3290,8 @@ mod tests {
             weights,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("net");
-        let nets = Field::from_nets(&[&net]).expect("nets field");
+        .ok_or("net")?;
+        let nets = Field::from_nets(&[&net]).ok_or("nets field")?;
         let cyl = Field::Cylinder {
             origin: [0.0; 3],
             axis: [0.0, 0.0, 1.0],
@@ -3286,8 +3304,8 @@ mod tests {
         };
         // Signed distances agree off the surface on both sides.
         for x in [[2.5, 0.7, 2.0], [1.4, 1.2, 3.0]] {
-            let (a, ga) = nets.value_grad(x).expect("nets");
-            let (b, gb) = cyl.value_grad(x).expect("cyl");
+            let (a, ga) = nets.value_grad(x).ok_or("nets")?;
+            let (b, gb) = cyl.value_grad(x).ok_or("cyl")?;
             assert!((a - b).abs() < 1e-12, "{a} vs {b}");
             assert!(norm(sub(ga, gb)) < 1e-12);
         }
@@ -3295,11 +3313,12 @@ mod tests {
         let v = [2.0 * ang.cos(), 2.0 * ang.sin(), 1.0];
         let t = [-ang.sin(), ang.cos(), 0.0];
         for d in [0.3, -0.3] {
-            let a = solve_station(&nets, &plane, v, t, d, 4.0).expect("nets station");
-            let b = solve_station(&cyl, &plane, v, t, d, 4.0).expect("cyl station");
+            let a = solve_station(&nets, &plane, v, t, d, 4.0).ok_or("nets station")?;
+            let b = solve_station(&cyl, &plane, v, t, d, 4.0).ok_or("cyl station")?;
             assert!(norm(sub(a.center, b.center)) < 1e-12);
             assert!(norm(sub(a.spring_a, b.spring_a)) < 1e-12);
             assert!(norm(sub(a.spring_b, b.spring_b)) < 1e-12);
         }
+        Ok(())
     }
 }
