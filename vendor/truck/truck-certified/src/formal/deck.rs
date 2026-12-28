@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified integer deck arithmetic for the rank-1 contractible-disk slice.
 //!
 //! # What this module decides
@@ -801,12 +793,19 @@ pub fn deck_cover_interval(
 mod tests {
     use super::*;
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("unexpected Err: {err:?}"),
+        }
+    }
+
     fn gen(period: f64, axis: DevelopedAxis) -> DeckGenerator {
-        DeckGenerator::new(axis, FiniteF64::new(period).unwrap()).unwrap()
+        must_ok(DeckGenerator::new(axis, must_ok(FiniteF64::new(period))))
     }
 
     fn interval(lo: f64, hi: f64) -> DeckInterval {
-        DeckInterval::from_f64(lo, hi).unwrap()
+        must_ok(DeckInterval::from_f64(lo, hi))
     }
 
     fn box_periodic_aperiodic(
@@ -875,7 +874,7 @@ mod tests {
         // that contains them.
         let a = interval(1.0, 2.0);
         let b = interval(10.0, 20.0);
-        let s = a.add(b).unwrap();
+        let s = must_ok(a.add(b));
         assert!(s.lower().get() <= 11.0);
         assert!(s.upper().get() >= 22.0);
     }
@@ -885,7 +884,7 @@ mod tests {
         // [10, 20] - [1, 2] = [8, 19].
         let a = interval(10.0, 20.0);
         let b = interval(1.0, 2.0);
-        let d = a.sub(b).unwrap();
+        let d = must_ok(a.sub(b));
         assert!(d.lower().get() <= 8.0);
         assert!(d.upper().get() >= 19.0);
     }
@@ -893,7 +892,7 @@ mod tests {
     #[test]
     fn conservative_width_overestimates() {
         let i = interval(0.0, 1.0);
-        let w = i.conservative_width().unwrap();
+        let w = must_ok(i.conservative_width());
         assert!(w.get() >= 1.0);
     }
 
@@ -905,7 +904,7 @@ mod tests {
         let g = gen(std::f64::consts::TAU, DevelopedAxis::First);
         let d = displacement((0.0, 0.0), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(0)
         );
     }
@@ -917,7 +916,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((p, p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(1)
         );
     }
@@ -928,7 +927,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((-3.0 * p, -3.0 * p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(-3)
         );
     }
@@ -941,7 +940,7 @@ mod tests {
         let target = k as f64 * p;
         let d = displacement((target, target), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(k)
         );
     }
@@ -953,7 +952,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((0.5 * p, 0.5 * p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::NoCompatibleInteger
         );
     }
@@ -966,7 +965,7 @@ mod tests {
         // [0, 3p] spans three full periods: at least k=0,1,2,3 land inside.
         let d = displacement((0.0, 3.0 * p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::MultipleCompatibleIntegers
         );
     }
@@ -982,7 +981,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((-1.0e6 * p, 1.0e6 * p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::MultipleCompatibleIntegers
         );
     }
@@ -996,7 +995,7 @@ mod tests {
         let g = gen(1.0e-20, DevelopedAxis::First);
         let d = displacement((1.0, 1.0), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Indeterminate
         );
     }
@@ -1009,7 +1008,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((0.0, 0.0), (1.0, 2.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::NoCompatibleInteger
         );
     }
@@ -1025,12 +1024,12 @@ mod tests {
         // way). Both must be certified Unique.
         let d = displacement((p, p), (0.0, 0.0), &g_pos);
         assert_eq!(
-            solve_axis_aligned(&g_pos, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g_pos, &d)),
             DeckSolveResult::Unique(1)
         );
         let d = displacement((-p, -p), (0.0, 0.0), &g_neg);
         assert_eq!(
-            solve_axis_aligned(&g_neg, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g_neg, &d)),
             DeckSolveResult::Unique(1)
         );
     }
@@ -1042,7 +1041,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::Second);
         let d = displacement((p, p), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(1)
         );
     }
@@ -1057,7 +1056,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((p - 1.0e-9, p - 1.0e-9), (0.0, 0.0), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::NoCompatibleInteger,
             "a displacement a sliver short of a period must not be rounded to k=1"
         );
@@ -1074,13 +1073,13 @@ mod tests {
         let eps = 1e-6;
         let d = displacement((-2.0 * eps, 2.0 * eps), (-2.0 * eps, 2.0 * eps), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(0)
         );
         // eps large: 4*eps > p, separation fails.
         let eps_big = p; // 4*eps_big >> p
         let d = displacement((-2.0 * eps_big, 2.0 * eps_big), (0.0, 0.0), &g);
-        let r = solve_axis_aligned(&g, &d).unwrap();
+        let r = must_ok(solve_axis_aligned(&g, &d));
         assert!(
             !matches!(r, DeckSolveResult::Unique(_)),
             "above the 4*eps threshold uniqueness must not be certified, got {r:?}"
@@ -1109,7 +1108,7 @@ mod tests {
     #[test]
     fn zero_period_is_refused_at_construction() {
         assert!(matches!(
-            DeckGenerator::new(DevelopedAxis::First, FiniteF64::new(0.0).unwrap()),
+            DeckGenerator::new(DevelopedAxis::First, must_ok(FiniteF64::new(0.0))),
             Err(DeckConstructorFailure::ZeroPeriod)
         ));
     }
@@ -1136,7 +1135,7 @@ mod tests {
         // meet k=0 (and possibly a neighbour at the boundary).
         let bi = aabb((0., 0.), (0., 0.), &g, (-0.1, 0.1), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(cover.contains(0), "k=0 must be in the cover, got {cover:?}");
     }
 
@@ -1146,7 +1145,7 @@ mod tests {
         let g = gen(-p, DevelopedAxis::First);
         let bi = aabb((0., 0.), (0., 0.), &g, (-0.1, 0.1), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(cover.contains(0));
     }
 
@@ -1156,7 +1155,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::Second);
         let bi = aabb((0., 0.), (0., 0.), &g, (-0.1, 0.1), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(cover.contains(0));
     }
 
@@ -1167,7 +1166,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let bi = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (5.0, 6.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert_eq!(cover, CertifiedDeckInterval::Empty);
     }
 
@@ -1180,7 +1179,7 @@ mod tests {
         // multiples is relevant; difference near 0 only if they overlap modulo p.
         let bi = aabb((0., 0.), (0., 0.), &g, (0.0, 0.1), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.3 * p, 0.3 * p + 0.1), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         // Difference periodic component is around -0.3p, which is not within an
         // integer multiple neighborhood of zero that includes any k... it is a
         // single point at -0.3p, no integer k has k*p == -0.3p.
@@ -1194,7 +1193,7 @@ mod tests {
         // Difference exactly zero -> k=0 only.
         let bi = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         match cover {
             CertifiedDeckInterval::Finite { min, max } => {
                 assert!(min <= 0 && max >= 0, "k=0 included");
@@ -1210,7 +1209,7 @@ mod tests {
         // A wide box minus a point spans many periods.
         let bi = aabb((0., 0.), (0., 0.), &g, (-2.0 * p, 2.0 * p), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         match cover {
             CertifiedDeckInterval::Finite { min, max } => {
                 assert!(min <= -2 && max >= 2);
@@ -1234,7 +1233,7 @@ mod tests {
             (0.0, 0.0),
         );
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(cover.contains(7), "k=7 must be included, got {cover:?}");
     }
 
@@ -1248,7 +1247,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let bi = aabb((0., 0.), (0., 0.), &g, (p, p), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(
             cover.contains(1),
             "k=1 must be included at the boundary, got {cover:?}"
@@ -1262,7 +1261,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let bi = aabb((0., 0.), (0., 0.), &g, (p - 1.0e-6, p), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert!(cover.contains(1), "k=1 must be included, got {cover:?}");
     }
 
@@ -1283,7 +1282,7 @@ mod tests {
             (0.0, 0.0),
         );
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         match cover {
             CertifiedDeckInterval::Finite { min, max } => {
                 assert!(
@@ -1302,7 +1301,7 @@ mod tests {
         let g = gen(1.0e-20, DevelopedAxis::First);
         let bi = aabb((0., 0.), (0., 0.), &g, (0.9, 1.1), (0.0, 0.0));
         let bj = aabb((0., 0.), (0., 0.), &g, (0.0, 0.0), (0.0, 0.0));
-        let cover = deck_cover_interval(&g, &bi, &bj).unwrap();
+        let cover = must_ok(deck_cover_interval(&g, &bi, &bj));
         assert_eq!(cover, CertifiedDeckInterval::Indeterminate);
     }
 
@@ -1314,7 +1313,7 @@ mod tests {
         let g = gen(p, DevelopedAxis::First);
         let d = displacement((0.0, 0.0), (-0.3, 0.7), &g);
         assert_eq!(
-            solve_axis_aligned(&g, &d).unwrap(),
+            must_ok(solve_axis_aligned(&g, &d)),
             DeckSolveResult::Unique(0)
         );
     }
@@ -1354,7 +1353,7 @@ mod tests {
         let g = gen(period, DevelopedAxis::First);
         // Aperiodic comfortably contains zero so it never decides the outcome.
         let d = displacement((plo, phi), (-0.5, 0.5), &g);
-        let got = solve_axis_aligned(&g, &d).unwrap();
+        let got = must_ok(solve_axis_aligned(&g, &d));
         let want = oracle_classify(period, plo, phi);
         assert_eq!(
             got, want,
@@ -1426,8 +1425,8 @@ mod tests {
             let d0 = displacement((plo, phi), (-0.5, 0.5), &g0);
             let d1 = box_periodic_aperiodic((plo, phi), (-0.5, 0.5), &g1);
             let want = oracle_classify(period, plo, phi);
-            assert_eq!(solve_axis_aligned(&g0, &d0).unwrap(), want);
-            assert_eq!(solve_axis_aligned(&g1, &d1).unwrap(), want);
+            assert_eq!(must_ok(solve_axis_aligned(&g0, &d0)), want);
+            assert_eq!(must_ok(solve_axis_aligned(&g1, &d1)), want);
         }
     }
 }

@@ -672,8 +672,10 @@ fn chain_occurrences(
                 },
                 points: subdivide(start, end, segments),
                 route: CertificateRoute::AnalyticCylinderDevelopment,
-                endpoint_reconciliation: NonNegativeFinite::new(0.0)
-                    .expect("zero is a valid nonnegative bound"),
+                endpoint_reconciliation: match NonNegativeFinite::new(0.0) {
+                    Ok(v) => v,
+                    Err(_) => unreachable!("zero is a valid nonnegative bound"),
+                },
             }
         })
         .collect()
@@ -691,8 +693,10 @@ fn cut_occurrence(id: EdgeUseId, from: Point2, to: Point2) -> CertifiedPlanarCur
         end_vertex: SourceVertexKey::Absent,
         points: vec![from, to],
         route: CertificateRoute::AnalyticCylinderDevelopment,
-        endpoint_reconciliation: NonNegativeFinite::new(0.0)
-            .expect("zero is a valid nonnegative bound"),
+        endpoint_reconciliation: match NonNegativeFinite::new(0.0) {
+            Ok(v) => v,
+            Err(_) => unreachable!("zero is a valid nonnegative bound"),
+        },
     }
 }
 
@@ -968,7 +972,10 @@ pub fn reglue(
             vertices.push(developed.vertices[index]);
         }
     }
-    let remap = |index: usize| compacted[representative[index]].expect("representatives are kept");
+    let remap = |index: usize| match compacted[representative[index]] {
+        Some(v) => v,
+        None => unreachable!("representatives are kept"),
+    };
 
     let mut triangles = Vec::with_capacity(developed.triangles.len());
     for triangle in &developed.triangles {

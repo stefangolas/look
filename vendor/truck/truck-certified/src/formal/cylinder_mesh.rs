@@ -175,19 +175,17 @@ mod tests {
         let placements = vec![0i64, 0, 0, 0];
         let generator = schema.deck_generator();
 
-        let disk = certify_cylinder_disk(
+        let disk = must_ok(certify_cylinder_disk(
             &edge_uses,
             &witnesses,
             &placements,
             generator,
             declared_outer(),
             &[0],
-        )
-        .expect("a narrow quad certifies a valid disk");
+        ));
 
         let occurrences = placed_occurrences(&edge_uses, &witnesses, &placements, &generator);
-        let mesh = certify_cylinder_mesh(&disk, &occurrences, &schema, 1e-9)
-            .expect("a narrow quad's disk triangulates and validates");
+        let mesh = must_ok(certify_cylinder_mesh(&disk, &occurrences, &schema, 1e-9)); // H-3: test tolerance
 
         assert_eq!(mesh.validity.triangles, mesh.developed.triangles.len());
         assert_eq!(

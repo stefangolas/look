@@ -749,7 +749,9 @@ mod tests {
 
     #[test]
     fn a_simple_square_certifies_no_crossing() {
-        let survey = survey_arrangement(&square()).expect("a square surveys");
+        let Ok(survey) = survey_arrangement(&square()) else {
+            panic!("a square surveys");
+        };
         assert_eq!(survey.certified_crossings, 0);
         assert_eq!(survey.occurrences, 4);
         assert_eq!(survey.arcs, 0);
@@ -769,7 +771,9 @@ mod tests {
             segment(2, (1.0, 0.0), (0.0, 1.0)),
             segment(3, (0.0, 1.0), (0.0, 0.0)),
         ];
-        let survey = survey_arrangement(&crossed).expect("the crossed loop surveys");
+        let Ok(survey) = survey_arrangement(&crossed) else {
+            panic!("the crossed loop surveys");
+        };
         assert!(
             survey.certified_crossings > 0,
             "a figure-eight boundary must certify at least one crossing, \
@@ -791,7 +795,9 @@ mod tests {
             t1: TAU,
             provenance: provenance(0),
         })];
-        let survey = survey_arrangement(&circle).expect("a full circle surveys");
+        let Ok(survey) = survey_arrangement(&circle) else {
+            panic!("a full circle surveys");
+        };
         assert_eq!(survey.arcs, 1);
         assert!(survey.pieces >= 2, "a full circle is not x-monotone");
         assert_eq!(

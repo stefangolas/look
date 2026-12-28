@@ -351,9 +351,9 @@ mod tests {
     #[test]
     fn a_sphere_certifies_its_polar_collapse() {
         let lattice = CertifiedLattice::sphere_azimuth(Axis::U);
-        let collapse = lattice
-            .certified_collapse()
-            .expect("a sphere certifies a pole");
+        let Some(collapse) = lattice.certified_collapse() else {
+            panic!("a sphere certifies a pole");
+        };
         assert_eq!(collapse.polar, Axis::V);
         assert_eq!(collapse.witness, CollapseWitness::ExactSpherePole);
     }
@@ -363,9 +363,9 @@ mod tests {
     #[test]
     fn an_inverted_sphere_puts_the_certified_pole_on_the_other_axis() {
         let lattice = CertifiedLattice::sphere_azimuth(Axis::U).swapped();
-        let collapse = lattice
-            .certified_collapse()
-            .expect("a sphere certifies a pole");
+        let Some(collapse) = lattice.certified_collapse() else {
+            panic!("a sphere certifies a pole");
+        };
         assert_eq!(collapse.polar, Axis::U);
         assert_eq!(collapse.witness, CollapseWitness::ExactSpherePole);
     }

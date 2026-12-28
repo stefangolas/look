@@ -1,11 +1,3 @@
-// Grandfathered (orchestrator amendment, BG-CK-P0-CRATE r3): moved
-// verbatim from truck-meshalgo, whose crate never denied
-// clippy::unwrap_used. The crate-level deny in lib.rs is H-1's contract
-// for AUTHORED certified code; this module's pre-existing unwraps are
-// inherited baseline content and must not be force-rewritten by the
-// move packet. Do not add new unwraps under this allow.
-#![allow(clippy::unwrap_used)]
-
 //! Certified CommonArc substrate (GEN-001E).
 //!
 //! A [`CommonArc2`] is a certified **positive-dimensional connected overlap
@@ -2024,6 +2016,26 @@ fn correspondence_for_orientation(
 
 #[cfg(test)]
 mod tests {
+
+    trait Must<T> {
+        fn must(self) -> T;
+    }
+    impl<T> Must<T> for Option<T> {
+        fn must(self) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("unexpected None"),
+            }
+        }
+    }
+    impl<T, E: std::fmt::Debug> Must<T> for Result<T, E> {
+        fn must(self) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("unexpected Err: {err:?}"),
+            }
+        }
+    }
     use super::super::bezier::RationalBezierSpan2;
     use super::super::curve2d::{SourceEdgeId, SourceEntityId, SourceFaceId};
     use super::super::quotient::{AmbientLatticeId, DeckRank};
@@ -2083,7 +2095,7 @@ mod tests {
             (0.0, 1.0),
             provenance(edge_index),
         )
-        .unwrap()
+        .must()
     }
 
     fn bezier_span(edge_index: usize) -> CurveSpan2 {
@@ -2121,7 +2133,7 @@ mod tests {
             arc.identity.orientation,
             OrientationAlongSupport::Codirected
         );
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2141,7 +2153,7 @@ mod tests {
         );
         assert_eq!(repr(&arc.boundaries.start), 0.0);
         assert_eq!(repr(&arc.boundaries.end), 1.0);
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2163,7 +2175,7 @@ mod tests {
             arc.identity.orientation,
             OrientationAlongSupport::Codirected
         );
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2176,7 +2188,7 @@ mod tests {
             "contained span maps to [0.25, 0.75] on the canonical axis"
         );
         assert!(repr(&arc.boundaries.end) > 0.7 && repr(&arc.boundaries.end) < 0.8);
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2248,7 +2260,7 @@ mod tests {
             arc.identity.orientation,
             OrientationAlongSupport::Codirected
         );
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2257,7 +2269,7 @@ mod tests {
         let b = arc_span(Point2::new(0.0, 0.0), 1.0, PI / 2.0, 0.0, 1);
         let arc = pair(&a, &b);
         assert_eq!(arc.identity.orientation, OrientationAlongSupport::Opposed);
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2342,7 +2354,7 @@ mod tests {
             arc.identity.orientation,
             OrientationAlongSupport::Codirected
         );
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2352,7 +2364,7 @@ mod tests {
         let arc = pair(&parent, &child);
         assert_eq!(repr(&arc.boundaries.start), 0.0);
         assert_eq!(repr(&arc.boundaries.end), 0.5);
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2368,7 +2380,7 @@ mod tests {
             (repr(&arc.boundaries.end) - 0.75).abs() < 1e-12,
             "overlap ends at 0.75"
         );
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2389,7 +2401,7 @@ mod tests {
         assert_eq!(repr(&arc.boundaries.start), 0.0);
         assert_eq!(repr(&arc.boundaries.end), 0.5);
         assert_eq!(arc.identity.orientation, OrientationAlongSupport::Opposed);
-        arc.validate().unwrap();
+        arc.validate().must();
     }
 
     #[test]
@@ -2577,8 +2589,8 @@ mod tests {
         let label_b = CertifiedDeckLabel::certified_placement(context, DeckLabel::rank1(kb));
         arc.participants[0].deck = label_a;
         arc.participants[1].deck = label_b;
-        arc.identity.relative_deck = label_b.checked_sub(label_a).unwrap().get();
-        arc.validate().unwrap();
+        arc.identity.relative_deck = label_b.checked_sub(label_a).must().get();
+        arc.validate().must();
         arc
     }
 

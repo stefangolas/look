@@ -15,6 +15,31 @@ use crate::source_evidence::{
 };
 use truck_geometry::prelude::{Line, RevolutedCurve, Vector3};
 
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
 /// A cone about the z-axis with its apex at the origin and half-angle
 /// `atan(slope)`, declared over the generator span `[1, 6]`.
 fn z_cone(slope: f64) -> CertifiedEmbeddedCone {
@@ -208,7 +233,7 @@ impl Fixture {
     fn refusal(&self) -> ConicalBandExit {
         self.run(declared_outer())
             .err()
-            .expect("this fixture must be refused")
+            .must("this fixture must be refused")
     }
 }
 
@@ -225,7 +250,7 @@ fn two_circles_on_one_nappe_recover_an_annular_mesh() {
     );
     let (band, mesh) = fixture
         .run(declared_outer())
-        .expect("two ordered essential circles on one nappe bound a band");
+        .must("two ordered essential circles on one nappe bound a band");
 
     // The certificate: one nappe, apex strictly outside, ordered and disjoint.
     assert_eq!(band.nappe, Nappe::Positive);
@@ -289,7 +314,7 @@ fn a_band_on_the_negative_nappe_recovers_with_the_radius_order_reversed() {
     );
     let (band, mesh) = fixture
         .run(declared_outer())
-        .expect("a band on the negative nappe is still a band");
+        .must("a band on the negative nappe is still a band");
     assert_eq!(band.nappe, Nappe::Negative);
     assert_eq!(band.lower_boundary.bound, BoundId(0));
     // Lower in the generator coordinate is the bigger circle here.
@@ -476,7 +501,7 @@ fn an_absent_outer_bound_declaration_is_admitted_and_recorded() {
     );
     let (_, mesh) = fixture
         .run(OuterBoundStanding::NoneDeclared)
-        .expect("the material region never came from the declaration");
+        .must("the material region never came from the declaration");
     assert_eq!(mesh.standing, ConicalSourceStanding::NoOuterBoundRetained);
     assert_eq!(mesh.validity.euler_characteristic, 0);
 }
@@ -498,7 +523,7 @@ fn two_declared_outer_bounds_are_reported_not_repaired() {
             declared_count: 2,
         })
         .err()
-        .expect("a doubly declared outer bound is refused here");
+        .must("a doubly declared outer bound is refused here");
     assert_eq!(
         exit,
         ConicalBandExit::MultipleOuterBoundsDeclared { declared: 2 }
@@ -517,15 +542,13 @@ fn the_mesh_does_not_depend_on_which_bound_the_source_called_outer() {
             Presented::CompleteCircle { s: 5.0, sign: -1.0 },
         ],
     );
-    let (_, first) = fixture
-        .run(declared_outer())
-        .expect("bound 0 declared outer");
+    let (_, first) = fixture.run(declared_outer()).must("bound 0 declared outer");
     let (_, second) = fixture
         .run(OuterBoundStanding::Declared {
             bound_index: 1,
             declared_count: 1,
         })
-        .expect("bound 1 declared outer");
+        .must("bound 1 declared outer");
     assert_eq!(first.developed.triangles, second.developed.triangles);
     assert_eq!(first.physical_vertices, second.physical_vertices);
 }

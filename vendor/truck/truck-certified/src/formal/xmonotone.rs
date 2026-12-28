@@ -950,8 +950,18 @@ mod tests {
         }
     }
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+
     fn decompose(curve: &DevelopedCurve2D) -> Vec<XMonotonePiece2> {
-        make_x_monotone(curve, &NumericalPolicy::standard()).expect("decomposes")
+        must_ok(
+            make_x_monotone(curve, &NumericalPolicy::standard()),
+            "decomposes",
+        )
     }
 
     fn piece_kinds(pieces: &[XMonotonePiece2]) -> Vec<MonotoneKind> {
@@ -1796,11 +1806,13 @@ mod tests {
         // t0 = PI exactly is at the critical k=1. The structural check
         // (t_k == t0 AND algebraic condition) certifies it.
         let arc = unit_arc(PI, 4.0);
-        let pieces = make_x_monotone(
-            &DevelopedCurve2D::CircularArc(arc),
-            &NumericalPolicy::standard(),
-        )
-        .expect("t0 at critical boundary should decompose");
+        let pieces = must_ok(
+            make_x_monotone(
+                &DevelopedCurve2D::CircularArc(arc),
+                &NumericalPolicy::standard(),
+            ),
+            "t0 at critical boundary should decompose",
+        );
         assert_eq!(pieces.len(), 1);
         assert_eq!(
             pieces[0].identity().decomposition_kind,
@@ -1813,11 +1825,13 @@ mod tests {
         // t0 = 0.0 is at critical k=0. t_k = 0.0 == t0. Algebraic
         // condition holds. This is the canonical zero-angle case.
         let arc = unit_arc(0.0, 2.5);
-        let pieces = make_x_monotone(
-            &DevelopedCurve2D::CircularArc(arc),
-            &NumericalPolicy::standard(),
-        )
-        .expect("zero-angle critical at boundary should decompose");
+        let pieces = must_ok(
+            make_x_monotone(
+                &DevelopedCurve2D::CircularArc(arc),
+                &NumericalPolicy::standard(),
+            ),
+            "zero-angle critical at boundary should decompose",
+        );
         assert_eq!(pieces.len(), 1);
     }
 

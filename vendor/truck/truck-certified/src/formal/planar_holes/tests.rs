@@ -21,6 +21,31 @@ use crate::source_evidence::{
 };
 use truck_geometry::prelude::{Line, Plane};
 
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -32,11 +57,11 @@ fn xy_plane() -> PlaneSchema {
         Point3::new(0.0, 1.0, 0.0),
     ))
     .plane()
-    .expect("the xy plane identifies")
+    .must("the xy plane identifies")
 }
 
 fn rank0(plane: &PlaneSchema) -> CertifiedAmbientLattice {
-    let evidence = ambient_evidence_from_plane_schema(plane).expect("plane rule");
+    let evidence = ambient_evidence_from_plane_schema(plane).must("plane rule");
     let envelope = FormalEnvelope::new(
         PolicyInstanceId::new(1),
         2,
@@ -48,14 +73,14 @@ fn rank0(plane: &PlaneSchema) -> CertifiedAmbientLattice {
         32,
         1 << 20,
     )
-    .expect("well-formed");
+    .must("well-formed");
     let face = FaceKey {
         document: DocumentScope::SingleDocumentRun,
         shell: ShellKey::new(0),
         source_face_id: None,
         declared_face_index: 0,
     };
-    match resolve_ambient_periods(evidence, &envelope, face).expect("no operational failure") {
+    match resolve_ambient_periods(evidence, &envelope, face).must("no operational failure") {
         StageOutcome::Resolved(lattice) => lattice,
         other => panic!("expected rank 0, got {other:?}"),
     }
@@ -170,24 +195,24 @@ impl HoleFixture {
         let lattice = rank0(&plane);
         let curves = self.curves.clone();
         let positions = self.positions.clone();
-        let bounds = match classify_bounds(&self.input, declared_outer()).expect("classifies") {
+        let bounds = match classify_bounds(&self.input, declared_outer()).must("classifies") {
             MultiBoundEntry::MultiBound(bounds) => bounds,
             other => panic!("expected a multi-bound face, got {other:?}"),
         };
         let traversal =
             regular_planar_multibound_traversal(&bounds, &mut |index| curves[index].clone())
-                .expect("traverses");
+                .must("traverses");
         let vertex = |key| match key {
             SourceVertexKey::ShellVertex(index) => positions.get(index).copied(),
             _ => None,
         };
         let mut built = Vec::new();
         for one in std::iter::once(&traversal.outer).chain(traversal.inners.iter()) {
-            let planar = planar_slice::certified_planar_curves(one, &plane, &vertex, 1e-6)
-                .expect("projects");
-            let developed = planar_slice::rank0_lift(&lattice, planar).expect("lifts");
+            let planar =
+                planar_slice::certified_planar_curves(one, &plane, &vertex, 1e-6).must("projects");
+            let developed = planar_slice::rank0_lift(&lattice, planar).must("lifts");
             let arrangement =
-                jordan_arrangement_of(&developed.occurrences).expect("is a Jordan loop");
+                jordan_arrangement_of(&developed.occurrences).must("is a Jordan loop");
             let area = signed_area(&arrangement.cycle);
             built.push(BoundaryLoop {
                 bound: one.bound,
@@ -196,7 +221,7 @@ impl HoleFixture {
             });
         }
         let outer = built.remove(0);
-        certify_region_with_holes(outer, built).expect("certifies")
+        certify_region_with_holes(outer, built).must("certifies")
     }
 }
 
@@ -266,7 +291,7 @@ fn square_with_one_square_hole_resolves() {
     assert_eq!(record.edge_uses_per_bound, vec![4, 4]);
     assert_eq!(record.polygon_vertices_per_bound, vec![4, 4]);
 
-    let validity = record.validity.expect("a completed face reports validity");
+    let validity = record.validity.must("a completed face reports validity");
     assert_eq!(validity.vertices, 8);
     assert_eq!(validity.boundary_cycles, 2);
     assert_eq!(validity.euler_characteristic, 0, "chi = 1 - h = 0");
@@ -275,7 +300,7 @@ fn square_with_one_square_hole_resolves() {
     assert_eq!(validity.triangles, 8);
     assert!(validity.area_residual <= 1e-9 * (100.0 - 16.0));
 
-    let mesh = record.mesh.expect("a completed face carries a mesh");
+    let mesh = record.mesh.must("a completed face carries a mesh");
     assert_eq!(mesh.triangles.len(), 8);
     assert_eq!(mesh.positions.len(), 8);
 }
@@ -292,7 +317,7 @@ fn square_with_two_disjoint_holes_resolves() {
     assert_eq!(record.stage, SliceStage::FinalValidity, "{record:?}");
     assert_eq!(record.category, SliceCategory::Resolved);
     assert_eq!(record.inner_bound_count, 2);
-    let validity = record.validity.expect("validity");
+    let validity = record.validity.must("validity");
     assert_eq!(validity.boundary_cycles, 3);
     assert_eq!(validity.euler_characteristic, -1, "chi = 1 - h = -1");
     assert_eq!(validity.vertices, 12);
@@ -311,7 +336,7 @@ fn hole_traversal_direction_does_not_change_material() {
 
     assert_eq!(a.stage, SliceStage::FinalValidity);
     assert_eq!(b.stage, SliceStage::FinalValidity);
-    let (a, b) = (a.validity.expect("a"), b.validity.expect("b"));
+    let (a, b) = (a.validity.must("a"), b.validity.must("b"));
     assert_eq!(a.triangles, b.triangles);
     assert_eq!(a.euler_characteristic, b.euler_characteristic);
     assert_eq!(a.boundary_cycles, b.boundary_cycles);
@@ -331,13 +356,13 @@ fn outer_traversal_direction_flips_the_emitted_normal_and_winding() {
     assert_eq!(a.stage, SliceStage::FinalValidity);
     assert_eq!(b.stage, SliceStage::FinalValidity);
 
-    let (a_mesh, b_mesh) = (a.mesh.expect("a"), b.mesh.expect("b"));
+    let (a_mesh, b_mesh) = (a.mesh.must("a"), b.mesh.must("b"));
     assert_eq!(a_mesh.triangles.len(), b_mesh.triangles.len());
     // Opposite physical normals.
     let dot = a_mesh.chart_normal.dot(b_mesh.chart_normal);
     assert!(dot < -0.5, "expected opposed normals, dot = {dot}");
     // Unchanged material: same area either way.
-    let (a_v, b_v) = (a.validity.expect("a"), b.validity.expect("b"));
+    let (a_v, b_v) = (a.validity.must("a"), b.validity.must("b"));
     assert_eq!(a_v.triangles, b_v.triangles);
     assert_eq!(a_v.euler_characteristic, b_v.euler_characteristic);
 }
@@ -354,7 +379,7 @@ fn a_triangular_hole_in_a_square_resolves() {
     ]);
     let record = fixture.run(declared_outer());
     assert_eq!(record.stage, SliceStage::FinalValidity, "{record:?}");
-    let validity = record.validity.expect("validity");
+    let validity = record.validity.must("validity");
     assert_eq!(validity.euler_characteristic, 0);
     assert_eq!(validity.boundary_cycles, 2);
     assert_eq!(validity.vertices, 7);
@@ -382,14 +407,14 @@ fn a_repeated_edge_id_through_distinct_edge_uses_is_not_an_identity_failure() {
         edge_uses[0].source_edge_index = 0;
     }
 
-    let bounds = match classify_bounds(&fixture.input, declared_outer()).expect("classifies") {
+    let bounds = match classify_bounds(&fixture.input, declared_outer()).must("classifies") {
         MultiBoundEntry::MultiBound(bounds) => bounds,
         other => panic!("expected a multi-bound face, got {other:?}"),
     };
     let curves = fixture.curves.clone();
     let traversal =
         regular_planar_multibound_traversal(&bounds, &mut |index| curves[index].clone());
-    let traversal = traversal.expect("a repeated EdgeId traverses");
+    let traversal = traversal.must("a repeated EdgeId traverses");
     assert_eq!(traversal.inners.len(), 1);
     assert_eq!(
         traversal.inners[0].occurrences[0].source_edge_index,
@@ -441,7 +466,7 @@ fn the_outer_bound_is_whichever_the_source_named_not_the_first() {
     let record = fixture.run(declared_outer_at(1, 1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{record:?}");
     assert_eq!(record.inner_bound_count, 1);
-    let validity = record.validity.expect("validity");
+    let validity = record.validity.must("validity");
     assert_eq!(validity.euler_characteristic, 0);
 
     // Naming the *small* loop as outer makes the big one a hole outside it,
@@ -768,8 +793,8 @@ fn annulus() -> (
 ) {
     let fixture = HoleFixture::new(&[outer_square(), square(3.0, 3.0, 7.0, 7.0)]);
     let certificate = fixture.certificate();
-    let (mesh, map) = triangulate_with_holes(&certificate).expect("triangulates");
-    final_validity_with_holes(&mesh, &map, &certificate).expect("the honest complex is valid");
+    let (mesh, map) = triangulate_with_holes(&certificate).must("triangulates");
+    final_validity_with_holes(&mesh, &map, &certificate).must("the honest complex is valid");
     (certificate, mesh, map)
 }
 
@@ -794,7 +819,7 @@ fn a_complex_missing_an_inner_boundary_constraint_is_rejected() {
         .triangles
         .iter()
         .position(|[a, b, c]| [a, b, c].iter().filter(|v| ***v >= 4).count() == 2)
-        .expect("some triangle has two hole vertices");
+        .must("some triangle has two hole vertices");
     mesh.triangles.remove(victim);
     assert!(final_validity_with_holes(&mesh, &map, &certificate).is_err());
 }
@@ -850,8 +875,8 @@ fn a_disconnected_complex_is_rejected() {
         square(6.0, 6.0, 9.0, 9.0),
     ]);
     let certificate = fixture.certificate();
-    let (mut mesh, map) = triangulate_with_holes(&certificate).expect("triangulates");
-    final_validity_with_holes(&mesh, &map, &certificate).expect("valid as produced");
+    let (mut mesh, map) = triangulate_with_holes(&certificate).must("triangulates");
+    final_validity_with_holes(&mesh, &map, &certificate).must("valid as produced");
     // Remove a band of triangles until the retained complex falls apart. Any
     // removal breaks the boundary set too; what matters is that no mutilated
     // complex is accepted.
@@ -876,13 +901,13 @@ fn pure_2d_cdt_handles_zero_one_two_holes_and_collinear_vertices() {
         [0.0, 10.0],
     ];
     // 0 holes: chi = 1
-    let zero = triangulate_polygon_with_holes_2d(&outer, &[]).expect("0 holes");
+    let zero = triangulate_polygon_with_holes_2d(&outer, &[]).must("0 holes");
     assert_eq!(zero.validity.euler_characteristic, 1);
     assert_eq!(zero.triangles.len(), 3);
 
     // 1 hole (with collinear midpoint on hole edge): chi = 0
     let hole1 = [[2.0, 2.0], [2.0, 4.0], [4.0, 4.0], [4.0, 3.0], [4.0, 2.0]];
-    let one = triangulate_polygon_with_holes_2d(&outer, &[&hole1]).expect("1 hole");
+    let one = triangulate_polygon_with_holes_2d(&outer, &[&hole1]).must("1 hole");
     assert_eq!(one.validity.euler_characteristic, 0);
     assert_eq!(one.validity.boundary_cycles, 2);
     // All triangles have positive signed area (matching CCW outer)
@@ -901,14 +926,14 @@ fn pure_2d_cdt_handles_zero_one_two_holes_and_collinear_vertices() {
 
     // 2 disjoint holes: chi = -1
     let hole2 = [[6.0, 6.0], [6.0, 8.0], [8.0, 8.0], [8.0, 6.0]];
-    let two = triangulate_polygon_with_holes_2d(&outer, &[&hole1, &hole2]).expect("2 holes");
+    let two = triangulate_polygon_with_holes_2d(&outer, &[&hole1, &hole2]).must("2 holes");
     assert_eq!(two.validity.euler_characteristic, -1);
     assert_eq!(two.validity.boundary_cycles, 3);
 
     // CW outer preserves CW triangle winding
     let mut cw_outer = outer.to_vec();
     cw_outer.reverse();
-    let cw = triangulate_polygon_with_holes_2d(&cw_outer, &[&hole1]).expect("cw outer");
+    let cw = triangulate_polygon_with_holes_2d(&cw_outer, &[&hole1]).must("cw outer");
     let flat_cw: Vec<[f64; 2]> = cw_outer.iter().chain(hole1.iter()).copied().collect();
     for &[a, b, c] in &cw.triangles {
         let (pa, pb, pc) = (flat_cw[a], flat_cw[b], flat_cw[c]);
@@ -945,7 +970,7 @@ fn pure_2d_cdt_handles_zero_one_two_holes_and_collinear_vertices() {
         jittered.push([if k == 0 { 0.0 } else { eps }, t]);
     }
     let jres = triangulate_polygon_with_holes_2d(&jittered, &[])
-        .expect("near-collinear 1-ULP jittered square must triangulate cleanly");
+        .must("near-collinear 1-ULP jittered square must triangulate cleanly");
     assert_eq!(jres.validity.euler_characteristic, 1);
     assert_eq!(jres.triangles.len(), jittered.len() - 2);
 }

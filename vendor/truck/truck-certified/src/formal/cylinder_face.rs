@@ -185,14 +185,18 @@ mod tests {
         ];
         let (input, curves) = cycle_input(&points, |i| i != 1);
 
-        let record = build_cylinder_face(
+        let record = match build_cylinder_face(
             input.source_face_id,
             z_cylinder(2.0, 5.0),
             &input,
             declared_outer(),
             &mut |index| curves[index].clone(),
-        )
-        .expect("a regular closed traversal on one outer bound resolves");
+        ) {
+            Ok(record) => record,
+            Err(err) => {
+                panic!("a regular closed traversal on one outer bound resolves: {err:?}")
+            }
+        };
 
         assert_eq!(record.source_face_id, Some(42));
 

@@ -13,6 +13,31 @@ use crate::source_evidence::{
 };
 use truck_geometry::prelude::{InnerSpace, Line, RevolutedCurve, Vector3};
 
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
 fn z_cylinder(radius: f64, height: f64) -> CertifiedEmbeddedCylinder {
     let revo = RevolutedCurve::by_revolution(
         Line(
@@ -234,7 +259,7 @@ fn two_distinct_essential_circles_recover_an_annular_mesh() {
         &fixture.family_of(),
         1.0e-3,
     )
-    .expect("two distinct oppositely oriented essential circles bound a band");
+    .must("two distinct oppositely oriented essential circles bound a band");
 
     // The band itself: primitive, opposite, strictly ordered, disjoint.
     assert_eq!(band.lower_boundary.homology.abs(), 1);
@@ -367,7 +392,7 @@ fn two_bounds_of_one_closed_circular_edge_each_develop_into_opposite_parallels()
                 &vertex_position,
                 &family_of,
             )
-            .expect("a closed circular edge develops into a complete simple parallel"),
+            .must("a closed circular edge develops into a complete simple parallel"),
         );
     }
 
@@ -424,7 +449,7 @@ fn two_coincident_complete_circles_are_the_same_carrier() {
         &fixture.vertex_position(),
         &fixture.family_of(),
     )
-    .expect("the first bound is a complete simple parallel");
+    .must("the first bound is a complete simple parallel");
     let second = develop_complete_parallel(
         &fixture.input.bounds[1],
         &schema,
@@ -432,7 +457,7 @@ fn two_coincident_complete_circles_are_the_same_carrier() {
         &fixture.vertex_position(),
         &fixture.family_of(),
     )
-    .expect("the second bound is a complete simple parallel");
+    .must("the second bound is a complete simple parallel");
     assert_eq!(
         first.homology + second.homology,
         0,
@@ -475,7 +500,7 @@ fn two_coincident_complete_circles_are_the_same_carrier() {
         &disjoint_representation.vertex_position(),
         &disjoint_representation.family_of(),
     )
-    .expect("a complete simple parallel");
+    .must("a complete simple parallel");
     let b = develop_complete_parallel(
         &disjoint_representation.input.bounds[1],
         &disjoint_schema,
@@ -483,7 +508,7 @@ fn two_coincident_complete_circles_are_the_same_carrier() {
         &disjoint_representation.vertex_position(),
         &disjoint_representation.family_of(),
     )
-    .expect("a complete simple parallel");
+    .must("a complete simple parallel");
     assert!(
         !carriers_share_source_cycle(&a, &b),
         "the two bounds are written over distinct source vertices"
@@ -546,7 +571,7 @@ fn two_outer_bounds_on_a_certified_band_recover_a_mesh_marked_malformed() {
         &fixture.family_of(),
         1.0e-3,
     )
-    .expect("an unsatisfiable outer annotation on a proved band is repaired, not fatal");
+    .must("an unsatisfiable outer annotation on a proved band is repaired, not fatal");
 
     // A real annulus, held to the identical battery as the conforming path.
     assert_eq!(mesh.validity.euler_characteristic, 0);
@@ -576,7 +601,7 @@ fn declared_and_intrinsic_authority_produce_the_same_physical_region() {
             &fixture.family_of(),
             1.0e-3,
         )
-        .expect("the band is certified either way")
+        .must("the band is certified either way")
         .1
     };
 
