@@ -4,7 +4,36 @@ use truck_base::{cgmath64::*, tolerance::*};
 use truck_meshalgo::prelude::PolylineCurve;
 
 pub fn construct_polylines(lines: &[(Point3, Point3)]) -> Vec<PolylineCurve<Point3>> {
-    let mut graph: Graph = lines.iter().collect();
+    let (lo, hi) = lines
+        .iter()
+        .flat_map(|(a, b)| [*a, *b])
+        .filter(|p| p.x.is_finite() && p.y.is_finite() && p.z.is_finite())
+        .fold(
+            (
+                Point3::new(f64::INFINITY, f64::INFINITY, f64::INFINITY),
+                Point3::new(f64::NEG_INFINITY, f64::NEG_INFINITY, f64::NEG_INFINITY),
+            ),
+            |(lo, hi), p| {
+                (
+                    Point3::new(lo.x.min(p.x), lo.y.min(p.y), lo.z.min(p.z)),
+                    Point3::new(hi.x.max(p.x), hi.y.max(p.y), hi.z.max(p.z)),
+                )
+            },
+        );
+    let diag = if lo.x <= hi.x {
+        (hi - lo).magnitude()
+    } else {
+        0.0
+    };
+    let scale = if diag.is_finite() && diag > 0.0 {
+        diag.max(1.0)
+    } else {
+        1.0
+    };
+    let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return Vec::new();
+    };
+    let mut graph = Graph::from_lines(lines, &ctx.value);
     let mut res = Vec::new();
     while !graph.is_empty() {
         let (start_idx, node) = graph.get_one();
@@ -81,12 +110,19 @@ impl Graph {
         self.nodes[idx0].adjacency.insert(idx1);
     }
 
-    fn add_edge(&mut self, line: (Point3, Point3)) {
-        let ctx = ToleranceCtx::unscaled_legacy();
+    fn from_lines(lines: &[(Point3, Point3)], ctx: &ToleranceCtx) -> Graph {
+        let mut res = Graph { nodes: Vec::new() };
+        for &line in lines {
+            res.add_edge(line, ctx);
+        }
+        res
+    }
+
+    fn add_edge(&mut self, line: (Point3, Point3), ctx: &ToleranceCtx) {
         if !ctx.near_pt(line.0, line.1) {
             // BG-TOL-001: model
-            self.add_half_edge(line.0, line.1, &ctx);
-            self.add_half_edge(line.1, line.0, &ctx);
+            self.add_half_edge(line.0, line.1, ctx);
+            self.add_half_edge(line.1, line.0, ctx);
         }
     }
 
@@ -116,14 +152,6 @@ impl Graph {
         node.adjacency.remove(&idx);
         let pt = node.coord;
         Some((idx0, pt))
-    }
-}
-
-impl<'a> FromIterator<&'a (Point3, Point3)> for Graph {
-    fn from_iter<I: IntoIterator<Item = &'a (Point3, Point3)>>(iter: I) -> Graph {
-        let mut res = Graph { nodes: Vec::new() };
-        iter.into_iter().for_each(|line| res.add_edge(*line));
-        res
     }
 }
 

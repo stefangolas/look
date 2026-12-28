@@ -286,16 +286,27 @@ where
     P::Diff: SspVector<Point = P>,
     S: ParametricSurface<Point = P, Vector = P::Diff>,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let function = move |param: Vector2| SspVector::subs(surface, point, param);
     let res = newton::solve(function, hint.into(), trials);
-    res.ok().and_then(
-        |Vector2 { x: u, y: v }| match ctx.near_points(surface.subs(u, v), point) // BG-TOL-001: model
+    res.ok().and_then(|Vector2 { x: u, y: v }| {
+        let on_surface = surface.subs(u, v);
+        let raw_scale = EuclideanSpace::to_vec(point)
+            .magnitude()
+            .max(EuclideanSpace::to_vec(on_surface).magnitude());
+        let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+            raw_scale.max(1.0)
+        } else {
+            1.0
+        };
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
+        match ctx.near_points(on_surface, point) // BG-TOL-001: model
         {
             true => Some((u, v)),
             false => None,
-        },
-    )
+        }
+    })
 }
 
 /// Searches the parameters of the intersection point of `surface` and `curve`.
@@ -310,14 +321,26 @@ where
     C: ParametricCurve3D,
     S: ParametricSurface3D,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let function = move |Vector3 { x, y, z }| CalcOutput {
         value: surface.subs(x, y) - curve.subs(z),
         derivation: Matrix3::from_cols(surface.uder(x, y), surface.vder(x, y), -curve.der(z)),
     };
     let hint = Vector3::new(hint0.0, hint0.1, hint1);
     let Vector3 { x, y, z } = newton::solve(function, hint, trials).ok()?;
-    match ctx.near_points(surface.subs(x, y), curve.subs(z)) // BG-TOL-001: model
+    let ps = surface.subs(x, y);
+    let pc = curve.subs(z);
+    let raw_scale = EuclideanSpace::to_vec(ps)
+        .magnitude()
+        .max(EuclideanSpace::to_vec(pc).magnitude());
+    let scale = if raw_scale.is_finite() && raw_scale > 0.0 {
+        raw_scale.max(1.0)
+    } else {
+        1.0
+    };
+    let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()?
+        .value;
+    match ctx.near_points(ps, pc) // BG-TOL-001: model
     {
         true => Some(((x, y), z)),
         false => None,
