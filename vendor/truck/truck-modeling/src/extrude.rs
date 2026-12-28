@@ -1213,6 +1213,32 @@ fn pt2(p: Point3) -> Point2 {
 mod tests {
     use super::*;
     use crate::{Matrix4, ShellCondition, TrimmedCurve, UnitCircle, Vector4};
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     use std::f64::consts::TAU;
     use truck_geometry::arrange::arrange;
     use truck_geometry::recognize::{
@@ -1428,7 +1454,7 @@ mod tests {
         let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
         // The solid was built through `Solid::try_new`; re-assert the three
         // closure conditions directly.
-        let shell = solid.boundaries().first().expect("one boundary shell");
+        let shell = solid.boundaries().first().must("one boundary shell");
         assert_eq!(shell.shell_condition(), ShellCondition::Closed);
         assert!(shell.is_connected());
         assert!(shell.singular_vertices().is_empty());
@@ -1450,7 +1476,7 @@ mod tests {
             }
         }
         assert_eq!(cylinders.len(), 1);
-        let cyl = cylinders.first().expect("one cylinder wall");
+        let cyl = cylinders.first().must("one cylinder wall");
         // The carrier read off the profile's `Curve::Circle` (the section 5
         // construction): center (2,2,0), radius 1.0.
         assert_eq!(cyl.center(), Point3::new(2.0, 2.0, 0.0));
@@ -1460,7 +1486,7 @@ mod tests {
         // exercised as a test, not a second code path.
         let witness = recognize_surface(&Surface::Cylinder(*cyl));
         let (center, radius) =
-            exact_cylinder(&witness).expect("expected an exact canonical cylinder witness");
+            exact_cylinder(&witness).must("expected an exact canonical cylinder witness");
         assert_eq!(center, Point3::new(2.0, 2.0, 0.0));
         assert_eq!(radius, 1.0);
     }
@@ -1600,7 +1626,7 @@ mod tests {
 
         // The wall is stored UNINVERTED: orientation == true, effective normal
         // +x̂ at (3, 2, 1) — the natural radial normal, away from the material.
-        let wall = cylinders.first().expect("one cylinder wall");
+        let wall = cylinders.first().must("one cylinder wall");
         assert!(
             wall.orientation(),
             "the disk's cylinder wall must carry orientation == true"
@@ -1635,7 +1661,7 @@ mod tests {
         assert!(!point_in_solid(&solid, Point3::new(5.0, 5.0, 1.0)));
 
         // The boundary shell re-passes the closure validation.
-        let shell = solid.boundaries().first().expect("one boundary shell");
+        let shell = solid.boundaries().first().must("one boundary shell");
         assert!(Solid::try_new(vec![shell.clone()]).is_ok());
     }
 
@@ -1724,7 +1750,7 @@ mod tests {
         let shell = solid
             .boundaries()
             .first()
-            .expect("one boundary shell")
+            .must("one boundary shell")
             .clone();
         assert!(Solid::try_new(vec![shell]).is_ok());
     }
@@ -1778,7 +1804,7 @@ mod tests {
         }
         assert_eq!(sides, 4);
         // The top cap is the profile translated by the sweep (1, 0, 1).
-        let top = cap_at(&solid, 1.0).expect("a top cap on z = 1");
+        let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         let expected = vec![
             Point3::new(1.0, 0.0, 1.0),
             Point3::new(1.0, 4.0, 1.0),
@@ -1843,7 +1869,7 @@ mod tests {
         for face in solid.face_iter() {
             assert!(matches!(face.surface(), Surface::Plane(_)));
         }
-        let bottom = cap_at(&solid, 0.0).expect("a bottom cap on z = 0");
+        let bottom = cap_at(&solid, 0.0).must("a bottom cap on z = 0");
         let expected_bottom = vec![
             Point3::new(0.0, 0.0, 0.0),
             Point3::new(0.0, 4.0, 0.0),
@@ -1851,7 +1877,7 @@ mod tests {
             Point3::new(4.0, 4.0, 0.0),
         ];
         assert_eq!(face_corner_points(&bottom), expected_bottom);
-        let top = cap_at(&solid, 1.0).expect("a top cap on z = 1");
+        let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         let top_pts = face_corner_points(&top);
         assert_eq!(top_pts.len(), 4);
         let expected_top = [(0.5, 0.5), (0.5, 3.5), (3.5, 0.5), (3.5, 3.5)];
@@ -1912,7 +1938,7 @@ mod tests {
         }
         assert_eq!(cones, 1);
         assert_eq!(planes, 2);
-        let r = top_radius.expect("a top circle edge");
+        let r = top_radius.must("a top circle edge");
         assert!((r - 0.5).abs() <= TOLERANCE);
         assert_shell_closes(&solid);
     }
@@ -1962,7 +1988,7 @@ mod tests {
         let solid = extrude_profile_taper(&profile, &arrangement, 1.0, taper)
             .unwrap()
             .value;
-        let top = cap_at(&solid, 1.0).expect("a top cap on z = 1");
+        let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         assert_eq!(top.boundaries().len(), 2);
         let mut radius = None;
         for wire in top.boundaries() {
@@ -1972,7 +1998,7 @@ mod tests {
                 }
             }
         }
-        let r = radius.expect("the hole's top circle");
+        let r = radius.must("the hole's top circle");
         assert!((r - (0.75 + d)).abs() <= TOLERANCE);
         assert_shell_closes(&solid);
     }
@@ -1997,7 +2023,7 @@ mod tests {
         let solid = extrude_profile_taper(&profile, &arrangement, 1.0, -f64::atan(0.5))
             .unwrap()
             .value;
-        let top = cap_at(&solid, 1.0).expect("a top cap on z = 1");
+        let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         let top_pts = face_corner_points(&top);
         assert_eq!(top_pts.len(), 4);
         let expected_top = [(-0.5, -0.5), (-0.5, 6.5), (6.5, -0.5), (6.5, 6.5)];
