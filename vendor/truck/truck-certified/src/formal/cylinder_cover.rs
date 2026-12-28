@@ -296,13 +296,12 @@ mod tests {
         ];
         let placements = vec![0i64, 0, 0, 0];
 
-        let result = build_working_cover(
+        let result = must_ok(build_working_cover(
             &witnesses,
             &placements,
             schema.deck_generator(),
             DeckBudget::FOR_TESTING,
-        )
-        .expect("a narrow non-wrapping quad certifies a small cover");
+        ));
 
         assert!(result.materialized_copies.contains(&0));
         assert_eq!(result.boundary_cover, result.region_cover);
@@ -356,13 +355,12 @@ mod tests {
         ))];
         let placements = vec![0i64];
 
-        let result = build_working_cover(
+        let result = must_ok(build_working_cover(
             &witnesses,
             &placements,
             schema.deck_generator(),
             DeckBudget::FOR_TESTING,
-        )
-        .expect("a wide single-arc boundary still certifies a finite cover");
+        ));
         assert!(
             result.materialized_copies.len() > 1,
             "a near-full-period box should pull in a neighboring deck index: {:?}",

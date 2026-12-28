@@ -391,6 +391,31 @@ mod tests {
     use truck_geometry::prelude::{InnerSpace, Line, RevolutedCurve, Vector3};
     use truck_topology::compress::OuterBoundStanding;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn z_cylinder(radius: f64, h: f64) -> super::super::cylinder::CertifiedEmbeddedCylinder {
         let revo = RevolutedCurve::by_revolution(
             Line(Point3::new(radius, 0.0, 0.0), Point3::new(radius, 0.0, h)),
@@ -503,7 +528,7 @@ mod tests {
             declared_outer(),
             &mut |index| curves[index].clone(),
         )
-        .expect("regular traversal resolves");
+        .must("regular traversal resolves");
 
         let vertex_position = |key: SourceVertexKey| match key {
             SourceVertexKey::ShellVertex(index) => positions.get(index).copied(),
@@ -513,11 +538,11 @@ mod tests {
 
         let boundary =
             develop_traversal(&record.traversal, &schema, &vertex_position, &spec_by_use)
-                .expect("every occurrence develops to a witness");
+                .must("every occurrence develops to a witness");
         assert_eq!(boundary.witnesses.len(), 4);
 
         let lift = propagate_and_classify_holonomy(&boundary, schema.deck_generator())
-            .expect("zero holonomy on a non-wrapping quad");
+            .must("zero holonomy on a non-wrapping quad");
         assert_eq!(lift.placements[0], 0);
         assert_eq!(lift.joins_checked, 4);
     }
@@ -561,7 +586,7 @@ mod tests {
             declared_outer(),
             &mut |index| curves[index].clone(),
         )
-        .expect("regular traversal resolves");
+        .must("regular traversal resolves");
 
         let vertex_position = |key: SourceVertexKey| match key {
             SourceVertexKey::ShellVertex(index) => positions.get(index).copied(),
@@ -571,10 +596,10 @@ mod tests {
 
         let boundary =
             develop_traversal(&record.traversal, &schema, &vertex_position, &spec_by_use)
-                .expect("every occurrence develops to a witness");
+                .must("every occurrence develops to a witness");
 
         let lift = propagate_and_classify_holonomy(&boundary, schema.deck_generator())
-            .expect("zero holonomy: the seam crossings cancel");
+            .must("zero holonomy: the seam crossings cancel");
         assert_eq!(lift.placements, vec![0, 1, 1, 0]);
     }
 
@@ -626,7 +651,7 @@ mod tests {
             declared_outer(),
             &mut |index| curves[index].clone(),
         )
-        .expect("regular traversal resolves");
+        .must("regular traversal resolves");
 
         let vertex_position = |key: SourceVertexKey| match key {
             SourceVertexKey::ShellVertex(index) => positions.get(index).copied(),
@@ -635,10 +660,10 @@ mod tests {
         let spec_by_use = |edge_use: EdgeUseId| specs[edge_use.index];
         let boundary =
             develop_traversal(&record.traversal, &schema, &vertex_position, &spec_by_use)
-                .expect("every occurrence develops to a witness");
+                .must("every occurrence develops to a witness");
 
         let lift = propagate_and_classify_holonomy(&boundary, schema.deck_generator())
-            .expect("zero holonomy: the seam crossings cancel");
+            .must("zero holonomy: the seam crossings cancel");
         assert_eq!(lift.placements, vec![0, 1, 1, 0]);
 
         // Stage F: finite working cover, derived from certified enclosures,
@@ -651,7 +676,7 @@ mod tests {
                 deck_width_cap: 4096,
             },
         )
-        .expect("a narrow seam-crossing quad needs a finite cover within budget");
+        .must("a narrow seam-crossing quad needs a finite cover within budget");
 
         // Stage G + H + I: quotient-aware disk. Periodic closure is the deck
         // identification already solved; no seam arc is created.
@@ -663,7 +688,7 @@ mod tests {
             declared_outer(),
             &cover.materialized_copies,
         )
-        .expect("the seam-crossing disk is simple and translate-disjoint");
+        .must("the seam-crossing disk is simple and translate-disjoint");
 
         // Stages K + L: polygonalization + topology-blind triangulation of an
         // already-certified planar patch.
@@ -674,7 +699,7 @@ mod tests {
             &schema.deck_generator(),
         );
         let mesh = certify_cylinder_mesh(&disk, &occurrences, &schema, 1e-9)
-            .expect("the certified disk triangulates and validates");
+            .must("the certified disk triangulates and validates");
 
         // Stage M / §13 realization invariants. The formal path emits a disk
         // triangulation; every lifted vertex lies on the cylinder; the
@@ -721,7 +746,7 @@ mod tests {
         let schema = cylinder.schema().clone();
         let point = on_cylinder(&schema, 0.0, 0.0);
         let witness = circumferential_arc_witness(&schema, point, point, std::f64::consts::TAU)
-            .expect("a full turn from a point back to itself is a valid arc witness");
+            .must("a full turn from a point back to itself is a valid arc witness");
         let boundary = DevelopedCylinderBoundary {
             edge_uses: vec![EdgeUseId::new(BoundId(0), 0)],
             witnesses: vec![witness],

@@ -406,6 +406,31 @@ mod tests {
     }
     use truck_geometry::prelude::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn unit_cylinder() -> RevolutedCurve<Line<Point3>> {
         RevolutedCurve::by_revolution(
             Line(Point3::new(1.0, 0.0, 0.0), Point3::new(1.0, 0.0, 1.0)),
@@ -428,8 +453,8 @@ mod tests {
     fn the_revolution_angle_is_certified_structurally() {
         let ambient = unit_cylinder()
             .certify_ambient(&face(Some((0.0, 1.0)), None))
-            .expect("a revolved line has an exact angular period");
-        let angular = ambient.period(ParamAxis::V).expect("v is the angle");
+            .must("a revolved line has an exact angular period");
+        let angular = ambient.period(ParamAxis::V).must("v is the angle");
         assert_eq!(angular.value, 2.0 * std::f64::consts::PI);
         assert_eq!(angular.witness, PeriodWitness::ExactRevolutionAngle);
         assert_eq!(ambient.lattice().rank(), 1);
@@ -456,8 +481,8 @@ mod tests {
     fn face_evidence_authorises_the_generatrix_axis() {
         let ambient = unit_cylinder()
             .certify_ambient(&face(Some((2.5, 4.0)), None))
-            .expect("face evidence determines the axis");
-        let u = ambient.domain().u.expect("u is determined");
+            .must("face evidence determines the axis");
+        let u = ambient.domain().u.must("u is determined");
         assert_eq!(u.interval, (2.5, 4.0));
         assert_eq!(u.evidence, DomainEvidence::StepFaceEvidence);
         // And the angular axis is still the surface's own.
@@ -477,7 +502,7 @@ mod tests {
         let upright: Processor<_, Matrix4> = Processor::new(unit_cylinder());
         let ambient = upright
             .certify_ambient(&face(Some((0.0, 1.0)), None))
-            .expect("upright processor forwards its entity");
+            .must("upright processor forwards its entity");
         assert_eq!(
             ambient.period(ParamAxis::V).map(|p| p.witness.clone()),
             Some(PeriodWitness::ExactRevolutionAngle)
@@ -492,7 +517,7 @@ mod tests {
         // back on u.
         let ambient = inverted
             .certify_ambient(&face(None, Some((0.0, 1.0))))
-            .expect("inverted processor with face evidence on the swapped axis");
+            .must("inverted processor with face evidence on the swapped axis");
         assert_eq!(
             ambient.period(ParamAxis::U).map(|p| p.witness.clone()),
             Some(PeriodWitness::ExactRevolutionAngle),
@@ -522,7 +547,7 @@ mod tests {
         );
         let ambient = plane
             .certify_ambient(&face(Some((0.0, 1.0)), Some((0.0, 2.0))))
-            .expect("both extents supplied");
+            .must("both extents supplied");
         assert_eq!(ambient.lattice().rank(), 0);
         assert!(ambient.u_period().is_none() && ambient.v_period().is_none());
     }

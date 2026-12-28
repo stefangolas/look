@@ -1363,6 +1363,31 @@ mod tests {
     use super::*;
     use crate::source_evidence::{BoundId, EdgeUseId, SourceVertexKey};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn provenance(edge_index: usize) -> CurveOccurrenceProvenance {
         CurveOccurrenceProvenance {
             source_face_id: Some(SourceFaceId(7)),
@@ -1657,7 +1682,7 @@ mod tests {
         all.append(&mut r1);
         all.append(&mut r2);
         refer_back_to_parent(&mut all, &parent_roots)
-            .expect("each derived root has a unique parent match");
+            .must("each derived root has a unique parent match");
         let mut sub_ids: Vec<u32> = all.iter().map(|r| r.ordinal).collect();
         sub_ids.sort();
         // Each retained geometric root preserves its original identity: the two
@@ -1678,7 +1703,7 @@ mod tests {
         again.append(&mut s1);
         again.append(&mut s2);
         refer_back_to_parent(&mut again, &parent_roots)
-            .expect("repetition refers back to the same ids");
+            .must("repetition refers back to the same ids");
         let mut again_ids: Vec<u32> = again.iter().map(|r| r.ordinal).collect();
         again_ids.sort();
         assert_eq!(again_ids, vec![0, 1]);
@@ -1793,31 +1818,31 @@ mod tests {
         );
         let contains_s = |r: &RootRecord, s: f64| r.image.s_lo <= s && s <= r.image.s_hi;
 
-        assign_ordinals(&mut records, &sys).expect("two separated roots order");
+        assign_ordinals(&mut records, &sys).must("two separated roots order");
         // Each geometric root is identified by the analytic root its enclosure
         // contains. Record its ordinal before the second (idempotent) pass.
         let r1 = records
             .iter()
             .find(|r| contains_s(r, s1))
-            .expect("the s1 root is present");
+            .must("the s1 root is present");
         let r2 = records
             .iter()
             .find(|r| contains_s(r, s2))
-            .expect("the s2 root is present");
+            .must("the s2 root is present");
         let ord1_first = r1.ordinal;
         let ord2_first = r2.ordinal;
         assert_eq!((ord1_first, ord2_first), (0, 1));
 
-        assign_ordinals(&mut records, &sys).expect("refinement preserves order");
+        assign_ordinals(&mut records, &sys).must("refinement preserves order");
         let ord1_second = records
             .iter()
             .find(|r| contains_s(r, s1))
-            .expect("the s1 root is present")
+            .must("the s1 root is present")
             .ordinal;
         let ord2_second = records
             .iter()
             .find(|r| contains_s(r, s2))
-            .expect("the s2 root is present")
+            .must("the s2 root is present")
             .ordinal;
         // The s1 root kept ordinal 0 and the s2 root kept ordinal 1 across
         // refinement — the ordinals did not swap.
@@ -1844,15 +1869,15 @@ mod tests {
         assert!(pending.is_empty());
         // Reverse the vector: the higher-s root now comes first.
         records.reverse();
-        assign_ordinals(&mut records, &sys).expect("separated roots order");
+        assign_ordinals(&mut records, &sys).must("separated roots order");
         let lower = records
             .iter()
             .find(|r| r.image.s_hi < 0.5)
-            .expect("the lower-s root is present");
+            .must("the lower-s root is present");
         let upper = records
             .iter()
             .find(|r| r.image.s_lo > 0.5)
-            .expect("the higher-s root is present");
+            .must("the higher-s root is present");
         assert_eq!(lower.ordinal, 0);
         assert_eq!(upper.ordinal, 1);
         // And the vector is now ordered by the certified s isolator.
@@ -1868,7 +1893,7 @@ mod tests {
         let sys = System::new(&op1, &op2);
         let (mut records, pending) = isolate(&sys);
         assert!(pending.is_empty());
-        assign_ordinals(&mut records, &sys).expect("separated roots order");
+        assign_ordinals(&mut records, &sys).must("separated roots order");
         for r in &records {
             assert_eq!(r.image, r.certificate.image);
             // The certificate's domain still encloses its image.

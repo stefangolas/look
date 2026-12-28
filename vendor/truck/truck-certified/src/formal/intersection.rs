@@ -2170,6 +2170,31 @@ mod tests {
 
     const PI: f64 = std::f64::consts::PI;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn provenance_with(
         index: usize,
         start: SourceVertexKey,
@@ -2455,7 +2480,7 @@ mod tests {
             ParameterLocation::PieceInterior,
             Point2::new(2.0, 0.0),
         )
-        .expect("the exact shared endpoint certifies both parameters");
+        .must("the exact shared endpoint certifies both parameters");
         assert_eq!(
             lhs_enc,
             ParameterEnclosure::from_f64(1.0),
@@ -2631,8 +2656,8 @@ mod tests {
             ),
         };
         let curve = DevelopedCurve2D::CircularArc(arc);
-        let pieces = make_x_monotone(&curve, &NumericalPolicy::standard())
-            .expect("rotated basis decomposes");
+        let pieces =
+            make_x_monotone(&curve, &NumericalPolicy::standard()).must("rotated basis decomposes");
         let line = line_piece(Point2::new(-3.0, 1.0), Point2::new(3.0, 1.0));
         let hits = total_intersections(&pieces, &line, false);
         assert_eq!(hits.len(), 2, "a line at y=1 crosses the circle twice");
@@ -2667,8 +2692,8 @@ mod tests {
             ),
         };
         let curve = DevelopedCurve2D::CircularArc(arc);
-        let pieces = make_x_monotone(&curve, &NumericalPolicy::standard())
-            .expect("rotated basis decomposes");
+        let pieces =
+            make_x_monotone(&curve, &NumericalPolicy::standard()).must("rotated basis decomposes");
         let line = line_piece(Point2::new(-3.0, 0.0), Point2::new(3.0, 0.0));
         let mut saw_resolution = false;
         for piece in &pieces {
@@ -2724,12 +2749,12 @@ mod tests {
             &DevelopedCurve2D::CircularArc(arc1),
             &NumericalPolicy::standard(),
         )
-        .expect("rotated circle decomposes");
+        .must("rotated circle decomposes");
         let pieces2 = make_x_monotone(
             &DevelopedCurve2D::CircularArc(arc2),
             &NumericalPolicy::standard(),
         )
-        .expect("canonical circle decomposes");
+        .must("canonical circle decomposes");
 
         let mut count = 0;
         for a in &pieces1 {

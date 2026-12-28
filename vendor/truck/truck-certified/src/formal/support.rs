@@ -331,6 +331,13 @@ pub fn identify_plane(plane: &Plane) -> SupportSurfaceSchema {
 mod tests {
     use super::*;
 
+    fn must_some<T>(opt: Option<T>, msg: &str) -> T {
+        match opt {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+
     fn unit_plane() -> Plane {
         Plane::new(
             Point3::new(0.0, 0.0, 0.0),
@@ -352,7 +359,7 @@ mod tests {
     #[test]
     fn an_orthonormal_plane_is_identified() {
         let schema = identify_plane(&unit_plane());
-        let plane = schema.plane().expect("a unit plane is a plane");
+        let plane = must_some(schema.plane(), "a unit plane is a plane");
         assert_eq!(plane.origin(), Point3::new(0.0, 0.0, 0.0));
         assert_eq!(plane.u_axis(), Vector3::new(1.0, 0.0, 0.0));
         assert_eq!(plane.v_axis(), Vector3::new(0.0, 1.0, 0.0));
@@ -362,7 +369,7 @@ mod tests {
     #[test]
     fn the_retained_basis_is_native_and_unnormalised() {
         let plane = identify_plane(&skew_plane());
-        let plane = plane.plane().expect("a skewed plane is still a plane");
+        let plane = must_some(plane.plane(), "a skewed plane is still a plane");
         // `p - o` = (3, 0, 0), magnitude 3, not 1: nothing normalised it.
         assert_eq!(plane.u_axis(), Vector3::new(3.0, 0.0, 0.0));
         assert_eq!(plane.v_axis(), Vector3::new(1.0, 3.0, 0.0));
@@ -373,7 +380,7 @@ mod tests {
     #[test]
     fn the_gram_solve_inverts_the_skewed_parameterisation() {
         let schema = identify_plane(&skew_plane());
-        let plane = schema.plane().expect("plane");
+        let plane = must_some(schema.plane(), "plane");
         let gram = plane.gram();
         for (u, v) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (-2.5, 7.25)] {
             let point = plane.point_at(u, v);
@@ -391,7 +398,7 @@ mod tests {
         // simplification to `((P-O).U)/(U.U)` fails this test rather than
         // silently shifting every projected coordinate.
         let schema = identify_plane(&skew_plane());
-        let plane = schema.plane().expect("plane");
+        let plane = must_some(schema.plane(), "plane");
         let point = plane.point_at(0.0, 1.0);
         let offset = point - plane.origin();
         let naive_u = offset.dot(plane.u_axis()) / plane.gram().g00();
@@ -725,7 +732,9 @@ mod curve_tests {
     fn a_line_is_its_own_complete_trimmed_occurrence() {
         let line = Line(Point3::new(0.0, 0.0, 0.0), Point3::new(3.0, 4.0, 0.0));
         let schema = identify_line_segment(&line);
-        let polygonal = schema.polygonal().expect("a line is polygonal");
+        let Some(polygonal) = schema.polygonal() else {
+            panic!("a line is polygonal");
+        };
         assert_eq!(polygonal.vertices().len(), 2);
         assert_eq!(polygonal.start(), Point3::new(0.0, 0.0, 0.0));
         assert_eq!(polygonal.end(), Point3::new(3.0, 4.0, 0.0));
