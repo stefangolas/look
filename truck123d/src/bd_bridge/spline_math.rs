@@ -5838,6 +5838,31 @@ mod screw_sweep_tests {
 
     /// Known answer: a circle of radius `a` swept (Frenet) along a helix of
     /// radius `r` is a tube of volume `pi a^2 L`, `L` the helix length.
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn a_circle_screw_sweep_has_the_tube_volume() {
         for &(pitch, height, r, a, sign) in &[
@@ -5856,7 +5881,7 @@ mod screw_sweep_tests {
                 normal: [0.0, t[1] / n, t[2] / n],
             }];
             let v = screw_sweep_volume(&section, [0.0; 3], [0.0, 0.0, 1.0], lead, turn)
-                .expect("a tube volume");
+                .must("a tube volume");
             let length = turn.abs() * r.hypot(lead);
             let exact = std::f64::consts::PI * a * a * length;
             assert!((v - exact).abs() <= 1.0e-12 * exact, "{v} vs {exact}"); // H-3: rounding

@@ -556,6 +556,30 @@ mod tests {
     use std::f64::consts::PI;
     use truck_epistemics::realize::{Backing, CauseInfo};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn post() -> R6Postconditions {
         R6Postconditions::new(true, true, true, true)
     }
@@ -623,7 +647,7 @@ mod tests {
 
     fn measured(faces: Vec<FaceEnclosure>) -> Facts {
         let realized = intern(CertifiedBoundary::new(faces, post()));
-        facts_of_realized(&realized).expect("a closed form is measurable")
+        facts_of_realized(&realized).must("a closed form is measurable")
     }
 
     /// The RZ-22a analytic fixtures: each closed form lies inside the computed
@@ -639,7 +663,7 @@ mod tests {
         ];
         for (faces, expected) in cases {
             let realized = intern(CertifiedBoundary::new(faces, post()));
-            let facts = facts_of_realized(&realized).expect("a closed form is measurable");
+            let facts = facts_of_realized(&realized).must("a closed form is measurable");
             let [lo, hi] = facts.volume_bracket();
             assert!(
                 lo <= expected && expected <= hi,
@@ -679,7 +703,7 @@ mod tests {
         let mut p = post();
         p.closed = false;
         let realized = intern(CertifiedBoundary::new(box_faces(1.0, 1.0, 1.0), p));
-        let facts = facts_of_realized(&realized).expect("measurable");
+        let facts = facts_of_realized(&realized).must("measurable");
         assert!(
             !facts.valid(),
             "a failed R6 postcondition must flag invalid"
@@ -706,7 +730,7 @@ mod tests {
             [10.0, -10.0],
         )];
         let realized = intern(CertifiedBoundary::new(bad, post()));
-        let facts = facts_of_realized(&realized).expect("a bad volume is reported, never a gate");
+        let facts = facts_of_realized(&realized).must("a bad volume is reported, never a gate");
         assert!(facts.volume_flagged(), "an inverted bracket is flagged");
         assert!(facts.valid(), "the R6 postconditions still hold");
         assert!(matches!(
@@ -718,7 +742,7 @@ mod tests {
     #[test]
     fn check_facts_agrees_with_the_measurement() {
         let realized = intern(CertifiedBoundary::new(box_faces(1.0, 1.0, 1.0), post()));
-        let facts = facts_of_realized(&realized).expect("measurable");
+        let facts = facts_of_realized(&realized).must("measurable");
         assert!(matches!(
             check_facts(&facts, &realized),
             ClaimVerdict::Proven(())

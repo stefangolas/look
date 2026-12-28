@@ -171,6 +171,30 @@ mod tests {
     use crate::observe::facts::{CertifiedBoundary, FaceEnclosure, R6Postconditions, intern};
     use truck_epistemics::realize::CauseInfo;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn post() -> R6Postconditions {
         R6Postconditions::new(true, true, true, true)
     }
@@ -187,7 +211,7 @@ mod tests {
     #[test]
     fn every_face_is_triangulated() {
         let realized = intern(CertifiedBoundary::new(quad_faces(), post()));
-        let mesh = tessellate_realized(&realized).expect("a closed box meshes");
+        let mesh = tessellate_realized(&realized).must("a closed box meshes");
         // Six quads, two triangles each.
         assert_eq!(mesh.triangles(), 12);
         assert!(mesh.watertight());
@@ -196,7 +220,7 @@ mod tests {
     #[test]
     fn closed_oriented_manifold_is_watertight() {
         let realized = intern(CertifiedBoundary::new(quad_faces(), post()));
-        let mesh = tessellate_realized(&realized).expect("meshes");
+        let mesh = tessellate_realized(&realized).must("meshes");
         assert!(mesh.watertight());
         assert!(matches!(
             check_mesh(&mesh, &realized),
@@ -209,7 +233,7 @@ mod tests {
         let mut p = post();
         p.closed = false;
         let realized = intern(CertifiedBoundary::new(quad_faces(), p));
-        let mesh = tessellate_realized(&realized).expect("still meshes");
+        let mesh = tessellate_realized(&realized).must("still meshes");
         assert!(!mesh.watertight());
     }
 
@@ -229,7 +253,7 @@ mod tests {
     #[test]
     fn a_face_counted_mesh_is_agreed_by_the_checker() {
         let realized = intern(CertifiedBoundary::new(quad_faces(), post()));
-        let mesh = tessellate_realized(&realized).expect("meshes");
+        let mesh = tessellate_realized(&realized).must("meshes");
         let wrong = Mesh::from_witness(3, true);
         assert!(matches!(
             check_mesh(&mesh, &realized),

@@ -209,6 +209,30 @@ mod tests {
     use super::{Affine3, AuthoredEdgeRef, Csg, NodeId, Placement, Recipe};
     use crate::bd_bridge::SolidSpec;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn identity() -> Affine3 {
         Affine3::from_rows([
             [1.0, 0.0, 0.0, 0.0],
@@ -237,8 +261,8 @@ mod tests {
             edges: vec![AuthoredEdgeRef { face: 0, edge: 3 }],
             r: 0.25,
         };
-        let text = serde_json::to_string(&recipe).expect("a recipe serializes");
-        let again: Recipe = serde_json::from_str(&text).expect("a recipe re-parses");
+        let text = serde_json::to_string(&recipe).must("a recipe serializes");
+        let again: Recipe = serde_json::from_str(&text).must("a recipe re-parses");
         assert_eq!(again, recipe);
 
         let csg = Csg::Leaf {

@@ -1829,6 +1829,30 @@ mod tests {
     use crate::facade::ModeValue;
     use truck_shapeops::boolean::boolfn::Signature;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn analytic_box_at(x: f64) -> TreeNode {
         TreeNode::Part {
             part: PartSpec {
@@ -1864,19 +1888,19 @@ mod tests {
             .join("tests")
             .join("fixtures")
             .join("cylinder_tangent_reflex_cap_intersect.tree.json");
-        let text = std::fs::read_to_string(&path).expect("tangent cap fixture");
-        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
+        let text = std::fs::read_to_string(&path).must("tangent cap fixture");
+        let tree: TreeNode = serde_json::from_str(&text).must("recorded tree");
         let area = std::f64::consts::PI * 144.0;
-        let inside = solid_set_facts(&realize_tree(&tree).expect("the intersection constructs"));
+        let inside = solid_set_facts(&realize_tree(&tree).must("the intersection constructs"));
         assert!(
             (inside.volume - area * 14.0).abs() < 1.0e-6 * area,
             "{}",
             inside.volume
         );
-        let mut cut = serde_json::to_value(&tree).expect("tree serializes");
+        let mut cut = serde_json::to_value(&tree).must("tree serializes");
         cut["boolean"]["mode"] = serde_json::json!("subtract");
-        let cut: TreeNode = serde_json::from_value(cut).expect("subtract tree");
-        let outside = solid_set_facts(&realize_tree(&cut).expect("the cut constructs"));
+        let cut: TreeNode = serde_json::from_value(cut).must("subtract tree");
+        let outside = solid_set_facts(&realize_tree(&cut).must("the cut constructs"));
         assert!(
             (outside.volume - area * 2.0).abs() < 1.0e-6 * area,
             "{}",
@@ -1888,10 +1912,10 @@ mod tests {
     fn cached_facts_equal_freshly_computed_facts() {
         // Two 2 mm cubes overlapping by half: 8 + 8 - 4 = 12 mm^3.
         let tree = boolean(ModeValue::Add, analytic_box(), analytic_box_at(1.0));
-        let key = serde_json::to_string(&tree).expect("tree serializes");
-        let fresh = solid_set_facts(&realize_tree(&tree).expect("union realizes"));
-        let first = query::realize_facts_cached(&key, &tree).expect("facts");
-        let again = query::realize_facts_cached(&key, &tree).expect("cached facts");
+        let key = serde_json::to_string(&tree).must("tree serializes");
+        let fresh = solid_set_facts(&realize_tree(&tree).must("union realizes"));
+        let first = query::realize_facts_cached(&key, &tree).must("facts");
+        let again = query::realize_facts_cached(&key, &tree).must("cached facts");
         assert_eq!(first, fresh);
         assert_eq!(again, fresh);
         assert!((fresh.volume - 12.0).abs() < 1.0e-9, "{}", fresh.volume);
@@ -1916,18 +1940,18 @@ mod tests {
         // leaf (no door flag involved at this layer) constructs end to end and
         // the independent V6 cross-engine check agrees with Facts.
         let tree = analytic_box();
-        let first = realize_tree(&tree).expect("the analytic row constructs");
-        let second = realize_tree(&tree).expect("the second run constructs");
+        let first = realize_tree(&tree).must("the analytic row constructs");
+        let second = realize_tree(&tree).must("the second run constructs");
         assert_eq!(
             first.witness(),
             second.witness(),
             "the realized identity is deterministic"
         );
-        let report = v6_volume_check(&tree).expect("V6 runs on the constructed row");
+        let report = v6_volume_check(&tree).must("V6 runs on the constructed row");
         assert_eq!(report.intersects, Some(true), "{report:?}");
         assert_eq!(report.skipped, None, "{report:?}");
-        let funnel = report.funnel.expect("the funnel answered");
-        let facts = report.facts_volume.expect("the facts engine answered");
+        let funnel = report.funnel.must("the funnel answered");
+        let facts = report.facts_volume.must("the facts engine answered");
         assert!(
             funnel[0] <= facts && facts <= funnel[1],
             "V6 intersection: {report:?}"
@@ -1939,12 +1963,12 @@ mod tests {
     #[test]
     fn collect_interns_identical_leaves_and_preserves_the_boolean() {
         let tree = boolean(ModeValue::Add, analytic_box(), analytic_box());
-        let csg = csg::normalize_tree(&tree).expect("the duplicate box row normalizes");
+        let csg = csg::normalize_tree(&tree).must("the duplicate box row normalizes");
         let node = node_of_tree();
         let (raw_leaves, raw_f) =
-            collect_uninterned(&csg, &node).expect("both recorded leaves build");
+            collect_uninterned(&csg, &node).must("both recorded leaves build");
         assert_eq!(raw_leaves.len(), 2, "the recorded row has two occurrences");
-        let (leaves, f) = collect(&csg, &node).expect("interning builds the row");
+        let (leaves, f) = collect(&csg, &node).must("interning builds the row");
         assert_eq!(leaves.len(), 1, "one LeafSolid survives per digest");
         assert_eq!(leaves[0].witness(), raw_leaves[0].witness());
         assert_eq!(leaves[0].boundary(), raw_leaves[0].boundary());
@@ -1958,7 +1982,7 @@ mod tests {
         // The classifier sees the difference: the recorded pair is the
         // COINCIDENT class, while the interned row has no coincident cell.
         let raw_contacts = truck_shapeops::boolean::contact::nary_contact(&raw_leaves)
-            .expect("the duplicate box pair reaches R2");
+            .must("the duplicate box pair reaches R2");
         let raw_coincident = raw_contacts
             .cover()
             .excluded()
@@ -1974,7 +1998,7 @@ mod tests {
             "the uninterned pair must be the COINCIDENT class"
         );
         let contacts = truck_shapeops::boolean::contact::nary_contact(&leaves)
-            .expect("the interned row reaches R2");
+            .must("the interned row reaches R2");
         assert_eq!(
             contacts
                 .cover()
@@ -1996,8 +2020,8 @@ mod tests {
         // A - A reads one digest positively and negatively: one point set, so
         // one leaf and one variable.
         let tree = boolean(ModeValue::Subtract, analytic_box(), analytic_box());
-        let csg = csg::normalize_tree(&tree).expect("the self-difference normalizes");
-        let (leaves, f) = collect(&csg, &node_of_tree()).expect("the row collects");
+        let csg = csg::normalize_tree(&tree).must("the self-difference normalizes");
+        let (leaves, f) = collect(&csg, &node_of_tree()).must("the row collects");
         assert_eq!(leaves.len(), 1, "both occurrences are one leaf");
         assert_eq!(f.arity(), 1, "the expression reads one variable");
     }
@@ -2015,8 +2039,8 @@ mod tests {
             boolean(ModeValue::Intersect, a.clone(), b.clone()),
         );
         let direct = boolean(ModeValue::Subtract, a, b);
-        let peeled = solid_set_facts(&realize_tree(&peeled).expect("A - (A & B) constructs"));
-        let direct = solid_set_facts(&realize_tree(&direct).expect("A - B constructs"));
+        let peeled = solid_set_facts(&realize_tree(&peeled).must("A - (A & B) constructs"));
+        let direct = solid_set_facts(&realize_tree(&direct).must("A - B constructs"));
         assert!((peeled.volume - direct.volume).abs() <= 1.0e-9 * direct.volume.abs().max(1.0));
         // A = [-1, 0.5] x [-1, 1]^2, B = [-2.5, -0.5] x [-1, 1]^2: A - B is a 1x2x2 slab.
         assert!((direct.volume - 4.0).abs() < 1.0e-9, "{}", direct.volume);
@@ -2025,7 +2049,7 @@ mod tests {
     #[test]
     fn the_decision_context_moves_with_the_policy_and_the_switches() {
         let base = decision_context();
-        let tight = truck_epistemics::Policy::with_budget(0.003).expect("a valid budget");
+        let tight = truck_epistemics::Policy::with_budget(0.003).must("a valid budget");
         let under_policy = truck_epistemics::with_construction_policy(tight, decision_context);
         assert_ne!(base, under_policy);
         // An observation-only switch does not move it.
@@ -2050,8 +2074,8 @@ mod tests {
                 ..Default::default()
             });
         }
-        let plain = solid_set_facts(&realize_tree(&inner).expect("the union constructs"));
-        let placed = solid_set_facts(&realize_tree(&placed).expect("the placed union constructs"));
+        let plain = solid_set_facts(&realize_tree(&inner).must("the union constructs"));
+        let placed = solid_set_facts(&realize_tree(&placed).must("the placed union constructs"));
         assert!(
             (placed.volume - 2.0 * plain.volume).abs() <= 1.0e-9 * plain.volume,
             "scaled {} vs unscaled {}",
@@ -2069,14 +2093,14 @@ mod tests {
                 .join("tests")
                 .join("fixtures")
                 .join(name);
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree")
+            serde_json::from_str(&std::fs::read_to_string(&path).must("fixture")).must("tree")
         };
         let one = solid_set_facts(
-            &realize_tree(&fixture("placed_fillet_copy.tree.json")).expect("one copy constructs"),
+            &realize_tree(&fixture("placed_fillet_copy.tree.json")).must("one copy constructs"),
         );
         let two = solid_set_facts(
             &realize_tree(&fixture("placed_fillet_copies_union.tree.json"))
-                .expect("two copies construct"),
+                .must("two copies construct"),
         );
         assert!(
             (two.volume - 2.0 * one.volume).abs() <= 1.0e-9 * one.volume,
@@ -2111,9 +2135,9 @@ mod tests {
             .join("f1")
             .join("fixtures")
             .join("engine_cover_core.json");
-        let text = std::fs::read_to_string(&path).expect("engine core fixture");
-        let tree: TreeNode = serde_json::from_str(&text).expect("recorded tree");
-        let csg = csg::normalize_tree(&tree).expect("normalizes");
+        let text = std::fs::read_to_string(&path).must("engine core fixture");
+        let tree: TreeNode = serde_json::from_str(&text).must("recorded tree");
+        let csg = csg::normalize_tree(&tree).must("normalizes");
         assert_eq!(
             occurrences(&csg),
             21,
@@ -2121,7 +2145,7 @@ mod tests {
         );
 
         let node = node_of_tree();
-        let (built, f) = collect(&csg, &node).expect("the interned engine-cover row collects");
+        let (built, f) = collect(&csg, &node).must("the interned engine-cover row collects");
         assert_eq!(
             built.len(),
             20,
@@ -2156,7 +2180,7 @@ mod tests {
     #[test]
     fn the_normalization_checker_proves_the_round_trip_and_rejects_a_wrong_normalize() {
         let tree = boolean(ModeValue::Add, analytic_box_at(-1.0), analytic_box_at(1.0));
-        let csg = csg::normalize_tree(&tree).expect("the two-box row normalizes");
+        let csg = csg::normalize_tree(&tree).must("the two-box row normalizes");
         assert!(matches!(
             check_normalized(&csg, &tree),
             ClaimVerdict::Proven(())
