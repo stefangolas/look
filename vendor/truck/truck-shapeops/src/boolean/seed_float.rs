@@ -683,12 +683,11 @@ pub(crate) fn boundary_extent(boundary: &LeafBoundary) -> f64 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod on_boundary_tests {
     use super::*;
     use crate::boolean::nary::CarrierClass;
 
-    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+    fn box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
         let corners = [
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -714,34 +713,38 @@ mod on_boundary_tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the synthetic box is closed and oriented");
-        LeafSolid::from_boundary(leaf as u64, boundary)
+        .ok_or_else(|| "synthetic box must be closed and oriented".to_string())?;
+        Ok(LeafSolid::from_boundary(leaf as u64, boundary))
     }
 
+    const TEST_TOL: f64 = 1.0e-6; // H-3: synthetic unit-box fixture tolerance
+
     #[test]
-    fn same_facing_coincident_faces_keep_one_copy() {
+    fn same_facing_coincident_faces_keep_one_copy() -> Result<(), String> {
         // Boxes 0 and 1 share the bottom plane z = 0 (same outward -z).
-        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let b = box_leaf(1, [0.25, 0.25, 0.0], [0.75, 0.75, 2.0]);
+        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+        let b = box_leaf(1, [0.25, 0.25, 0.0], [0.75, 0.75, 2.0])?;
         let sample = [0.5, 0.5, 0.0];
-        let (a_in_b, _) =
-            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &a, 0, &b, 1).unwrap();
-        let (b_in_a, _) =
-            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &b, 1, &a, 0).unwrap();
+        let (a_in_b, _) = on_boundary_inside(sample, [0.0, 0.0, 1.0], TEST_TOL, &a, 0, &b, 1)
+            .ok_or_else(|| "a_in_b on-boundary classification missing".to_string())?;
+        let (b_in_a, _) = on_boundary_inside(sample, [0.0, 0.0, 1.0], TEST_TOL, &b, 1, &a, 0)
+            .ok_or_else(|| "b_in_a on-boundary classification missing".to_string())?;
         // Exactly one copy is outside the other (kept by a union).
         assert_ne!(a_in_b, b_in_a);
+        Ok(())
     }
 
     #[test]
-    fn back_to_back_coincident_faces_both_drop_from_a_union() {
+    fn back_to_back_coincident_faces_both_drop_from_a_union() -> Result<(), String> {
         // Box 1 sits on box 0's top face z = 1.
-        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let b = box_leaf(1, [0.25, 0.25, 1.0], [0.75, 0.75, 2.0]);
+        let a = box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+        let b = box_leaf(1, [0.25, 0.25, 1.0], [0.75, 0.75, 2.0])?;
         let sample = [0.5, 0.5, 1.0];
-        let (a_in_b, _) =
-            on_boundary_inside(sample, [0.0, 0.0, -1.0], 1.0e-6, &a, 0, &b, 1).unwrap();
-        let (b_in_a, _) =
-            on_boundary_inside(sample, [0.0, 0.0, 1.0], 1.0e-6, &b, 1, &a, 0).unwrap();
+        let (a_in_b, _) = on_boundary_inside(sample, [0.0, 0.0, -1.0], TEST_TOL, &a, 0, &b, 1)
+            .ok_or_else(|| "a_in_b on-boundary classification missing".to_string())?;
+        let (b_in_a, _) = on_boundary_inside(sample, [0.0, 0.0, 1.0], TEST_TOL, &b, 1, &a, 0)
+            .ok_or_else(|| "b_in_a on-boundary classification missing".to_string())?;
         assert!(a_in_b && b_in_a);
+        Ok(())
     }
 }

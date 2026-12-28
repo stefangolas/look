@@ -185,7 +185,6 @@ std::thread_local! {
 }
 
 /// Returns the active scoped model feature scale, if any.
-#[allow(dead_code)]
 pub(crate) fn current_model_extent() -> Option<f64> {
     MODEL_EXTENT.with(|cell| cell.get())
 }
@@ -4070,7 +4069,6 @@ impl EdgeLists {
 
     /// Adds renames decided outside the lists (a seed class at a shared
     /// vertex: `identity_table`); an id the lists already rename keeps that.
-    #[allow(dead_code)]
     pub(super) fn add_renames(&mut self, extra: impl IntoIterator<Item = (u64, (u64, [f64; 3]))>) {
         for (loser, winner) in extra {
             if loser != winner.0 {
