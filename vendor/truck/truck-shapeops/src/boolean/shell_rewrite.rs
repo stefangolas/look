@@ -1707,7 +1707,9 @@ pub(crate) fn make_box_result_table(dx: f64, dy: f64, dz: f64) -> ResultTable {
             span_uv_domain: None,
         });
     }
-    let boundary = LeafBoundary::from_face_inputs(verts, faces).expect("box boundary");
+    let Some(boundary) = LeafBoundary::from_face_inputs(verts, faces) else {
+        panic!("box boundary");
+    };
     ResultTable::from_assembly(None, &boundary, &[])
 }
 
@@ -1718,7 +1720,7 @@ mod tests {
     use crate::boolean::nary::{realize_nary, LeafSolid};
 
     #[test]
-    fn theorem_6_1_catches_double_inverted_post_focal_sphere() {
+    fn theorem_6_1_catches_double_inverted_post_focal_sphere() -> Result<(), String> {
         // Sphere R = 1.0 offset inward by t = -3.0:
         // At final t = -3.0, J_t = (1 + (-3)/1)^2 = (-2)^2 = +4 > 0,
         // yet the homotopy crossed the focal singularity at tau = -1.0!
@@ -1728,7 +1730,8 @@ mod tests {
             outward_radial: true,
             net: None,
         };
-        let rep = check_analytic_focal_homotopy(&sphere, &[], -3.0).expect("focal check");
+        let rep = check_analytic_focal_homotopy(&sphere, &[], -3.0)
+            .map_err(|err| format!("focal check: {err:?}"))?;
         assert!(
             !rep.focal_free && rep.min_factor_1 < 0.0,
             "must catch double-inverted post-focal sphere: {rep:?}"
@@ -1738,12 +1741,14 @@ mod tests {
             Err(ShellRefusal::FocalCollapse { .. })
         ));
         // Valid inward offset t = -0.4 -> radius 0.6.
-        let ok = offset_analytic_carrier(FaceId(0), &sphere, &[], -0.4).expect("valid sphere");
+        let ok = offset_analytic_carrier(FaceId(0), &sphere, &[], -0.4)
+            .map_err(|err| format!("valid sphere: {err:?}"))?;
         assert!(matches!(ok, FaceCarrier::Sphere { radius, .. } if (radius - 0.6).abs() < 1e-12));
+        Ok(())
     }
 
     #[test]
-    fn exact_analytic_offsets_for_cone_and_torus() {
+    fn exact_analytic_offsets_for_cone_and_torus() -> Result<(), String> {
         // Cone with apex at origin, axis +Z, half-angle pi/4 (45 deg), outward_radial = true.
         let cone = FaceCarrier::Cone {
             apex: [0.0, 0.0, 0.0],
@@ -1753,13 +1758,14 @@ mod tests {
             net: None,
         };
         let verts = [[2.0, 0.0, 2.0], [0.0, 2.0, 2.0], [3.0, 0.0, 3.0]];
-        let off = offset_analytic_carrier(FaceId(1), &cone, &verts, 0.5).expect("cone offset");
+        let off = offset_analytic_carrier(FaceId(1), &cone, &verts, 0.5)
+            .map_err(|err| format!("cone offset: {err:?}"))?;
         match off {
             FaceCarrier::Cone { apex, .. } => {
                 // Apex shifts by -0.5 / sin(pi/4) = -sqrt(2)/2 along +Z.
                 assert!((apex[2] - (-std::f64::consts::FRAC_1_SQRT_2)).abs() < 1e-12);
             }
-            other => panic!("expected Cone, got {other:?}"),
+            other => return Err(format!("expected Cone, got {other:?}")),
         }
 
         // Torus R = 3, r = 1: outward offset +2.5 turns into spindle (r' = 3.5 >= R) -> refuses!
@@ -1775,26 +1781,31 @@ mod tests {
             offset_analytic_carrier(FaceId(2), &torus, &[], 2.5),
             Err(ShellRefusal::FocalCollapse { .. })
         ));
-        let ok_t = offset_analytic_carrier(FaceId(2), &torus, &[], 0.5).expect("torus offset");
+        let ok_t = offset_analytic_carrier(FaceId(2), &torus, &[], 0.5)
+            .map_err(|err| format!("torus offset: {err:?}"))?;
         assert!(
             matches!(ok_t, FaceCarrier::Torus { minor_radius, .. } if (minor_radius - 1.5).abs() < 1e-12)
         );
+        Ok(())
     }
 
     #[test]
-    fn closed_hollow_and_outward_box_shells_match_exact_volume_and_refuse_collapse() {
+    fn closed_hollow_and_outward_box_shells_match_exact_volume_and_refuse_collapse(
+    ) -> Result<(), String> {
         let box4 = make_box_result_table(4.0, 4.0, 4.0);
         // Closed inward hollowing t = -0.5: V = 4^3 - 3^3 = 64 - 27 = 37.0.
-        let (hollow, rep) = shell_result_table(&box4, -0.5, &[]).expect("inward hollow");
+        let (hollow, rep) = shell_result_table(&box4, -0.5, &[])
+            .map_err(|err| format!("inward hollow: {err:?}"))?;
         let (vol, _) = hollow.exact_volume_and_area();
-        assert!((vol - 37.0).abs() < 1.0e-9, "expected vol 37.0, got {vol}");
+        assert!((vol - 37.0).abs() < 1.0e-9, "expected vol 37.0, got {vol}"); // H-3: unit-test tolerance
         assert_eq!(rep.stars_certified, 8);
 
         // Closed outward wall t = +0.5: V = 5^3 - 4^3 = 125 - 64 = 61.0.
-        let (out_wall, _) = shell_result_table(&box4, 0.5, &[]).expect("outward wall");
+        let (out_wall, _) =
+            shell_result_table(&box4, 0.5, &[]).map_err(|err| format!("outward wall: {err:?}"))?;
         let (vol_out, _) = out_wall.exact_volume_and_area();
         assert!(
-            (vol_out - 61.0).abs() < 1.0e-9,
+            (vol_out - 61.0).abs() < 1.0e-9, // H-3: unit-test tolerance
             "expected vol 61.0, got {vol_out}"
         );
 
@@ -1807,36 +1818,39 @@ mod tests {
             shell_result_table(&box4, -2.5, &[]),
             Err(ShellRefusal::TopologyChange { .. })
         ));
+        Ok(())
     }
 
     #[test]
-    fn open_box_planar_zero_offset_rim_matches_exact_volume_and_boolean_reentry() {
+    fn open_box_planar_zero_offset_rim_matches_exact_volume_and_boolean_reentry(
+    ) -> Result<(), String> {
         let box4 = make_box_result_table(4.0, 4.0, 4.0);
         // Find the +Z top face (centroid z == +2.0) and -Z bottom face (centroid z == -2.0).
         let top_id = box4
             .faces()
             .iter()
             .find(|f| (f.centroid[2] - 2.0).abs() < 1e-6)
-            .expect("top face")
+            .ok_or("top face")?
             .id;
         let bot_id = box4
             .faces()
             .iter()
             .find(|f| (f.centroid[2] + 2.0).abs() < 1e-6)
-            .expect("bot face")
+            .ok_or("bot face")?
             .id;
 
         // 1. Open-top box (t = -0.5): cavity is 3 x 3 x 3.5 -> V = 64 - 31.5 = 32.5.
-        let (open_box, rep) = shell_result_table(&box4, -0.5, &[top_id]).expect("open box");
+        let (open_box, rep) = shell_result_table(&box4, -0.5, &[top_id])
+            .map_err(|err| format!("open box: {err:?}"))?;
         assert_eq!(rep.opening_count, 1);
         let (vol, _) = open_box.exact_volume_and_area();
         assert!(
-            (vol - 32.5).abs() < 1.0e-9,
+            (vol - 32.5).abs() < 1.0e-9, // H-3: unit-test tolerance
             "open-top box expected vol 32.5, got {vol}"
         );
 
         // Re-entry: slice the open-top shelled box in half along x >= 0 via R2-R6 Boolean!
-        let shell_leaf = open_box.to_leaf_solid().expect("to_leaf_solid");
+        let shell_leaf = open_box.to_leaf_solid().ok_or("to_leaf_solid")?;
         let half_cutter = make_box_result_table(6.0, 6.0, 6.0);
         // Shift cutter to x in [0, 6] by building a box over [0, 6] x [-3, 3] x [-3, 3].
         let _ = half_cutter;
@@ -1890,34 +1904,38 @@ mod tests {
             .collect();
         let cut_leaf = LeafSolid::from_boundary(
             42,
-            LeafBoundary::from_face_inputs(cut_verts, cut_faces).expect("cutter"),
+            LeafBoundary::from_face_inputs(cut_verts, cut_faces).ok_or("cutter")?,
         );
         let diff = BoolFn::new(Expr::And(vec![
             Expr::Var(0),
             Expr::Not(Box::new(Expr::Var(1))),
         ]));
-        let halved = realize_nary(&diff, &[shell_leaf, cut_leaf]).expect("shell Boolean re-entry");
-        let halved_table = halved.result_table().cloned().unwrap_or_else(|| {
-            ResultTable::from_assembly(None, halved.assembled().expect("assembled"), &[])
-        });
+        let halved = realize_nary(&diff, &[shell_leaf, cut_leaf])
+            .map_err(|err| format!("shell Boolean re-entry: {err:?}"))?;
+        let halved_table = match halved.result_table() {
+            Some(table) => table.clone(),
+            None => ResultTable::from_assembly(None, halved.assembled().ok_or("assembled")?, &[]),
+        };
         let (half_vol, _) = halved_table.exact_volume_and_area();
         assert!(
-            (half_vol - 16.25).abs() < 1.0e-5,
+            (half_vol - 16.25).abs() < 1.0e-5, // H-3: unit-test tolerance
             "halved open box expected 16.25, got {half_vol}"
         );
 
         // 2. Open-top AND open-bottom square tube (t = -0.5): V = (16 - 9) * 4 = 28.0.
-        let (tube, rep2) = shell_result_table(&box4, -0.5, &[top_id, bot_id]).expect("tube");
+        let (tube, rep2) = shell_result_table(&box4, -0.5, &[top_id, bot_id])
+            .map_err(|err| format!("tube: {err:?}"))?;
         assert_eq!(rep2.opening_count, 2);
         let (vol_tube, _) = tube.exact_volume_and_area();
         assert!(
-            (vol_tube - 28.0).abs() < 1.0e-9,
+            (vol_tube - 28.0).abs() < 1.0e-9, // H-3: unit-test tolerance
             "square tube expected vol 28.0, got {vol_tube}"
         );
+        Ok(())
     }
 
     #[test]
-    fn m6_track_dc_spline_offset_trimming_and_constrained_fit_audit() {
+    fn m6_track_dc_spline_offset_trimming_and_constrained_fit_audit() -> Result<(), String> {
         // Smooth biquadratic pillow surface z = 0.25 * 4u(1-u) * 4v(1-v) over [0, 4]^2.
         let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let xs = [0.0, 2.0, 4.0];
@@ -1938,7 +1956,7 @@ mod tests {
             vec![1.0; 9],
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .expect("dome net");
+        .ok_or("dome net")?;
 
         // 1. Source-domain trimming: competing blocker plane z = 0.5 occludes the
         //    center cells of an outward t = +0.5 offset!
@@ -1961,45 +1979,48 @@ mod tests {
         );
 
         // 2. Deferred constrained bicubic RationalNet fit with measured (e0, e1) & boundary check.
-        let fit = fit_spline_offset_net(&dome, 0.25, 1.0e-4, 17).expect("spline offset fit");
+        let fit = fit_spline_offset_net(&dome, 0.25, 1.0e-4, 17) // H-3: unit-test tolerance
+            .map_err(|err| format!("spline offset fit: {err:?}"))?;
         assert!(fit.focal_report.focal_free);
         assert!(
-            fit.e0_measured <= 1.0e-4,
+            fit.e0_measured <= 1.0e-4, // H-3: unit-test tolerance
             "expected e0 <= 1e-4, got {}",
             fit.e0_measured
         );
         assert!(
-            fit.boundary_attachment_error <= 1.0e-4,
+            fit.boundary_attachment_error <= 1.0e-4, // H-3: unit-test tolerance
             "expected boundary error <= 1e-4, got {}",
             fit.boundary_attachment_error
         );
-        assert!(fit.e1_measured <= 1.0e-2);
+        assert!(fit.e1_measured <= 1.0e-2); // H-3: unit-test tolerance
 
         // 3. Focal refusal on excessive negative offset past dome curvature radius!
         let too_deep = fit_spline_offset_net(&dome, -10.0, 1.0e-3, 9);
         assert!(matches!(too_deep, Err(ShellRefusal::FocalCollapse { .. })));
+        Ok(())
     }
 
     #[test]
-    fn c5_morph_open_and_close_preserve_convex_box_and_refuse_bad_radius() {
+    fn c5_morph_open_and_close_preserve_convex_box_and_refuse_bad_radius() -> Result<(), String> {
         use super::super::candidate_arrange::ShellJoinStyle;
 
         // 1. Morphological opening & closing on a 6x6x6 convex box are exact identities (V = 216).
         let cube = make_box_result_table(6.0, 6.0, 6.0);
-        let (opened, rep_o) =
-            morph_open(&cube, 0.75, ShellJoinStyle::SharpMiter).expect("morph_open cube");
+        let (opened, rep_o) = morph_open(&cube, 0.75, ShellJoinStyle::SharpMiter)
+            .map_err(|err| format!("morph_open cube: {err:?}"))?;
         let (v_o, _) = opened.exact_volume_and_area();
-        assert!((v_o - 216.0).abs() < 1.0e-5, "opened cube V = {v_o}");
+        assert!((v_o - 216.0).abs() < 1.0e-5, "opened cube V = {v_o}"); // H-3: unit-test tolerance
         assert_eq!(rep_o.shell_components, 1);
 
-        let (closed, rep_c) =
-            morph_close(&cube, 0.75, ShellJoinStyle::SharpMiter).expect("morph_close cube");
+        let (closed, rep_c) = morph_close(&cube, 0.75, ShellJoinStyle::SharpMiter)
+            .map_err(|err| format!("morph_close cube: {err:?}"))?;
         let (v_c, _) = closed.exact_volume_and_area();
-        assert!((v_c - 216.0).abs() < 1.0e-5, "closed cube V = {v_c}");
+        assert!((v_c - 216.0).abs() < 1.0e-5, "closed cube V = {v_c}"); // H-3: unit-test tolerance
         assert_eq!(rep_c.shell_components, 1);
 
         // 2. Non-positive radius refuses cleanly.
         assert!(morph_open(&cube, 0.0, ShellJoinStyle::SharpMiter).is_err());
         assert!(morph_close(&cube, -0.5, ShellJoinStyle::SharpMiter).is_err());
+        Ok(())
     }
 }
