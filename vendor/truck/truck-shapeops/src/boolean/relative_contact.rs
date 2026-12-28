@@ -384,6 +384,22 @@ impl CommonGraphChart {
 // Morse A_1 classifier (isolated touch & 4-branch saddle handoff)
 // ---------------------------------------------------------------------------
 
+/// Surface pair, 4-D parameter seed, and zero-relation contract shared by the
+/// C2 contact classifiers.
+#[derive(Clone, Copy, Debug)]
+pub struct ContactProbe {
+    /// First surface in the DAG.
+    pub s0: SurfaceId,
+    /// Second surface in the DAG.
+    pub s1: SurfaceId,
+    /// Initial 4-D parameter seed `[u0, v0, u1, v1]`.
+    pub seed_q: [f64; 4],
+    /// Explicit justification establishing `g ≡ 0` vs numerical proximity.
+    pub zero_witness: ZeroRelationWitness,
+    /// Maximum allowed gap residual `|g|` for exact contact claims.
+    pub gap_tol: f64,
+}
+
 /// Classifies an isolated Morse `A_1` contact by solving `∇g(x, y) = 0` in the
 /// certified common graph chart (`det H_g != 0`).
 ///
@@ -392,16 +408,18 @@ impl CommonGraphChart {
 /// - For `det H_g < 0` (Morse saddle), computes the 4 exact asymptotic exit
 ///   directions `v^T H_g v = 0` and evaluates ready-to-march 4-D seeds at
 ///   `exit_step` for C1 continuation.
-#[allow(clippy::too_many_arguments)]
 pub fn classify_morse_a1(
     dag: &SurfaceDag,
-    s0: SurfaceId,
-    s1: SurfaceId,
-    seed_q: [f64; 4],
-    zero_witness: ZeroRelationWitness,
-    gap_tol: f64,
+    probe: ContactProbe,
     exit_step: f64,
 ) -> Result<RelativeContactOutcome, ContactOracleError> {
+    let ContactProbe {
+        s0,
+        s1,
+        seed_q,
+        zero_witness,
+        gap_tol,
+    } = probe;
     let chart = CommonGraphChart::build(dag, s0, s1, seed_q, 0.95)?;
     let mut xy = [0.0_f64; 2];
     let mut q = seed_q;
@@ -543,17 +561,19 @@ pub fn classify_morse_a1(
 ///    [`ZeroRelationWitness`] to certify `r ≡ 0` (otherwise returns honest
 ///    [`RelativeContactOutcome::UnresolvedContact`]).
 /// 4. Reads sidedness directly from `sgn(g_ww)`.
-#[allow(clippy::too_many_arguments)]
 pub fn classify_rolling_ridge(
     dag: &SurfaceDag,
-    s0: SurfaceId,
-    s1: SurfaceId,
-    seed_q: [f64; 4],
+    probe: ContactProbe,
     half_span: f64,
     steps: usize,
-    zero_witness: ZeroRelationWitness,
-    gap_tol: f64,
 ) -> Result<RelativeContactOutcome, ContactOracleError> {
+    let ContactProbe {
+        s0,
+        s1,
+        seed_q,
+        zero_witness,
+        gap_tol,
+    } = probe;
     let chart = CommonGraphChart::build(dag, s0, s1, seed_q, 0.95)?;
     let init_jet = chart.eval_gap_jet2(dag, s0, s1, [0.0, 0.0], seed_q)?;
     let h = init_jet.hess;
@@ -719,14 +739,17 @@ mod tests {
         // Seed slightly offset from exact touch (0,0,0) -> sphere u1 = pi/2, v1 = 0 gives (0, 0, 0).
         let seed_q = [0.1, -0.08, std::f64::consts::FRAC_PI_2 + 0.01, 0.02];
 
-        // Without witness -> MUST return honest UnresolvedContact!
+        let gap_tol = 1.0e-9; // H-3: synthetic test gap tolerance
+                              // Without witness -> MUST return honest UnresolvedContact!
         let uncert = classify_morse_a1(
             &dag,
-            pl,
-            sph,
-            seed_q,
-            ZeroRelationWitness::None,
-            1.0e-9,
+            ContactProbe {
+                s0: pl,
+                s1: sph,
+                seed_q,
+                zero_witness: ZeroRelationWitness::None,
+                gap_tol,
+            },
             0.05,
         )
         .must("oracle run");
@@ -738,11 +761,13 @@ mod tests {
         // With AnalyticIdentity witness -> MorseTouch at (0,0,0)!
         let touch = classify_morse_a1(
             &dag,
-            pl,
-            sph,
-            seed_q,
-            ZeroRelationWitness::AnalyticIdentity,
-            1.0e-9,
+            ContactProbe {
+                s0: pl,
+                s1: sph,
+                seed_q,
+                zero_witness: ZeroRelationWitness::AnalyticIdentity,
+                gap_tol,
+            },
             0.05,
         )
         .must("touch");
@@ -786,11 +811,13 @@ mod tests {
         let seed_q = [0.05, -0.04, 0.005, std::f64::consts::PI - 0.01];
         let res = classify_morse_a1(
             &dag,
-            pl,
-            tor,
-            seed_q,
-            ZeroRelationWitness::AnalyticIdentity,
-            1.0e-9,
+            ContactProbe {
+                s0: pl,
+                s1: tor,
+                seed_q,
+                zero_witness: ZeroRelationWitness::AnalyticIdentity,
+                gap_tol: 1.0e-9, // H-3: synthetic test gap tolerance
+            },
             0.2,
         )
         .must("saddle");
@@ -839,16 +866,19 @@ mod tests {
         });
         let seed_q = [0.0, 0.0, 0.0, 0.0];
 
-        // Without witness -> honest UnresolvedContact!
+        let gap_tol = 1.0e-9; // H-3: synthetic test gap tolerance
+                              // Without witness -> honest UnresolvedContact!
         let uncert = classify_rolling_ridge(
             &dag,
-            pl,
-            cyl,
-            seed_q,
+            ContactProbe {
+                s0: pl,
+                s1: cyl,
+                seed_q,
+                zero_witness: ZeroRelationWitness::None,
+                gap_tol,
+            },
             2.0,
             9,
-            ZeroRelationWitness::None,
-            1.0e-9,
         )
         .must("ridge uncert");
         assert!(matches!(
@@ -859,13 +889,15 @@ mod tests {
         // With AnalyticIdentity witness -> RollingRidge with 9 exact stations along x=4, y=0!
         let ridge = classify_rolling_ridge(
             &dag,
-            pl,
-            cyl,
-            seed_q,
+            ContactProbe {
+                s0: pl,
+                s1: cyl,
+                seed_q,
+                zero_witness: ZeroRelationWitness::AnalyticIdentity,
+                gap_tol,
+            },
             2.0,
             9,
-            ZeroRelationWitness::AnalyticIdentity,
-            1.0e-9,
         )
         .must("ridge");
         match ridge {
