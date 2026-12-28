@@ -392,8 +392,10 @@ impl<P: Clone, C: Clone, S: Clone> Shell<P, C, S> {
     /// Compresses the shell into the serialized compressed shell.
     pub fn compress(&self) -> CompressedShell<P, C, S> {
         let mut director = CompressDirector::new();
-        let mut face_closure = |face: &Face<P, C, S>| director.create_cface(face);
-        let faces = self.iter().map(&mut face_closure).collect();
+        let faces = self
+            .iter()
+            .map(|face| director.create_cface(face))
+            .collect();
         let (vertices, edges) = director.vertices_edges();
         CompressedShell {
             vertices,

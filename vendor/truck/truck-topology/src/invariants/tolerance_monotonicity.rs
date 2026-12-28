@@ -130,9 +130,6 @@ pub fn check_transition(
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect on paths reachable from untrusted
-// geometry. Unit-test assertions on hand-built witnesses are not such a path.
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     #![deny(clippy::unwrap_used)]
     use super::*;
@@ -155,7 +152,7 @@ mod tests {
     }
 
     #[test]
-    fn boundary_monotonicity_accepts_chain_and_gap() {
+    fn boundary_monotonicity_accepts_chain_and_gap() -> Result<(), String> {
         let face = EntityId::src(11);
         let wire0 = EntityId::sel(face.clone(), Selector::BoundaryWire(0));
         let edge1 = EntityId::sel(wire0.clone(), Selector::WireEdge(1));
@@ -166,10 +163,8 @@ mod tests {
         assert!(store.raise(wire0.clone(), 3.0).is_ok());
         assert!(store.raise(edge1.clone(), 2.0).is_ok());
         assert!(store.raise(vend.clone(), 1.0).is_ok());
-        let certified = match check_store(&store) {
-            Ok(certified) => certified,
-            Err(err) => panic!("monotone chain holds: {err:?}"),
-        };
+        let certified =
+            check_store(&store).map_err(|err| format!("monotone chain holds: {err:?}"))?;
         assert_eq!(
             certified.cert.props.get(Prop::ToleranceMonotonicity),
             Truth::True
@@ -184,6 +179,7 @@ mod tests {
         assert!(store.raise(face.clone(), 3.0).is_ok());
         assert!(store.raise(wire0.clone(), 3.0).is_ok());
         assert!(check_store(&store).is_ok());
+        Ok(())
     }
 
     #[test]

@@ -127,9 +127,6 @@ impl<'de> Deserialize<'de> for EntityToleranceStore {
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect on paths reachable from untrusted
-// geometry. Unit-test assertions on hand-built witnesses are not such a path.
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     #![deny(clippy::unwrap_used)]
     use super::*;
@@ -139,16 +136,13 @@ mod tests {
 
     trait TestExpect<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
 
-    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
 
@@ -203,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn serde_round_trip_preserves_records() {
+    fn serde_round_trip_preserves_records() -> Result<(), String> {
         let src7 = EntityId::src(7);
         let face = EntityId::src(11);
         let wire0 = EntityId::sel(face.clone(), Selector::BoundaryWire(0));
@@ -215,22 +209,25 @@ mod tests {
         assert!(store.raise(wire0.clone(), 1.0).is_ok());
         assert!(store.raise(edge1.clone(), 0.5).is_ok());
         assert!(store.raise(vend.clone(), 0.25).is_ok());
-        let text = serde_json::to_string(&store).must("store serialises");
-        let back: EntityToleranceStore = serde_json::from_str(&text).must("store deserialises");
+        let text = serde_json::to_string(&store).must("store serialises")?;
+        let back: EntityToleranceStore = serde_json::from_str(&text).must("store deserialises")?;
         assert_eq!(store, back);
         assert!(check_store(&back).is_ok());
+        Ok(())
     }
 
     #[test]
-    fn checker_flags_invalid_deserialized_value() {
+    fn checker_flags_invalid_deserialized_value() -> Result<(), String> {
         let src7 = EntityId::src(7);
         let tampered = r#"[[{"Src":7},{"value":-1.0}]]"#;
-        let store: EntityToleranceStore = serde_json::from_str(tampered).must("plain JSON pairs");
+        let store: EntityToleranceStore =
+            serde_json::from_str(tampered).must("plain JSON pairs")?;
         assert_eq!(invalid_records(&store), vec![src7]);
         assert!(matches!(
             check_store(&store),
             Err(Refusal::Contradictory(ContradictionWitness { prop, .. }))
                 if prop == Prop::ToleranceMonotonicity
         ));
+        Ok(())
     }
 }
