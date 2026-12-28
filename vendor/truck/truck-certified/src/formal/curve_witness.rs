@@ -587,6 +587,31 @@ mod tests {
     use super::*;
     use truck_geometry::prelude::{Line, RevolutedCurve, Vector3};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn z_cylinder(radius: f64, h: f64) -> CylinderSchema {
         let revo = RevolutedCurve::by_revolution(
             Line(Point3::new(radius, 0.0, 0.0), Point3::new(radius, 0.0, h)),
@@ -614,7 +639,7 @@ mod tests {
         let schema = z_cylinder(2.0, 5.0);
         let start = on_cylinder(&schema, 0.0, 0.3);
         let end = on_cylinder(&schema, 3.0, 0.3);
-        let w = axial_line_witness(&schema, start, end).expect("axial witness");
+        let w = axial_line_witness(&schema, start, end).must("axial witness");
         assert_eq!(w.class, WitnessClass::AxialLine);
         assert!((w.start.x - 0.0).abs() < 1e-9);
         assert!((w.end.x - 3.0).abs() < 1e-9);
@@ -627,7 +652,7 @@ mod tests {
         let schema = z_cylinder(2.0, 5.0);
         let start = on_cylinder(&schema, 3.0, 0.3);
         let end = on_cylinder(&schema, 0.0, 0.3);
-        let w = axial_line_witness(&schema, start, end).expect("axial witness");
+        let w = axial_line_witness(&schema, start, end).must("axial witness");
         assert!(w.displacement().x < 0.0);
         assert!((w.start.y - w.end.y).abs() < 1e-9);
     }
@@ -660,7 +685,7 @@ mod tests {
         let schema = z_cylinder(2.0, 5.0);
         let start = on_cylinder(&schema, 1.0, 0.2);
         let end = on_cylinder(&schema, 1.0, 1.4);
-        let w = circumferential_arc_witness(&schema, start, end, 1.2).expect("arc witness");
+        let w = circumferential_arc_witness(&schema, start, end, 1.2).must("arc witness");
         assert_eq!(w.class, WitnessClass::CircumferentialArc);
         assert!(
             (w.start.x - w.end.x).abs() < 1e-9,
@@ -674,7 +699,7 @@ mod tests {
         let schema = z_cylinder(2.0, 5.0);
         let start = on_cylinder(&schema, 1.0, 1.4);
         let end = on_cylinder(&schema, 1.0, 0.2);
-        let w = circumferential_arc_witness(&schema, start, end, -1.2).expect("arc witness");
+        let w = circumferential_arc_witness(&schema, start, end, -1.2).must("arc witness");
         assert!((w.displacement().y - (-1.2)).abs() < 1e-9);
     }
 
@@ -688,7 +713,7 @@ mod tests {
         let sweep = 0.4;
         let start = on_cylinder(&schema, 2.0, theta_start);
         let end = on_cylinder(&schema, 2.0, theta_start + sweep);
-        let w = circumferential_arc_witness(&schema, start, end, sweep).expect("seam witness");
+        let w = circumferential_arc_witness(&schema, start, end, sweep).must("seam witness");
         assert!((w.start.y - theta_start).abs() < 1e-9);
         assert!(
             (w.end.y - (theta_start + sweep)).abs() < 1e-9,
@@ -705,7 +730,7 @@ mod tests {
         let sweep = -0.4;
         let start = on_cylinder(&schema, 2.0, theta_start);
         let end = on_cylinder(&schema, 2.0, theta_start + sweep);
-        let w = circumferential_arc_witness(&schema, start, end, sweep).expect("seam witness");
+        let w = circumferential_arc_witness(&schema, start, end, sweep).must("seam witness");
         assert!((w.end.y - (theta_start + sweep)).abs() < 1e-9);
         assert!(w.end.y < -std::f64::consts::PI);
     }
@@ -730,8 +755,8 @@ mod tests {
         let schema = z_cylinder(2.0, 5.0);
         let a = on_cylinder(&schema, 1.0, 0.2);
         let b = on_cylinder(&schema, 1.0, 1.4);
-        let forward = circumferential_arc_witness(&schema, a, b, 1.2).expect("forward");
-        let reversed = circumferential_arc_witness(&schema, b, a, -1.2).expect("reversed");
+        let forward = circumferential_arc_witness(&schema, a, b, 1.2).must("forward");
+        let reversed = circumferential_arc_witness(&schema, b, a, -1.2).must("reversed");
         assert!((forward.start.y - reversed.end.y).abs() < 1e-9);
         assert!((forward.end.y - reversed.start.y).abs() < 1e-9);
         assert!((forward.displacement().y + reversed.displacement().y).abs() < 1e-9);
@@ -786,7 +811,7 @@ mod tests {
         let a = on_cylinder(&schema, 0.0, 0.3);
         let b = on_cylinder(&schema, 3.0, 0.3);
         let w = identify_source_curve_witness(&schema, SourceCurveFamily::Line, a, b, true, false)
-            .expect("a source line classifies");
+            .must("a source line classifies");
         assert_eq!(w.class, WitnessClass::AxialLine);
         assert!(w.displacement().x > 0.0);
     }
@@ -800,7 +825,7 @@ mod tests {
         // the caller-supplied endpoint order changes, exactly as
         // `axial_line_witness` already expects.
         let w = identify_source_curve_witness(&schema, SourceCurveFamily::Line, b, a, false, false)
-            .expect("a reversed source line classifies");
+            .must("a reversed source line classifies");
         assert!(w.displacement().x < 0.0);
     }
 
@@ -815,7 +840,7 @@ mod tests {
             parameter_interval: (0.2, 1.4),
         };
         let w = identify_source_curve_witness(&schema, family, start, end, true, false)
-            .expect("a source circular arc classifies");
+            .must("a source circular arc classifies");
         assert_eq!(w.class, WitnessClass::CircumferentialArc);
         assert!((w.displacement().y - 1.2).abs() < 1e-9);
     }
@@ -828,11 +853,11 @@ mod tests {
         let family = SourceCurveFamily::CircularArc {
             parameter_interval: (0.2, 1.4),
         };
-        let forward = identify_source_curve_witness(&schema, family, start, end, true, false)
-            .expect("forward");
+        let forward =
+            identify_source_curve_witness(&schema, family, start, end, true, false).must("forward");
         // Traversal order reverses: endpoints swap and the sweep negates.
         let reversed = identify_source_curve_witness(&schema, family, end, start, false, false)
-            .expect("reversed");
+            .must("reversed");
         assert!((forward.displacement().y + reversed.displacement().y).abs() < 1e-9);
     }
 
@@ -853,7 +878,7 @@ mod tests {
             curve_orientation: true,
         };
         let w = complete_circle_witness(&schema, placement, point, true)
-            .expect("a closed circular edge on the parallel is a complete-circle witness");
+            .must("a closed circular edge on the parallel is a complete-circle witness");
         assert_eq!(w.class, WitnessClass::CircumferentialArc);
         let period = schema.deck_generator().signed_period().get();
         assert!((w.displacement().y - period).abs() < 1e-12);
@@ -884,8 +909,8 @@ mod tests {
             radius,
             curve_orientation: true,
         };
-        let a = complete_circle_witness(&schema, forward_axis, point, true).expect("witness");
-        let b = complete_circle_witness(&schema, reversed_axis, point, true).expect("witness");
+        let a = complete_circle_witness(&schema, forward_axis, point, true).must("witness");
+        let b = complete_circle_witness(&schema, reversed_axis, point, true).must("witness");
         assert!(
             (a.displacement().y + b.displacement().y).abs() < 1e-12,
             "the two parameter senses develop to opposite full turns"
@@ -905,8 +930,8 @@ mod tests {
             radius: schema.radius().get(),
             curve_orientation: true,
         };
-        let forward = complete_circle_witness(&schema, placement, point, true).expect("witness");
-        let reversed = complete_circle_witness(&schema, placement, point, false).expect("witness");
+        let forward = complete_circle_witness(&schema, placement, point, true).must("witness");
+        let reversed = complete_circle_witness(&schema, placement, point, false).must("witness");
         assert!((forward.displacement().y + reversed.displacement().y).abs() < 1e-12);
         // Reversed edge use over a `-axis` circle is the same traversal as a
         // forward edge use over a `+axis` one: the two folds compose, and
@@ -915,7 +940,7 @@ mod tests {
             sweep_axis: schema.axis(),
             ..placement
         };
-        let plus_forward = complete_circle_witness(&schema, plus, point, true).expect("witness");
+        let plus_forward = complete_circle_witness(&schema, plus, point, true).must("witness");
         assert!((reversed.displacement().y - plus_forward.displacement().y).abs() < 1e-12);
     }
 
@@ -937,7 +962,7 @@ mod tests {
             },
         };
         let closed = identify_source_curve_witness(&schema, family, point, point, true, true)
-            .expect("a closed occurrence certifies");
+            .must("a closed occurrence certifies");
         assert!(closed.displacement().y.abs() > 0.0);
 
         let open = identify_source_curve_witness(&schema, family, point, point, true, false)

@@ -20,6 +20,31 @@ use crate::source_evidence::{
 };
 use truck_geometry::prelude::{Line, Plane, Point3};
 
+trait TestExpect<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T;
+}
+
+impl<T> TestExpect<T> for Option<T> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+}
+
+impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+    #[track_caller]
+    fn must(self, msg: &str) -> T {
+        match self {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
@@ -31,7 +56,7 @@ fn xy_plane() -> PlaneSchema {
         Point3::new(0.0, 1.0, 0.0),
     ))
     .plane()
-    .expect("the xy plane identifies")
+    .must("the xy plane identifies")
 }
 
 /// A plane with a skewed, unequally scaled basis. Legal STEP, and the case a
@@ -43,11 +68,11 @@ fn skew_plane() -> PlaneSchema {
         Point3::new(2.0, 5.0, 0.0),
     ))
     .plane()
-    .expect("a skewed plane is still a plane")
+    .must("a skewed plane is still a plane")
 }
 
 fn rank0(plane: &PlaneSchema) -> CertifiedAmbientLattice {
-    let evidence = ambient_evidence_from_plane_schema(plane).expect("plane rule");
+    let evidence = ambient_evidence_from_plane_schema(plane).must("plane rule");
     let envelope = FormalEnvelope::new(
         PolicyInstanceId::new(1),
         2,
@@ -59,14 +84,14 @@ fn rank0(plane: &PlaneSchema) -> CertifiedAmbientLattice {
         32,
         1 << 20,
     )
-    .expect("well-formed");
+    .must("well-formed");
     let face = FaceKey {
         document: DocumentScope::SingleDocumentRun,
         shell: ShellKey::new(0),
         source_face_id: None,
         declared_face_index: 0,
     };
-    match resolve_ambient_periods(evidence, &envelope, face).expect("no operational failure") {
+    match resolve_ambient_periods(evidence, &envelope, face).must("no operational failure") {
         StageOutcome::Resolved(lattice) => lattice,
         other => panic!("expected rank 0, got {other:?}"),
     }
@@ -209,12 +234,12 @@ fn a_planar_line_bounded_square_resolves_through_every_stage() {
     assert_eq!(record.exit, None, "unexpected exit: {:?}", record.exit);
     assert_eq!(record.stage, SliceStage::FinalValidity);
     assert_eq!(record.category, SliceCategory::Resolved);
-    let validity = record.validity.expect("final validity");
+    let validity = record.validity.must("final validity");
     assert_eq!(validity.triangles, 2);
     assert_eq!(validity.vertices, 4);
     assert_eq!(validity.boundary_edges, 4);
     assert_eq!(validity.internal_edges, 1);
-    let mesh = record.mesh.expect("a mesh");
+    let mesh = record.mesh.must("a mesh");
     assert_eq!(mesh.positions.len(), 4);
     assert_eq!(mesh.triangles.len(), 2);
 }
@@ -223,7 +248,7 @@ fn a_planar_line_bounded_square_resolves_through_every_stage() {
 fn a_concave_simple_polygon_triangulates_correctly() {
     let record = concave_l().run(&xy_plane(), declared_outer(1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{:?}", record.exit);
-    let validity = record.validity.expect("final validity");
+    let validity = record.validity.must("final validity");
     assert_eq!(validity.triangles, 4, "n - 2 triangles for n = 6");
     assert_eq!(validity.boundary_edges, 6);
 }
@@ -240,7 +265,7 @@ fn a_skewed_plane_basis_resolves_and_lifts_back_to_the_source_points() {
         .collect();
     let record = Fixture::from_cycle(&corners).run(&plane, declared_outer(1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{:?}", record.exit);
-    let mesh = record.mesh.expect("a mesh");
+    let mesh = record.mesh.must("a mesh");
     for (lifted, source) in mesh.positions.iter().zip(&corners) {
         assert!(
             (lifted - source).magnitude() < 1e-12,
@@ -502,7 +527,7 @@ fn a_poorly_conditioned_but_identifiable_basis_is_unresolved() {
         Point3::new(1.0, 0.0, 0.0),
         Point3::new(1.0, 2e-4, 0.0),
     ));
-    let plane = plane.plane().expect("above the structural floor");
+    let plane = plane.plane().must("above the structural floor");
     let corners: Vec<Point3> = [(0.0, 0.0), (1.0, 0.0), (1.0, 1.0), (0.0, 1.0)]
         .into_iter()
         .map(|(u, v)| plane.point_at(u, v))
@@ -541,7 +566,7 @@ fn every_source_occurrence_gets_exactly_one_developed_occurrence() {
     let traversal = regular_traversal(&fixture.input, declared_outer(1), &mut |i| {
         curves[i].clone()
     })
-    .expect("traversal");
+    .must("traversal");
     let planar = certified_planar_curves(
         &traversal,
         &plane,
@@ -551,15 +576,15 @@ fn every_source_occurrence_gets_exactly_one_developed_occurrence() {
         },
         1e-6,
     )
-    .expect("planar curves");
-    let developed = rank0_lift(&rank0(&plane), planar).expect("lift");
+    .must("planar curves");
+    let developed = rank0_lift(&rank0(&plane), planar).must("lift");
     assert_eq!(developed.occurrences.len(), 6);
     assert_eq!(developed.displacements.len(), 6);
     assert!(developed
         .displacements
         .iter()
         .all(|d| *d == Rank0Displacement));
-    let solution = trivial_deck_solution(&developed).expect("deck solution");
+    let solution = trivial_deck_solution(&developed).must("deck solution");
     assert_eq!(solution.holonomy, Rank0Displacement);
     assert_eq!(solution.joins_checked, 6);
 }
@@ -585,7 +610,7 @@ fn the_working_cover_contains_every_complete_occurrence_in_one_copy() {
     let traversal = regular_traversal(&fixture.input, declared_outer(1), &mut |i| {
         curves[i].clone()
     })
-    .expect("traversal");
+    .must("traversal");
     let planar = certified_planar_curves(
         &traversal,
         &plane,
@@ -595,9 +620,9 @@ fn the_working_cover_contains_every_complete_occurrence_in_one_copy() {
         },
         1e-6,
     )
-    .expect("planar");
-    let developed = rank0_lift(&rank0(&plane), planar).expect("lift");
-    let cover = one_copy_working_cover(&developed).expect("cover");
+    .must("planar");
+    let developed = rank0_lift(&rank0(&plane), planar).must("lift");
+    let cover = one_copy_working_cover(&developed).must("cover");
     assert_eq!(cover.copies, 1);
     assert_eq!(cover.occurrences, 6);
     assert_eq!(cover.min, Point2::new(0.0, 0.0));
@@ -768,7 +793,7 @@ fn a_polyline_edge_contributes_all_of_its_segments() {
     let record = fixture.run(&xy_plane(), declared_outer(1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{:?}", record.exit);
     assert_eq!(record.polygon_vertices, Some(5));
-    assert_eq!(record.validity.expect("validity").triangles, 3);
+    assert_eq!(record.validity.must("validity").triangles, 3);
 }
 
 #[test]
@@ -777,7 +802,7 @@ fn a_missing_boundary_constraint_fails_final_validity() {
     // replacing a corner triangle with one spanning the wrong pair.
     let plane = xy_plane();
     let region = square_region(&plane);
-    let mut mesh = triangulate(&region).expect("triangulate");
+    let mut mesh = triangulate(&region).must("triangulate");
     mesh.triangles[0] = [0, 1, 2];
     mesh.triangles[1] = [0, 1, 2];
     assert!(final_validity(&mesh, &region).is_err());
@@ -849,7 +874,7 @@ fn square_region(plane: &PlaneSchema) -> CertifiedPolygonalRegion {
     let traversal = regular_traversal(&fixture.input, declared_outer(1), &mut |i| {
         curves[i].clone()
     })
-    .expect("traversal");
+    .must("traversal");
     let planar = certified_planar_curves(
         &traversal,
         plane,
@@ -859,12 +884,11 @@ fn square_region(plane: &PlaneSchema) -> CertifiedPolygonalRegion {
         },
         1e-6,
     )
-    .expect("planar");
-    let developed = rank0_lift(&rank0(plane), planar).expect("lift");
-    let arrangement = simple_jordan_arrangement(&developed).expect("jordan");
-    let material =
-        bounded_material_region(arrangement, declared_outer(1)).expect("material region");
-    certified_polygonal_region(material, &developed, 1e-6).expect("polygonal region")
+    .must("planar");
+    let developed = rank0_lift(&rank0(plane), planar).must("lift");
+    let arrangement = simple_jordan_arrangement(&developed).must("jordan");
+    let material = bounded_material_region(arrangement, declared_outer(1)).must("material region");
+    certified_polygonal_region(material, &developed, 1e-6).must("polygonal region")
 }
 
 // ---------------------------------------------------------------------------
@@ -889,11 +913,11 @@ fn the_emitted_winding_follows_the_source_traversal_handedness() {
     let ccw = Fixture::from_cycle(&corners)
         .run(&xy_plane(), declared_outer(1))
         .mesh
-        .expect("ccw mesh");
+        .must("ccw mesh");
     let cw = Fixture::from_cycle(&reversed)
         .run(&xy_plane(), declared_outer(1))
         .mesh
-        .expect("cw mesh");
+        .must("cw mesh");
 
     // The chart normal of the xy plane is +z; the reversed traversal gets -z.
     assert!(
@@ -976,7 +1000,7 @@ fn plane_through(points: [Point3; 3]) -> PlaneSchema {
     let v = normal.cross(u);
     *identify_plane(&Plane::new(points[0], points[0] + u, points[0] + v))
         .plane()
-        .expect("an orthonormal basis is separated")
+        .must("an orthonormal basis is separated")
 }
 
 #[test]
@@ -987,7 +1011,7 @@ fn a_three_point_basis_on_a_sliver_is_refused() {
     let record = Fixture::from_cycle(&FACE_41780).run(
         identify_plane(&Plane::new(FACE_41780[0], FACE_41780[1], FACE_41780[2]))
             .plane()
-            .expect("still above the structural floor"),
+            .must("still above the structural floor"),
         declared_outer(1),
     );
     assert_eq!(record.exit, Some(SliceExit::IllConditionedPlaneBasis));
@@ -1004,7 +1028,7 @@ fn corpus_face_42234_still_recovers() {
     let record =
         Fixture::from_cycle(&FACE_42234).run(&plane_through(FACE_42234), declared_outer(1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{:?}", record.exit);
-    let validity = record.validity.expect("validity");
+    let validity = record.validity.must("validity");
     assert_eq!(validity.triangles, 1);
     assert_eq!(validity.vertices, 3);
     assert_eq!(validity.boundary_edges, 3);
@@ -1017,7 +1041,7 @@ fn corpus_face_41780_still_recovers() {
     let record =
         Fixture::from_cycle(&FACE_41780).run(&plane_through(FACE_41780), declared_outer(1));
     assert_eq!(record.stage, SliceStage::FinalValidity, "{:?}", record.exit);
-    assert_eq!(record.validity.expect("validity").triangles, 1);
+    assert_eq!(record.validity.must("validity").triangles, 1);
     assert_eq!(record.polygon_vertices, Some(3));
 }
 
@@ -1077,7 +1101,7 @@ fn generic_material_selection_still_requires_outer_bound_authority() {
         let traversal = regular_traversal(&fixture.input, declared_outer(1), &mut |i| {
             curves[i].clone()
         })
-        .expect("traversal");
+        .must("traversal");
         let planar = certified_planar_curves(
             &traversal,
             &plane,
@@ -1087,9 +1111,9 @@ fn generic_material_selection_still_requires_outer_bound_authority() {
             },
             1e-6,
         )
-        .expect("planar");
-        let developed = rank0_lift(&rank0(&plane), planar).expect("lift");
-        simple_jordan_arrangement(&developed).expect("jordan")
+        .must("planar");
+        let developed = rank0_lift(&rank0(&plane), planar).must("lift");
+        simple_jordan_arrangement(&developed).must("jordan")
     };
 
     for (standing, expected) in [
