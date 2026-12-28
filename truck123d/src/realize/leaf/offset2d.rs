@@ -850,6 +850,20 @@ pub fn face_area(face: &Face2) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+        match r {
+            Ok(v) => v,
+            Err(e) => panic!("{msg}: {e:?}"),
+        }
+    }
+
+    fn must_some<T>(o: Option<T>, msg: &str) -> T {
+        match o {
+            Some(v) => v,
+            None => panic!("{msg}"),
+        }
+    }
+
     use super::*;
     use std::f64::consts::PI;
 
@@ -875,7 +889,7 @@ mod tests {
     fn a_rectangle_grows_round_by_the_steiner_formula() {
         // Area of the outer parallel set of a convex body: A + P d + pi d^2.
         let (w, h, d) = (4.0, 3.0, 0.5);
-        let o = offset_region(&[rect(w, h)], d, Join::Round).expect("offset");
+        let o = must_ok(offset_region(&[rect(w, h)], d, Join::Round), "offset");
         assert_eq!(o.faces.len(), 1);
         assert_eq!(o.faces[0].outer.len(), 8);
         assert!(close(
@@ -887,9 +901,9 @@ mod tests {
     #[test]
     fn a_rectangle_grows_mitered_and_beveled() {
         let (w, h, d) = (4.0, 3.0, 0.5);
-        let miter = offset_region(&[rect(w, h)], d, Join::Miter).expect("miter");
+        let miter = must_ok(offset_region(&[rect(w, h)], d, Join::Miter), "miter");
         assert!(close(total_area(&miter), (w + 2.0 * d) * (h + 2.0 * d)));
-        let bevel = offset_region(&[rect(w, h)], d, Join::Bevel).expect("bevel");
+        let bevel = must_ok(offset_region(&[rect(w, h)], d, Join::Bevel), "bevel");
         assert!(close(
             total_area(&bevel),
             (w + 2.0 * d) * (h + 2.0 * d) - 2.0 * d * d
@@ -898,9 +912,15 @@ mod tests {
 
     #[test]
     fn a_rectangle_shrinks_to_a_rectangle_and_vanishes() {
-        let o = offset_region(&[rect(4.0, 3.0)], -0.5, Join::Round).expect("shrink");
+        let o = must_ok(
+            offset_region(&[rect(4.0, 3.0)], -0.5, Join::Round),
+            "shrink",
+        );
         assert!(close(total_area(&o), 3.0 * 2.0));
-        let gone = offset_region(&[rect(4.0, 3.0)], -2.0, Join::Round).expect("vanish");
+        let gone = must_ok(
+            offset_region(&[rect(4.0, 3.0)], -2.0, Join::Round),
+            "vanish",
+        );
         assert!(gone.faces.is_empty());
     }
 
@@ -912,9 +932,9 @@ mod tests {
             a0: 0.0,
             sweep: TAU,
         }];
-        let o = offset_region(&[disk.clone()], 0.5, Join::Round).expect("grow");
+        let o = must_ok(offset_region(&[disk.clone()], 0.5, Join::Round), "grow");
         assert!(close(total_area(&o), PI * 2.5 * 2.5));
-        let o = offset_region(&[disk], -0.5, Join::Round).expect("shrink");
+        let o = must_ok(offset_region(&[disk], -0.5, Join::Round), "shrink");
         assert!(close(total_area(&o), PI * 1.5 * 1.5));
     }
 
@@ -926,7 +946,10 @@ mod tests {
             a0: 0.0,
             sweep: TAU,
         }];
-        let o = offset_region(&[rect(4.0, 3.0), hole.clone()], 0.25, Join::Round).expect("grow");
+        let o = must_ok(
+            offset_region(&[rect(4.0, 3.0), hole.clone()], 0.25, Join::Round),
+            "grow",
+        );
         // The outer grows by the Steiner formula and the hole's radius drops
         // to 0.25: 12 + 14 * 0.25 + pi 0.25^2 - pi 0.25^2.
         let expect = 12.0 + 14.0 * 0.25;
@@ -936,7 +959,10 @@ mod tests {
             total_area(&o)
         );
         assert_eq!(o.faces[0].holes.len(), 1);
-        let o = offset_region(&[rect(4.0, 3.0), hole], 0.6, Join::Round).expect("fill");
+        let o = must_ok(
+            offset_region(&[rect(4.0, 3.0), hole], 0.6, Join::Round),
+            "fill",
+        );
         assert!(o.faces[0].holes.is_empty());
     }
 
@@ -963,7 +989,7 @@ mod tests {
                 b: p[(i + 1) % p.len()],
             })
             .collect();
-        let o = offset_region(&[lp], -0.3, Join::Round).expect("split");
+        let o = must_ok(offset_region(&[lp], -0.3, Join::Round), "split");
         assert_eq!(o.faces.len(), 2);
         // Each half is the 1.4 square plus a small lens toward the old bar,
         // bounded by the reflex corners' arcs; the halves are mirror images.
@@ -991,7 +1017,7 @@ mod tests {
             })
             .collect();
         let d = 0.25;
-        let o = offset_region(&[lp], -d, Join::Round).expect("L");
+        let o = must_ok(offset_region(&[lp], -d, Join::Round), "L");
         // Two 2.5 x 0.5 arms overlapping in a 0.5 square (2.25), plus the
         // d x d square at the reflex corner less its quarter disk.
         let expect = 2.25 + d * d - PI * d * d / 4.0;
@@ -1022,13 +1048,13 @@ mod tests {
     fn curved_corners_miter_along_the_tangent_and_bevel_by_a_chord() {
         let (r, d) = (2.0, 0.5);
         let half = PI * (r + d) * (r + d) / 2.0;
-        let miter = offset_region(&[d_shape(r)], d, Join::Miter).expect("miter");
+        let miter = must_ok(offset_region(&[d_shape(r)], d, Join::Miter), "miter");
         assert!(
             close(total_area(&miter), half + 2.0 * (r + d) * d),
             "{}",
             total_area(&miter)
         );
-        let bevel = offset_region(&[d_shape(r)], d, Join::Bevel).expect("bevel");
+        let bevel = must_ok(offset_region(&[d_shape(r)], d, Join::Bevel), "bevel");
         assert!(
             close(total_area(&bevel), half + 2.0 * r * d + d * d),
             "{}",
@@ -1038,7 +1064,10 @@ mod tests {
 
     #[test]
     fn a_rectangle_shrinks_mitered_like_round() {
-        let o = offset_region(&[rect(4.0, 3.0)], -0.5, Join::Miter).expect("shrink");
+        let o = must_ok(
+            offset_region(&[rect(4.0, 3.0)], -0.5, Join::Miter),
+            "shrink",
+        );
         assert!(close(total_area(&o), 3.0 * 2.0));
     }
 
@@ -1078,15 +1107,24 @@ mod tests {
             ]
         };
         let id = |p: P2| p;
-        let base = offset_region(&[stadium(&id, 1.0)], 0.3, Join::Round).expect("base");
+        let base = must_ok(
+            offset_region(&[stadium(&id, 1.0)], 0.3, Join::Round),
+            "base",
+        );
         let (cth, sth) = (0.7_f64.cos(), 0.7_f64.sin());
         let rigid = move |p: P2| [cth * p[0] - sth * p[1] + 5.0, sth * p[0] + cth * p[1] - 2.0];
-        let moved = offset_region(&[stadium(&rigid, 1.0)], 0.3, Join::Round).expect("rigid");
+        let moved = must_ok(
+            offset_region(&[stadium(&rigid, 1.0)], 0.3, Join::Round),
+            "rigid",
+        );
         assert!(close(total_area(&moved), total_area(&base)));
         assert_eq!(moved.faces[0].outer.len(), base.faces[0].outer.len());
         let k = 7.5;
         let grown = move |p: P2| [k * p[0], k * p[1]];
-        let scaled = offset_region(&[stadium(&grown, k)], 0.3 * k, Join::Round).expect("scaled");
+        let scaled = must_ok(
+            offset_region(&[stadium(&grown, k)], 0.3 * k, Join::Round),
+            "scaled",
+        );
         assert!(close(total_area(&scaled), k * k * total_area(&base)));
     }
 
@@ -1117,7 +1155,7 @@ mod tests {
                 sweep: PI,
             },
         ];
-        let o = offset_region(&[lp], d, Join::Round).expect("stadium");
+        let o = must_ok(offset_region(&[lp], d, Join::Round), "stadium");
         let rr = r + d;
         assert!(close(total_area(&o), 2.0 * rr * l + PI * rr * rr));
     }
@@ -1129,12 +1167,14 @@ mod tests {
         //    At x = 0 (t = 0.5), curvature kappa = +1.0 (maximum!).
         //    For d = -1.0, 1 + d*kappa(t) = 1 - (1 + x^2)^(-3/2) >= 0 with an
         //    EVEN-MULTIPLICITY ZERO at t = 0.5 (touches 0 without crossing!).
-        let parab = Spline2::from_points(
-            2,
-            vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
-            &[[-1.0, 0.5], [0.0, -0.5], [1.0, 0.5]],
-        )
-        .expect("parabola");
+        let parab = must_some(
+            Spline2::from_points(
+                2,
+                vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0],
+                &[[-1.0, 0.5], [0.0, -0.5], [1.0, 0.5]],
+            ),
+            "parabola",
+        );
         let roots_even = isolate_curvature_singularities(&parab, -1.0, 64);
         assert!(
             roots_even.iter().any(|&t| (t - 0.5).abs() < 1.0e-4),
