@@ -225,11 +225,23 @@ def moved(tree, rot, shift):
     def walk(n):
         if "part" in n:
             p = dict(n["part"])
-            a, t = csg.placement_matrix(p)
-            a2, t2 = rot @ a, rot @ t + shift
+            if p.get("mirror"):
+                raise ValueError("moved does not support mirrored parts")
+            rot_spec = p.get("rotation")
+            if rot_spec:
+                r = np.column_stack(
+                    [rot_spec["x_dir"], rot_spec["y_dir"], rot_spec["z_dir"]]
+                ).astype(float)
+            else:
+                ang = math.radians(p.get("rz", 0.0) or 0.0)
+                c, s = math.cos(ang), math.sin(ang)
+                r = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
+            t = np.array([p.get("x", 0.0), p.get("y", 0.0), p.get("z", 0.0)], float)
+            # Keep local scale separate from the orthonormal rotation frame.
+            r2, t2 = rot @ r, rot @ t + shift
             p.pop("rz", None)
-            p["rotation"] = {"x_dir": a2[:, 0].tolist(), "y_dir": a2[:, 1].tolist(),
-                             "z_dir": a2[:, 2].tolist()}
+            p["rotation"] = {"x_dir": r2[:, 0].tolist(), "y_dir": r2[:, 1].tolist(),
+                             "z_dir": r2[:, 2].tolist()}
             p["x"], p["y"], p["z"] = (float(v) for v in t2)
             p["rz"] = 0.0
             return {"part": p}
