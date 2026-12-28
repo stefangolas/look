@@ -2,10 +2,6 @@
 
 use super::*;
 
-pub(super) fn dist3(a: [f64; 3], b: [f64; 3]) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-}
-
 pub(super) fn bits3(point: [f64; 3]) -> [u64; 3] {
     [point[0].to_bits(), point[1].to_bits(), point[2].to_bits()]
 }
@@ -469,6 +465,49 @@ pub(super) fn authored_vertex_map(
         .collect()
 }
 
+fn nearest_named_vertex<'a>(
+    point: [f64; 3],
+    canonical: impl Iterator<Item = &'a (u64, [f64; 3])>,
+    authored: impl Iterator<Item = &'a (u64, [f64; 3])>,
+) -> Option<(u64, f64)> {
+    canonical
+        .map(|&(id, at)| (id, dist3(at, point)))
+        .chain(authored.map(|&(id, at)| (id, dist3(at, point))))
+        .min_by(|a, b| a.1.total_cmp(&b.1).then_with(|| a.0.cmp(&b.0)))
+}
+
+fn report_local_identity(
+    (identity, point): (u64, [f64; 3]),
+    (leaf, face, on_boundary, has_dcel_vertex): (usize, u32, bool, bool),
+    nearest_named: impl FnOnce() -> Option<(u64, f64)>,
+) {
+    if !(LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
+        return;
+    }
+    witness::event_if("cover", "local_on_authored_edge", on_boundary);
+    // @witness(cover.local_on_authored_edge)
+    let want_prov = provenance::on();
+    let want_diag = diag::face("LOOK_LOCAL_TRACE", leaf, face);
+    if !want_prov && !want_diag {
+        return;
+    }
+    let named = nearest_named();
+    if want_prov {
+        provenance::note(identity, || {
+            format!(
+                "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
+                named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
+            )
+        });
+    }
+    if want_diag {
+        eprintln!(
+            "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={has_dcel_vertex} nearest_named={:?}",
+            named.map(|(id, gap)| (format!("{id:#x}"), gap))
+        );
+    }
+}
+
 /// Fast O(1) canonical identity lookup when the cell vertex's DCEL vertex id is
 /// already known from [`crate::face_arrangement::lift_float_leaves_with_precomputed`].
 fn canonical_cell_identity_fast(
@@ -500,49 +539,15 @@ fn canonical_cell_identity_fast(
             )
         }
     };
-    if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
-        witness::event_if("cover", "local_on_authored_edge", on_boundary);
-        // @witness(cover.local_on_authored_edge)
-        if provenance::on() {
-            let distance = |other: [f64; 3]| {
-                ((other[0] - point[0]).powi(2)
-                    + (other[1] - point[1]).powi(2)
-                    + (other[2] - point[2]).powi(2))
-                .sqrt()
-            };
-            let named = canonical
-                .iter()
-                .flatten()
-                .map(|(id, at)| (*id, distance(*at)))
-                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            provenance::note(identity, || {
-                format!(
-                    "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
-                    named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
-                )
-            });
-        }
-        if diag::face("LOOK_LOCAL_TRACE", leaf, face) {
-            let distance = |other: [f64; 3]| {
-                ((other[0] - point[0]).powi(2)
-                    + (other[1] - point[1]).powi(2)
-                    + (other[2] - point[2]).powi(2))
-                .sqrt()
-            };
-            let named = canonical
-                .iter()
-                .flatten()
-                .map(|(id, at)| (*id, distance(*at)))
-                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            eprintln!(
-                "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
-                dcel_vertex.is_some(),
-                named.map(|(id, gap)| (format!("{id:#x}"), gap))
-            );
-        }
-    }
+    report_local_identity(
+        (identity, point),
+        (leaf, face, on_boundary, dcel_vertex.is_some()),
+        || {
+            let mut authored_pts = authored.values().copied().collect::<Vec<_>>();
+            authored_pts.sort_by_key(|&(id, _)| id);
+            nearest_named_vertex(point, canonical.iter().flatten(), authored_pts.iter())
+        },
+    );
     (identity, point)
 }
 
@@ -586,52 +591,11 @@ pub(super) fn canonical_cell_identity(
             )
         }
     };
-    if (LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity) {
-        // A LOCAL id minted on the authored face boundary is the defect the
-        // ladder measures; it is counted, never renamed here.
-        witness::event_if("cover", "local_on_authored_edge", on_boundary);
-        // @witness(cover.local_on_authored_edge)
-        if provenance::on() {
-            let distance = |other: [f64; 3]| {
-                ((other[0] - point[0]).powi(2)
-                    + (other[1] - point[1]).powi(2)
-                    + (other[2] - point[2]).powi(2))
-                .sqrt()
-            };
-            let named = canonical
-                .values()
-                .map(|(id, at)| (*id, distance(*at)))
-                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            provenance::note(identity, || {
-                format!(
-                    "arrangement: local vertex minted on face {leaf}:{face} (on_boundary={on_boundary}); nearest named {:?}",
-                    named.map(|(id, gap)| (format!("{id:#x}"), format!("{gap:.3e}")))
-                )
-            });
-        }
-        // LOOK_LOCAL_TRACE=leaf:face (debug only): why a vertex has no name.
-        // A local id next to a named vertex is the "arrangement minted its own
-        // crossing" signature (corner m015: 1.6e-5 mm from seed 0x15).
-        if diag::face("LOOK_LOCAL_TRACE", leaf, face) {
-            let distance = |other: [f64; 3]| {
-                ((other[0] - point[0]).powi(2)
-                    + (other[1] - point[1]).powi(2)
-                    + (other[2] - point[2]).powi(2))
-                .sqrt()
-            };
-            let named = canonical
-                .values()
-                .map(|(id, at)| (*id, distance(*at)))
-                .chain(authored.values().map(|(id, at)| (*id, distance(*at))))
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            eprintln!(
-                "LOCALID {identity:#x} face={leaf}:{face} at={point:?} on_boundary={on_boundary} dcel_vertex={} nearest_named={:?}",
-                bits_to_vertex.contains_key(&bits),
-                named.map(|(id, gap)| (format!("{id:#x}"), gap))
-            );
-        }
-    }
+    report_local_identity(
+        (identity, point),
+        (leaf, face, on_boundary, bits_to_vertex.contains_key(&bits)),
+        || nearest_named_vertex(point, canonical.values(), authored.values()),
+    );
     (identity, point)
 }
 

@@ -606,18 +606,6 @@ fn straight_edge_endpoints(
     (e2 > 0.0).then_some((p, q))
 }
 
-fn point_segment_dist(m: [f64; 3], p: [f64; 3], q: [f64; 3]) -> Option<f64> {
-    let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
-    let e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
-    if !(e2 > 0.0) {
-        return None;
-    }
-    let t =
-        (((m[0] - p[0]) * e[0] + (m[1] - p[1]) * e[1] + (m[2] - p[2]) * e[2]) / e2).clamp(0.0, 1.0);
-    let foot = [p[0] + t * e[0], p[1] + t * e[1], p[2] + t * e[2]];
-    Some(((m[0] - foot[0]).powi(2) + (m[1] - foot[1]).powi(2) + (m[2] - foot[2]).powi(2)).sqrt())
-}
-
 fn cached_planar_face(
     cache: &mut rustc_hash::FxHashMap<(usize, u32), bool>,
     leaves: &[LeafSolid],
@@ -1065,11 +1053,11 @@ pub(in crate::boolean) fn seed_identities_with(
                 let gap_b_straight = straight_edge_cache
                     .entry(ea)
                     .or_insert_with(|| straight_edge_endpoints(leaves, ea, geometric_straight))
-                    .and_then(|(p, q)| point_segment_dist(b.model, p, q));
+                    .map(|(p, q)| point_segment_distance(b.model, p, q));
                 let gap_a_straight = straight_edge_cache
                     .entry(eb)
                     .or_insert_with(|| straight_edge_endpoints(leaves, eb, geometric_straight))
-                    .and_then(|(p, q)| point_segment_dist(a.model, p, q));
+                    .map(|(p, q)| point_segment_distance(a.model, p, q));
                 if corner_trace {
                     eprintln!(
                         "CORNEREDGE a={:?} b={:?} distance={distance:e} gap_a={gap_a_straight:?} gap_b={gap_b_straight:?}",
@@ -1262,11 +1250,7 @@ pub(in crate::boolean) fn seed_identities_with(
                             incidence::ArithmeticBound::of_coords(&[v_pt, a.model, b.model])
                                 .as_f64(),
                         );
-                let dist = |p: [f64; 3]| {
-                    ((p[0] - v_pt[0]).powi(2) + (p[1] - v_pt[1]).powi(2) + (p[2] - v_pt[2]).powi(2))
-                        .sqrt()
-                };
-                dist(a.model) <= tol && dist(b.model) <= tol
+                dist3(a.model, v_pt) <= tol && dist3(b.model, v_pt) <= tol
             };
             if !same_edge && !(at_corner(a_index) && at_corner(b_index)) && !at_shared_vertex() {
                 return;

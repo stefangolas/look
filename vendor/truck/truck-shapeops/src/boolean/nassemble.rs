@@ -2117,17 +2117,6 @@ fn vec_norm(a: [f64; 3]) -> f64 {
     vec_dot(a, a).sqrt()
 }
 
-fn point_segment_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
-    let ab = vec_sub(b, a);
-    let len2 = vec_dot(ab, ab);
-    if !(len2 > 0.0) {
-        return vec_norm(vec_sub(p, a));
-    }
-    let t = (vec_dot(vec_sub(p, a), ab) / len2).clamp(0.0, 1.0);
-    let proj = [a[0] + t * ab[0], a[1] + t * ab[1], a[2] + t * ab[2]];
-    vec_norm(vec_sub(p, proj))
-}
-
 fn point_triangle_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f64 {
     let ab = vec_sub(b, a);
     let ac = vec_sub(c, a);
@@ -2199,14 +2188,14 @@ fn subdivide_curved_edge_uv(
     let Some(pm) = net.eval_uv(uvm) else {
         return;
     };
-    let mut dev = point_segment_dist(pm, p0, p1);
+    let mut dev = super::geomap::point_segment_distance(pm, p0, p1);
     for frac in [0.25_f64, 0.75_f64] {
         let uvq = [
             uv0[0] + frac * (uv1[0] - uv0[0]),
             uv0[1] + frac * (uv1[1] - uv0[1]),
         ];
         if let Some(pq) = net.eval_uv(uvq) {
-            dev = dev.max(point_segment_dist(pq, p0, p1));
+            dev = dev.max(super::geomap::point_segment_distance(pq, p0, p1));
         }
     }
     if dev <= tol {

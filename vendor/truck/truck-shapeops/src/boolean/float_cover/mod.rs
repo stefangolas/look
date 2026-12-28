@@ -19,6 +19,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::float_march::{march_intersection, MarchOutcome, MarchStop};
+use super::geomap::{dist3, point_segment_distance};
 use super::nary::{
     face_local_patch, face_patch_eval, CellSegment, CellSegmentSource, CertifiedTraceChain,
     ChainCell, FacePairContact, FaceRef, IntersectionCover, LeafSolid, PairOutcome, RegularLeaf,
