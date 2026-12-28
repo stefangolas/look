@@ -6926,42 +6926,11 @@ fn place_on_edge(
 }
 
 #[cfg(test)]
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::indexing_slicing,
-    clippy::panic,
-    reason = "unit tests: a failed expectation is the test failure"
-)]
 mod tests {
     use super::*;
     use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::NurbsSurface;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     #[test]
     fn golden_section_matches_evaluating_every_probe() {
         let plain = |mut lo: f64, mut hi: f64, steps: usize, gap: &dyn Fn(f64) -> f64| {
@@ -7002,7 +6971,7 @@ mod tests {
     }
 
     #[test]
-    fn first_least_sample_picks_the_sample_min_by_picks() {
+    fn first_least_sample_picks_the_sample_min_by_picks() -> Result<(), String> {
         let gaps: Vec<Box<dyn Fn(f64) -> f64>> = vec![
             Box::new(|t: f64| (t - 0.3).powi(2)),
             Box::new(|t: f64| ((t * 7.0).sin() + 1.0).floor()), // ties
@@ -7016,13 +6985,14 @@ mod tests {
                 let expected = (0..=samples)
                     .map(|k| k as f64 * step)
                     .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
-                    .must("non-empty");
+                    .ok_or_else(|| String::from("non-empty"))?;
                 assert_eq!(
                     first_least_sample(samples, gap).to_bits(),
                     expected.to_bits()
                 );
             }
         }
+        Ok(())
     }
 
     #[test]
@@ -7060,14 +7030,17 @@ mod tests {
         for k in 0..=1000 {
             let p = arc(k as f64 / 1000.0);
             assert!(
-                (0..3).all(|i| p[i] >= lo[i] && p[i] <= hi[i]),
+                p.iter()
+                    .zip(lo.iter())
+                    .zip(hi.iter())
+                    .all(|((&pv, &lv), &hv)| pv >= lv && pv <= hv),
                 "{p:?} outside {lo:?}..{hi:?}"
             );
         }
     }
 
     #[test]
-    fn curve_grid_finds_an_edge_spanning_the_whole_model() {
+    fn curve_grid_finds_an_edge_spanning_the_whole_model() -> Result<(), String> {
         // A sheared box whose side edges run along the model's space
         // diagonal: each side edge's box covers every grid cell, more than
         // any cell list holds.
@@ -7098,7 +7071,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the sheared box is closed and oriented");
+        .ok_or_else(|| String::from("the sheared box is closed and oriented"))?;
         let leaves = vec![LeafSolid::from_boundary(0, boundary)];
         let incidence = Incidence::build(&leaves);
         let curves: Vec<EdgeCurve> = incidence.edge_curves().cloned().collect();
@@ -7119,6 +7092,7 @@ mod tests {
                 );
             }
         }
+        Ok(())
     }
 
     #[test]
@@ -7160,8 +7134,16 @@ mod tests {
             ]);
         }
         for p in queries {
-            let scan: Vec<usize> = (0..boxes.len())
-                .filter(|&i| (0..3).all(|k| p[k] >= boxes[i].0[k] && p[k] <= boxes[i].1[k]))
+            let scan: Vec<usize> = boxes
+                .iter()
+                .enumerate()
+                .filter(|(_, (blo, bhi))| {
+                    p.iter()
+                        .zip(blo.iter())
+                        .zip(bhi.iter())
+                        .all(|((&pv, &lv), &hv)| pv >= lv && pv <= hv)
+                })
+                .map(|(i, _)| i)
                 .collect();
             assert_eq!(grid.containing(p), scan, "at {p:?}");
         }
@@ -7188,7 +7170,7 @@ mod tests {
     }
 
     #[test]
-    fn check_i1_counts_a_name_whose_seeds_span_more_than_the_band() {
+    fn check_i1_counts_a_name_whose_seeds_span_more_than_the_band() -> Result<(), String> {
         // band at |x| ~ 1000 is 1e-6 * 1001 ~ 1e-3
         let seeds = vec![
             x0_seed(0, [1000.0, 0.0, 0.0]),
@@ -7203,17 +7185,23 @@ mod tests {
         }
         assert_eq!(check_class_diameters(&seeds, &ids, &lists, 0), (1, 1));
         // the far seed under its own name: within band
-        ids.insert(seeds[1].id, 8u64);
+        let second = seeds
+            .get(1)
+            .ok_or_else(|| String::from("check_i1 expects 3 seeds"))?;
+        ids.insert(second.id, 8u64);
         assert_eq!(check_class_diameters(&seeds, &ids, &lists, 0), (1, 0));
+        Ok(())
     }
 
     #[test]
-    fn check_i2_counts_a_name_at_two_places_of_one_face() {
+    fn check_i2_counts_a_name_at_two_places_of_one_face() -> Result<(), String> {
         use super::super::float_cover::FaceArc;
-        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?];
         let incidence = Incidence::build(&leaves);
         let face = (0usize, 0u32);
-        let region = incidence.region(face).must("box face 0 has a region");
+        let region = incidence
+            .region(face)
+            .ok_or_else(|| String::from("box face 0 has a region"))?;
         let at = |uv: [f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
         let p = at([0.3, 0.4]);
         let q = at([0.6, 0.7]);
@@ -7231,23 +7219,37 @@ mod tests {
         out.insert(face, vec![arc([0.3, 0.4], p), arc([0.6, 0.7], p)]);
         assert_eq!(check_one_place(&incidence, &out, 0), 1);
         let _ = q;
+        Ok(())
     }
 
     #[test]
-    fn check_i5_counts_an_end_on_a_side_the_record_does_not_list() {
+    fn check_i5_counts_an_end_on_a_side_the_record_does_not_list() -> Result<(), String> {
         use super::super::float_cover::FaceArc;
-        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?];
         let incidence = Incidence::build(&leaves);
         let face = (0usize, 0u32);
-        let region = incidence.region(face).must("box face 0 has a region");
+        let region = incidence
+            .region(face)
+            .ok_or_else(|| String::from("box face 0 has a region"))?;
         let corners = region.corners_uv().to_vec();
-        let key = region.edges()[0].0;
-        let curve = incidence.edge(key).must("side 0 has a curve");
+        let key = region
+            .edges()
+            .first()
+            .ok_or_else(|| String::from("side 0 edge"))?
+            .0;
+        let curve = incidence
+            .edge(key)
+            .ok_or_else(|| String::from("side 0 has a curve"))?;
         // an end at the middle of side 0, the other end inside the face
-        let uv = [
-            0.5 * (corners[0][0] + corners[1][0]),
-            0.5 * (corners[0][1] + corners[1][1]),
-        ];
+        let c0 = corners
+            .first()
+            .copied()
+            .ok_or_else(|| String::from("corner 0"))?;
+        let c1 = corners
+            .get(1)
+            .copied()
+            .ok_or_else(|| String::from("corner 1"))?;
+        let uv = [0.5 * (c0[0] + c1[0]), 0.5 * (c0[1] + c1[1])];
         let at = |uv: [f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
         let id = 0x4000_0000_0000_0011u64;
         let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
@@ -7277,15 +7279,24 @@ mod tests {
         ));
         assert_eq!(check_end_attachment(&incidence, &lists, &out, 0), 0);
         assert_eq!(lists.evidence(key, id), Some(Evidence::Construction));
+        Ok(())
     }
 
     #[test]
-    fn add_point_keeps_a_snapped_neighbour_and_merges_an_exact_one() {
-        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+    fn add_point_keeps_a_snapped_neighbour_and_merges_an_exact_one() -> Result<(), String> {
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?];
         let incidence = Incidence::build(&leaves);
-        let region = incidence.region((0, 0)).must("box face 0 has a region");
-        let key = region.edges()[0].0;
-        let curve = incidence.edge(key).must("side 0 has a curve");
+        let region = incidence
+            .region((0, 0))
+            .ok_or_else(|| String::from("box face 0 has a region"))?;
+        let key = region
+            .edges()
+            .first()
+            .ok_or_else(|| String::from("side 0 edge"))?
+            .0;
+        let curve = incidence
+            .edge(key)
+            .ok_or_else(|| String::from("side 0 has a curve"))?;
         let p = curve.eval(0.5);
         let mut lists = EdgeLists::default();
         let point = |id: u64, at: [f64; 3]| EdgePoint {
@@ -7301,6 +7312,7 @@ mod tests {
         let merged = !lists.add_point(key, point(3, p), curve.band(), Evidence::Construction);
         assert!(kept, "a Snapped neighbour is a second point of the edge");
         assert!(merged, "an exactly coincident point is not added twice");
+        Ok(())
     }
 
     use truck_geometry::prelude::{BSplineSurface, KnotVec};
@@ -7338,34 +7350,37 @@ mod tests {
     }
 
     #[test]
-    fn vertices_on_another_leafs_face_are_promoted_and_only_those() {
+    fn vertices_on_another_leafs_face_are_promoted_and_only_those() -> Result<(), String> {
         // box 1 stands on box 0's top face: its four bottom corners lie on
         // that face (inside its trim), nothing of box 0 touches box 1
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            stacked_box(1, [0.25, 0.25, 1.0], [0.75, 0.75, 2.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+            stacked_box(1, [0.25, 0.25, 1.0], [0.75, 0.75, 2.0])?,
         ];
         let found = vertices_on_other_leaves(&leaves);
         let expected: std::collections::BTreeSet<(usize, usize)> = (0..4).map(|v| (1, v)).collect();
         assert_eq!(found, expected);
+        Ok(())
     }
 
     #[test]
-    fn vertices_on_other_leaves_rejects_sub_band_offset_outside_face_and_edge() {
+    fn vertices_on_other_leaves_rejects_sub_band_offset_outside_face_and_edge() -> Result<(), String>
+    {
         let gap = 1.0e-6_f64; // H-3: sub-band micron clearance matching rad+1e-06 / corner_through
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            stacked_box(1, [0.25, 0.25, 10.0 + gap], [0.75, 0.75, 11.0]),
-            stacked_box(2, [10.0 + gap, 4.0, 0.0], [11.0, 6.0, 6.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?,
+            stacked_box(1, [0.25, 0.25, 10.0 + gap], [0.75, 0.75, 11.0])?,
+            stacked_box(2, [10.0 + gap, 4.0, 0.0], [11.0, 6.0, 6.0])?,
         ];
         let found = with_leaves_extent(&leaves, || vertices_on_other_leaves(&leaves));
         assert!(
             found.is_empty(),
             "disjoint vertices at 1 um clearance must not be falsely promoted across band: {found:?}"
         );
+        Ok(())
     }
 
-    fn stacked_box(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+    fn stacked_box(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
         use super::super::nary::{CarrierClass, LeafBoundary};
         let corners = [
             [lo[0], lo[1], lo[2]],
@@ -7392,8 +7407,8 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the synthetic box is closed and oriented");
-        LeafSolid::from_boundary(leaf as u64, boundary)
+        .ok_or_else(|| String::from("the synthetic box is closed and oriented"))?;
+        Ok(LeafSolid::from_boundary(leaf as u64, boundary))
     }
 
     /// The copy census can fail: box 1 stands on box 0's top face, so box 1's
@@ -7402,11 +7417,11 @@ mod tests {
     /// that skips it is one missing foreign split, the one that carries it
     /// is none.
     #[test]
-    fn copy_census_counts_a_split_missing_on_a_foreign_copy() {
+    fn copy_census_counts_a_split_missing_on_a_foreign_copy() -> Result<(), String> {
         use super::super::float_cover::FaceArc;
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            stacked_box(1, [2.0, 2.0, 10.0], [8.0, 8.0, 20.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?,
+            stacked_box(1, [2.0, 2.0, 10.0], [8.0, 8.0, 20.0])?,
         ];
         let incidence = Incidence::build(&leaves);
         assert!(incidence.edge(EdgeKey::new(1, 0, 1)).is_some());
@@ -7445,6 +7460,7 @@ mod tests {
             let line = edge_copy_census(&incidence, &leaves, &fin);
             assert!(line.contains(expected), "carry={carry}: {line}");
         }
+        Ok(())
     }
 
     /// The frozen list names a foreign authored vertex inside an edge: box
@@ -7462,11 +7478,12 @@ mod tests {
     }
 
     #[test]
-    fn pair_check_reports_one_sided_splits_and_is_silent_when_both_faces_agree() {
+    fn pair_check_reports_one_sided_splits_and_is_silent_when_both_faces_agree(
+    ) -> Result<(), String> {
         use super::super::float_cover::FaceArc;
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?,
+            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0])?,
         ];
         let incidence = Incidence::build(&leaves);
         let (vertex_ids, vertex_points) =
@@ -7485,10 +7502,13 @@ mod tests {
             None,
         );
         let key = EdgeKey::new(0, 4, 5);
-        let q = lists.points(key)[0];
+        let &q = lists
+            .points(key)
+            .first()
+            .ok_or_else(|| String::from("list point 0"))?;
         let faces: Vec<(usize, u32)> = incidence
             .edge(key)
-            .unwrap()
+            .ok_or_else(|| String::from("edge 0:4-5 exists"))?
             .sides()
             .iter()
             .map(|s| (0, s.face))
@@ -7496,36 +7516,41 @@ mod tests {
         // each face places the edge point at ITS uv of the point (the check
         // reads the face's side, as the arrangement does): one shared uv for
         // both faces was not a real configuration
-        let arc = |face: (usize, u32)| FaceArc {
-            points: vec![
-                incidence.region(face).unwrap().project(q.point, None).uv,
-                [0.5, 0.5],
-            ],
-            ids: vec![q.id, 0x5000_0000_0001_0001],
-            canonical: vec![q.point, [5.0, 5.0, 10.0]],
-            ..FaceArc::default()
-        };
         let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
-        for face in &faces {
-            out.insert(*face, vec![arc(*face)]);
+        for &face in &faces {
+            let region = incidence
+                .region(face)
+                .ok_or_else(|| format!("region missing for {face:?}"))?;
+            out.insert(
+                face,
+                vec![FaceArc {
+                    points: vec![region.project(q.point, None).uv, [0.5, 0.5]],
+                    ids: vec![q.id, 0x5000_0000_0001_0001],
+                    canonical: vec![q.point, [5.0, 5.0, 10.0]],
+                    ..FaceArc::default()
+                }],
+            );
         }
         assert_eq!(
             compare_own_copies(&incidence, &leaves, &lists, &out, 0).1,
             0
         );
-        out.insert(faces[1], Vec::new());
+        let &face1 = faces.get(1).ok_or_else(|| String::from("face 1"))?;
+        out.insert(face1, Vec::new());
         assert_eq!(
             compare_own_copies(&incidence, &leaves, &lists, &out, 0).1,
             1
         );
+        Ok(())
     }
 
     #[test]
-    fn ik2_flags_a_face_of_an_edge_that_lacks_the_list_point_and_passes_one_that_carries_it() {
+    fn ik2_flags_a_face_of_an_edge_that_lacks_the_list_point_and_passes_one_that_carries_it(
+    ) -> Result<(), String> {
         use super::super::float_cover::FaceArc;
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?,
+            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0])?,
         ];
         let incidence = Incidence::build(&leaves);
         let (vertex_ids, vertex_points) =
@@ -7544,10 +7569,13 @@ mod tests {
             None,
         );
         let key = EdgeKey::new(0, 4, 5);
-        let q = lists.points(key)[0];
+        let &q = lists
+            .points(key)
+            .first()
+            .ok_or_else(|| String::from("list point 0"))?;
         let faces: Vec<(usize, u32)> = incidence
             .edge(key)
-            .unwrap()
+            .ok_or_else(|| String::from("edge 0:4-5 exists"))?
             .sides()
             .iter()
             .map(|s| (0, s.face))
@@ -7566,16 +7594,18 @@ mod tests {
         }
         let ok = check_edge_copies(&incidence, &leaves, &lists, &out, 0);
         // one face lacks it: at least that copy differs
-        out.insert(faces[1], Vec::new());
+        let &face1 = faces.get(1).ok_or_else(|| String::from("face 1"))?;
+        out.insert(face1, Vec::new());
         let bad = check_edge_copies(&incidence, &leaves, &lists, &out, 0);
         assert!(bad.1 > ok.1, "ok={ok:?} bad={bad:?}");
+        Ok(())
     }
 
     #[test]
-    fn edge_lists_name_a_foreign_vertex_inside_an_edge() {
+    fn edge_lists_name_a_foreign_vertex_inside_an_edge() -> Result<(), String> {
         let leaves = vec![
-            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0]),
-            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0]),
+            stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?,
+            stacked_box(1, [5.0, 0.0, 10.0], [15.0, 10.0, 20.0])?,
         ];
         let incidence = Incidence::build(&leaves);
         let (vertex_ids, vertex_points) =
@@ -7595,14 +7625,25 @@ mod tests {
         );
         let top = lists.points(EdgeKey::new(0, 4, 5));
         assert_eq!(top.len(), 1, "{top:?}");
-        assert!((top[0].t - 0.5).abs() < 1.0e-12);
-        assert_eq!(top[0].id, vertex_ids[&(1, 0)]);
+        let top0 = top.first().ok_or_else(|| String::from("top 0"))?;
+        assert!((top0.t - 0.5).abs() < 1.0e-12); // H-3: dimensionless edge parameter check
+        let v_1_0 = vertex_ids
+            .get(&(1, 0))
+            .copied()
+            .ok_or_else(|| String::from("vertex (1, 0)"))?;
+        assert_eq!(top0.id, v_1_0);
         // and symmetrically box 0's corner (10, 0, 10) inside box 1's bottom
         // edge (5,0,10)-(15,0,10); box 1's own corner never lists on it
         let bottom = lists.points(EdgeKey::new(1, 0, 1));
         assert_eq!(bottom.len(), 1, "{bottom:?}");
-        assert_eq!(bottom[0].id, vertex_ids[&(0, 5)]);
+        let bottom0 = bottom.first().ok_or_else(|| String::from("bottom 0"))?;
+        let v_0_5 = vertex_ids
+            .get(&(0, 5))
+            .copied()
+            .ok_or_else(|| String::from("vertex (0, 5)"))?;
+        assert_eq!(bottom0.id, v_0_5);
         assert_eq!(lists.conflicts, 0);
+        Ok(())
     }
 
     #[test]
@@ -7809,8 +7850,8 @@ mod tests {
     }
 
     #[test]
-    fn curve_grid_c2_overflow_routes_large_edges_to_always_list() {
-        let mut tilted = stacked_box(0, [0.0, 0.0, 0.0], [100.0, 100.0, 100.0]);
+    fn curve_grid_c2_overflow_routes_large_edges_to_always_list() -> Result<(), String> {
+        let mut tilted = stacked_box(0, [0.0, 0.0, 0.0], [100.0, 100.0, 100.0])?;
         let mut verts = tilted.boundary().vertices().to_vec();
         let angle = 0.6_f64;
         let (s, c) = angle.sin_cos();
@@ -7828,20 +7869,21 @@ mod tests {
             .iter()
             .map(|f| (f.loop_().to_vec(), f.carriers().to_vec()))
             .collect();
-        tilted = LeafSolid::from_boundary(
-            0,
-            super::super::nary::LeafBoundary::from_parts(verts.clone(), faces).must("tilted box"),
-        );
+        let tilted_boundary = super::super::nary::LeafBoundary::from_parts(verts.clone(), faces)
+            .ok_or_else(|| String::from("tilted box"))?;
+        tilted = LeafSolid::from_boundary(0, tilted_boundary);
+        let &v0 = verts.first().ok_or_else(|| String::from("vert 0"))?;
+        let &v1 = verts.get(1).ok_or_else(|| String::from("vert 1"))?;
         let edge_mid = [
-            0.5 * (verts[0][0] + verts[1][0]),
-            0.5 * (verts[0][1] + verts[1][1]),
-            0.5 * (verts[0][2] + verts[1][2]),
+            0.5 * (v0[0] + v1[0]),
+            0.5 * (v0[1] + v1[1]),
+            0.5 * (v0[2] + v1[2]),
         ];
         let probe_box = stacked_box(
             1,
             [edge_mid[0] - 1.0, edge_mid[1] - 1.0, edge_mid[2] - 1.0],
             [edge_mid[0] + 1.0, edge_mid[1] + 1.0, edge_mid[2] + 1.0],
-        );
+        )?;
         let leaves = vec![tilted, probe_box];
         let incidence = Incidence::build(&leaves);
         let grid = incidence.curve_grid(&leaves);
@@ -7855,15 +7897,18 @@ mod tests {
             "CurveGrid::on_edges must still locate overflowing edges via `always`"
         );
         assert!(grid.on_foreign_edge_interior(&incidence.curves, edge_mid, 1));
+        Ok(())
     }
 
     #[test]
-    fn c3_edge_lists_dedup_full_class_across_band_and_renames() {
+    fn c3_edge_lists_dedup_full_class_across_band_and_renames() -> Result<(), String> {
         use super::super::float_trace::{EdgeFaceSeed, SeedId};
-        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
+        let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])?];
         let incidence = Incidence::build(&leaves);
         let key = EdgeKey::new(0, 4, 5);
-        let curve = incidence.edge(key).must("edge 4-5 exists");
+        let curve = incidence
+            .edge(key)
+            .ok_or_else(|| String::from("edge 4-5 exists"))?;
         let p_mid = curve.eval(0.5);
         let p_far = curve.eval(0.52);
         assert!(dist(p_mid, p_far) > curve.band());
@@ -7954,14 +7999,18 @@ mod tests {
             1,
             "renamed class collapses to one entry"
         );
+        let winner_entry = winner_entries
+            .first()
+            .ok_or_else(|| String::from("winner entry"))?;
         assert!(
-            (winner_entries[0].t - 0.75).abs() < 1.0e-12, // H-3: dimensionless parameter check
+            (winner_entry.t - 0.75).abs() < 1.0e-12, // H-3: dimensionless parameter check
             "native winner parameter is preserved over earlier renamed loser"
         );
         assert!(
             !lists.add_point(key, q_loser, curve.band(), Evidence::Construction),
             "add_point must reject a renamed id whose canonical winner is already listed"
         );
+        Ok(())
     }
 
     #[test]
@@ -8036,63 +8085,67 @@ mod tests {
     }
 
     #[test]
-    fn t15_far_and_far_rot_allen_1e6_1e9_invariance() {
+    fn t15_far_and_far_rot_allen_1e6_1e9_invariance() -> Result<(), String> {
         use super::super::boolfn::{BoolFn, Expr};
         use super::super::nary::{realize_nary, CarrierClass, LeafBoundary};
 
-        let make_transformed_box =
-            |id: u64, lo: [f64; 3], hi: [f64; 3], rot: bool, far: [f64; 3]| {
-                let mut pts = vec![
-                    [lo[0], lo[1], lo[2]],
-                    [hi[0], lo[1], lo[2]],
-                    [hi[0], hi[1], lo[2]],
-                    [lo[0], hi[1], lo[2]],
-                    [lo[0], lo[1], hi[2]],
-                    [hi[0], lo[1], hi[2]],
-                    [hi[0], hi[1], hi[2]],
-                    [lo[0], hi[1], hi[2]],
-                ];
-                let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
-                let norm = (ax * ax + ay * ay + az * az).sqrt();
-                let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
-                let (s, c) = 0.7371_f64.sin_cos();
-                let t = 1.0 - c;
-                let r = [
-                    [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
-                    [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
-                    [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
-                ];
-                for p in &mut pts {
-                    if rot {
-                        let v = *p;
-                        *p = [
-                            r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
-                            r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
-                            r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
-                        ];
-                    }
-                    p[0] += far[0];
-                    p[1] += far[1];
-                    p[2] += far[2];
+        let make_transformed_box = |id: u64,
+                                    lo: [f64; 3],
+                                    hi: [f64; 3],
+                                    rot: bool,
+                                    far: [f64; 3]|
+         -> Result<LeafSolid, String> {
+            let mut pts = vec![
+                [lo[0], lo[1], lo[2]],
+                [hi[0], lo[1], lo[2]],
+                [hi[0], hi[1], lo[2]],
+                [lo[0], hi[1], lo[2]],
+                [lo[0], lo[1], hi[2]],
+                [hi[0], lo[1], hi[2]],
+                [hi[0], hi[1], hi[2]],
+                [lo[0], hi[1], hi[2]],
+            ];
+            let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
+            let norm = (ax * ax + ay * ay + az * az).sqrt();
+            let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
+            let (s, c) = 0.7371_f64.sin_cos();
+            let t = 1.0 - c;
+            let r = [
+                [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
+                [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
+                [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
+            ];
+            for p in &mut pts {
+                if rot {
+                    let v = *p;
+                    *p = [
+                        r[0][0] * v[0] + r[0][1] * v[1] + r[0][2] * v[2],
+                        r[1][0] * v[0] + r[1][1] * v[1] + r[1][2] * v[2],
+                        r[2][0] * v[0] + r[2][1] * v[1] + r[2][2] * v[2],
+                    ];
                 }
-                let quads = [
-                    [0, 3, 2, 1],
-                    [4, 5, 6, 7],
-                    [0, 1, 5, 4],
-                    [1, 2, 6, 5],
-                    [2, 3, 7, 6],
-                    [3, 0, 4, 7],
-                ];
-                let boundary = LeafBoundary::from_parts(
-                    pts,
-                    quads
-                        .iter()
-                        .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
-                        .collect(),
-                )
-                .must("box boundary");
-                LeafSolid::from_boundary(id, boundary)
-            };
+                p[0] += far[0];
+                p[1] += far[1];
+                p[2] += far[2];
+            }
+            let quads = [
+                [0, 3, 2, 1],
+                [4, 5, 6, 7],
+                [0, 1, 5, 4],
+                [1, 2, 6, 5],
+                [2, 3, 7, 6],
+                [3, 0, 4, 7],
+            ];
+            let boundary = LeafBoundary::from_parts(
+                pts,
+                quads
+                    .iter()
+                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                    .collect(),
+            )
+            .ok_or_else(|| String::from("box boundary"))?;
+            Ok(LeafSolid::from_boundary(id, boundary))
+        };
         let union_fn = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
         let inter_fn = BoolFn::new(Expr::And(vec![Expr::Var(0), Expr::Var(1)]));
         let diff_fn = BoolFn::new(Expr::And(vec![
@@ -8123,8 +8176,8 @@ mod tests {
                 ("far_rot", true, far_vec),
             ] {
                 let leaves = [
-                    make_transformed_box(alloc_witness(), [0.0; 3], [10.0; 3], rot, far),
-                    make_transformed_box(alloc_witness(), b_lo, b_hi, rot, far),
+                    make_transformed_box(alloc_witness(), [0.0; 3], [10.0; 3], rot, far)?,
+                    make_transformed_box(alloc_witness(), b_lo, b_hi, rot, far)?,
                 ];
                 for (op_name, expr, want) in [
                     ("union", &union_fn, expected_union),
@@ -8132,10 +8185,13 @@ mod tests {
                     ("subtract", &diff_fn, expected_diff),
                 ] {
                     let realized = realize_nary(expr, &leaves)
-                        .unwrap_or_else(|e| panic!("{label} {op_name} d={delta:e} failed: {e:?}"));
+                        .map_err(|e| format!("{label} {op_name} d={delta:e} failed: {e:?}"))?;
+                    let assembled = realized
+                        .assembled()
+                        .ok_or_else(|| String::from("assembled"))?;
                     let (vol, _) = super::super::result_table::ResultTable::from_assembly(
                         None,
-                        realized.assembled().must("assembled"),
+                        assembled,
                         &[],
                     )
                     .exact_volume_and_area();
@@ -8156,35 +8212,36 @@ mod tests {
                     [size; 3],
                     false,
                     [far_x, 0.0, 0.0],
-                ),
+                )?,
                 make_transformed_box(
                     alloc_witness(),
                     [0.6 * size, 0.6 * size, size - cut],
                     [1.4 * size, 1.4 * size, 1.4 * size],
                     false,
                     [far_x, 0.0, 0.0],
-                ),
+                )?,
             ];
             let realized = realize_nary(&inter_fn, &leaves)
-                .unwrap_or_else(|e| panic!("thin feature intersect at {far_x:e} failed: {e:?}"));
-            let (vol, _) = super::super::result_table::ResultTable::from_assembly(
-                None,
-                realized.assembled().must("assembled"),
-                &[],
-            )
-            .exact_volume_and_area();
+                .map_err(|e| format!("thin feature intersect at {far_x:e} failed: {e:?}"))?;
+            let assembled = realized
+                .assembled()
+                .ok_or_else(|| String::from("assembled"))?;
+            let (vol, _) =
+                super::super::result_table::ResultTable::from_assembly(None, assembled, &[])
+                    .exact_volume_and_area();
             let want = (0.4 * size) * (0.4 * size) * cut;
             assert!(
                 (vol - want).abs() <= 1.0e-6 * want, // H-3: relative test tol
                 "thin feature intersect at {far_x:e}: got {vol:e}, want {want:e}"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn t15_leaves_scale_homogeneity_and_rotation_invariance() {
+    fn t15_leaves_scale_homogeneity_and_rotation_invariance() -> Result<(), String> {
         let far = [8765.4321, -9876.5432, 7654.3210];
-        let unit = [stacked_box(998_000, [-0.5; 3], [0.5; 3])];
+        let unit = [stacked_box(998_000, [-0.5; 3], [0.5; 3])?];
         let unit_fs = leaves_feature_scale(&unit);
         let unit_ex = leaves_extent(&unit);
         assert!(
@@ -8196,60 +8253,61 @@ mod tests {
             "unit cube extent should be 1.0, got {unit_ex}"
         );
 
-        let rot_box = |id: u64, lo: [f64; 3], hi: [f64; 3], far_off: [f64; 3]| {
-            use super::super::nary::{CarrierClass, LeafBoundary};
-            let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
-            let norm = (ax * ax + ay * ay + az * az).sqrt();
-            let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
-            let (s, c) = 0.7371_f64.sin_cos();
-            let t = 1.0 - c;
-            let r = [
-                [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
-                [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
-                [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
-            ];
-            let pts: Vec<[f64; 3]> = [
-                [lo[0], lo[1], lo[2]],
-                [hi[0], lo[1], lo[2]],
-                [hi[0], hi[1], lo[2]],
-                [lo[0], hi[1], lo[2]],
-                [lo[0], lo[1], hi[2]],
-                [hi[0], lo[1], hi[2]],
-                [hi[0], hi[1], hi[2]],
-                [lo[0], hi[1], hi[2]],
-            ]
-            .into_iter()
-            .map(|p| {
-                [
-                    r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + far_off[0],
-                    r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] + far_off[1],
-                    r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + far_off[2],
+        let rot_box =
+            |id: u64, lo: [f64; 3], hi: [f64; 3], far_off: [f64; 3]| -> Result<LeafSolid, String> {
+                use super::super::nary::{CarrierClass, LeafBoundary};
+                let (ax, ay, az) = (1.0_f64, 2.0_f64, 3.0_f64);
+                let norm = (ax * ax + ay * ay + az * az).sqrt();
+                let (kx, ky, kz) = (ax / norm, ay / norm, az / norm);
+                let (s, c) = 0.7371_f64.sin_cos();
+                let t = 1.0 - c;
+                let r = [
+                    [t * kx * kx + c, t * kx * ky - s * kz, t * kx * kz + s * ky],
+                    [t * ky * kx + s * kz, t * ky * ky + c, t * ky * kz - s * kx],
+                    [t * kz * kx - s * ky, t * kz * ky + s * kx, t * kz * kz + c],
+                ];
+                let pts: Vec<[f64; 3]> = [
+                    [lo[0], lo[1], lo[2]],
+                    [hi[0], lo[1], lo[2]],
+                    [hi[0], hi[1], lo[2]],
+                    [lo[0], hi[1], lo[2]],
+                    [lo[0], lo[1], hi[2]],
+                    [hi[0], lo[1], hi[2]],
+                    [hi[0], hi[1], hi[2]],
+                    [lo[0], hi[1], hi[2]],
                 ]
-            })
-            .collect();
-            let quads = [
-                [0, 3, 2, 1],
-                [4, 5, 6, 7],
-                [0, 1, 5, 4],
-                [1, 2, 6, 5],
-                [2, 3, 7, 6],
-                [3, 0, 4, 7],
-            ];
-            let boundary = LeafBoundary::from_parts(
-                pts,
-                quads
-                    .iter()
-                    .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
-                    .collect(),
-            )
-            .must("box boundary");
-            LeafSolid::from_boundary(id, boundary)
-        };
+                .into_iter()
+                .map(|p| {
+                    [
+                        r[0][0] * p[0] + r[0][1] * p[1] + r[0][2] * p[2] + far_off[0],
+                        r[1][0] * p[0] + r[1][1] * p[1] + r[1][2] * p[2] + far_off[1],
+                        r[2][0] * p[0] + r[2][1] * p[1] + r[2][2] * p[2] + far_off[2],
+                    ]
+                })
+                .collect();
+                let quads = [
+                    [0, 3, 2, 1],
+                    [4, 5, 6, 7],
+                    [0, 1, 5, 4],
+                    [1, 2, 6, 5],
+                    [2, 3, 7, 6],
+                    [3, 0, 4, 7],
+                ];
+                let boundary = LeafBoundary::from_parts(
+                    pts,
+                    quads
+                        .iter()
+                        .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
+                        .collect(),
+                )
+                .ok_or_else(|| String::from("box boundary"))?;
+                Ok(LeafSolid::from_boundary(id, boundary))
+            };
 
         let test_scales = [1.0e-3_f64, 1.0, 1.0e3]; // H-3: dimensionless test scale ladder
         for s in test_scales {
-            let id_box = [stacked_box(998_010, [-0.5 * s; 3], [0.5 * s; 3])];
-            let rot_far_box = [rot_box(998_020, [-0.5 * s; 3], [0.5 * s; 3], far)];
+            let id_box = [stacked_box(998_010, [-0.5 * s; 3], [0.5 * s; 3])?];
+            let rot_far_box = [rot_box(998_020, [-0.5 * s; 3], [0.5 * s; 3], far)?];
             let fs_id = leaves_feature_scale(&id_box);
             let ex_id = leaves_extent(&id_box);
             let fs_far = leaves_feature_scale(&rot_far_box);
@@ -8276,12 +8334,12 @@ mod tests {
         }
 
         let pair_id = [
-            stacked_box(998_030, [-0.5; 3], [0.5; 3]),
-            stacked_box(998_031, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5]),
+            stacked_box(998_030, [-0.5; 3], [0.5; 3])?,
+            stacked_box(998_031, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5])?,
         ];
         let pair_far_rot = [
-            rot_box(998_032, [-0.5; 3], [0.5; 3], far),
-            rot_box(998_033, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5], far),
+            rot_box(998_032, [-0.5; 3], [0.5; 3], far)?,
+            rot_box(998_033, [9.5, -0.5, -0.5], [10.5, 0.5, 0.5], far)?,
         ];
         assert!(
             (leaves_extent(&pair_id) - leaves_extent(&pair_far_rot)).abs() <= 1.0e-8, // H-3: dimensionless rotation-invariance check
@@ -8289,6 +8347,7 @@ mod tests {
             leaves_extent(&pair_id),
             leaves_extent(&pair_far_rot)
         );
+        Ok(())
     }
 
     #[test]
@@ -8306,11 +8365,11 @@ mod tests {
     }
 
     #[test]
-    fn edges_cross_near_rejects_grazing_seed_off_foreign_meridian() {
+    fn edges_cross_near_rejects_grazing_seed_off_foreign_meridian() -> Result<(), String> {
         use super::super::float_trace::{EdgeFaceSeed, SeedId};
         use super::super::nary::{CarrierClass, LeafBoundary, RationalNet};
 
-        let quarter_cyl = |leaf_id: u64, cx: f64, z0: f64, z1: f64| -> LeafSolid {
+        let quarter_cyl = |leaf_id: u64, cx: f64, z0: f64, z1: f64| -> Result<LeafSolid, String> {
             let r = 5.0_f64;
             let verts = vec![
                 [cx + r, 0.0, z0],
@@ -8327,31 +8386,36 @@ mod tests {
             let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let kv = vec![0.0, 0.0, 1.0, 1.0];
             let mut faces = Vec::with_capacity(6);
-            for k in 0..4 {
+            for (k, &[dx, dy]) in mid_xy.iter().enumerate() {
                 let a = k;
                 let b = (k + 1) % 4;
                 let c = b + 4;
                 let d = a + 4;
-                let mx = cx + mid_xy[k][0];
-                let my = mid_xy[k][1];
-                let Some(net) = RationalNet::from_parts(
+                let mx = cx + dx;
+                let my = dy;
+                let get_v = |idx: usize| {
+                    verts
+                        .get(idx)
+                        .copied()
+                        .ok_or_else(|| format!("vertex {idx}"))
+                };
+                let net = RationalNet::from_parts(
                     2,
                     1,
                     ku.clone(),
                     kv.clone(),
                     vec![
-                        verts[a],
+                        get_v(a)?,
                         [mx, my, z0],
-                        verts[b],
-                        verts[d],
+                        get_v(b)?,
+                        get_v(d)?,
                         [mx, my, z1],
-                        verts[c],
+                        get_v(c)?,
                     ],
                     vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                     vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-                ) else {
-                    panic!("quarter cylinder rational net failed");
-                };
+                )
+                .ok_or_else(|| String::from("quarter cylinder rational net failed"))?;
                 faces.push((
                     vec![a, b, c, d],
                     vec![
@@ -8365,26 +8429,25 @@ mod tests {
             }
             faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
             faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
-            let Some(boundary) = LeafBoundary::from_parts_with_nets(verts, faces) else {
-                panic!("cylinder boundary failed");
-            };
-            LeafSolid::from_boundary(leaf_id, boundary)
+            let boundary = LeafBoundary::from_parts_with_nets(verts, faces)
+                .ok_or_else(|| String::from("cylinder boundary failed"))?;
+            Ok(LeafSolid::from_boundary(leaf_id, boundary))
         };
 
         let shift = 1.0e-6_f64; // H-3: test fixture radial shift matching coaxial_equal shift+1e-06
         let leaves = vec![
-            quarter_cyl(0, 0.0, -8.0, 8.0),
-            quarter_cyl(1, shift, -12.0, 12.0),
+            quarter_cyl(0, 0.0, -8.0, 8.0)?,
+            quarter_cyl(1, shift, -12.0, 12.0)?,
         ];
         let incidence = Incidence::build(&leaves);
         let rim_key = EdgeKey::new(0, 0, 1);
         let mer_key = EdgeKey::new(1, 1, 5);
         let rim_curve = incidence
             .edge(rim_key)
-            .unwrap_or_else(|| panic!("rim curve exists"));
+            .ok_or_else(|| String::from("rim curve exists"))?;
         let mer_curve = incidence
             .edge(mer_key)
-            .unwrap_or_else(|| panic!("meridian curve exists"));
+            .ok_or_else(|| String::from("meridian curve exists"))?;
 
         let sx = 0.5 * shift;
         let sy = (25.0_f64 - sx * sx).sqrt();
@@ -8441,10 +8504,11 @@ mod tests {
             "foreign meridian must not carry displaced grazing seed: {:?}",
             lists.points(mer_key)
         );
+        Ok(())
     }
 
     #[test]
-    fn place_on_edge_rejects_off_edge_target_uv() {
+    fn place_on_edge_rejects_off_edge_target_uv() -> Result<(), String> {
         use super::super::float_cover::FaceArc;
         use super::super::nary::{CarrierClass, LeafBoundary, RationalNet};
 
@@ -8466,31 +8530,34 @@ mod tests {
         let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 1.0, 1.0];
         let mut faces = Vec::with_capacity(6);
-        for k in 0..4 {
+        for (k, &[mx, my]) in mid_xy.iter().enumerate() {
             let a = k;
             let b = (k + 1) % 4;
             let c = b + 4;
             let d = a + 4;
-            let mx = mid_xy[k][0];
-            let my = mid_xy[k][1];
-            let Some(net) = RationalNet::from_parts(
+            let get_v = |idx: usize| {
+                verts
+                    .get(idx)
+                    .copied()
+                    .ok_or_else(|| format!("vertex {idx}"))
+            };
+            let net = RationalNet::from_parts(
                 2,
                 1,
                 ku.clone(),
                 kv.clone(),
                 vec![
-                    verts[a],
+                    get_v(a)?,
                     [mx, my, z0],
-                    verts[b],
-                    verts[d],
+                    get_v(b)?,
+                    get_v(d)?,
                     [mx, my, z1],
-                    verts[c],
+                    get_v(c)?,
                 ],
                 vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                 vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
-            ) else {
-                panic!("quarter cylinder rational net failed");
-            };
+            )
+            .ok_or_else(|| String::from("quarter cylinder rational net failed"))?;
             faces.push((
                 vec![a, b, c, d],
                 vec![
@@ -8504,20 +8571,19 @@ mod tests {
         }
         faces.push((vec![0, 3, 2, 1], vec![CarrierClass::Circle; 4], None));
         faces.push((vec![4, 5, 6, 7], vec![CarrierClass::Circle; 4], None));
-        let Some(boundary) = LeafBoundary::from_parts_with_nets(verts, faces) else {
-            panic!("cylinder boundary failed");
-        };
+        let boundary = LeafBoundary::from_parts_with_nets(verts, faces)
+            .ok_or_else(|| String::from("cylinder boundary failed"))?;
         let leaves = vec![LeafSolid::from_boundary(0, boundary)];
         let incidence = Incidence::build(&leaves);
 
         let wall_face = (0, 0);
         let region = incidence
             .region(wall_face)
-            .unwrap_or_else(|| panic!("wall face region exists"));
+            .ok_or_else(|| String::from("wall face region exists"))?;
         let mer_key = EdgeKey::new(0, 1, 5);
         let mer_curve = incidence
             .edge(mer_key)
-            .unwrap_or_else(|| panic!("meridian curve exists"));
+            .ok_or_else(|| String::from("meridian curve exists"))?;
         assert!(mer_curve.is_straight());
 
         // Point displaced one micrometre in UV along the wall (`placed_gap > exact`)
@@ -8554,7 +8620,12 @@ mod tests {
             moved_direct, 0,
             "place_on_edge must reject moves whose target edge uv has placed_gap > placed_band"
         );
-        assert_eq!(direct_arcs[0].points[0], at_off);
+        let direct0 = direct_arcs
+            .first()
+            .and_then(|a| a.points.first())
+            .copied()
+            .ok_or_else(|| String::from("direct_arcs[0].points[0]"))?;
+        assert_eq!(direct0, at_off);
 
         // Straight seam placement via split_own_faces must not snap an
         // off-edge point onto u=1.0 on a curved wall, while still snapping a
@@ -8574,8 +8645,14 @@ mod tests {
         out.insert(wall_face, direct_arcs);
         out.insert((0, 1), Vec::new());
         let _ = split_own_faces(&incidence, &mut lists, &mut out);
+        let wall0 = out
+            .get(&wall_face)
+            .and_then(|arcs| arcs.first())
+            .and_then(|a| a.points.first())
+            .copied()
+            .ok_or_else(|| String::from("out[&wall_face][0].points[0]"))?;
         assert_eq!(
-            out[&wall_face][0].points[0], at_off,
+            wall0, at_off,
             "split_own_faces must keep off-seam point off u=1.0 on curved wall"
         );
 
@@ -8605,7 +8682,13 @@ mod tests {
             moved_valid, 1,
             "place_on_edge must still snap drifted trace uv when target edge uv matches point"
         );
-        assert_eq!(drifted_arcs[0].points[0], uv_edge);
+        let drifted0 = drifted_arcs
+            .first()
+            .and_then(|a| a.points.first())
+            .copied()
+            .ok_or_else(|| String::from("drifted_arcs[0].points[0]"))?;
+        assert_eq!(drifted0, uv_edge);
+        Ok(())
     }
 
     #[test]
@@ -8640,22 +8723,24 @@ mod tests {
         let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let kv = vec![0.0, 0.0, 1.0, 1.0];
         let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
-        let make_net = |ra: f64, za: f64, rb: f64, zb: f64, k: usize| {
+        let make_net = |ra: f64, za: f64, rb: f64, zb: f64, k: usize| -> Option<RationalNet> {
             let a = k;
             let b = (k + 1) % 4;
-            let [mx, my] = mid_dir[k];
+            let &[mx, my] = mid_dir.get(k)?;
+            let &[dax, day] = dir.get(a)?;
+            let &[dbx, dby] = dir.get(b)?;
             RationalNet::from_parts(
                 2,
                 1,
                 ku.clone(),
                 kv.clone(),
                 vec![
-                    [ra * dir[a][0], ra * dir[a][1], za],
+                    [ra * dax, ra * day, za],
                     [ra * mx, ra * my, za],
-                    [ra * dir[b][0], ra * dir[b][1], za],
-                    [rb * dir[a][0], rb * dir[a][1], zb],
+                    [ra * dbx, ra * dby, za],
+                    [rb * dax, rb * day, zb],
                     [rb * mx, rb * my, zb],
-                    [rb * dir[b][0], rb * dir[b][1], zb],
+                    [rb * dbx, rb * dby, zb],
                 ],
                 vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                 loop_uv.clone(),
@@ -8749,7 +8834,12 @@ mod tests {
             moved, 0,
             "place_on_edge must not pull interior tangent-graze point across thin annulus"
         );
-        assert_eq!(direct[0].points[2], at_10);
+        let direct2 = direct
+            .first()
+            .and_then(|a| a.points.get(2))
+            .copied()
+            .ok_or_else(|| String::from("direct[0].points[2]"))?;
+        assert_eq!(direct2, at_10);
 
         let mut lists = EdgeLists::default();
         let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
@@ -8763,8 +8853,22 @@ mod tests {
                 .any(|q| q.id == id_9 || q.id == id_10),
             "border_run_listed must not list diverging tangent-graze samples onto curved rim"
         );
-        assert_eq!(out[&annulus_face][0].points[1], at_9);
-        assert_eq!(out[&annulus_face][0].points[2], at_10);
+        let out_annulus = out
+            .get(&annulus_face)
+            .and_then(|arcs| arcs.first())
+            .ok_or_else(|| String::from("out[&annulus_face][0]"))?;
+        let out_p1 = out_annulus
+            .points
+            .get(1)
+            .copied()
+            .ok_or_else(|| String::from("out[&annulus_face][0].points[1]"))?;
+        let out_p2 = out_annulus
+            .points
+            .get(2)
+            .copied()
+            .ok_or_else(|| String::from("out[&annulus_face][0].points[2]"))?;
+        assert_eq!(out_p1, at_9);
+        assert_eq!(out_p2, at_10);
 
         // A genuinely drifted rim vertex (canonical point ON v=0) still snaps back cleanly.
         let rim_uv = [0.5_f64, 0.0];
@@ -8794,7 +8898,12 @@ mod tests {
             snapped, 1,
             "place_on_edge must still snap an on-rim point whose UV drifted across thin wall"
         );
-        assert_eq!(drifted[0].points[0], rim_uv);
+        let drifted0 = drifted
+            .first()
+            .and_then(|a| a.points.first())
+            .copied()
+            .ok_or_else(|| String::from("drifted[0].points[0]"))?;
+        assert_eq!(drifted0, rim_uv);
         Ok(())
     }
 
@@ -8820,25 +8929,31 @@ mod tests {
             let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let kv = vec![0.0, 0.0, 1.0, 1.0];
             let mut faces = Vec::with_capacity(6);
-            for k in 0..4 {
+            for (k, &[mx_off, my_off]) in mid_xy.iter().enumerate() {
                 let a = k;
                 let b = (k + 1) % 4;
                 let c = b + 4;
                 let d = a + 4;
-                let mx = cx + mid_xy[k][0];
-                let my = mid_xy[k][1];
+                let mx = cx + mx_off;
+                let my = my_off;
+                let get_v = |idx: usize| {
+                    verts
+                        .get(idx)
+                        .copied()
+                        .ok_or_else(|| format!("vertex {idx}"))
+                };
                 let net = RationalNet::from_parts(
                     2,
                     1,
                     ku.clone(),
                     kv.clone(),
                     vec![
-                        verts[a],
+                        get_v(a)?,
                         [mx, my, z0],
-                        verts[b],
-                        verts[d],
+                        get_v(b)?,
+                        get_v(d)?,
                         [mx, my, z1],
-                        verts[c],
+                        get_v(c)?,
                     ],
                     vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                     vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
