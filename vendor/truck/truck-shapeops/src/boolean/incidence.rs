@@ -6940,6 +6940,30 @@ mod tests {
     use truck_base::cgmath64::Vector4;
     use truck_geometry::prelude::NurbsSurface;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn golden_section_matches_evaluating_every_probe() {
         let plain = |mut lo: f64, mut hi: f64, steps: usize, gap: &dyn Fn(f64) -> f64| {
@@ -6994,7 +7018,7 @@ mod tests {
                 let expected = (0..=samples)
                     .map(|k| k as f64 * step)
                     .min_by(|x, y| gap(*x).total_cmp(&gap(*y)))
-                    .expect("non-empty");
+                    .must("non-empty");
                 assert_eq!(
                     first_least_sample(samples, gap).to_bits(),
                     expected.to_bits()
@@ -7076,7 +7100,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the sheared box is closed and oriented");
+        .must("the sheared box is closed and oriented");
         let leaves = vec![LeafSolid::from_boundary(0, boundary)];
         let incidence = Incidence::build(&leaves);
         let curves: Vec<EdgeCurve> = incidence.edge_curves().cloned().collect();
@@ -7191,7 +7215,7 @@ mod tests {
         let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
         let incidence = Incidence::build(&leaves);
         let face = (0usize, 0u32);
-        let region = incidence.region(face).expect("box face 0 has a region");
+        let region = incidence.region(face).must("box face 0 has a region");
         let at = |uv: [f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
         let p = at([0.3, 0.4]);
         let q = at([0.6, 0.7]);
@@ -7217,10 +7241,10 @@ mod tests {
         let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
         let incidence = Incidence::build(&leaves);
         let face = (0usize, 0u32);
-        let region = incidence.region(face).expect("box face 0 has a region");
+        let region = incidence.region(face).must("box face 0 has a region");
         let corners = region.corners_uv().to_vec();
         let key = region.edges()[0].0;
-        let curve = incidence.edge(key).expect("side 0 has a curve");
+        let curve = incidence.edge(key).must("side 0 has a curve");
         // an end at the middle of side 0, the other end inside the face
         let uv = [
             0.5 * (corners[0][0] + corners[1][0]),
@@ -7261,9 +7285,9 @@ mod tests {
     fn add_point_keeps_a_snapped_neighbour_and_merges_an_exact_one() {
         let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
         let incidence = Incidence::build(&leaves);
-        let region = incidence.region((0, 0)).expect("box face 0 has a region");
+        let region = incidence.region((0, 0)).must("box face 0 has a region");
         let key = region.edges()[0].0;
-        let curve = incidence.edge(key).expect("side 0 has a curve");
+        let curve = incidence.edge(key).must("side 0 has a curve");
         let p = curve.eval(0.5);
         let mut lists = EdgeLists::default();
         let point = |id: u64, at: [f64; 3]| EdgePoint {
@@ -7370,7 +7394,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the synthetic box is closed and oriented");
+        .must("the synthetic box is closed and oriented");
         LeafSolid::from_boundary(leaf as u64, boundary)
     }
 
@@ -7808,7 +7832,7 @@ mod tests {
             .collect();
         tilted = LeafSolid::from_boundary(
             0,
-            super::super::nary::LeafBoundary::from_parts(verts.clone(), faces).expect("tilted box"),
+            super::super::nary::LeafBoundary::from_parts(verts.clone(), faces).must("tilted box"),
         );
         let edge_mid = [
             0.5 * (verts[0][0] + verts[1][0]),
@@ -7841,7 +7865,7 @@ mod tests {
         let leaves = vec![stacked_box(0, [0.0, 0.0, 0.0], [10.0, 10.0, 10.0])];
         let incidence = Incidence::build(&leaves);
         let key = EdgeKey::new(0, 4, 5);
-        let curve = incidence.edge(key).expect("edge 4-5 exists");
+        let curve = incidence.edge(key).must("edge 4-5 exists");
         let p_mid = curve.eval(0.5);
         let p_far = curve.eval(0.52);
         assert!(dist(p_mid, p_far) > curve.band());
@@ -8068,7 +8092,7 @@ mod tests {
                         .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
                         .collect(),
                 )
-                .expect("box boundary");
+                .must("box boundary");
                 LeafSolid::from_boundary(id, boundary)
             };
         let union_fn = BoolFn::new(Expr::Or(vec![Expr::Var(0), Expr::Var(1)]));
@@ -8113,7 +8137,7 @@ mod tests {
                         .unwrap_or_else(|e| panic!("{label} {op_name} d={delta:e} failed: {e:?}"));
                     let (vol, _) = super::super::result_table::ResultTable::from_assembly(
                         None,
-                        realized.assembled().expect("assembled"),
+                        realized.assembled().must("assembled"),
                         &[],
                     )
                     .exact_volume_and_area();
@@ -8147,7 +8171,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("thin feature intersect at {far_x:e} failed: {e:?}"));
             let (vol, _) = super::super::result_table::ResultTable::from_assembly(
                 None,
-                realized.assembled().expect("assembled"),
+                realized.assembled().must("assembled"),
                 &[],
             )
             .exact_volume_and_area();
@@ -8220,7 +8244,7 @@ mod tests {
                     .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
                     .collect(),
             )
-            .expect("box boundary");
+            .must("box boundary");
             LeafSolid::from_boundary(id, boundary)
         };
 

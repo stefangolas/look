@@ -4492,6 +4492,30 @@ fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn grid_pairs_equal_the_sweep_pairs() {
         let mut state = 0x1234_5678_9abc_def1u64;
@@ -4895,7 +4919,7 @@ mod tests {
             Vec::new(),
             &splits,
         )
-        .expect("ring-split-only face assembles cleanly");
+        .must("ring-split-only face assembles cleanly");
         let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(bounded.len(), 1, "one bounded face");
         assert_eq!(bounded[0].cycle.len(), 6, "3 corners + 3 boundary splits");
@@ -4931,7 +4955,7 @@ mod tests {
                 vec![Some(1)],
                 &[],
             )
-            .expect("a hole near the border assembles");
+            .must("a hole near the border assembles");
             // Every point of the domain is in exactly one bounded face: the
             // face around the hole has it removed.
             let covered: f64 = cert
@@ -4974,7 +4998,7 @@ mod tests {
             vec![Some(1)],
             &splits,
         )
-        .expect("hole + ring splits assembles cleanly");
+        .must("hole + ring splits assembles cleanly");
         let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(bounded.len(), 3, "2 cut outer halves + 1 interior hole");
         assert!(bounded.iter().all(|f| f.holes.is_empty()));
@@ -5039,7 +5063,7 @@ mod tests {
             vec![Some(1), Some(1)],
             &[],
         )
-        .expect("holed non-unit arrangement must assemble");
+        .must("holed non-unit arrangement must assemble");
         // Two bounded faces (lower C-strip and upper C-strip), excluding the hole!
         let bounded: Vec<_> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(

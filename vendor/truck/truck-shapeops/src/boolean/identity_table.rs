@@ -1250,6 +1250,30 @@ mod tests {
     use super::*;
     use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
         let corners = [
             [lo[0], lo[1], lo[2]],
@@ -1276,7 +1300,7 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .expect("the test box is closed and oriented");
+        .must("the test box is closed and oriented");
         LeafSolid::from_boundary(leaf, boundary)
     }
 

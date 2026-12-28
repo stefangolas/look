@@ -1844,6 +1844,30 @@ mod tests {
     use super::*;
     use crate::boolean::nclassify::trace1_tests::box_boundary;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn cube(lo: Point, hi: Point) -> LeafSolid {
         LeafSolid::from_boundary(0, box_boundary(lo, hi))
     }
@@ -1908,7 +1932,7 @@ mod tests {
             let j = (i + 1) % 4;
             faces.push(face(vec![12 + j, 12 + i, 16 + i, 16 + j], Vec::new()));
         }
-        let boundary = LeafBoundary::from_face_inputs(vertices, faces).expect("the plate closes");
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces).must("the plate closes");
         LeafSolid::from_boundary(0, boundary)
     }
 
@@ -2011,7 +2035,7 @@ mod tests {
             let hj = 2 * n + j;
             faces.push(face(vec![hj, hi, hi + n, hj + n], Vec::new()));
         }
-        let boundary = LeafBoundary::from_face_inputs(vertices, faces).expect("closed quad plate");
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces).must("closed quad plate");
         let leaf = LeafSolid::from_boundary(99, boundary);
         // Point inside the square through-hole must be Outside (not Inside).
         assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
