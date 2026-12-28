@@ -61,7 +61,7 @@ impl Conic3D {
 impl IncludeCurve<Curve3D> for Plane {
     /// `PCurve` case is unimplemented! Returns always `false` if `matches!(curve, Curve3D::PCurve(_))`.
     fn include(&self, curve: &Curve3D) -> Outcome<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
         match curve {
             Curve3D::Line(line) => self.include(line),
             Curve3D::BSplineCurve(bsp) => self.include(bsp),
@@ -125,7 +125,6 @@ impl ToSameGeometry<Surface> for ExtrudedCurve<Curve3D, Vector3> {
 impl ToSameGeometry<Surface> for RevolutedCurve<Curve3D> {
     #[inline]
     fn to_same_geometry(&self) -> Surface {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let default = || {
             let (curve, origin, axis) = (self.entity_curve().inverse(), self.origin(), self.axis());
             let processor = Processor::new(RevolutedCurve::by_revolution(curve, origin, axis));
@@ -136,7 +135,18 @@ impl ToSameGeometry<Surface> for RevolutedCurve<Curve3D> {
                 let &Line(p, q) = line;
                 let v = q - p;
                 let axis = self.axis();
-                if ctx.is_small_len(v.cross(axis).magnitude()) {
+                let scale = [
+                    v.magnitude(),
+                    p.to_vec().magnitude(),
+                    q.to_vec().magnitude(),
+                    self.origin().to_vec().magnitude(),
+                ]
+                .into_iter()
+                .filter(|s| s.is_finite() && *s > 0.0)
+                .fold(1.0_f64, f64::max);
+                if ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+                    .is_ok_and(|ctx| ctx.value.is_small_len(v.cross(axis).magnitude()))
+                {
                     // BG-TOL-001: model
                     let o = self.origin();
                     let origin = o + (p - o).dot(axis) * axis;

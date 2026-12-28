@@ -245,7 +245,10 @@ impl<V> StepCurve for NurbsCurve<V> {}
 
 impl DisplayByStep for Processor<TrimmedCurve<UnitCircle<Point2>>, Matrix3> {
     fn fmt(&self, idx: usize, f: &mut Formatter<'_>) -> Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return ERR;
+        };
+        let ctx = ctx.value;
         let transform = *self.transform();
         let position_idx = idx + 1;
         let location_idx = idx + 2;
@@ -275,7 +278,10 @@ impl_const_step_length!(Processor<TrimmedCurve<UnitCircle<Point2>>, Matrix3>, 4)
 
 impl DisplayByStep for Processor<TrimmedCurve<UnitCircle<Point3>>, Matrix4> {
     fn fmt(&self, idx: usize, f: &mut Formatter<'_>) -> Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return ERR;
+        };
+        let ctx = ctx.value;
         let transform = self.transform();
         let position_idx = idx + 1;
         let location_idx = idx + 2;
@@ -555,7 +561,10 @@ impl StepSurface for Plane {}
 
 impl DisplayByStep for Processor<Sphere, Matrix4> {
     fn fmt(&self, idx: usize, f: &mut Formatter<'_>) -> Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return ERR;
+        };
+        let ctx = ctx.value;
         let sphere = *self.entity();
         let transform = self.transform();
         let position_idx = idx + 1;
@@ -594,7 +603,10 @@ impl StepSurface for Sphere {}
 
 impl DisplayByStep for Processor<Torus, Matrix4> {
     fn fmt(&self, idx: usize, f: &mut Formatter<'_>) -> Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return ERR;
+        };
+        let ctx = ctx.value;
         let torus = *self.entity();
         let transform = self.transform();
         let position_idx = idx + 1;
@@ -874,7 +886,10 @@ where
     C: StepLength + Transformed<Matrix4> + DisplayByStep,
 {
     fn fmt(&self, idx: usize, f: &mut Formatter<'_>) -> Result {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return ERR;
+        };
+        let ctx = ctx.value;
         let surface = self.entity();
         let transform = self.transform();
         let (k, a, _) = match transform.iwasawa_decomposition() {
