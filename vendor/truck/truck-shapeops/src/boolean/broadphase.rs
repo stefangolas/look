@@ -280,6 +280,31 @@ mod tests {
     use super::*;
 
     /// A raw indexable box with `Point3` corners (the index's test probe).
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct ProbeBox {
         lo: Point3,
@@ -308,9 +333,9 @@ mod tests {
     fn flat_candidates<L: HasBox, R: HasBox>(left: &[L], right: &[R]) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
         for (i, l) in left.iter().enumerate() {
-            let (llo, lhi) = finite_box(l).expect("the probe is finite");
+            let (llo, lhi) = finite_box(l).must("the probe is finite");
             for (j, r) in right.iter().enumerate() {
-                let (rlo, rhi) = finite_box(r).expect("the probe is finite");
+                let (rlo, rhi) = finite_box(r).must("the probe is finite");
                 if boxes_touch(llo, lhi, rlo, rhi) {
                     out.push((i, j));
                 }
@@ -339,8 +364,8 @@ mod tests {
         ];
 
         // Identical input -> identical grid parameters and cell maps.
-        let (origin, cell) = grid_params(&left, &right).expect("finite probes yield params");
-        let (origin2, cell2) = grid_params(&left, &right).expect("finite probes yield params");
+        let (origin, cell) = grid_params(&left, &right).must("finite probes yield params");
+        let (origin2, cell2) = grid_params(&left, &right).must("finite probes yield params");
         assert_eq!((origin, cell), (origin2, cell2));
         let grid_a = UniformGrid::over(&left, origin, cell);
         let grid_b = UniformGrid::over(&left, origin, cell);

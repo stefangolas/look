@@ -1198,6 +1198,30 @@ mod tests {
     use super::*;
     use truck_geometry::prelude::BSplineSurface;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn assert_matches_nurbs(nurbs: NurbsSurface<Vector4>) {
         let fast = SharedSurface::from_nurbs(nurbs.clone());
         for &(u, v) in &[
@@ -1256,7 +1280,7 @@ mod tests {
             let query = p0 + nurbs.normal(u, v) * 0.05;
             let found = fast
                 .search_nearest_parameter(query, Some((u, v)), 30)
-                .expect("nearest parameter converges");
+                .must("nearest parameter converges");
             assert!(
                 (found.0 - u).abs() < 1.0e-8 && (found.1 - v).abs() < 1.0e-8,
                 "nearest mismatch: got {found:?}, expected ({u},{v})"

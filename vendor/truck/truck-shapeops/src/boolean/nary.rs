@@ -90,7 +90,7 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 
 #[cfg(test)]
 pub(crate) fn tetra_boundary_for_tests() -> LeafBoundary {
-    LeafBoundary::from_parts(
+    match LeafBoundary::from_parts(
         vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -103,8 +103,10 @@ pub(crate) fn tetra_boundary_for_tests() -> LeafBoundary {
             (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
             (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
         ],
-    )
-    .expect("the tetrahedron is closed and oriented")
+    ) {
+        Some(v) => v,
+        None => panic!("the tetrahedron is closed and oriented"),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -4729,6 +4731,31 @@ pub fn realize_nary_from_contacts(
 
 #[cfg(test)]
 mod tests {
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     #[test]
     fn a_leaf_set_holds_any_leaf_index() {
         let mut set = super::LeafSet::new();
@@ -4767,7 +4794,7 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("the tetrahedron is closed and oriented")
+        .must("the tetrahedron is closed and oriented")
     }
 
     #[test]
@@ -4788,7 +4815,7 @@ mod tests {
         assert_eq!(solid.boundary().faces().len(), 4);
         assert_eq!(solid.boundary().vertices().len(), 4);
         // The broadphase accessor answers for a real face.
-        let [lo, hi] = solid.boundary().face_bbox(0).expect("face 0 has a box");
+        let [lo, hi] = solid.boundary().face_bbox(0).must("face 0 has a box");
         assert!(lo.iter().zip(hi.iter()).all(|(a, b)| a <= b));
     }
 
@@ -4808,7 +4835,7 @@ mod tests {
             })
             .collect();
         let boundary = LeafBoundary::from_parts(plain.vertices().to_vec(), faces)
-            .expect("the tetrahedron still admits a circle-tagged face");
+            .must("the tetrahedron still admits a circle-tagged face");
         let notes = boundary.enclosure_notes();
         assert_eq!(notes.len(), 1, "one defensive face is recorded: {notes:?}");
         assert!(
@@ -4818,7 +4845,7 @@ mod tests {
             "the defensive fallback is never silent: {notes:?}"
         );
         // The defensive box is still the corner hull (the fix does not guess).
-        let [lo, hi] = boundary.face_bbox(0).expect("face 0 has a box");
+        let [lo, hi] = boundary.face_bbox(0).must("face 0 has a box");
         assert_eq!(lo, [0.0, 0.0, 0.0]);
         assert_eq!(hi, [1.0, 1.0, 0.0]);
     }
@@ -4841,7 +4868,7 @@ mod tests {
             vec![1.0; 4],
             loop_uv.clone(),
         )
-        .expect("a unit-weight bilinear net admits");
+        .must("a unit-weight bilinear net admits");
         assert_eq!(net.degrees(), (1, 1));
         // RZ-45: a multi-span curve/row admits. Degree (1, 0) with three
         // control points over two spans; all-ones weights are the exact
@@ -4855,7 +4882,7 @@ mod tests {
             vec![1.0; 3],
             vec![[0.0, 0.0]],
         )
-        .expect("a multi-span unit-weight net admits");
+        .must("a multi-span unit-weight net admits");
         assert_eq!(multi.degrees(), (1, 0));
         assert_eq!(multi.knots_u(), &[0.0, 0.0, 0.5, 1.0, 1.0]);
         // A non-clamped knot vector is refused (with a matching control count).
@@ -4907,8 +4934,7 @@ mod tests {
 
     #[test]
     fn regular_chart_requires_a_nonsingular_transverse_projection() {
-        let witness =
-            UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.5).expect("a valid witness");
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.5).must("a valid witness");
         // A Jacobian interval straddling zero is singular: refused.
         assert!(RegularChart::from_parts(2, (-1.0, 1.0), witness, Vec::new()).is_none());
         // A strictly positive interval with a valid projection is accepted.
@@ -4920,14 +4946,14 @@ mod tests {
 
     #[test]
     fn contacts_carry_the_exhaustive_per_pair_tier() {
-        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).expect("witness");
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).must("witness");
         let chart = RegularChart::from_parts(
             0,
             (0.5, 2.0),
             witness,
-            vec![BoundaryIncidence::at(1, -1).expect("incidence")],
+            vec![BoundaryIncidence::at(1, -1).must("incidence")],
         )
-        .expect("chart");
+        .must("chart");
         let pairs = vec![
             FacePairContact::new(
                 FaceRef::new(0, 0),
@@ -4942,12 +4968,12 @@ mod tests {
         ];
         let contacts = Contacts::from_pairs(pairs);
         assert_eq!(contacts.len(), 2);
-        assert!(contacts.get(0).expect("pair 0").outcome().is_certified());
-        assert!(!contacts.get(1).expect("pair 1").outcome().is_certified());
+        assert!(contacts.get(0).must("pair 0").outcome().is_certified());
+        assert!(!contacts.get(1).must("pair 1").outcome().is_certified());
         assert_eq!(
             contacts
                 .get(1)
-                .expect("pair 1")
+                .must("pair 1")
                 .outcome()
                 .failure()
                 .map(|f| f.stage()),
@@ -4991,6 +5017,30 @@ mod seam_tests {
     use crate::boolean::select::{nary_select, Fragment, FragmentSignature, Fragments, Signatures};
     use crate::boolean::FragmentDecision;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn tetra_boundary() -> LeafBoundary {
         LeafBoundary::from_parts(
             vec![
@@ -5006,7 +5056,7 @@ mod seam_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("the tetrahedron is closed and oriented")
+        .must("the tetrahedron is closed and oriented")
     }
 
     fn box_boundary() -> LeafBoundary {
@@ -5030,12 +5080,12 @@ mod seam_tests {
                 (vec![3, 0, 4, 7], vec![CarrierClass::Line; 4]),
             ],
         )
-        .expect("the box boundary is closed and oriented")
+        .must("the box boundary is closed and oriented")
     }
 
     fn chart() -> RegularChart {
-        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).expect("witness");
-        RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new()).expect("chart")
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).must("witness");
+        RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new()).must("chart")
     }
 
     /// A complete cover of the tetrahedron: one whole-face regular leaf per face,
@@ -5052,7 +5102,7 @@ mod seam_tests {
             let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
             regular.push(
                 RegularLeaf::certified(0, face_index as u32, 0, vertices, loops, ids, chart())
-                    .expect("an audited whole-face cell"),
+                    .must("an audited whole-face cell"),
             );
         }
         IntersectionCover::from_parts(
@@ -5076,7 +5126,7 @@ mod seam_tests {
             vec![loop_.to_vec()],
             ids.to_vec(),
         )
-        .expect("an audited cell geometry");
+        .must("an audited cell geometry");
         Fragment::certified(Signature::from_bits(&[true]), geometry)
     }
 
@@ -5087,7 +5137,7 @@ mod seam_tests {
         let cover = tetra_cover(&boundary);
         let contacts = Contacts::from_parts(Vec::new(), cover.clone());
 
-        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
         assert_eq!(fragments.len(), 4, "one fragment per authored face");
         // The cover round-trips R2->R3 with its witnesses intact.
         assert_eq!(fragments.cover(), Some(&cover));
@@ -5228,7 +5278,7 @@ mod seam_tests {
             vec![vec![0, 1, 2]],
             vec![0, 1, 2],
         )
-        .expect("cell");
+        .must("cell");
         let fragments = Fragments::new(vec![Fragment::certified(
             Signature::from_bits(&[true]),
             geometry,
@@ -5300,7 +5350,7 @@ mod seam_tests {
             ExhaustivenessTier::Incomplete,
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        let excluded = cover.excluded().first().expect("one excluded leaf");
+        let excluded = cover.excluded().first().must("one excluded leaf");
         assert_eq!(excluded.leaf(), 2);
         assert_eq!(excluded.face(), 5);
         assert_eq!(excluded.witness().stage(), "R2-contact");
@@ -5333,7 +5383,7 @@ mod seam_tests {
             truck_epistemics::P2Grade::FloatDecided,
             1.5,
         )
-        .expect("the graded band leaf is structurally audited");
+        .must("the graded band leaf is structurally audited");
         let cover = IntersectionCover::from_parts(
             vec![certified, graded],
             Vec::new(),
@@ -5351,7 +5401,7 @@ mod seam_tests {
 
         let leaves = vec![LeafSolid::from_boundary(7, boundary)];
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).expect("the graded cover splits");
+        let fragments = nary_split(&leaves, &contacts).must("the graded cover splits");
         assert_eq!(fragments.len(), 2);
         assert!(matches!(
             fragments.get(0).map(Fragment::grade),
@@ -5368,7 +5418,7 @@ mod seam_tests {
     #[test]
     fn r2_emits_an_honest_incomplete_cover_for_analytic_leaves() {
         let leaves = vec![LeafSolid::from_boundary(3, tetra_boundary())];
-        let contacts = nary_contact(&leaves).expect("analytic leaves are accepted");
+        let contacts = nary_contact(&leaves).must("analytic leaves are accepted");
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
         assert_eq!(contacts.cover().excluded().len(), 4);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
@@ -5382,9 +5432,9 @@ mod seam_tests {
         let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
         let cover = tetra_cover(&boundary);
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
 
-        let signatures = nary_classify(&fragments, &leaves).expect("the tetra classifies");
+        let signatures = nary_classify(&fragments, &leaves).must("the tetra classifies");
         assert_eq!(signatures.len(), 4);
         assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
         // The single leaf's faces are inside on the minus side, outside on plus.
@@ -5396,7 +5446,7 @@ mod seam_tests {
         let f = BoolFn::new(Expr::Var(0));
         let selected = nary_select(&f, &fragments, &signatures);
         assert_eq!(selected.kept().count(), 4);
-        let realized = nary_assemble(&fragments, &selected).expect("the tetra assembles");
+        let realized = nary_assemble(&fragments, &selected).must("the tetra assembles");
         assert!(realized.assembled().is_some());
         assert_eq!(check_realized(&realized), Ok(()));
     }
@@ -5408,20 +5458,20 @@ mod seam_tests {
     fn analytic_box_row_runs_from_a_complete_cover_to_the_constructed_solid() {
         let boundary = box_boundary();
         let leaves = vec![LeafSolid::from_boundary(41, boundary)];
-        let contacts = nary_contact(&leaves).expect("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
 
-        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
         assert_eq!(fragments.len(), 6);
         assert_eq!(fragments.cover(), Some(contacts.cover()));
         assert_eq!(check_fragments(&fragments), Ok(()));
 
-        let signatures = nary_classify(&fragments, &leaves).expect("the box classifies");
+        let signatures = nary_classify(&fragments, &leaves).must("the box classifies");
         assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
         let f = BoolFn::new(Expr::Var(0));
         let selected = nary_select(&f, &fragments, &signatures);
-        let realized = nary_assemble(&fragments, &selected).expect("the box assembles");
+        let realized = nary_assemble(&fragments, &selected).must("the box assembles");
         assert_eq!(check_realized(&realized), Ok(()));
         assert_eq!(
             realized.witness(),
@@ -5450,7 +5500,7 @@ mod seam_tests {
             vec![vec![0, 1, 2]],
             vec![0, 1, 2],
         )
-        .expect("an audited cell");
+        .must("an audited cell");
         // Provenance says leaf 0, but the incident indicator says "no leaf".
         let fragments = Fragments::new(vec![Fragment::certified(
             Signature::from_bits(&[false]),
@@ -5468,8 +5518,8 @@ mod seam_tests {
         let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
         let cover = tetra_cover(&boundary);
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).expect("a complete cover splits");
-        let signatures = nary_classify(&fragments, &leaves).expect("the tetra classifies");
+        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
+        let signatures = nary_classify(&fragments, &leaves).must("the tetra classifies");
         let tampered: Vec<FragmentSignature> = signatures
             .iter()
             .enumerate()
@@ -5511,6 +5561,30 @@ mod carrier_tests {
         RationalNet,
     };
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn tetra_boundary() -> LeafBoundary {
         LeafBoundary::from_parts(
             vec![
@@ -5526,7 +5600,7 @@ mod carrier_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("the tetrahedron is closed and oriented")
+        .must("the tetrahedron is closed and oriented")
     }
 
     fn spline_tetra_boundary() -> LeafBoundary {
@@ -5544,7 +5618,7 @@ mod carrier_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .expect("the tetrahedron is closed and oriented")
+        .must("the tetrahedron is closed and oriented")
     }
 
     /// Compile-time pinning: every carrier realizes exactly the five operations
@@ -5640,7 +5714,7 @@ mod carrier_tests {
             })
             .collect();
         LeafBoundary::from_parts_with_nets(plain.vertices().to_vec(), faces)
-            .expect("the audited tetra boundary admits a carried net")
+            .must("the audited tetra boundary admits a carried net")
     }
 
     fn tetra_net() -> RationalNet {
@@ -5658,7 +5732,7 @@ mod carrier_tests {
             vec![1.0; 4],
             vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
         )
-        .expect("a unit-weight bilinear net admits")
+        .must("a unit-weight bilinear net admits")
     }
 
     #[test]
@@ -5681,18 +5755,18 @@ mod carrier_tests {
         let predicate = cause.evidence().predicate.unwrap_or_default();
         assert!(predicate.contains("non-finite"), "{predicate}");
 
-        let contacts = nary_contact(&leaves).expect("the malformed net still reaches R2");
+        let contacts = nary_contact(&leaves).must("the malformed net still reaches R2");
         let outcome = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == face && pair.right() == FaceRef::new(1, 0))
-            .expect("the malformed pair is in the broadphase")
+            .must("the malformed pair is in the broadphase")
             .outcome();
         assert!(
             !outcome.is_certified(),
             "the non-finite net is not certified"
         );
-        let failure = outcome.failure().expect("the pair carries a typed witness");
+        let failure = outcome.failure().must("the pair carries a typed witness");
         assert!(failure.detail().contains("non-finite"), "{failure:?}");
     }
 
@@ -5701,9 +5775,9 @@ mod carrier_tests {
         // Analytic leaves dispatch to the analytic carrier and the RZ-30
         // broadphase/cover result is bit-for-bit unchanged.
         let analytic = vec![LeafSolid::from_boundary(3, tetra_boundary())];
-        let dispatched = nary_contact(&analytic).expect("analytic leaves pass the dispatch");
+        let dispatched = nary_contact(&analytic).must("analytic leaves pass the dispatch");
         let direct =
-            contact_broadphase(&analytic).expect("the RZ-30 backend accepts analytic leaves");
+            contact_broadphase(&analytic).must("the RZ-30 backend accepts analytic leaves");
         assert_eq!(dispatched, direct);
 
         // A spline-tagged face still refuses exactly as the RZ-30 seam banked.
