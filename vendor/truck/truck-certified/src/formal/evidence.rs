@@ -1247,12 +1247,21 @@ mod tests {
         }
     }
 
+    fn must_ok<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+
     fn an_analytic_certificate() -> AnalyticCertificate {
-        AnalyticCertificate::new(
-            AnalyticRule::RevolutionAngularPeriodIsTwoPi,
-            NonEmptyVec::one(AnalyticPremise::SupportSurfaceIsARevolvedCurve),
+        must_ok(
+            AnalyticCertificate::new(
+                AnalyticRule::RevolutionAngularPeriodIsTwoPi,
+                NonEmptyVec::one(AnalyticPremise::SupportSurfaceIsARevolvedCurve),
+            ),
+            "premises match the rule",
         )
-        .expect("premises match the rule")
     }
 
     fn an_attempt() -> NonEmptyVec<ResolutionAttempt> {
@@ -1265,8 +1274,10 @@ mod tests {
     #[test]
     fn declared_fact_can_satisfy_declared_requirement() {
         let evidence = Evidence::declared(7u32, a_source_provenance());
-        let fact = AuthoritativeFact::try_from_evidence(evidence, SOURCE_DECLARATION, a_use_site())
-            .expect("a source declaration satisfies a declaration policy");
+        let fact = must_ok(
+            AuthoritativeFact::try_from_evidence(evidence, SOURCE_DECLARATION, a_use_site()),
+            "a source declaration satisfies a declaration policy",
+        );
         assert_eq!(*fact.get(), 7);
         assert_eq!(fact.basis(), AuthoritativeBasis::Declared);
         assert_eq!(fact.use_site(), a_use_site());
@@ -1449,16 +1460,18 @@ mod tests {
             Ok(v) => v,
             Err(err) => panic!("valid bound: {err:?}"),
         };
-        let certificate = NumericalCertificate::new(
-            NumericalMethod::IntervalArithmetic,
-            PredicateDescription::of(FormalPredicate::AmbientAxisIsPeriodic(ParameterAxis::V)),
-            domain,
-            tol_hi,
-            tol_lo,
-            TerminationEvidence::ExhaustiveSubdivisionComplete,
-            NonEmptyVec::one(AnalyticPremise::RepresentedBasisIsAxisAligned),
-        )
-        .expect("the achieved bound meets the tolerance");
+        let certificate = must_ok(
+            NumericalCertificate::new(
+                NumericalMethod::IntervalArithmetic,
+                PredicateDescription::of(FormalPredicate::AmbientAxisIsPeriodic(ParameterAxis::V)),
+                domain,
+                tol_hi,
+                tol_lo,
+                TerminationEvidence::ExhaustiveSubdivisionComplete,
+                NonEmptyVec::one(AnalyticPremise::RepresentedBasisIsAxisAligned),
+            ),
+            "the achieved bound meets the tolerance",
+        );
         assert_eq!(certificate.achieved_bound().get(), 1e-12);
         assert_eq!(
             certificate.termination(),

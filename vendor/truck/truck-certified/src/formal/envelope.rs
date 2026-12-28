@@ -851,41 +851,50 @@ mod tests {
 
     /// A policy for tests only. It is *not* a production value: no project
     /// document specifies these, and Step 1 deliberately does not invent them.
+    fn must_ok_msg<T, E: std::fmt::Debug>(r: Result<T, E>, msg: &str) -> T {
+        match r {
+            Ok(v) => v,
+            Err(err) => panic!("{msg}: {err:?}"),
+        }
+    }
+
     fn a_test_envelope() -> FormalEnvelope {
-        FormalEnvelope::new(
-            PolicyInstanceId::new(1),
-            2,
-            4,
-            64,
-            4096,
-            16,
-            64,
-            32,
-            1 << 20,
+        must_ok_msg(
+            FormalEnvelope::new(
+                PolicyInstanceId::new(1),
+                2,
+                4,
+                64,
+                4096,
+                16,
+                64,
+                32,
+                1 << 20,
+            ),
+            "test policy is well-formed",
         )
-        .expect("test policy is well-formed")
     }
 
     fn exact(value: u128, subject: MeasurementSubject) -> BoundObservation {
-        BoundObservation::Exact(
+        BoundObservation::Exact(must_ok_msg(
             ExactCount::from_completed_count(
                 value,
                 subject,
                 CountingProcedure::ExhaustiveEnumeration,
-            )
-            .expect("an exhaustive enumeration yields an exact count"),
-        )
+            ),
+            "an exhaustive enumeration yields an exact count",
+        ))
     }
 
     fn lower_bound(value: u128, subject: MeasurementSubject) -> BoundObservation {
-        BoundObservation::CertifiedLowerBound(
+        BoundObservation::CertifiedLowerBound(must_ok_msg(
             CertifiedLowerBoundCount::from_certificate(
                 value,
                 subject,
                 LowerBoundCertificate::PartialEnumerationHalted { enumerated: value },
-            )
-            .expect("the certificate supports the bound"),
-        )
+            ),
+            "the certificate supports the bound",
+        ))
     }
 
     #[test]
