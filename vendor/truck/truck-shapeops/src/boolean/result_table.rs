@@ -1,5 +1,4 @@
 #![deny(clippy::unwrap_used)]
-#![allow(missing_docs)]
 
 //! Persistent Result-Level Identity Table (Step 3 P0c).
 //!
@@ -109,45 +108,72 @@ pub enum EdgeConvexity {
 pub enum FaceCarrier {
     /// Exact plane with outward unit normal and right-handed in-plane basis.
     Plane {
+        /// Point on the plane.
         origin: [f64; 3],
+        /// Unit outward normal.
         normal: [f64; 3],
+        /// First in-plane orthonormal axis.
         u_axis: [f64; 3],
+        /// Second in-plane orthonormal axis.
         v_axis: [f64; 3],
     },
     /// Exact right circular cylinder (`outward_radial = true` for boss, `false` for bore).
     Cylinder {
+        /// Point on the cylinder axis.
         origin: [f64; 3],
+        /// Unit cylinder axis direction.
         axis: [f64; 3],
+        /// Cylinder radius.
         radius: f64,
+        /// `true` when surface normal points away from the axis; `false` for a bore.
         outward_radial: bool,
+        /// Optional carried rational control net when backed by a trimmed NURBS patch.
         net: Option<RationalNet>,
     },
     /// Exact circular cone.
     Cone {
+        /// Cone apex coordinates.
         apex: [f64; 3],
+        /// Unit cone axis direction from the apex into the cone.
         axis: [f64; 3],
+        /// Half-apex angle in radians.
         half_angle: f64,
+        /// `true` for convex cone outward normal; `false` for inward cavity.
         outward_radial: bool,
+        /// Optional carried rational control net when backed by a trimmed NURBS patch.
         net: Option<RationalNet>,
     },
     /// Exact sphere.
     Sphere {
+        /// Sphere center coordinates.
         center: [f64; 3],
+        /// Sphere radius.
         radius: f64,
+        /// `true` for convex outer sphere; `false` for spherical cavity.
         outward_radial: bool,
+        /// Optional carried rational control net when backed by a trimmed NURBS patch.
         net: Option<RationalNet>,
     },
     /// Exact torus.
     Torus {
+        /// Torus center coordinates.
         center: [f64; 3],
+        /// Unit torus symmetry axis.
         axis: [f64; 3],
+        /// Distance from `center` to the tube centerline circle.
         major_radius: f64,
+        /// Tube cross-section radius.
         minor_radius: f64,
+        /// `true` for outer torus; `false` for toroidal cavity.
         outward_radial: bool,
+        /// Optional carried rational control net when backed by a trimmed NURBS patch.
         net: Option<RationalNet>,
     },
     /// General exact rational tensor-product B-spline patch.
-    Rational { net: RationalNet },
+    Rational {
+        /// Exact carried rational tensor-product B-spline net.
+        net: RationalNet,
+    },
     /// Faceted / uncarried face.
     Faceted,
 }
@@ -362,18 +388,32 @@ impl FaceCarrier {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EdgeCarrier {
     /// Straight segment from `a` to `b`.
-    Line { a: [f64; 3], b: [f64; 3] },
+    Line {
+        /// Segment start coordinates.
+        a: [f64; 3],
+        /// Segment end coordinates.
+        b: [f64; 3],
+    },
     /// Circular arc or full periodic circle.
     Circle {
+        /// Circle center coordinates.
         center: [f64; 3],
+        /// Unit circle normal axis.
         axis: [f64; 3],
+        /// Circle radius.
         radius: f64,
+        /// Arc start point coordinates.
         start: [f64; 3],
+        /// Arc end point coordinates.
         end: [f64; 3],
+        /// `true` for a full closed periodic circle.
         periodic: bool,
     },
     /// General curve restriction represented by its ordered boundary vertices.
-    Polyline { points: Vec<[f64; 3]> },
+    Polyline {
+        /// Ordered 3D polyline sample points along the edge.
+        points: Vec<[f64; 3]>,
+    },
 }
 
 impl EdgeCarrier {
@@ -457,7 +497,9 @@ impl EdgeCarrier {
 /// One vertex entry in a [`ResultTable`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResultVertex {
+    /// Stable topological vertex identity.
     pub id: VertexId,
+    /// Cartesian vertex coordinates.
     pub point: [f64; 3],
 }
 
@@ -487,14 +529,17 @@ pub struct ResultFace {
 /// One logical edge entry in a [`ResultTable`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct ResultEdge {
+    /// Stable topological edge identity.
     pub id: EdgeId,
+    /// Replayable handle identifying this edge across revisions.
     pub handle: EdgeHandle,
     /// Representative topological face traversing the chain forward.
     pub face_left: usize,
     /// Representative topological face traversing the chain backward.
     pub face_right: usize,
-    /// Logical face group ids on left and right.
+    /// Logical face group id on the left side.
     pub face_group_left: FaceId,
+    /// Logical face group id on the right side.
     pub face_group_right: FaceId,
     /// Ordered vertex indices along this logical edge (`chain.len() >= 2`).
     /// For a periodic circle, `chain.first() == chain.last()`.
@@ -518,14 +563,23 @@ pub struct ResultEdge {
 /// Logical face summary aggregating smooth patches that share a `group_id`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct LogicalFaceView {
+    /// Logical face group identity.
     pub id: FaceId,
+    /// Canonical carrier type label (`plane`, `cylinder`, `cone`, etc.).
     pub geom_type: &'static str,
+    /// Area-weighted representative center point on the face group.
     pub center: [f64; 3],
+    /// Unit outward normal when the group is planar.
     pub normal: Option<[f64; 3]>,
+    /// Unit symmetry axis when the group is cylindrical, conical, or toroidal.
     pub axis: Option<[f64; 3]>,
+    /// Primary radius when the group carries a cylindrical, spherical, or toroidal surface.
     pub radius: Option<f64>,
+    /// Summed surface area across all patches in this logical group.
     pub area: f64,
+    /// Topological patch indices belonging to this logical face group.
     pub patch_indices: Vec<usize>,
+    /// Active logical edge identities bounding this face group.
     pub edge_ids: Vec<EdgeId>,
 }
 
@@ -538,9 +592,13 @@ pub struct FacePatchSpec {
     /// Logical face group id (usually equal to `id` for new faces, or shared
     /// across multi-patch smooth blend rings).
     pub group_id: FaceId,
+    /// Exact surface carrier of this replacement face patch.
     pub carrier: FaceCarrier,
+    /// Outer vertex loop (indices into `ResultTable::vertices`).
     pub outer: Vec<usize>,
+    /// Interior hole loops (indices into `ResultTable::vertices`).
     pub holes: Vec<Vec<usize>>,
+    /// Source leaf/face provenance when preserved from an earlier face.
     pub provenance: Option<FaceProvenance>,
 }
 

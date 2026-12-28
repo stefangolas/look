@@ -1,26 +1,14 @@
 //! Shared data-row types for `bd_bridge` (legacy certified-funnel bindings
 //! retired in Wave Q1; live geometry runs through `crate::realize`).
 
-#![allow(dead_code)]
-
 use serde::{Deserialize, Serialize};
 
 use crate::bd_bridge::{ProfileEdge, Triangle};
 use crate::marshal::Marshaled;
 
-/// A closed two-sided bracket `[lo, hi]`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Bracket {
-    pub lo: f64,
-    pub hi: f64,
-}
-
 /// A malformed input row (a caller defect, distinct from a kernel refusal).
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct MalformedRow {
-    pub detail: String,
-}
+pub struct MalformedRow;
 
 /// Failure modes for legacy binding helpers.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,7 +58,6 @@ pub struct FilletRow {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FilletOutcome {
-    pub ok: bool,
     pub radius: f64,
     pub edges: usize,
     pub max_profile_width: f64,
@@ -106,7 +93,5 @@ pub fn trim_extrude_solid(
     _trim_net: &[Vec<f64>],
     _tolerance: f64,
 ) -> Result<TrimExtrudeFacts, BindingError> {
-    Err(BindingError::Malformed(MalformedRow {
-        detail: "legacy certified trim_extrude retired; use realize path".to_string(),
-    }))
+    Err(BindingError::Malformed(MalformedRow))
 }

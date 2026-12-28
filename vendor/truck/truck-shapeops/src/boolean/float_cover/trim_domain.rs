@@ -465,8 +465,8 @@ pub(super) fn certified_arcs<S: truck_geometry::prelude::ParametricSurface3D>(
                 .iter()
                 .any(|arc| arc_covers_point(arc, left_surface, centre, tau_in))
             {
-                super::witness::event("cover", "certified_chart_failed");
-                super::witness::event_by("cover", "certified_chart_failed_charts", 1);
+                witness::event("cover", "certified_chart_failed");
+                witness::event_by("cover", "certified_chart_failed_charts", 1);
             // @witness(cover.certified_chart_failed)
             } else if chain_arcs.is_empty() && !truncated {
                 residuals.push(format!(
@@ -497,7 +497,7 @@ pub(super) fn append_certified_fallback(
     scene: (
         &[LeafSolid],
         &BTreeMap<(usize, u32), SharedSurface>,
-        &[super::float_trace::EdgeFaceSeed],
+        &[float_trace::EdgeFaceSeed],
         f64,
     ),
     pair_ctx: (
@@ -552,7 +552,7 @@ pub(super) fn append_certified_fallback(
                 record.failure = Some(march_residuals.join("; "));
             }
             for arc in arcs {
-                super::witness::margin("cover.certified_fallback_eta", arc.eta, tau_in);
+                witness::margin("cover.certified_fallback_eta", arc.eta, tau_in);
                 if std::env::var("LOOK_FALLBACK_TRACE").as_deref() == Ok("1") {
                     let model_of = |key: (usize, u32), uv: Option<[f64; 2]>| {
                         uv.and_then(|uv| surfaces.get(&key).and_then(|s| surface_point(s, uv)))
@@ -604,8 +604,8 @@ pub(super) fn append_certified_fallback(
                             seeds,
                             tau_in,
                         ) {
-                            super::witness::event("cover", "fallback_end_without_seed");
-                            super::witness::event_by("cover", "fallback_end_without_seed_edges", 1); // @witness(cover.fallback_end_without_seed)
+                            witness::event("cover", "fallback_end_without_seed");
+                            witness::event_by("cover", "fallback_end_without_seed_edges", 1); // @witness(cover.fallback_end_without_seed)
                             residuals.entry(key).or_default().push(FloatResidual::new(
                                 FloatResidualKind::UnmatchedExit,
                                 Some(pair),
@@ -651,7 +651,7 @@ pub(super) fn append_certified_fallback(
                     }
                 }
                 let aligned = count == arc.left.len() && count == arc.right.len();
-                super::witness::event_if("cover", "fallback_copies_misaligned", !aligned); // @witness(cover.fallback_copies_misaligned)
+                witness::event_if("cover", "fallback_copies_misaligned", !aligned); // @witness(cover.fallback_copies_misaligned)
                 let (ids, canonical) = if aligned {
                     (ids, canonical)
                 } else {
@@ -689,8 +689,8 @@ pub(super) fn append_certified_fallback(
         record.certified_override = true;
         report.pairs_with_certified_override += 1;
     }
-    super::witness::event("cover", "certified_fallback");
-    super::witness::event_by("cover", "certified_fallback_arcs", record.arcs_kept as u64);
+    witness::event("cover", "certified_fallback");
+    witness::event_by("cover", "certified_fallback_arcs", record.arcs_kept as u64);
     // @witness(cover.certified_fallback)
 }
 
@@ -759,8 +759,8 @@ pub(super) fn is_fallback_edge_id(id: u64) -> bool {
 /// 1024-1025, kept on face 956 and absent on face 1024, an R3 sliver).
 #[derive(Default)]
 pub(super) struct FallbackIds {
-    pub(super) seed_ids: BTreeMap<super::float_trace::SeedId, u64>,
-    pub(super) seed_models: BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    pub(super) seed_ids: BTreeMap<float_trace::SeedId, u64>,
+    pub(super) seed_models: BTreeMap<float_trace::SeedId, [f64; 3]>,
     /// (leaf, edge lo, edge hi, partner face) to (model point, id).
     pub(super) edge_points: BTreeMap<(usize, usize, usize, (usize, u32)), Vec<([f64; 3], u64)>>,
     pub(super) next_edge: u64,
@@ -778,7 +778,7 @@ impl FallbackIds {
     pub(super) fn end_identity(
         &mut self,
         leaves: &[LeafSolid],
-        seeds: &[super::float_trace::EdgeFaceSeed],
+        seeds: &[float_trace::EdgeFaceSeed],
         keys: [(usize, u32); 2],
         uv: [[f64; 2]; 2],
         model: [f64; 3],
@@ -787,7 +787,7 @@ impl FallbackIds {
         // only within the identity band (one "same point"); beyond it the
         // end keeps its own name at its own position.
         let near = |a: [f64; 3], b: [f64; 3]| {
-            let reach = super::incidence::band_between(a, b);
+            let reach = incidence::band_between(a, b);
             ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt() <= reach
         };
         for seed in seeds {
@@ -795,7 +795,7 @@ impl FallbackIds {
                 if let (Some(&id), Some(&point)) =
                     (self.seed_ids.get(&seed.id), self.seed_models.get(&seed.id))
                 {
-                    super::witness::event("cover", "fallback_end_on_seed"); // @witness(cover.fallback_end_on_seed)
+                    witness::event("cover", "fallback_end_on_seed"); // @witness(cover.fallback_end_on_seed)
                     return Some((id, point));
                 }
             }
@@ -822,13 +822,13 @@ impl FallbackIds {
                 .entry((key.0, a.min(b), a.max(b), other))
                 .or_default();
             if let Some(&(point, id)) = slot.iter().find(|(point, _)| near(*point, model)) {
-                super::witness::event("cover", "fallback_edge_id_shared"); // @witness(cover.fallback_edge_id_shared)
+                witness::event("cover", "fallback_edge_id_shared"); // @witness(cover.fallback_edge_id_shared)
                 return Some((id, point));
             }
             let id = FALLBACK_EDGE_BASE | (self.next_edge & 0x07ff_ffff_ffff_ffff);
             self.next_edge += 1;
             slot.push((model, id));
-            super::witness::event("cover", "fallback_edge_id_minted"); // @witness(cover.fallback_edge_id_minted)
+            witness::event("cover", "fallback_edge_id_minted"); // @witness(cover.fallback_edge_id_minted)
             return Some((id, model));
         }
         None
@@ -934,7 +934,7 @@ fn polygon_uv_tol(polygon: &[[f64; 2]]) -> f64 {
     } else {
         1.0
     };
-    crate::boolean::incidence::exact_uv_for_span(span)
+    incidence::exact_uv_for_span(span)
 }
 
 /// Classifies `point` against `polygon` (see [`TrimSide`]).

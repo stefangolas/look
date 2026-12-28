@@ -1,6 +1,5 @@
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
-#![allow(unused_qualifications)]
 
 //! G-2: the float cover for crossed faces.
 //!
@@ -420,7 +419,7 @@ pub struct FloatCoverOutcome {
     /// overlay. Their base cells must be replaced, including on failure.
     pub replaced_faces: BTreeSet<(usize, u32)>,
     /// Shared-edge crossing stretches per face for retagging untouched base cells.
-    pub(super) shared_edges: BTreeMap<(usize, u32), Vec<super::identity_table::SharedEdgeStretch>>,
+    pub(super) shared_edges: BTreeMap<(usize, u32), Vec<identity_table::SharedEdgeStretch>>,
 }
 
 impl FloatCoverOutcome {

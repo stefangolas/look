@@ -42,11 +42,11 @@ pub(in crate::boolean) fn face_surface(
         static LOCAL: std::cell::RefCell<Local> = std::cell::RefCell::new(Local::new());
     }
     if let Some(hit) = LOCAL.with(|local| local.borrow().get(&key).cloned()) {
-        super::witness::event("perf", "face_surface_cached"); // @witness(perf.face_surface_cached)
+        witness::event("perf", "face_surface_cached"); // @witness(perf.face_surface_cached)
         return hit.map(|surface| FaceSurface { surface });
     }
     if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
-        super::witness::event("perf", "face_surface_cached"); // @witness(perf.face_surface_cached)
+        witness::event("perf", "face_surface_cached"); // @witness(perf.face_surface_cached)
         LOCAL.with(|local| local.borrow_mut().insert(key, hit.clone()));
         return hit.map(|surface| FaceSurface { surface });
     }
@@ -184,7 +184,7 @@ pub(super) fn face_surface_uncached(
 
 /// Builds the NURBS surface of one recorded rational net.
 pub(in crate::boolean) fn net_surface(
-    net: &super::nary::RationalNet,
+    net: &nary::RationalNet,
 ) -> Result<NurbsSurface<Vector4>, String> {
     let (degree_u, degree_v) = net.degrees();
     let knots_u = net.knots_u();
@@ -306,11 +306,11 @@ pub(in crate::boolean) fn authored_loop_uv(
         static LOCAL: std::cell::RefCell<Local> = std::cell::RefCell::new(Local::new());
     }
     if let Some(hit) = LOCAL.with(|local| local.borrow().get(&key).cloned()) {
-        super::witness::event("perf", "authored_loop_uv_cached"); // @witness(perf.authored_loop_uv_cached)
+        witness::event("perf", "authored_loop_uv_cached"); // @witness(perf.authored_loop_uv_cached)
         return hit;
     }
     if let Some(hit) = cache.lock().ok().and_then(|map| map.get(&key).cloned()) {
-        super::witness::event("perf", "authored_loop_uv_cached"); // @witness(perf.authored_loop_uv_cached)
+        witness::event("perf", "authored_loop_uv_cached"); // @witness(perf.authored_loop_uv_cached)
         LOCAL.with(|local| local.borrow_mut().insert(key, hit.clone()));
         return hit;
     }

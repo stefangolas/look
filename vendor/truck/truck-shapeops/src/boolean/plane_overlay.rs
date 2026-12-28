@@ -1,4 +1,3 @@
-#![allow(dead_code)] // stage 1: consumers land next (section 11.6); remove then.
 //! The plane support table (proposition §11, stage 1: straight spans).
 //!
 //! One table per plane group: the leaf regions in that plane (same-leaf
@@ -28,12 +27,15 @@ pub(super) struct Group {
     pub(super) e1: [f64; 3],
     pub(super) e2: [f64; 3],
     pub(super) regions: Vec<Region>,
+    #[cfg(test)]
     pub(super) events: Vec<Event>,
     /// One identity per distinct point after the S9a vertex union (the local
     /// stand-in for the identity table; the table lands next).
     pub(super) classes: Vec<Class>,
     /// Coincident sides of different leaves checked, and how many disagreed.
+    #[cfg(test)]
     pub(super) coincident_pairs: usize,
+    #[cfg(test)]
     pub(super) coincident_disagree: usize,
     /// The plane group is refused (curved span, unmapped chart): the table is
     /// incomplete and no consumer may read it.
@@ -84,6 +86,7 @@ impl Region {
     /// inside the leaf's planar surface, false in a hole or outside. The
     /// region's own boundary points are on the edge of the predicate; a
     /// caller tests interior samples or sub-span midpoints, never a crossing.
+    #[cfg(test)]
     pub(super) fn contains(&self, point: [f64; 2]) -> bool {
         let mut inside = false;
         for side in &self.sides {
@@ -106,11 +109,8 @@ impl Region {
 pub(super) struct Side {
     pub(super) face: (usize, u32),
     pub(super) edge: (usize, usize, usize),
-    pub(super) lo: usize,
-    pub(super) hi: usize,
-    /// The loop direction of the side: the vertex at t = 0 and at t = 1.
+    /// The loop direction of the side: the vertex at t = 0.
     pub(super) from: usize,
-    pub(super) to: usize,
     pub(super) a: [f64; 2],
     pub(super) b: [f64; 2],
     pub(super) breaks: Vec<Break>,
@@ -145,35 +145,24 @@ pub(super) struct Break {
     pub(super) name: Name,
 }
 
-/// The grade of one resolved point class (proposition D2).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Grade {
-    /// One authored vertex, or an exact crossing.
-    Certified,
-    /// Coincident points of different leaves united within the rounding band;
-    /// the measured largest gap is recorded.
-    Snapped(f64),
-    /// A crossing computed in floating point (line-line stage 1).
-    FloatDecided,
-}
-
 /// One identity class of the group: the distinct points of every side and
 /// event, after the S9a vertex union.
 #[derive(Clone, Debug)]
 pub(super) struct Class {
     pub(super) id: u64,
     pub(super) point: [f64; 2],
-    pub(super) grade: Grade,
     pub(super) members: Vec<Name>,
 }
 
 /// A cross-leaf event in the plane.
+#[cfg(test)]
 #[derive(Clone, Debug)]
 pub(super) struct Event {
     pub(super) point: [f64; 2],
     pub(super) kind: EventKind,
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum EventKind {
     Crossing {
@@ -187,6 +176,69 @@ pub(super) enum EventKind {
         first: (usize, usize, usize),
         second: (usize, usize, usize),
     },
+}
+
+#[derive(Default)]
+struct EventLog {
+    #[cfg(test)]
+    events: Vec<Event>,
+}
+
+impl EventLog {
+    #[cfg(test)]
+    fn push_crossing(
+        &mut self,
+        point: [f64; 2],
+        first: (usize, usize, usize),
+        second: (usize, usize, usize),
+    ) {
+        self.events.push(Event {
+            point,
+            kind: EventKind::Crossing { first, second },
+        });
+    }
+
+    #[cfg(not(test))]
+    fn push_crossing(
+        &mut self,
+        _point: [f64; 2],
+        _first: (usize, usize, usize),
+        _second: (usize, usize, usize),
+    ) {
+    }
+
+    #[cfg(test)]
+    fn push_touch(&mut self, point: [f64; 2]) {
+        self.events.push(Event {
+            point,
+            kind: EventKind::Touch,
+        });
+    }
+
+    #[cfg(not(test))]
+    fn push_touch(&mut self, _point: [f64; 2]) {}
+
+    #[cfg(test)]
+    fn push_overlap(
+        &mut self,
+        point: [f64; 2],
+        first: (usize, usize, usize),
+        second: (usize, usize, usize),
+    ) {
+        self.events.push(Event {
+            point,
+            kind: EventKind::Overlap { first, second },
+        });
+    }
+
+    #[cfg(not(test))]
+    fn push_overlap(
+        &mut self,
+        _point: [f64; 2],
+        _first: (usize, usize, usize),
+        _second: (usize, usize, usize),
+    ) {
+    }
 }
 
 /// Counts for one evaluation.
@@ -240,6 +292,7 @@ pub(super) struct Overlay {
 }
 
 /// Builds the plane support table of one evaluation.
+#[cfg(test)]
 pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
     build_with(leaves, None)
 }
@@ -594,10 +647,7 @@ fn build_group(
                         sides.push(Side {
                             face: key,
                             edge: (leaf_index, lo, hi),
-                            lo,
-                            hi,
                             from: a,
-                            to: b,
                             a: frame_of(points[i]),
                             b: frame_of(points[i + 1]),
                             breaks: Vec::new(),
@@ -629,10 +679,7 @@ fn build_group(
                 sides.push(Side {
                     face: key,
                     edge: (leaf_index, lo, hi),
-                    lo,
-                    hi,
                     from: a,
-                    to: b,
                     a: frame_of(pa),
                     b: frame_of(pb),
                     breaks: Vec::new(),
@@ -676,7 +723,7 @@ fn build_group(
         super::incidence::ExactBand::from_span(span)
             .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_abs))
     };
-    let mut events = Vec::new();
+    let mut events = EventLog::default();
     if refused.is_none() {
         resolve_events(&mut regions, &mut events, stats, band);
     } else {
@@ -687,14 +734,19 @@ fn build_group(
     } else {
         (Vec::new(), 0, 0)
     };
+    #[cfg(not(test))]
+    let _ = (coincident_pairs, coincident_disagree);
     Group {
         origin,
         e1,
         e2,
         regions,
-        events,
+        #[cfg(test)]
+        events: events.events,
         classes,
+        #[cfg(test)]
         coincident_pairs,
+        #[cfg(test)]
         coincident_disagree,
         refused,
     }
@@ -1157,7 +1209,7 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
 }
 
 /// Cross-leaf events and the one subdivision per support.
-fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut Stats, band: f64) {
+fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Stats, band: f64) {
     // (region index, side index) -> breaks to insert
     let mut inserts: BTreeMap<(usize, usize), Vec<Break>> = BTreeMap::new();
     // (region, side, end) -> shared endpoint name override
@@ -1333,18 +1385,9 @@ fn resolve_events(regions: &mut [Region], events: &mut Vec<Event>, stats: &mut S
     }
 }
 
-/// Whether two side boxes overlap (with the rounding pad).
-fn boxes_overlap(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2], band: f64) -> bool {
-    let (ax0, ax1) = (a0[0].min(a1[0]) - band, a0[0].max(a1[0]) + band);
-    let (ay0, ay1) = (a0[1].min(a1[1]) - band, a0[1].max(a1[1]) + band);
-    let (bx0, bx1) = (b0[0].min(b1[0]) - band, b0[0].max(b1[0]) + band);
-    let (by0, by1) = (b0[1].min(b1[1]) - band, b0[1].max(b1[1]) + band);
-    ax0 <= bx1 && bx0 <= ax1 && ay0 <= by1 && by0 <= ay1
-}
-
 struct OverlayClassifyCtx<'a> {
     regions: &'a [Region],
-    events: &'a mut Vec<Event>,
+    events: &'a mut EventLog,
     inserts: &'a mut BTreeMap<(usize, usize), Vec<Break>>,
     endpoint_names: &'a mut BTreeMap<(usize, usize, usize), Name>,
     stats: &'a mut Stats,
@@ -1405,13 +1448,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
                 .entry((b_region, b_side))
                 .or_default()
                 .push(Break { t: u, name });
-            events.push(Event {
-                point,
-                kind: EventKind::Crossing {
-                    first: a.edge.min(b.edge),
-                    second: a.edge.max(b.edge),
-                },
-            });
+            events.push_crossing(point, a.edge.min(b.edge), a.edge.max(b.edge));
             stats.crossings += 1;
         } else if ta && tb {
             // Shared endpoint: one identity for both sides (stage 1: the
@@ -1423,10 +1460,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
             let b_end = usize::from(u > 0.5);
             endpoint_names.insert((a_region, a_side, a_end), name);
             endpoint_names.insert((b_region, b_side, b_end), name);
-            events.push(Event {
-                point,
-                kind: EventKind::Touch,
-            });
+            events.push_touch(point);
             stats.touches += 1;
         } else if ta {
             let name = a.ends[if t <= 0.5 { 0 } else { 1 }];
@@ -1434,10 +1468,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
                 .entry((b_region, b_side))
                 .or_default()
                 .push(Break { t: u, name });
-            events.push(Event {
-                point,
-                kind: EventKind::Touch,
-            });
+            events.push_touch(point);
             stats.touches += 1;
         } else {
             let name = b.ends[if u <= 0.5 { 0 } else { 1 }];
@@ -1445,10 +1476,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
                 .entry((a_region, a_side))
                 .or_default()
                 .push(Break { t, name });
-            events.push(Event {
-                point,
-                kind: EventKind::Touch,
-            });
+            events.push_touch(point);
             stats.touches += 1;
         }
         return;
@@ -1498,10 +1526,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
     }
     if overlap <= 1.0e-9 {
         // Collinear ends meeting at a point: already an endpoint of both.
-        events.push(Event {
-            point: [a.a[0] + lo * r[0], a.a[1] + lo * r[1]],
-            kind: EventKind::Touch,
-        });
+        events.push_touch([a.a[0] + lo * r[0], a.a[1] + lo * r[1]]);
         stats.touches += 1;
         return;
     }
@@ -1525,10 +1550,11 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
     let first = a.edge.min(b.edge);
     let second = a.edge.max(b.edge);
     let middle = 0.5 * (lo + hi);
-    events.push(Event {
-        point: [a.a[0] + middle * r[0], a.a[1] + middle * r[1]],
-        kind: EventKind::Overlap { first, second },
-    });
+    events.push_overlap(
+        [a.a[0] + middle * r[0], a.a[1] + middle * r[1]],
+        first,
+        second,
+    );
     stats.overlaps += 1;
 }
 
@@ -1699,42 +1725,17 @@ fn resolve_names(
             }
         }
     }
-    // One Class per id; the grade from the class's own members.
+    // One Class per id.
     let mut class_of_name: BTreeMap<Name, u64> = BTreeMap::new();
     let mut classes: Vec<Class> = Vec::new();
     for (id, members) in &by_id {
         let point = points[&members[0]];
-        let crossing = members
-            .iter()
-            .any(|name| matches!(name, Name::Crossing { .. } | Name::Sample { .. }));
-        let leaves: BTreeSet<usize> = members
-            .iter()
-            .filter_map(|name| match name {
-                Name::Vertex { leaf, .. } => Some(*leaf),
-                Name::Crossing { .. } | Name::Sample { .. } => None,
-            })
-            .collect();
-        let grade = if crossing {
-            Grade::FloatDecided
-        } else if leaves.len() <= 1 {
-            Grade::Certified
-        } else {
-            let mut gap = 0.0f64;
-            for (i, a) in members.iter().enumerate() {
-                for b in members.iter().skip(i + 1) {
-                    let (p, q) = (points[a], points[b]);
-                    gap = gap.max(((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2)).sqrt());
-                }
-            }
-            Grade::Snapped(gap)
-        };
         for name in members {
             class_of_name.insert(*name, *id);
         }
         classes.push(Class {
             id: *id,
             point,
-            grade,
             members: members.clone(),
         });
     }

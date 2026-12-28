@@ -1099,41 +1099,24 @@ fn det3(a: Vec3, b: Vec3, c: Vec3) -> f64 {
 pub struct SweepCarrier;
 
 #[cfg(test)]
-// H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
-// These tests assert on hand-built dyadic fixtures; the unwraps cannot fire.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
 
     use truck_epistemics::realize::CauseInfo;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
+    trait TestResult<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String>;
     }
 
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+    impl<T> TestResult<T> for Option<T> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
 
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+    impl<T, E: std::fmt::Debug> TestResult<T> for Result<T, E> {
+        fn or_fail(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
 
@@ -1160,7 +1143,7 @@ mod tests {
 
     /// The authored six-face prism (RZ-22c's rectangle-prism fixture): the
     /// outward loops of the analytic leaf family, every loop edge a line.
-    fn prism_boundary(origin: [f64; 3], size: [f64; 3]) -> LeafBoundary {
+    fn prism_boundary(origin: [f64; 3], size: [f64; 3]) -> Result<LeafBoundary, String> {
         let loops = vec![
             vec![0, 3, 2, 1],
             vec![4, 5, 6, 7],
@@ -1177,15 +1160,18 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts(box_vertices(origin, size), faces)
-            .must("the prism fixture is a closed, oriented boundary")
+            .or_fail("the prism fixture is a closed, oriented boundary")
     }
 
-    fn prism_leaf(witness: u64, origin: [f64; 3], size: [f64; 3]) -> LeafSolid {
-        LeafSolid::from_boundary(witness, prism_boundary(origin, size))
+    fn prism_leaf(witness: u64, origin: [f64; 3], size: [f64; 3]) -> Result<LeafSolid, String> {
+        Ok(LeafSolid::from_boundary(
+            witness,
+            prism_boundary(origin, size)?,
+        ))
     }
 
     /// The shim's tetrahedron fixture: a plain triangular face with no spine.
-    fn tetra_boundary() -> LeafBoundary {
+    fn tetra_boundary() -> Result<LeafBoundary, String> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -1200,7 +1186,7 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("the tetrahedron fixture is closed and oriented")
+        .or_fail("the tetrahedron fixture is closed and oriented")
     }
 
     fn close(a: [f64; 3], b: [f64; 3]) -> bool {
@@ -1210,9 +1196,9 @@ mod tests {
     }
 
     #[test]
-    fn the_spine_frame_carrier_evaluates_the_authored_prism_patch() {
+    fn the_spine_frame_carrier_evaluates_the_authored_prism_patch() -> Result<(), String> {
         let carrier = SweepCarrier;
-        let leaf = prism_leaf(7, [0.0, 0.0, 0.0], [1.0, 1.0, 2.0]);
+        let leaf = prism_leaf(7, [0.0, 0.0, 0.0], [1.0, 1.0, 2.0])?;
         let face = FaceRef::new(0, 0);
 
         // The four chart corners are exactly the authored face corners.
@@ -1220,18 +1206,19 @@ mod tests {
             .boundary()
             .faces()
             .first()
-            .must("the prism has faces")
+            .or_fail("the prism has faces")?
             .loop_()
             .to_vec();
+        let vertices = leaf.boundary().vertices();
         let authored: Vec<[f64; 3]> = loop_
             .iter()
-            .map(|&index| leaf.boundary().vertices()[index])
-            .collect();
+            .map(|&index| vertices.get(index).copied().or_fail("valid vertex index"))
+            .collect::<Result<Vec<_>, _>>()?;
         let corners = [
-            carrier.eval(&leaf, face, [0.0, 0.0]).must("corner"),
-            carrier.eval(&leaf, face, [1.0, 0.0]).must("corner"),
-            carrier.eval(&leaf, face, [0.0, 1.0]).must("corner"),
-            carrier.eval(&leaf, face, [1.0, 1.0]).must("corner"),
+            carrier.eval(&leaf, face, [0.0, 0.0]).or_fail("corner")?,
+            carrier.eval(&leaf, face, [1.0, 0.0]).or_fail("corner")?,
+            carrier.eval(&leaf, face, [0.0, 1.0]).or_fail("corner")?,
+            carrier.eval(&leaf, face, [1.0, 1.0]).or_fail("corner")?,
         ];
         for corner in &corners {
             assert!(
@@ -1247,7 +1234,7 @@ mod tests {
         }
 
         // A bilinear chart's centre is the average of its corners.
-        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).must("centre");
+        let centre = carrier.eval(&leaf, face, [0.5, 0.5]).or_fail("centre")?;
         let average = [
             corners.iter().map(|p| p[0]).sum::<f64>() / 4.0,
             corners.iter().map(|p| p[1]).sum::<f64>() / 4.0,
@@ -1262,39 +1249,50 @@ mod tests {
         // central difference of the same carrier).
         let (u, v) = (0.3, 0.7);
         let step = 1.0e-6;
-        let jet = carrier.jet(&leaf, face, [u, v]).must("jet");
+        let jet = carrier.jet(&leaf, face, [u, v]).or_fail("jet")?;
         assert!(close(
             jet.point(),
-            carrier.eval(&leaf, face, [u, v]).must("point")
+            carrier.eval(&leaf, face, [u, v]).or_fail("point")?
         ));
-        let plus_u = carrier.eval(&leaf, face, [u + step, v]).must("u+");
-        let minus_u = carrier.eval(&leaf, face, [u - step, v]).must("u-");
-        let plus_v = carrier.eval(&leaf, face, [u, v + step]).must("v+");
-        let minus_v = carrier.eval(&leaf, face, [u, v - step]).must("v-");
+        let plus_u = carrier.eval(&leaf, face, [u + step, v]).or_fail("u+")?;
+        let minus_u = carrier.eval(&leaf, face, [u - step, v]).or_fail("u-")?;
+        let plus_v = carrier.eval(&leaf, face, [u, v + step]).or_fail("v+")?;
+        let minus_v = carrier.eval(&leaf, face, [u, v - step]).or_fail("v-")?;
         for axis in 0..3 {
-            let du = (plus_u[axis] - minus_u[axis]) / (2.0 * step);
-            let dv = (plus_v[axis] - minus_v[axis]) / (2.0 * step);
-            assert!((du - jet.du()[axis]).abs() <= 1.0e-6, "du axis {axis}");
-            assert!((dv - jet.dv()[axis]).abs() <= 1.0e-6, "dv axis {axis}");
+            let pu = plus_u.get(axis).copied().or_fail("plus_u axis")?;
+            let mu = minus_u.get(axis).copied().or_fail("minus_u axis")?;
+            let pv = plus_v.get(axis).copied().or_fail("plus_v axis")?;
+            let mv = minus_v.get(axis).copied().or_fail("minus_v axis")?;
+            let jdu = jet.du().get(axis).copied().or_fail("jet du axis")?;
+            let jdv = jet.dv().get(axis).copied().or_fail("jet dv axis")?;
+            let du = (pu - mu) / (2.0 * step);
+            let dv = (pv - mv) / (2.0 * step);
+            assert!((du - jdu).abs() <= 1.0e-6, "du axis {axis}"); // H-3: FD jet test tolerance
+            assert!((dv - jdv).abs() <= 1.0e-6, "dv axis {axis}"); // H-3: FD jet test tolerance
         }
 
         // The certified enclosure is the authored face box (spine interval
         // sweeping the profile enclosure), not a sample.
-        let enclosed = carrier
+        let [enc_lo, enc_hi] = carrier
             .enclose(&leaf, face, [[0.0, 0.0], [1.0, 1.0]])
-            .must("enclosure");
-        let face_box = leaf.boundary().face_bbox(0).must("face box");
-        for axis in 0..3 {
-            assert!((enclosed[0][axis] - face_box[0][axis]).abs() <= 1.0e-12);
-            assert!((enclosed[1][axis] - face_box[1][axis]).abs() <= 1.0e-12);
+            .or_fail("enclosure")?;
+        let [box_lo, box_hi] = leaf.boundary().face_bbox(0).or_fail("face box")?;
+        for ((a, b), (c, d)) in enc_lo
+            .iter()
+            .zip(box_lo.iter())
+            .zip(enc_hi.iter().zip(box_hi.iter()))
+        {
+            assert!((a - b).abs() <= 1.0e-12); // H-3: unit-box test tolerance
+            assert!((c - d).abs() <= 1.0e-12); // H-3: unit-box test tolerance
         }
         assert_eq!(carrier.class(), CarrierFamily::Sweep);
+        Ok(())
     }
 
     #[test]
-    fn a_plain_triangular_cap_keeps_the_typed_not_built_refusal() {
+    fn a_plain_triangular_cap_keeps_the_typed_not_built_refusal() -> Result<(), String> {
         let carrier = SweepCarrier;
-        let leaf = LeafSolid::from_boundary(1, tetra_boundary());
+        let leaf = LeafSolid::from_boundary(1, tetra_boundary()?);
         let cause = carrier
             .eval(&leaf, FaceRef::new(0, 0), [0.0, 0.0])
             .expect_err("a face with no spine is outside the family");
@@ -1308,19 +1306,20 @@ mod tests {
                 assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
                 assert_eq!(cause.backing(), Backing::NotBuilt);
             }
-            _ => panic!("a face with no spine must keep the NotBuilt refusal"),
+            _ => return Err("a face with no spine must keep the NotBuilt refusal".to_string()),
         }
+        Ok(())
     }
 
     #[test]
-    fn a_prism_leaf_pair_reaches_r2_with_a_real_trace_set() {
-        let a = prism_leaf(11, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let b = prism_leaf(13, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
+    fn a_prism_leaf_pair_reaches_r2_with_a_real_trace_set() -> Result<(), String> {
+        let a = prism_leaf(11, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+        let b = prism_leaf(13, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0])?;
 
         // The R2 dispatch resolves every carrier tag and returns a real
         // Contacts value: actual broadphase pairs plus their incidence cover.
-        let contacts =
-            nary_contact(&[a.clone(), b.clone()]).must("the swept leaves reach the R2 dispatch");
+        let contacts = nary_contact(&[a.clone(), b.clone()])
+            .or_fail("the swept leaves reach the R2 dispatch")?;
         assert!(!contacts.is_empty(), "the overlapping prisms have pairs");
         assert_eq!(
             contacts.cover().face_incidence().len(),
@@ -1350,19 +1349,20 @@ mod tests {
         for leaf in [&a, &b] {
             let value = carrier
                 .eval(leaf, FaceRef::new(0, 1), [0.25, 0.75])
-                .must("the sweep carrier evaluates the prism wall");
+                .or_fail("the sweep carrier evaluates the prism wall")?;
             assert!(value.iter().all(|coordinate| coordinate.is_finite()));
             assert!(carrier.jet(leaf, FaceRef::new(0, 1), [0.25, 0.75]).is_ok());
             assert!(carrier
                 .enclose(leaf, FaceRef::new(0, 1), [[0.0, 0.0], [1.0, 1.0]])
                 .is_ok());
         }
+        Ok(())
     }
 
     #[test]
-    fn invert_certifies_a_transverse_prism_pair() {
-        let a = prism_leaf(21, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let b = prism_leaf(22, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
+    fn invert_certifies_a_transverse_prism_pair() -> Result<(), String> {
+        let a = prism_leaf(21, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+        let b = prism_leaf(22, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0])?;
         let carrier = SweepCarrier;
         let cover = IntersectionCover::default();
         // A's top wall (face 1, z = 1) against B's left wall (face 5,
@@ -1381,13 +1381,18 @@ mod tests {
                     assert!(chart.projection() < 3);
                 }
             }
-            other => panic!("a transverse prism pair must certify, got {other:?}"),
+            other => {
+                return Err(format!(
+                    "a transverse prism pair must certify, got {other:?}"
+                ))
+            }
         }
+        Ok(())
     }
 
     /// A twisted prism (the same closed incidence as the box, with the top
     /// ring rotated by 45 degrees): its side charts are genuinely curved.
-    fn twisted_boundary(origin: [f64; 3]) -> LeafBoundary {
+    fn twisted_boundary(origin: [f64; 3]) -> Result<LeafBoundary, String> {
         let [x, y, z] = origin;
         let vertices = vec![
             [x + 1.0, y + 1.0, z],
@@ -1415,13 +1420,13 @@ mod tests {
             })
             .collect();
         LeafBoundary::from_parts(vertices, faces)
-            .must("the twisted prism fixture is a closed, oriented boundary")
+            .or_fail("the twisted prism fixture is a closed, oriented boundary")
     }
 
     #[test]
-    fn invert_certifies_a_transverse_curved_pair() {
-        let a = LeafSolid::from_boundary(41, twisted_boundary([0.0, 0.0, 0.0]));
-        let b = LeafSolid::from_boundary(42, twisted_boundary([0.5, 0.5, 0.0]));
+    fn invert_certifies_a_transverse_curved_pair() -> Result<(), String> {
+        let a = LeafSolid::from_boundary(41, twisted_boundary([0.0, 0.0, 0.0])?);
+        let b = LeafSolid::from_boundary(42, twisted_boundary([0.5, 0.5, 0.0])?);
         let carrier = SweepCarrier;
         let cover = IntersectionCover::default();
         let mut certified = false;
@@ -1450,12 +1455,13 @@ mod tests {
             certified,
             "at least one twisted side pair must certify a transverse chart"
         );
+        Ok(())
     }
 
     #[test]
-    fn invert_refutes_disjoint_parallel_walls_and_refuses_coplanar_ones() {
-        let a = prism_leaf(31, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
-        let b = prism_leaf(32, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0]);
+    fn invert_refutes_disjoint_parallel_walls_and_refuses_coplanar_ones() -> Result<(), String> {
+        let a = prism_leaf(31, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
+        let b = prism_leaf(32, [0.5, 0.5, 0.5], [1.0, 1.0, 1.0])?;
         let carrier = SweepCarrier;
         let cover = IntersectionCover::default();
 
@@ -1469,11 +1475,12 @@ mod tests {
 
         // A's right wall x = 1 and an adjacent leaf's left wall x = 1 are
         // coplanar: no transverse trace is certified (never a guess).
-        let c = prism_leaf(33, [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]);
+        let c = prism_leaf(33, [1.0, 0.0, 0.0], [1.0, 1.0, 1.0])?;
         let coplanar = FaceIncidencePair::new(FaceRef::new(0, 3), FaceRef::new(2, 5));
         assert!(matches!(
             carrier.invert(&[a, b, c], coplanar, &cover),
             ClaimVerdict::Uncertifiable(_)
         ));
+        Ok(())
     }
 }

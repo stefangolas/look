@@ -1,4 +1,3 @@
-#![allow(dead_code)] // P1: primitives + shadow census only; consumers switch in P2.
 //! Curve-incidence primitives (docs/INCIDENCE_AUTHORITY_PLAN.md, P1).
 //!
 //! Three types, built once from R1's exact nets and read by everything that
@@ -18,12 +17,11 @@
 //! (`ArithmeticBound`, scaling with `|x| * ε`) from translation-invariant
 //! geometric bands (`IdentityDisplacement`, `ExactBand`, `InputUncertainty`,
 //! scaling with model extent / local feature span). Every decision carries a
-//! [`P2Grade`]; nothing here is certified except identity by vertex index.
+//! `P2Grade`; nothing here is certified except identity by vertex index.
 
 use std::collections::BTreeMap;
 
 use truck_base::cgmath64::{InnerSpace, Point3, Vector3};
-use truck_epistemics::P2Grade;
 use truck_geometry::prelude::ParametricSurface;
 
 use super::float_cover::{authored_loop_uv, face_surface};
@@ -528,8 +526,6 @@ impl Side {
 pub(super) enum EdgeRefusal {
     /// No incident face has an exact surface and an authored loop parameter.
     NoSide,
-    /// Two incident faces' restrictions differ (E1) by `gap` mm.
-    Disagree { gap: f64 },
 }
 
 /// The exact curve of one authored edge.
@@ -829,17 +825,9 @@ impl EdgeCurve {
     /// The support point at parameter `t`.
     pub(super) fn point_at(&self, t: f64) -> SupportPoint {
         let t = t.clamp(0.0, 1.0);
-        let grade = if t == 0.0 || t == 1.0 {
-            // the authored vertex, by index (D7)
-            P2Grade::Certified
-        } else {
-            P2Grade::FloatDecided
-        };
         SupportPoint {
-            support: Support::Edge(self.key),
             t,
             point: self.eval(t),
-            grade,
         }
     }
 
@@ -859,10 +847,8 @@ impl EdgeCurve {
             return Some(self.point_at(1.0));
         }
         Some(SupportPoint {
-            support: Support::Edge(self.key),
             t: projection.t,
             point: projection.point,
-            grade: P2Grade::FloatDecided,
         })
     }
 }
@@ -1070,6 +1056,7 @@ fn project_on_side_hinted(
     None
 }
 
+#[cfg(test)]
 pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
     surface: &S,
     uv_a: [f64; 2],
@@ -1129,36 +1116,20 @@ pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
     }
 }
 
-/// What a point is supported by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Support {
-    Edge(EdgeKey),
-    /// A trace curve, by its shared arc identity (constructed in P2).
-    Trace(u64),
-}
-
 /// A point named by its support and parameter. Fields are private: only the
 /// authorities in this module mint one.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct SupportPoint {
-    support: Support,
     t: f64,
     point: [f64; 3],
-    grade: P2Grade,
 }
 
 impl SupportPoint {
-    pub(super) fn support(&self) -> Support {
-        self.support
-    }
     pub(super) fn t(&self) -> f64 {
         self.t
     }
     pub(super) fn point(&self) -> [f64; 3] {
         self.point
-    }
-    pub(super) fn grade(&self) -> &P2Grade {
-        &self.grade
     }
 }
 
@@ -1195,8 +1166,6 @@ impl SupportList {
 pub(super) struct FaceProjection {
     pub(super) uv: [f64; 2],
     pub(super) gap: f64,
-    /// Whether the inverse verified within the inverter's tolerance.
-    pub(super) verified: bool,
     pub(super) in_trim: bool,
 }
 
@@ -1218,7 +1187,6 @@ pub(super) struct FaceRegion {
     /// The loop's edges in loop order, with whether the loop runs lo -> hi.
     edges: Vec<(EdgeKey, bool)>,
     plane: Option<([f64; 3], f64)>,
-    netted: bool,
     /// The Bernstein encloser of `surface`, built on first certified use.
     encloser: std::sync::OnceLock<Option<super::enclosure::FaceEncloser>>,
     /// A 17 x 17 sample of the chart `(uv, point)`, maximum grid-edge step
@@ -1301,11 +1269,6 @@ impl FaceRegion {
         })
     }
 
-    /// The 17 x 17 chart sample, computed once per face.
-    pub(super) fn chart_samples(&self) -> &[([f64; 2], [f64; 3])] {
-        self.chart_cache().samples.as_slice()
-    }
-
     /// The certified predicate "is `p` on this face's surface within
     /// `exact`" over the trim's uv bounding box, and whether the best uv
     /// found lies in the trim (the trim test is the polygon's, exact up to
@@ -1363,13 +1326,12 @@ impl FaceRegion {
     /// Projects `p` onto the face surface (the robust inverter of
     /// surface_measure, hinted by `hint`).
     pub(super) fn project(&self, p: [f64; 3], hint: Option<[f64; 2]>) -> FaceProjection {
-        let ((u, v), verified) =
+        let ((u, v), _verified) =
             super::surface_measure::invert(&self.surface, p, hint.map(|h| (h[0], h[1])));
         let q = arr(self.surface.subs(u, v));
         FaceProjection {
             uv: [u, v],
             gap: dist(q, p),
-            verified,
             in_trim: self.uv_in_trim([u, v]),
         }
     }
@@ -1480,7 +1442,6 @@ impl Incidence {
                         corners_uv: corners,
                         edges,
                         plane,
-                        netted,
                         encloser: std::sync::OnceLock::new(),
                         chart: std::sync::OnceLock::new(),
                     },
@@ -1603,10 +1564,6 @@ impl Incidence {
     pub(super) fn curve_grid(&self, leaves: &[LeafSolid]) -> &CurveGrid {
         self.grid
             .get_or_init(|| CurveGrid::new(&self.curves, leaves))
-    }
-
-    pub(super) fn refusal(&self, key: EdgeKey) -> Option<&EdgeRefusal> {
-        self.refused.get(&key)
     }
 
     pub(super) fn region(&self, face: (usize, u32)) -> Option<&FaceRegion> {
@@ -1794,26 +1751,6 @@ impl Incidence {
         }
         states.contains(&1)
     }
-
-    /// The loop edge of `face` that `p` lies on (within `band_mm`), with its
-    /// parameter: the nearest such edge.
-    pub(super) fn on_border(
-        &self,
-        face: (usize, u32),
-        p: [f64; 3],
-        band_mm: f64,
-    ) -> Option<(EdgeKey, CurveProjection)> {
-        let region = self.regions.get(&face)?;
-        region
-            .edges
-            .iter()
-            .filter_map(|(key, _)| {
-                let curve = self.edge(*key)?;
-                let projection = curve.project(p);
-                (projection.gap <= band_mm).then_some((*key, projection))
-            })
-            .min_by(|a, b| a.1.gap.total_cmp(&b.1.gap))
-    }
 }
 
 /// Shadow census (LOOK_INCIDENCE_SHADOW): builds the authority beside the
@@ -1916,11 +1853,7 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
             }
         }
     }
-    let disagree = incidence
-        .refused
-        .values()
-        .filter(|r| matches!(r, EdgeRefusal::Disagree { .. }))
-        .count();
+    let disagree = 0usize;
     format!(
         "INCIDENCE P1 edges={} straight={straight} refused_noside={} refused_e1={disagree} regions={} planes={planes} unregioned={} probes={probes} on_curve_worst={worst_on_curve:.3e} vs_side_param_worst={worst_side:.3e} vs_closest_worst={worst_closest:.3e} new_better={new_better} old_better={old_better} face_probes={face_probes} face_worst={worst_face:.3e} face_miss={face_miss} trim_miss={trim_miss} examples={examples:?}",
         incidence.curves.len(),
@@ -1928,151 +1861,6 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
         incidence.regions.len(),
         incidence.unregioned.len(),
     )
-}
-
-/// P3 membership authority: the crossings of the ray `origin + t direction`
-/// (t > 0) with the EXACT surface of face `face_index` of `leaf`, inside the
-/// face's uv trim. The ray is sampled inside the surface's control box, each
-/// sample projected onto the surface, then refined by Newton on
-/// S(u, v) = origin + t d; hits are de-duplicated in model space. `None`
-/// (undecided) when the face has no exact surface or when a hit lies within
-/// 1e-9 in uv of the trim boundary (a ray through an edge counts on both
-/// faces). A tangent ray (singular Newton) contributes no hit and is not
-/// detected here: FloatDecided.
-pub(super) fn exact_face_ray_hits(
-    leaf: &LeafSolid,
-    face_index: usize,
-    origin: [f64; 3],
-    direction: [f64; 3],
-) -> Option<usize> {
-    let reference = FaceRef::new(0, face_index as u32);
-    let surface = face_surface(leaf, reference).ok()?.surface;
-    let corners = authored_loop_uv(leaf, reference)?;
-    let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for row in surface.control_points() {
-        for c in row {
-            if c.w == 0.0 {
-                continue;
-            }
-            let p = [c.x / c.w, c.y / c.w, c.z / c.w];
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
-            }
-        }
-    }
-    let scale = scale_of(&[lo, hi]);
-    let arith = ArithmeticBound::of_coords(&[lo, hi]);
-    let pad = BroadPhasePad::from_band_and_arith(
-        IdentityDisplacement::from_span(scale).with_arithmetic(arith),
-        arith,
-    )
-    .as_f64();
-    let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
-    for k in 0..3 {
-        let (a, b) = (lo[k] - pad, hi[k] + pad);
-        if direction[k].abs() < 1.0e-300 {
-            if origin[k] < a || origin[k] > b {
-                return Some(0);
-            }
-            continue;
-        }
-        let (mut ta, mut tb) = (
-            (a - origin[k]) / direction[k],
-            (b - origin[k]) / direction[k],
-        );
-        if ta > tb {
-            std::mem::swap(&mut ta, &mut tb);
-        }
-        t0 = t0.max(ta);
-        t1 = t1.min(tb);
-    }
-    if t0 > t1 {
-        return Some(0);
-    }
-    let ray = |t: f64| {
-        [
-            origin[0] + t * direction[0],
-            origin[1] + t * direction[1],
-            origin[2] + t * direction[2],
-        ]
-    };
-    let det = |m: [[f64; 3]; 3]| {
-        m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
-            - m[0][1] * (m[1][0] * m[2][2] - m[1][2] * m[2][0])
-            + m[0][2] * (m[1][0] * m[2][1] - m[1][1] * m[2][0])
-    };
-    const STEPS: usize = 96;
-    let mut hits: Vec<[f64; 3]> = Vec::new();
-    for i in 0..=STEPS {
-        let t_start = t0 + (t1 - t0) * i as f64 / STEPS as f64;
-        let ((u0, v0), _) = super::surface_measure::invert(&surface, ray(t_start), None);
-        let (mut u, mut v, mut t) = (u0, v0, t_start);
-        let mut converged = false;
-        for _ in 0..40 {
-            let s = surface.subs(u, v);
-            let r = ray(t);
-            let res = [s.x - r[0], s.y - r[1], s.z - r[2]];
-            let ray_tol = (1.0e-10 * scale).max(arith.as_f64()); // H-3: dimensionless ray convergence ratio
-            if (res[0] * res[0] + res[1] * res[1] + res[2] * res[2]).sqrt() <= ray_tol {
-                converged = true;
-                break;
-            }
-            let su = surface.uder(u, v);
-            let sv = surface.vder(u, v);
-            let m = [
-                [su.x, sv.x, -direction[0]],
-                [su.y, sv.y, -direction[1]],
-                [su.z, sv.z, -direction[2]],
-            ];
-            let d = det(m);
-            if !(d.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
-                break;
-            }
-            let rhs = [-res[0], -res[1], -res[2]];
-            let col = |c: usize| {
-                let mut copy = m;
-                for row in 0..3 {
-                    copy[row][c] = rhs[row];
-                }
-                det(copy) / d
-            };
-            let (du, dv, dt) = (col(0), col(1), col(2));
-            u += du;
-            v += dv;
-            t += dt;
-            if !(u.is_finite() && v.is_finite() && t.is_finite()) {
-                break;
-            }
-        }
-        if !converged
-            || t <= 0.0
-            || !(-1.0e-12..=1.0 + 1.0e-12).contains(&u)
-            || !(-1.0e-12..=1.0 + 1.0e-12).contains(&v)
-        {
-            continue;
-        }
-        let uv = [u.clamp(0.0, 1.0), v.clamp(0.0, 1.0)];
-        if !uv_in_polygon(&corners, uv) {
-            continue;
-        }
-        let on_trim_edge = (0..corners.len()).any(|k| {
-            super::float_cover::point_segment_gap_uv(
-                uv,
-                corners[k],
-                corners[(k + 1) % corners.len()],
-            ) <= 1.0e-9
-        });
-        if on_trim_edge {
-            return None;
-        }
-        let q = ray(t);
-        let hit_tol = (1.0e-7 * scale).max(arith.as_f64()); // H-3: dimensionless hit dedup ratio
-        if !hits.iter().any(|h| dist(*h, q) <= hit_tol) {
-            hits.push(q);
-        }
-    }
-    Some(hits.len())
 }
 
 /// The K6 uv rule (`subdivision_census`): a uv point is on the side when its
@@ -3238,60 +3026,13 @@ fn edge_samples(
     out
 }
 
-/// The authored edges some traced arc runs along (fact I2, decided in 3D):
-/// on either face of the arc, its first, middle and last points evaluated on
-/// that face's exact surface all lie within the band of one of the face's
-/// own edge curves. These edges get table samples; the other face of the
-/// pair is a host of the run.
-pub(super) fn runs_along_edges(
-    incidence: &Incidence,
-    arcs: &[super::float_trace::TraceArc],
-) -> BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>> {
-    let mut out: BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>> = BTreeMap::new();
-    for arc in arcs {
-        for (face, points, host) in [
-            (arc.pair.0, &arc.left_points, arc.pair.1),
-            (arc.pair.1, &arc.right_points, arc.pair.0),
-        ] {
-            if points.len() < 2 {
-                continue;
-            }
-            let Some(region) = incidence.region(face) else {
-                continue;
-            };
-            let probe: Vec<[f64; 3]> = [0, points.len() / 2, points.len() - 1]
-                .iter()
-                .map(|&k| arr(region.surface().subs(points[k][0], points[k][1])))
-                .collect();
-            for (key, _) in region.edges() {
-                let Some(curve) = incidence.edge(*key) else {
-                    continue;
-                };
-                if probe
-                    .iter()
-                    .all(|p| curve.may_reach(*p) && curve.project(*p).gap <= curve.band())
-                {
-                    out.entry(*key).or_default().insert(host);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// Per (authored edge, host face): (edge parameter, host uv) of every point
-/// of a traced arc that runs along the edge (the run [`runs_along_edges`]
-/// found), sorted by parameter. The trace solved these host uvs exactly; the
-/// table's sampler starts from them instead of re-inverting the edge.
+/// of a traced arc that runs along the edge, sorted by parameter. The trace
+/// solved these host uvs exactly; the table's sampler starts from them instead
+/// of re-inverting the edge.
 pub(super) type EdgeHints = BTreeMap<(EdgeKey, (usize, u32)), Vec<(f64, [f64; 2])>>;
 
-/// The hints of [`EdgeHints`], from the same arcs and the same run test as
-/// [`runs_along_edges`].
-pub(super) fn run_hints(incidence: &Incidence, arcs: &[super::float_trace::TraceArc]) -> EdgeHints {
-    runs_and_hints(incidence, arcs).1
-}
-
-/// Fused single-pass computation of both [`runs_along_edges`] and [`run_hints`],
+/// Fused single-pass computation of edge runs and `EdgeHints`,
 /// avoiding redundant surface evaluations and probe projections, and
 /// warm-starting sequential curve projections along each arc.
 pub(super) fn runs_and_hints(
@@ -4067,16 +3808,6 @@ impl EdgeLists {
         Some(current)
     }
 
-    /// Adds renames decided outside the lists (a seed class at a shared
-    /// vertex: `identity_table`); an id the lists already rename keeps that.
-    pub(super) fn add_renames(&mut self, extra: impl IntoIterator<Item = (u64, (u64, [f64; 3]))>) {
-        for (loser, winner) in extra {
-            if loser != winner.0 {
-                self.renames.entry(loser).or_insert(winner);
-            }
-        }
-    }
-
     /// Adds external renames while recording each loser's origin coordinates so
     /// the transitive chain drift bound in [`Self::renamed`] is enforced.
     pub(super) fn add_renames_with_origins(
@@ -4268,6 +3999,7 @@ impl EdgeLists {
     }
 
     /// The record's evidence that `id` is on edge `key` (`None`: not listed).
+    #[cfg(test)]
     pub(super) fn evidence(&self, key: EdgeKey, id: u64) -> Option<Evidence> {
         self.evidence.get(&(key, id)).copied()
     }
@@ -7735,10 +7467,8 @@ mod tests {
         let key = EdgeKey::new(0, 3, 1);
         assert_eq!((key.lo, key.hi), (1, 3));
         let mk = |t: f64, x: f64| SupportPoint {
-            support: Support::Edge(key),
             t,
             point: [x, 0.0, 0.0],
-            grade: P2Grade::FloatDecided,
         };
         let mut list = SupportList::default();
         list.insert(mk(0.5, 5.0), 1.0e-6);
