@@ -228,11 +228,6 @@ fn fast_expansion_sum_zeroelim(e: &[f64], f: &[f64]) -> Vec<f64> {
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect on paths reachable from untrusted
-// geometry. Unit-test assertions on hand-built witnesses are not such a path;
-// these unwraps cannot fire for the values constructed below. (`unwrap_used`
-// stays denied here; no test below uses unwrap.)
-#[allow(clippy::expect_used)]
 mod tests {
     use super::*;
 
