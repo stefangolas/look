@@ -2067,7 +2067,6 @@ pub fn profile_spline_guard(
 
 /// LP-ENV-SPLINE-1: the exact Green's-theorem half-area vector of one
 /// power-basis cubic span on `[0, 1]`. Exposed for the exactness fixture.
-#[allow(dead_code)]
 pub fn cubic_span_area_moment(x: [f64; 4], y: [f64; 4], z: [f64; 4]) -> [f64; 3] {
     span_area_moment(&SpanPoly3 { x, y, z })
 }
@@ -2075,7 +2074,6 @@ pub fn cubic_span_area_moment(x: [f64; 4], y: [f64; 4], z: [f64; 4]) -> [f64; 3]
 /// LP-ENV-SPLINE-1: the reconstructed power-basis spans `[x, y, z]` of a
 /// closed line+spline profile (the landed clamped-cubic convention). Exposed
 /// for the independent quadrature fixture.
-#[allow(dead_code)]
 pub fn profile_spline_power_spans(profile: &[ProfileEdge]) -> Result<Vec<[[f64; 4]; 3]>, Refusal> {
     let spans = spline_loop_spans(profile)?;
     Ok(spans.iter().map(|span| [span.x, span.y, span.z]).collect())
@@ -2083,14 +2081,12 @@ pub fn profile_spline_power_spans(profile: &[ProfileEdge]) -> Result<Vec<[[f64; 
 
 /// LP-ENV-SPLINE-1: the exact signed area vector of a closed line+spline
 /// profile.
-#[allow(dead_code)]
 pub fn profile_spline_area_vector(profile: &[ProfileEdge]) -> Result<[f64; 3], Refusal> {
     let spans = spline_loop_spans(profile)?;
     Ok(spline_loop_area_vector(&spans))
 }
 
 /// LP-ENV-SPLINE-1: the exact area of a closed line+spline profile.
-#[allow(dead_code)]
 pub fn profile_spline_area(profile: &[ProfileEdge]) -> Result<f64, Refusal> {
     let area_vec = profile_spline_area_vector(profile)?;
     let area = v3_norm(area_vec);
@@ -2101,7 +2097,6 @@ pub fn profile_spline_area(profile: &[ProfileEdge]) -> Result<f64, Refusal> {
 }
 
 /// LP-ENV-SPLINE-1: the exact local AABB of a closed line+spline profile.
-#[allow(dead_code)]
 pub fn profile_spline_bbox(profile: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Refusal> {
     let spans = spline_loop_spans(profile)?;
     spline_loop_bbox3(&spans)
@@ -2109,7 +2104,6 @@ pub fn profile_spline_bbox(profile: &[ProfileEdge]) -> Result<[[f64; 3]; 2], Ref
 
 /// LP-ENV-SPLINE-1: the exact prism volume over a closed profile (the landed
 /// `prism_geom` arm), exposed so the fixture can exercise the un-refused gate.
-#[allow(dead_code)]
 pub fn profile_prism_volume(
     profile: &[ProfileEdge],
     amount: f64,
@@ -4765,7 +4759,6 @@ fn sweep_path_counts(samples: &[[f64; 3]], tolerance: f64) -> Result<Vec<usize>,
 /// the resampling emits for the path through `samples` at `tolerance`. A
 /// straight path keeps the recorded station count; a tight curve emits more, up
 /// to [`SWEEP_RESAMPLE_MAX`]. Exposed for the resampling fixture.
-#[allow(dead_code)]
 pub fn sweep_path_station_count(samples: &[[f64; 3]], tolerance: f64) -> usize {
     match sweep_path_counts(samples, tolerance) {
         Ok(counts) => 1 + counts.iter().sum::<usize>(),
@@ -4913,7 +4906,6 @@ fn resample_sweep_circles(
 /// LP-SWEEP-RESAMPLE-1: the recorded (NON-resampled) exact ruled-loft volume of
 /// an all-circle section stack, exposed so the resampling fixture can contrast
 /// the coarse carrier with the adaptive production arm ([`circle_loft_volume`]).
-#[allow(dead_code)]
 pub fn swept_circle_loft_volume_recorded(
     sections: &[Vec<ProfileEdge>],
     closed: bool,
@@ -5037,7 +5029,6 @@ pub(crate) fn loft_volume(sections: &LoftSections, closed: bool) -> Result<f64, 
 /// LP-LOFT-CARRIER-1: the exact ruled-loft volume of a section stack through
 /// the extended carrier (whole-ellipse and line+arc sections included),
 /// exposed for the exactness fixture.
-#[allow(dead_code)]
 pub fn loft_carrier_volume(sections: &[Vec<ProfileEdge>], closed: bool) -> Result<f64, Refusal> {
     let validated = loft_sections(sections)?;
     loft_volume(&validated, closed)
@@ -5045,7 +5036,6 @@ pub fn loft_carrier_volume(sections: &[Vec<ProfileEdge>], closed: bool) -> Resul
 
 /// LP-LOFT-CARRIER-1: the exact ruled side-surface moment (no end caps) between
 /// two matched sections, exposed for the exactness fixture.
-#[allow(dead_code)]
 pub fn loft_pair_side_moment(a: &[ProfileEdge], b: &[ProfileEdge]) -> Result<f64, Refusal> {
     let loops = vec![profile_loop(a)?, profile_loop(b)?];
     loft_match_guard(&loops).map_err(|_| {
@@ -5080,7 +5070,6 @@ pub fn loft_pair_side_moment(a: &[ProfileEdge], b: &[ProfileEdge]) -> Result<f64
 /// exposed for the exactness fixture. A matched line+arc stack is refined to
 /// the union of the station join parameters; any other carrier returns its
 /// landed segments unchanged.
-#[allow(dead_code)]
 pub fn loft_refined_segments(
     sections: &[Vec<ProfileEdge>],
 ) -> Result<Vec<Vec<LoftSegment>>, Refusal> {
@@ -5107,7 +5096,6 @@ pub fn loft_refined_segments(
 /// LP-LOFT-CARRIER-1: the structural match check of a section stack, exposed so
 /// the exactness fixture can observe the named `LoftSectionMismatch` refusal
 /// directly.
-#[allow(dead_code)]
 pub fn loft_structure_mismatch(sections: &[Vec<ProfileEdge>]) -> Result<(), LoftRefusal> {
     let loops: Vec<ProfileLoop> = sections
         .iter()

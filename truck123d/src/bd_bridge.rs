@@ -3134,7 +3134,6 @@ fn chain_margin_refusal(
 /// `None` when the fragment is discarded. BC-060 exposes the same rule at the
 /// shapeops layer (`classify::material_state_keep`); this is the bridge-side
 /// single implementation the n-ary fuse consults.
-#[allow(dead_code)]
 pub fn nary_material_state_keep(minus: u8, plus: u8) -> Option<bool> {
     if minus == plus {
         return None;
@@ -3347,7 +3346,6 @@ pub fn operand_carrier_class(node: &TreeNode) -> Result<crate::facade::CarrierCl
 /// The measured (bracket-midpoint) volume of one node under the landed fold
 /// and product machinery. Exposed for the BC-070 fixture kit; the lib routes
 /// through `top_volume` directly.
-#[allow(dead_code)]
 pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
     top_volume(node)
 }
@@ -3360,7 +3358,6 @@ pub fn node_volume(node: &TreeNode) -> Result<f64, Refusal> {
 /// diagnostic the census may call for the end-of-row OCC comparison; the
 /// generation path (facts, probes, validity, export) never reaches it. The
 /// bracket is memoized, so a repeated request is bit-identical.
-#[allow(dead_code)]
 pub fn certified_volume_bracket(node: &TreeNode) -> Result<[f64; 2], Refusal> {
     top_volume_bracket(node)
 }
@@ -4172,7 +4169,6 @@ pub struct CoverageVerdict {
 
 // The verdict accessors are the fixture kit's read surface (BC-077); the lib
 // renders the verdict through `tree_boolean_with_coverage`.
-#[allow(dead_code)]
 impl CoverageVerdict {
     /// Whether the frontier is complete (`constructed`).
     #[must_use]
@@ -4273,7 +4269,6 @@ impl CoverageRecorder {
     }
 
     /// The owned frontier.
-    #[allow(dead_code)]
     #[must_use]
     pub fn frontier(&self) -> &CoverageFrontier {
         &self.frontier
@@ -4289,7 +4284,6 @@ impl CoverageRecorder {
 /// BC-077: the coverage verdict of one boolean realization, computed through
 /// the BC-076-routed execution under the default construction policy. This is
 /// the D7 preview-tier coverage half R2/R6 requires be reported.
-#[allow(dead_code)]
 pub fn realization_coverage(
     node: &TreeNode,
 ) -> Result<CoverageVerdict, truck_epistemics::LocatedRefusal> {
@@ -5990,7 +5984,6 @@ pub use mesh::*;
 // `#[path] mod bd_bridge;` test harness resolves it, and it is re-exported here
 // so no `bd_bridge::membership::...` consumer path changes.
 /// Minimal stub of legacy membership vocabulary (retired in Wave Q1).
-#[allow(dead_code)]
 pub mod membership {
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum BooleanVolumeRefusal {

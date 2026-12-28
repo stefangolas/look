@@ -77,7 +77,6 @@ pub fn record_envelope_refusal(site: &str, case: EnvelopeCase, detail: &str) {
 }
 
 /// LP-PAR-ENV-1 Part B: resets the per-run envelope census (tests and reuse).
-#[allow(dead_code)]
 pub fn reset_envelope_census() {
     ENVELOPE_CENSUS.with(|cell| {
         *cell.borrow_mut() = EnvelopeCensus::default();
@@ -85,7 +84,6 @@ pub fn reset_envelope_census() {
 }
 
 /// LP-PAR-ENV-1 Part B: the current thread's envelope census snapshot.
-#[allow(dead_code)]
 pub fn envelope_census() -> EnvelopeCensus {
     ENVELOPE_CENSUS.with(|cell| cell.borrow().clone())
 }
@@ -160,7 +158,6 @@ pub fn emit_end_of_run_summaries() {
 /// [`look_trace`] honors) and returns the captured lines in order. Used by the
 /// required suite to prove the refusal path renders the summaries.
 #[cfg(test)]
-#[allow(dead_code)]
 pub fn capture_end_of_run_summaries() -> Vec<String> {
     PAIR_TRACE.with(|slot| {
         *slot.borrow_mut() = Some(Vec::new());
@@ -177,7 +174,6 @@ pub fn capture_end_of_run_summaries() -> Vec<String> {
 /// [`emit_solver_budget_diag`] stays `LOOK_TRACE`-gated, so with the trace off
 /// the returned lines never contain the diag (the no-op property).
 #[cfg(test)]
-#[allow(dead_code)]
 pub fn with_trace_capture<R>(f: impl FnOnce() -> R) -> (R, Vec<String>) {
     PAIR_TRACE.with(|slot| {
         *slot.borrow_mut() = Some(Vec::new());
@@ -211,19 +207,16 @@ thread_local! {
 }
 
 /// LP-REFINE-ATTRIB-1: resets the current thread's loft-refuse census.
-#[allow(dead_code)]
 pub fn reset_loft_refuse_census() {
     LOFT_REFUSE_CENSUS.with(|cell| *cell.borrow_mut() = LoftRefuseCensus::default());
 }
 
 /// LP-REFINE-ATTRIB-1: the current thread's loft-refuse census snapshot.
-#[allow(dead_code)]
 pub fn loft_refuse_census() -> LoftRefuseCensus {
     LOFT_REFUSE_CENSUS.with(|cell| cell.borrow().clone())
 }
 
 /// LP-REFINE-ATTRIB-1: the stable rendering of the loft-refuse census.
-#[allow(dead_code)]
 pub fn format_loft_refuse_diag(census: &LoftRefuseCensus) -> String {
     let reasons = census
         .reasons
@@ -294,7 +287,6 @@ pub fn record_e4net_refusal(reason: &str, pair_a: u64, pair_b: u64, site: &str) 
 }
 
 /// LP-E4NET-READ-1: resets the process-wide refused-net census (tests/reuse).
-#[allow(dead_code)]
 pub fn reset_e4net_census() {
     if let Ok(mut census) = e4net_census_handle().lock() {
         *census = E4NetRefusalCensus::default();
@@ -302,7 +294,6 @@ pub fn reset_e4net_census() {
 }
 
 /// LP-E4NET-READ-1: the current refused-net census snapshot.
-#[allow(dead_code)]
 pub fn e4net_census() -> E4NetRefusalCensus {
     e4net_census_handle()
         .lock()
@@ -389,7 +380,6 @@ pub struct NetShapeCensus {
 
 impl NetShapeCensus {
     /// The total control points across the distinct recorded patches.
-    #[allow(dead_code)]
     pub fn total_control_points(&self) -> u64 {
         self.patches
             .values()
@@ -397,7 +387,6 @@ impl NetShapeCensus {
     }
 
     /// The number of distinct rational patches.
-    #[allow(dead_code)]
     pub fn rational_patches(&self) -> u64 {
         self.patches.values().filter(|r| r.rational).count() as u64
     }
@@ -488,7 +477,6 @@ pub fn record_net_shape(
 
 /// LP-NETSHAPE-1: resets the current thread's net-shape census (tests and
 /// reuse).
-#[allow(dead_code)]
 pub fn reset_net_shape_census() {
     NET_SHAPE_CENSUS.with(|cell| {
         *cell.borrow_mut() = NetShapeCensus::default();
@@ -496,7 +484,6 @@ pub fn reset_net_shape_census() {
 }
 
 /// LP-NETSHAPE-1: the current thread's net-shape census snapshot.
-#[allow(dead_code)]
 pub fn net_shape_census() -> NetShapeCensus {
     NET_SHAPE_CENSUS.with(|cell| cell.borrow().clone())
 }
@@ -1142,14 +1129,12 @@ pub(crate) fn patch_cache_hit_count() -> u64 {
 /// BO-065 (`L-prism-conic`): the number of prism conic-ring extractions the
 /// current thread routed through the rational loft fallback. The observable of
 /// the routing fix: a plain polygon prism never increments it.
-#[allow(dead_code)]
 pub fn prism_conic_fallbacks() -> u64 {
     PRISM_CONIC_FALLBACKS.with(std::cell::Cell::get)
 }
 
 /// BO-065: resets the current thread's prism conic-fallback counter (tests and
 /// reuse).
-#[allow(dead_code)]
 pub fn reset_prism_conic_fallbacks() {
     PRISM_CONIC_FALLBACKS.with(|cell| cell.set(0));
 }
@@ -1159,14 +1144,12 @@ pub fn reset_prism_conic_fallbacks() {
 /// extraction refused `BooleanProductVolumeUnavailable`. The observable of the
 /// routing fix: a mixed pair the canonical product can extract never increments
 /// it.
-#[allow(dead_code)]
 pub fn mixed_extraction_fallbacks() -> u64 {
     MIXED_EXTRACTION_FALLBACKS.with(std::cell::Cell::get)
 }
 
 /// BO-064: resets the current thread's mixed-extraction-fallback counter (tests
 /// and reuse).
-#[allow(dead_code)]
 pub fn reset_mixed_extraction_fallbacks() {
     MIXED_EXTRACTION_FALLBACKS.with(|cell| cell.set(0));
 }
