@@ -186,7 +186,10 @@ pub trait NormalFilters {
 
 impl NormalFilters for PolygonMesh {
     fn normalize_normals(&mut self) -> &mut Self {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return self;
+        };
+        let ctx = ctx.value;
         let mut mesh = self.debug_editor();
         let PolygonMeshEditor {
             attributes: StandardAttributes { normals, .. },

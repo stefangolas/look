@@ -237,7 +237,6 @@ pub fn establish_source_edge_traversal<C>(
 where
     C: PolylineableCurve,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let (lo, hi) = curve.evaluation_range();
     if !source_tolerance.is_finite() || source_tolerance <= 0.0 {
         return SourceEdgeTraversal::Unresolved {
@@ -309,6 +308,17 @@ where
     // "closed" carriers: an open fitted spline whose endpoints happen to be
     // within the uncertainty of each other is still an open curve, and wrapping
     // it would invent geometry across the gap.
+    let scale = [start_pos, end_pos, subs_lo, subs_hi]
+        .into_iter()
+        .map(|p| p.to_vec().magnitude())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(1.0_f64, f64::max);
+    let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return SourceEdgeTraversal::Unresolved {
+            reason: "invalid_tolerance_context",
+        };
+    };
+    let ctx = ctx.value;
     let carrier_closed = ctx.is_small_len(subs_lo.distance(subs_hi)); // BG-TOL-001: model
 
     // Locate each source vertex at a unique parameter root of the evaluator
