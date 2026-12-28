@@ -223,11 +223,8 @@ mod gaussian_elimination {
             eliminate(matrix, i);
         }
 
-        // Disable cargo clippy warnings about needless range loops.
-        // Checking the diagonal like this is simpler than any alternative.
-        #[allow(clippy::needless_range_loop)]
-        for i in 0..size {
-            if matrix[i][i].is_zero() {
+        for (i, row) in matrix.iter().enumerate() {
+            if row[i].is_zero() {
                 return None;
             }
         }

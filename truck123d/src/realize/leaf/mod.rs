@@ -213,21 +213,18 @@ impl AuthoredK {
 
     /// The recorded compatibility flag (RZ-37).
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn reconcile_flag(&self) -> bool {
         self.reconcile
     }
 
     /// Whether RZ-37 reconciliation changed the authored correspondence.
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn reconciliation_fired(&self) -> bool {
         self.reconciliation_fired
     }
 
     /// The recorded correspondence choices, in station order.
     #[cfg(test)]
-    #[allow(dead_code)]
     pub(crate) fn correspondence(&self) -> &[CorrespondenceRecord] {
         &self.correspondence
     }

@@ -237,11 +237,13 @@ pub(crate) fn apply_seam_quotient(
                 src_leaf_idx,
                 carrier_id,
                 &cluster,
-                faces,
-                provenance,
-                &face_uvs,
-                &eligible_pairs,
-                &global_vertex_face_count,
+                &ClusterInputs {
+                    faces,
+                    provenance,
+                    face_uvs: &face_uvs,
+                    eligible_pairs: &eligible_pairs,
+                    global_vertex_face_count: &global_vertex_face_count,
+                },
             ) {
                 for &fi in &cluster {
                     replaced[fi] = true;
@@ -397,19 +399,29 @@ pub(crate) fn apply_seam_quotient(
     Some((new_boundary, raw_prov))
 }
 
+struct ClusterInputs<'a> {
+    faces: &'a [super::nary::LeafFace],
+    provenance: &'a [FaceProvenance],
+    face_uvs: &'a FxHashMap<(usize, usize), [f64; 2]>,
+    eligible_pairs: &'a FxHashSet<(usize, usize)>,
+    global_vertex_face_count: &'a [usize],
+}
+
 /// Executes one Certified Face-Patch Transaction on an edge-connected cluster of
 /// faces sharing `(src_leaf_idx, carrier_id, flip)`.
-#[allow(clippy::too_many_arguments)]
 fn run_cluster_transaction(
     src_leaf_idx: usize,
     carrier_id: CarrierId,
     cluster: &[usize],
-    faces: &[super::nary::LeafFace],
-    provenance: &[FaceProvenance],
-    face_uvs: &FxHashMap<(usize, usize), [f64; 2]>,
-    eligible_pairs: &FxHashSet<(usize, usize)>,
-    global_vertex_face_count: &[usize],
+    inputs: &ClusterInputs<'_>,
 ) -> Option<(Vec<(LeafFaceInput, FaceProvenance)>, usize)> {
+    let ClusterInputs {
+        faces,
+        provenance,
+        face_uvs,
+        eligible_pairs,
+        global_vertex_face_count,
+    } = *inputs;
     let cluster_set: FxHashSet<usize> = cluster.iter().copied().collect();
 
     // Canonical vertex UV inside this cluster (verified consistent across canceled edges).

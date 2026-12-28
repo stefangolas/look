@@ -540,10 +540,12 @@ impl Region {
                         samples,
                         sag,
                         trim,
-                        origin,
-                        d,
-                        t0.max(0.0),
-                        t1,
+                        RaySpan {
+                            origin,
+                            dir: d,
+                            t0: t0.max(0.0),
+                            t1,
+                        },
                         scale,
                     );
                 }
@@ -566,10 +568,12 @@ impl Region {
                     samples,
                     sag,
                     trim,
-                    origin,
-                    d,
-                    t0.max(0.0),
-                    t1,
+                    RaySpan {
+                        origin,
+                        dir: d,
+                        t0: t0.max(0.0),
+                        t1,
+                    },
                     scale,
                 )
             }
@@ -769,22 +773,31 @@ fn polygon_contains(rings: &[Vec<Point>], normal: Point, q: Point, slack: f64) -
     inside
 }
 
+struct RaySpan {
+    origin: Point,
+    dir: Point,
+    t0: f64,
+    t1: f64,
+}
+
 /// The exact-surface ray crossings inside the trim (the search of
 /// `incidence::exact_face_ray_hits`, on a cached surface): the ray is
 /// sampled over its span inside the face's box, each sample inverted onto
 /// the surface and refined by Newton on S(u, v) = o + t d.
-#[allow(clippy::too_many_arguments)]
 fn surface_ray_hits(
     surface: &super::fast_surface::SharedSurface,
     chart: &[([f64; 2], Point)],
     sag: f64,
     trim: &UvTrim,
-    origin: Point,
-    d: Point,
-    t0: f64,
-    t1: f64,
+    ray: RaySpan,
     scale: f64,
 ) -> Option<usize> {
+    let RaySpan {
+        origin,
+        dir: d,
+        t0,
+        t1,
+    } = ray;
     if !(t1 >= t0) {
         return Some(0);
     }

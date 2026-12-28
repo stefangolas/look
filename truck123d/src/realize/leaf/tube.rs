@@ -46,17 +46,16 @@ fn dot(a: P3, b: P3) -> f64 {
 /// The exact degree-(2,2) net of the quarter section `[theta_a, theta_b]` at
 /// frame `f`, revolved by `turn` about the axis through `center` along
 /// `normal`. Loop: `[bottom row u ascending, top row u descending]`.
-#[allow(clippy::too_many_arguments)]
 fn torus_band_net(
     f: &TubeFrame,
     radius: f64,
     center: P3,
     normal: P3,
     turn: f64,
-    theta_a: f64,
-    theta_b: f64,
+    theta: [f64; 2],
     u_params: &[f64],
 ) -> Option<RationalNet> {
+    let [theta_a, theta_b] = theta;
     let half_u = 0.5 * (theta_b - theta_a);
     let wu = half_u.cos();
     let half_v = 0.5 * turn;
@@ -220,8 +219,7 @@ pub(crate) fn build(spec: &SolidSpec) -> Result<LeafBuilt, Cause> {
                             *center,
                             *normal,
                             step,
-                            th_a,
-                            th_a + quarter,
+                            [th_a, th_a + quarter],
                             &u_params,
                         )
                         .ok_or_else(|| refuse(RefusalKind::ProfileCollapse, "tube arc band net"))?;
