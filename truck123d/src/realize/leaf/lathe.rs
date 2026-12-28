@@ -507,6 +507,30 @@ mod tests {
     use super::*;
     use truck_epistemics::realize::ClaimVerdict;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     fn line(a: [f64; 2], b: [f64; 2]) -> LatheEdge {
         LatheEdge::Line { a, b }
     }
@@ -527,7 +551,7 @@ mod tests {
             arc_deg: 360.0,
             start_deg: 0.0,
         };
-        let b = build(&spec).expect("lathe builds");
+        let b = build(&spec).must("lathe builds");
         assert_eq!(b.chi, 2);
         assert!(b.k.validate().is_ok());
         let v = b.k.signed_volume();
@@ -543,7 +567,7 @@ mod tests {
             arc_deg: 90.0,
             start_deg: 0.0,
         };
-        let b = build(&spec).expect("wedge builds");
+        let b = build(&spec).must("wedge builds");
         assert!(b.k.validate().is_ok());
         let v = b.k.signed_volume();
         assert!(v > 0.0);
@@ -566,7 +590,7 @@ mod tests {
             arc_deg: 360.0,
             start_deg: 0.0,
         };
-        let b = build(&spec).expect("section lathe builds");
+        let b = build(&spec).must("section lathe builds");
         assert!(b.k.validate().is_ok());
         assert_eq!(contains(&spec, [0.1, 0.0, 0.0]), Some(false));
         assert_eq!(contains(&spec, [0.6, 0.0, 0.0]), Some(true));
@@ -585,8 +609,8 @@ mod tests {
                            [0.0, 0.0, 1.0, 0.0], [0.0, 0.0, 0.0, 1.0]]},
             "det_sign": 1
         }))
-        .expect("identity placement");
-        let leaf = super::super::build_leaf(&recipe, &place).expect("leaf builds");
+        .must("identity placement");
+        let leaf = super::super::build_leaf(&recipe, &place).must("leaf builds");
         let verdict = super::super::check_leaf(&leaf, (&recipe, &place));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }

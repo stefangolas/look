@@ -2824,11 +2824,35 @@ mod tests {
     use crate::bd_bridge::{ProfileEdge, SolidSpec};
     use crate::csg::{Placement, Recipe};
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
     // `Placement`'s constructor is producer-only (G3), so tests reach the
     // recorded serde form the same way a normalized tree does.
     fn placement(rows: [[f64; 4]; 4], det_sign: i8) -> Placement {
         let value = serde_json::json!({ "m": { "rows": rows }, "det_sign": det_sign });
-        serde_json::from_value(value).expect("a recorded placement deserializes")
+        serde_json::from_value(value).must("a recorded placement deserializes")
     }
 
     #[test]
@@ -2866,7 +2890,7 @@ mod tests {
             .join("fixtures")
             .join("placed_fillet_copy.tree.json");
         let tree: crate::bd_bridge::TreeNode =
-            serde_json::from_str(&std::fs::read_to_string(&path).expect("fixture")).expect("tree");
+            serde_json::from_str(&std::fs::read_to_string(&path).must("fixture")).must("tree");
         let crate::bd_bridge::TreeNode::BlendRewrite { blend_rewrite } = tree else {
             panic!("the fixture is a blend rewrite");
         };
@@ -2887,8 +2911,8 @@ mod tests {
             ],
             -1,
         );
-        let plain = build_leaf(&recipe, &identity()).expect("the rewrite builds");
-        let mirrored = build_leaf(&recipe, &mirror).expect("the mirrored rewrite builds");
+        let plain = build_leaf(&recipe, &identity()).must("the rewrite builds");
+        let mirrored = build_leaf(&recipe, &mirror).must("the mirrored rewrite builds");
         let key = |a: [f64; 3], b: [f64; 3]| {
             let q = |p: [f64; 3]| p.map(|c| (c * 1.0e6).round() as i64);
             let (a, b) = (q(a), q(b));
@@ -2952,11 +2976,11 @@ mod tests {
 
     #[test]
     fn authored_box_is_closed_oriented_and_checked() {
-        let built = build_authored(&box_recipe(), &identity()).expect("box builds");
+        let built = build_authored(&box_recipe(), &identity()).must("box builds");
         assert_eq!(built.k.euler(), 2);
         assert!(built.k.validate().is_ok());
         assert!((built.k.signed_volume() - 8.0).abs() < 1e-9);
-        let leaf = build_leaf(&box_recipe(), &identity()).expect("leaf builds");
+        let leaf = build_leaf(&box_recipe(), &identity()).must("leaf builds");
         let verdict = check_leaf(&leaf, (&box_recipe(), &identity()));
         assert!(matches!(verdict, ClaimVerdict::Proven(())));
     }
@@ -2972,7 +2996,7 @@ mod tests {
             ],
             -1,
         );
-        let built = build_authored(&box_recipe(), &mirror).expect("box builds");
+        let built = build_authored(&box_recipe(), &mirror).must("box builds");
         assert!(built.k.signed_volume() > 0.0);
         assert_eq!(built.k.euler(), 2);
     }
@@ -3002,7 +3026,7 @@ mod tests {
             (1.0, 3.0),
             (0.0, 3.0),
         ];
-        let tris = earclip_checked(&poly).expect("a simple hexagon triangulates");
+        let tris = earclip_checked(&poly).must("a simple hexagon triangulates");
         assert_eq!(tris.len(), 4);
     }
 
@@ -3088,7 +3112,7 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let built = super::loft::build(&spec).expect("the edge-count mismatch is refined");
+        let built = super::loft::build(&spec).must("the edge-count mismatch is refined");
         assert!(built.k.validate().is_ok());
         assert_eq!(built.k.vertices.len(), 10, "five dense points per station");
         assert!(built.k.reconciliation_fired());
@@ -3106,7 +3130,7 @@ mod tests {
         assert!(split.t > 0.0 && split.t < 1.0);
         assert_eq!(built.k.vertices[1], [0.0, -1.0, 0.0]);
         assert_eq!(built.k.vertices[2], [1.0, -1.0, 0.0]);
-        let again = super::loft::build(&spec).expect("the second run builds");
+        let again = super::loft::build(&spec).must("the second run builds");
         assert_eq!(again.k.digest(), built.k.digest());
         assert_eq!(again.k.correspondence(), built.k.correspondence());
     }
@@ -3122,20 +3146,19 @@ mod tests {
             closed: false,
             reconcile: false,
         };
-        let built = super::loft::build(&spec).expect("the verbatim path builds");
+        let built = super::loft::build(&spec).must("the verbatim path builds");
         assert!(!built.k.reconcile_flag());
         assert!(!built.k.reconciliation_fired());
         assert!(built.k.correspondence().is_empty());
         assert!(built.k.validate().is_ok());
-        let again = super::loft::build(&spec).expect("the second verbatim run builds");
+        let again = super::loft::build(&spec).must("the second verbatim run builds");
         assert_eq!(again.k.digest(), built.k.digest());
         let reconciled_spec = SolidSpec::Loft {
             sections: spec_sections(&spec),
             closed: false,
             reconcile: true,
         };
-        let reconciled =
-            super::loft::build(&reconciled_spec).expect("the reconciled build succeeds");
+        let reconciled = super::loft::build(&reconciled_spec).must("the reconciled build succeeds");
         assert_ne!(built.k.digest(), reconciled.k.digest());
     }
 
@@ -3150,7 +3173,7 @@ mod tests {
             closed: false,
             reconcile: true,
         };
-        let built = super::loft::build(&spec).expect("a recorded seam shift reconciles");
+        let built = super::loft::build(&spec).must("a recorded seam shift reconciles");
         assert!(built.k.validate().is_ok());
         assert!(built.k.reconciliation_fired());
         let correspondence = built.k.correspondence();
@@ -3159,10 +3182,10 @@ mod tests {
         assert_eq!(correspondence[1].shift, 3);
         assert!(correspondence[1].insertions.is_empty());
         let recipe = Recipe::Solid(spec.clone());
-        let leaf = build_leaf(&recipe, &identity()).expect("the reconciled leaf builds");
+        let leaf = build_leaf(&recipe, &identity()).must("the reconciled leaf builds");
         let verdict = check_leaf(&leaf, (&recipe, &identity()));
         assert!(matches!(verdict, ClaimVerdict::Proven(())), "{verdict:?}");
-        let again = super::loft::build(&spec).expect("the second run builds");
+        let again = super::loft::build(&spec).must("the second run builds");
         assert_eq!(again.k.digest(), built.k.digest());
         assert_eq!(again.k.correspondence(), built.k.correspondence());
     }
