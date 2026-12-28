@@ -713,7 +713,7 @@ fn intersect(first: &Segment, second: &Segment) -> Hit {
 // Vertex canonicalization and edge construction.
 // ---------------------------------------------------------------------------
 
-fn canonical_points(points: &mut Vec<Point2>, tolerance: f64) -> Vec<Point2> {
+fn canonical_points(points: &mut [Point2], tolerance: f64) -> Vec<Point2> {
     points.sort_by(|left, right| compare_points(*left, *right));
     let mut out: Vec<Point2> = Vec::new();
     for point in points.iter() {
@@ -856,34 +856,25 @@ fn traverse_faces(edges: &[ArrEdge], points: &[Point2]) -> Vec<Vec<usize>> {
 
     // `next(h)` is the clockwise neighbour of `twin(h)` at its tail: the face
     // lies to the left of every half-edge.
-    for index in 0..half_edges.len() {
-        let Some((tail, twin)) = half_edges.get(index).map(|edge| (edge.to, edge.twin)) else {
-            continue;
-        };
-        let Some(list) = outgoing.get(tail) else {
+    for half_edge in &mut half_edges {
+        let Some(list) = outgoing.get(half_edge.to) else {
             continue;
         };
         let position = list
             .iter()
-            .position(|&candidate| candidate == twin)
+            .position(|&candidate| candidate == half_edge.twin)
             .unwrap_or(0);
         let previous = if position == 0 {
             list.len() - 1
         } else {
             position - 1
         };
-        let next = list.get(previous).copied().unwrap_or(usize::MAX);
-        if let Some(edge) = half_edges.get_mut(index) {
-            edge.next = next;
-        }
+        half_edge.next = list.get(previous).copied().unwrap_or(usize::MAX);
     }
 
     let mut visited = vec![false; half_edges.len()];
     let mut cycles = Vec::new();
-    for start in 0..half_edges.len() {
-        if visited.get(start).copied().unwrap_or(true) {
-            continue;
-        }
+    while let Some(start) = visited.iter().position(|&flag| !flag) {
         let mut cycle = Vec::new();
         let mut current = start;
         while let Some(slot) = visited.get_mut(current) {
@@ -2216,7 +2207,8 @@ pub mod trace_march {
                 hi[1] = hi[1].max(point[1]);
             }
         }
-        if !(lo[0] < hi[0]) && !(lo[1] < hi[1]) {
+        let degenerate_axis = |lo_v: f64, hi_v: f64| lo_v.is_nan() || hi_v.is_nan() || lo_v >= hi_v;
+        if degenerate_axis(lo[0], hi[0]) && degenerate_axis(lo[1], hi[1]) {
             return Err(MarchRefusal::DegenerateProjection);
         }
         Ok(ChartProjection {
@@ -2905,10 +2897,12 @@ pub mod exclusion {
             .all(|(l, r)| l[0] < r[1] && r[0] < l[1])
     }
 
+    type CellPair = ([[f64; 2]; 4], [[f64; 2]; 4]);
+
     /// Bisects the widest axis (ties toward the lowest index), mirroring the
     /// landed truck-evidence Krawczyk operator. `None` when no axis can be
     /// bisected in f64.
-    fn split_cell(cell: [[f64; 2]; 4]) -> Option<([[f64; 2]; 4], [[f64; 2]; 4])> {
+    fn split_cell(cell: [[f64; 2]; 4]) -> Option<CellPair> {
         let mut axis = 0usize;
         let mut width = f64::NEG_INFINITY;
         for (index, interval) in cell.iter().enumerate() {
@@ -2978,7 +2972,8 @@ pub mod exclusion {
         oracle: &O,
         budget: &mut Budget,
     ) -> Result<ExclusionDrive, ExclusionRefusal> {
-        if !ordered_box(domain) || !(measure(domain) > 0.0) {
+        let domain_measure = measure(domain);
+        if !ordered_box(domain) || domain_measure.is_nan() || domain_measure <= 0.0 {
             return Err(ExclusionRefusal::EmptyDomain);
         }
         let mut initial = vec![domain];
