@@ -4557,7 +4557,15 @@ fn reconcile_singular_transition<S: ParametricSurface3D>(
     tolerance: f64,
     output: &mut Vec<SurfacePoint>,
 ) {
-    let ctx = ToleranceCtx::unscaled_legacy();
+    let scale = [previous_point, current_point]
+        .into_iter()
+        .map(|p| p.to_vec().magnitude())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(1.0_f64, f64::max);
+    let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return;
+    };
+    let ctx = ctx.value;
     let represents =
         |uv: Point2, point: Point3| surface.subs(uv.x, uv.y).distance(point) <= tolerance;
     let cur_uder = surface.uder(current_uv.x, current_uv.y).magnitude();
@@ -4644,7 +4652,6 @@ impl PolyBoundaryPiece {
         tol: f64,
         lattice: &CertifiedLattice,
     ) -> std::result::Result<Self, TessellationFailureReason> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         // Audit A-ambient: periodicity now arrives as a descriptor whose type
         // distinguishes exact from accessor-only evidence. `declared_period`
         // is what this path read before, so the boundary is introduced with no
@@ -4705,6 +4712,15 @@ impl PolyBoundaryPiece {
         }
         bdry3d.push(bdry3d[0]);
         source_tags.push(source_tags[0]);
+        let scale = bdry3d
+            .iter()
+            .map(|p| p.to_vec().magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return Err(TessellationFailureReason::BoundaryConstructionFailed);
+        };
+        let ctx = ctx.value;
         let lift_probe = std::env::var_os("TRUCK_PROBE_LIFT").is_some();
         // Apex/pole singular-transition recovery. On by default: it is
         // refinement-only (it fires solely where the legacy path would return
@@ -6430,7 +6446,17 @@ fn singular_transition_branch<S>(
 where
     S: PreMeshableSurface,
 {
-    let ctx = ToleranceCtx::unscaled_legacy();
+    let scale = bdry3d
+        .iter()
+        .copied()
+        .chain([previous_point, origin.2])
+        .map(|p| p.to_vec().magnitude())
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(1.0_f64, f64::max);
+    let Ok(ctx) = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return SingularTransitionOutcome::InsufficientEvidence;
+    };
+    let ctx = ctx.value;
     // The pole is a chart point where the *periodic* axis's partial collapses
     // (at a sphere pole the longitude is undefined, so moving in it moves
     // nothing). Detecting the collapse on the periodic axis is what separates
@@ -7256,8 +7282,11 @@ fn working_range(
     pieces: &[PolyBoundaryPiece],
     surface: &impl PreMeshableSurface,
 ) -> (Option<(f64, f64)>, Option<(f64, f64)>) {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let (udeclared, vdeclared) = surface.try_range_tuple();
+    let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+        return (udeclared, vdeclared);
+    };
+    let ctx = ctx.value;
     // A face with no boundary at all takes its domain from the surface — the
     // closure rectangle `new_with_join` synthesises is that declared domain,
     // never a piece-derived interval (there are no pieces). This is the ball:
@@ -7872,7 +7901,10 @@ impl PolyBoundary {
         lattice: &CertifiedLattice,
         join_policy: TwoLoopJoinPolicy,
     ) -> (Self, TwoLoopJoinOutcome) {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return (Self(Vec::new()), TwoLoopJoinOutcome::NotAttempted);
+        };
+        let ctx = ctx.value;
         let mut join_outcome = TwoLoopJoinOutcome::NotAttempted;
         let probe = std::env::var_os("TRUCK_PROBE_BOUNDARY").is_some();
         let had_source_pieces = !pieces.is_empty();
@@ -8478,7 +8510,10 @@ impl PolyBoundary {
     /// computed and compared to `c`. This is what entitles [`Self::locate`] to
     /// report `Boundary` as a fact rather than as "the rays gave up".
     fn on_boundary(&self, c: Point2) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return false;
+        };
+        let ctx = ctx.value;
         self.0
             .iter()
             .flat_map(|loop_| loop_.points.iter().circular_tuple_windows())
@@ -8496,7 +8531,9 @@ impl PolyBoundary {
 
     /// One ray cast. `None` when this ray is degenerate against the boundary.
     fn include_along_ray(&self, c: Point2, attempt: u32) -> Option<bool> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         // Offsetting the seed per attempt keeps successive rays unrelated
         // rather than merely rotated by a fixed step, which a boundary with
         // regularly spaced vertices could otherwise defeat repeatedly.
@@ -10201,7 +10238,10 @@ impl BoundarySpatialIndex {
         if self.nodes.is_empty() {
             return false;
         }
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let Ok(ctx) = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE) else {
+            return false;
+        };
+        let ctx = ctx.value;
         let pad = ctx.ratio_margin() + 1.0e-12; // H-3
         let mut stack = [0usize; 64];
         let mut sp = 1usize;
@@ -10242,7 +10282,9 @@ impl BoundarySpatialIndex {
         if self.nodes.is_empty() {
             return Some(false);
         }
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let seed = HashGen::hash1(c) + f64::from(attempt) * std::f64::consts::FRAC_1_PI;
         let t = 2.0 * std::f64::consts::PI * seed.fract();
         let r = Vector2::new(f64::cos(t), f64::sin(t));
@@ -11117,7 +11159,6 @@ fn triangulation_into_polymesh_outcome<S: ParametricSurface3D>(
     tol: f64,
     refine: bool,
 ) -> TessellationOutcome {
-    let ctx = ToleranceCtx::unscaled_legacy();
     use std::collections::HashMap as StdHashMap;
 
     // 1. Parity-labeled CDT dual traversal across domain-boundary constraint
@@ -11477,8 +11518,13 @@ fn triangulation_into_polymesh_outcome<S: ParametricSurface3D>(
         }
     }
 
+    let ctx = ToleranceCtx::new(1.0, TOLERANCE, TOLERANCE, TOLERANCE);
     for (i, norm) in normals.iter_mut().enumerate() {
-        if ctx.is_small_ratio(norm.magnitude()) || !norm.x.is_finite() {
+        if ctx
+            .as_ref()
+            .is_ok_and(|c| c.value.is_small_ratio(norm.magnitude()))
+            || !norm.x.is_finite()
+        {
             // BG-TOL-001: param
             let inc = vertex_incident_normals[i];
             if inc.magnitude2() > 1e-12 {
