@@ -1209,7 +1209,6 @@ fn pt2(p: Point3) -> Point2 {
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use crate::{Matrix4, ShellCondition, TrimmedCurve, UnitCircle, Vector4};
@@ -1267,7 +1266,7 @@ mod tests {
             Curve::Line(Line(Point3::new(0.0, 4.0, 0.0), Point3::new(0.0, 0.0, 0.0))),
             circle,
         ];
-        let ok = arrange(&profile, None).unwrap();
+        let ok = arrange(&profile, None).must("plate-with-hole profile arranges");
         let arrangement = ok.value;
         (profile, arrangement)
     }
@@ -1451,7 +1450,9 @@ mod tests {
     #[test]
     fn extrude_plate_with_hole_is_a_closed_solid() {
         let (profile, arrangement) = plate_with_hole();
-        let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let solid = extrude_profile(&profile, &arrangement, 2.0)
+            .must("plate-with-hole extrudes")
+            .value;
         // The solid was built through `Solid::try_new`; re-assert the three
         // closure conditions directly.
         let shell = solid.boundaries().first().must("one boundary shell");
@@ -1467,7 +1468,9 @@ mod tests {
     #[test]
     fn extrude_plate_hole_wall_is_a_cylinder() {
         let (profile, arrangement) = plate_with_hole();
-        let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let solid = extrude_profile(&profile, &arrangement, 2.0)
+            .must("plate-with-hole extrudes")
+            .value;
         let mut cylinders: Vec<Cylinder> = Vec::new();
         for face in solid.face_iter() {
             let surface = face.surface();
@@ -1494,7 +1497,9 @@ mod tests {
     #[test]
     fn extrude_face_and_edge_counts_are_exact() {
         let (profile, arrangement) = plate_with_hole();
-        let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let solid = extrude_profile(&profile, &arrangement, 2.0)
+            .must("plate-with-hole extrudes")
+            .value;
         let mut planes = 0usize;
         let mut cylinders = 0usize;
         let mut caps = 0usize;
@@ -1542,7 +1547,9 @@ mod tests {
     fn extrude_all_face_normals_point_outward() {
         const EPS: f64 = 1.0e-3; // H-3: step from each face into/out of the material in the regression test
         let (profile, arrangement) = plate_with_hole();
-        let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let solid = extrude_profile(&profile, &arrangement, 2.0)
+            .must("plate-with-hole extrudes")
+            .value;
         let mut checked = 0usize;
         for face in solid.face_iter() {
             let surface = face.surface();
@@ -1608,8 +1615,10 @@ mod tests {
             },
         ));
         let profile = vec![circle];
-        let arrangement = arrange(&profile, None).unwrap().value;
-        let solid = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let arrangement = arrange(&profile, None).must("test profile arranges").value;
+        let solid = extrude_profile(&profile, &arrangement, 2.0)
+            .must("plate-with-hole extrudes")
+            .value;
 
         // 3 faces: one cylinder wall, two planar caps.
         let mut cylinders: Vec<Face> = Vec::new();
@@ -1675,7 +1684,7 @@ mod tests {
             Curve::Line(Line(Point3::new(s, s, 0.0), Point3::new(0.0, s, 0.0))),
             Curve::Line(Line(Point3::new(0.0, s, 0.0), Point3::new(0.0, 0.0, 0.0))),
         ];
-        let arrangement = arrange(&profile, None).unwrap().value;
+        let arrangement = arrange(&profile, None).must("test profile arranges").value;
         (profile, arrangement)
     }
 
@@ -1691,7 +1700,7 @@ mod tests {
             },
         ));
         let profile = vec![circle];
-        let arrangement = arrange(&profile, None).unwrap().value;
+        let arrangement = arrange(&profile, None).must("test profile arranges").value;
         (profile, arrangement)
     }
 
@@ -1758,10 +1767,12 @@ mod tests {
     #[test]
     fn vector_z_matches_scalar_extrude() {
         let (profile, arrangement) = rect_profile(4.0);
-        let scalar = extrude_profile(&profile, &arrangement, 2.0).unwrap().value;
+        let scalar = extrude_profile(&profile, &arrangement, 2.0)
+            .must("scalar rect extrudes")
+            .value;
         let vector =
             extrude_profile_vector(&profile, &arrangement, Vector3::new(0.0, 0.0, 2.0), false)
-                .unwrap()
+                .must("vector z extrude succeeds")
                 .value;
         // Congruent: same face count, same bounding corners, both accepted by
         // `Solid::try_new`.
@@ -1780,7 +1791,7 @@ mod tests {
         let (profile, arrangement) = rect_profile(4.0);
         let solid =
             extrude_profile_vector(&profile, &arrangement, Vector3::new(1.0, 0.0, 1.0), false)
-                .unwrap()
+                .must("oblique extrude succeeds")
                 .value;
         assert_eq!(solid.face_iter().count(), 6);
         let mut sides = 0usize;
@@ -1820,7 +1831,7 @@ mod tests {
         let (profile, arrangement) = rect_profile(4.0);
         let solid =
             extrude_profile_vector(&profile, &arrangement, Vector3::new(0.0, 0.0, 2.0), true)
-                .unwrap()
+                .must("symmetric vector extrude succeeds")
                 .value;
         assert_eq!(solid.face_iter().count(), 6);
         // The box spans z ∈ [−h, +h] exactly.
@@ -1841,7 +1852,7 @@ mod tests {
         let (profile, arrangement) = disk_profile();
         let solid =
             extrude_profile_vector(&profile, &arrangement, Vector3::new(1.0, 0.0, 1.0), false)
-                .unwrap()
+                .must("oblique extrude succeeds")
                 .value;
         assert_eq!(solid.face_iter().count(), 3);
         let mut placed = 0usize;
@@ -1863,7 +1874,7 @@ mod tests {
         // tan(taper) = 0.5, height 1: the top cap is the 0.5-inset rectangle.
         let taper = f64::atan(0.5);
         let solid = extrude_profile_taper(&profile, &arrangement, 1.0, taper)
-            .unwrap()
+            .must("tapered rect extrudes")
             .value;
         assert_eq!(solid.face_iter().count(), 6);
         for face in solid.face_iter() {
@@ -1896,7 +1907,7 @@ mod tests {
         // tan(taper) = 0.25, height 2: the top radius is r − d = 0.5.
         let taper = f64::atan(0.25);
         let solid = extrude_profile_taper(&profile, &arrangement, 2.0, taper)
-            .unwrap()
+            .must("tapered disk extrudes")
             .value;
         let mut cones = 0usize;
         let mut planes = 0usize;
@@ -1974,7 +1985,7 @@ mod tests {
             Curve::Line(Line(Point3::new(0.0, 4.0, 0.0), Point3::new(0.0, 0.0, 0.0))),
             circle,
         ];
-        let arrangement = arrange(&profile, None).unwrap().value;
+        let arrangement = arrange(&profile, None).must("test profile arranges").value;
         (profile, arrangement)
     }
 
@@ -1986,7 +1997,7 @@ mod tests {
         let taper = f64::atan(0.5);
         let d = taper.tan();
         let solid = extrude_profile_taper(&profile, &arrangement, 1.0, taper)
-            .unwrap()
+            .must("tapered rect extrudes")
             .value;
         let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         assert_eq!(top.boundaries().len(), 2);
@@ -2021,7 +2032,7 @@ mod tests {
         // 0.5-outset rectangle of the 6×6 base.
         let (profile, arrangement) = rect_profile(6.0);
         let solid = extrude_profile_taper(&profile, &arrangement, 1.0, -f64::atan(0.5))
-            .unwrap()
+            .must("negative-taper rect extrudes")
             .value;
         let top = cap_at(&solid, 1.0).must("a top cap on z = 1");
         let top_pts = face_corner_points(&top);

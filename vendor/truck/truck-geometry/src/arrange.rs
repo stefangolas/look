@@ -2991,10 +2991,34 @@ pub fn chart_region_containing(
 }
 
 #[cfg(test)]
-#[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
 
     fn p3(x: f64, y: f64) -> Point3 {
         Point3::new(x, y, 0.0)
@@ -3030,21 +3054,32 @@ mod tests {
             line(pt2(0.0, 4.0), pt2(0.0, 0.0)),
             circle(pt2(2.0, 2.0), 1.0),
         ];
-        let ok = arrange(&profile, None).unwrap();
+        let ok = arrange(&profile, None).must("test profile arranges");
         let arr = &ok.value;
         assert_eq!(arr.vertices.len(), 5);
         assert_eq!(arr.regions.len(), 3);
 
-        let exterior = arr.regions.iter().find(|r| !r.bounded).unwrap();
+        let exterior = arr
+            .regions
+            .iter()
+            .find(|r| !r.bounded)
+            .must("exterior region exists");
         assert_eq!(exterior.winding, 0);
         assert_eq!(exterior.boundaries.len(), 1);
-        assert_eq!(exterior.boundaries.first().unwrap().len(), 4);
+        assert_eq!(
+            exterior
+                .boundaries
+                .first()
+                .must("exterior has a boundary cycle")
+                .len(),
+            4
+        );
 
         let plate = arr
             .regions
             .iter()
             .find(|r| r.bounded && r.boundaries.len() == 2)
-            .unwrap();
+            .must("plate region exists");
         assert!(plate.winding == 1 || plate.winding == -1);
         let cycle_lens: Vec<usize> = plate.boundaries.iter().map(|b| b.len()).collect();
         assert!(cycle_lens.contains(&4));
@@ -3054,9 +3089,15 @@ mod tests {
             .regions
             .iter()
             .find(|r| r.bounded && r.boundaries.len() == 1)
-            .unwrap();
+            .must("hole region exists");
         assert!(hole.winding == 1 || hole.winding == -1);
-        assert_eq!(hole.boundaries.first().unwrap().len(), 1);
+        assert_eq!(
+            hole.boundaries
+                .first()
+                .must("hole has a boundary cycle")
+                .len(),
+            1
+        );
     }
 
     #[test]
@@ -3065,13 +3106,13 @@ mod tests {
             line(pt2(0.0, 0.0), pt2(2.0, 2.0)),
             line(pt2(0.0, 2.0), pt2(2.0, 0.0)),
         ];
-        let ok = arrange(&profile, None).unwrap();
+        let ok = arrange(&profile, None).must("test profile arranges");
         let arr = &ok.value;
         let crossing = arr
             .vertices
             .iter()
             .find(|v| v.point == p3(1.0, 1.0))
-            .unwrap();
+            .must("crossing vertex at (1, 1)");
         assert_eq!(crossing.incident.len(), 4);
         assert_eq!(arr.regions.len(), 4);
         for region in &arr.regions {
@@ -3086,7 +3127,7 @@ mod tests {
             line(pt2(-1.0, 0.0), pt2(3.0, 0.0)),
             circle(pt2(1.0, 0.0), 1.0),
         ];
-        let ok = arrange(&profile, None).unwrap();
+        let ok = arrange(&profile, None).must("test profile arranges");
         let arr = &ok.value;
         assert!(arr.vertices.iter().any(|v| v.point == p3(0.0, 0.0)));
         assert!(arr.vertices.iter().any(|v| v.point == p3(2.0, 0.0)));
@@ -3112,34 +3153,50 @@ mod tests {
     #[test]
     fn arrange_circle_winding_is_one() {
         let profile = vec![circle(pt2(0.0, 0.0), 1.0)];
-        let ok = arrange(&profile, None).unwrap();
+        let ok = arrange(&profile, None).must("test profile arranges");
         let arr = &ok.value;
         assert_eq!(arr.regions.len(), 2);
-        let interior = arr.regions.iter().find(|r| r.bounded).unwrap();
+        let interior = arr
+            .regions
+            .iter()
+            .find(|r| r.bounded)
+            .must("circle interior region");
         assert_eq!(interior.winding, 1);
-        let exterior = arr.regions.iter().find(|r| !r.bounded).unwrap();
+        let exterior = arr
+            .regions
+            .iter()
+            .find(|r| !r.bounded)
+            .must("circle exterior region");
         assert_eq!(exterior.winding, 0);
 
         // The winding of the interior point (0, 0) over the circle loop is
         // exactly +1 for the CCW parameterization.
-        let cycle = interior.boundaries.first().unwrap();
+        let cycle = interior
+            .boundaries
+            .first()
+            .must("interior has a boundary cycle");
         let mut poly = Vec::new();
         for &h in cycle {
-            let he = arr.half_edges.get(h).unwrap();
+            let he = arr.half_edges.get(h).must("half-edge exists");
             let (u0, u1) = he.u_range;
             let steps = 32usize;
             for k in 0..=steps {
                 let t = u0 + (u1 - u0) * (k as f64 / steps as f64);
-                let p = profile.get(he.curve).unwrap().subs(t);
+                let p = profile.get(he.curve).must("curve exists").subs(t);
                 poly.push(Point2::new(p.x, p.y));
             }
         }
-        assert_eq!(polygon_winding(Point2::new(0.0, 0.0), &poly).unwrap(), 1);
+        assert_eq!(
+            polygon_winding(Point2::new(0.0, 0.0), &poly).must("origin off boundary"),
+            1
+        );
     }
 
     /// Certified chart-curve fixture helper: the samples are certified data.
     fn cc(samples: Vec<(f64, f64)>, closed: bool) -> ChartCurve {
-        ChartCurve::try_new(samples, closed, true).unwrap().value
+        ChartCurve::try_new(samples, closed, true)
+            .must("test chart curve builds")
+            .value
     }
 
     #[test]
@@ -3188,9 +3245,9 @@ mod tests {
         // crossing sits at (2, 2), at the known dyadic parameters 1.5 and 0.5.
         let diag = cc(vec![(0.0, 0.0), (1.0, 1.0), (3.0, 3.0)], false);
         let vert = cc(vec![(2.0, -1.0), (2.0, 5.0)], false);
-        let crossings = chart_crossings(&diag, &vert).unwrap();
+        let crossings = chart_crossings(&diag, &vert).must("chart crossings succeed");
         assert_eq!(crossings.len(), 1);
-        let (ta, tb, pt) = crossings.first().copied().unwrap();
+        let (ta, tb, pt) = crossings.first().copied().must("one crossing in result");
         assert_eq!(ta, 1.5);
         assert_eq!(tb, 0.5);
         assert_eq!(pt, pt2(2.0, 2.0));
@@ -3212,7 +3269,7 @@ mod tests {
             vec![(1.0, 1.0), (3.0, 1.0), (3.0, 3.0), (1.0, 3.0), (1.0, 1.0)],
             true,
         );
-        let ok = arrange_chart(&[], &[outer, hole], None).unwrap();
+        let ok = arrange_chart(&[], &[outer, hole], None).must("chart profile arranges");
         let chart = &ok.value;
         let regions = &chart.arrangement.regions;
         assert_eq!(regions.len(), 3);
@@ -3220,13 +3277,16 @@ mod tests {
         let plate = regions
             .iter()
             .position(|r| r.bounded && r.boundaries.len() == 2)
-            .unwrap();
+            .must("plate region exists");
         let hole_r = regions
             .iter()
             .position(|r| r.bounded && r.boundaries.len() == 1)
-            .unwrap();
-        let exterior = regions.iter().position(|r| !r.bounded).unwrap();
-        let plate_w = regions.get(plate).unwrap().winding;
+            .must("hole region exists");
+        let exterior = regions
+            .iter()
+            .position(|r| !r.bounded)
+            .must("exterior region exists");
+        let plate_w = regions.get(plate).must("plate index in range").winding;
         assert!(plate_w == 1 || plate_w == -1);
 
         // The chart containment answer agrees with the landed ArrRegion
@@ -3234,26 +3294,26 @@ mod tests {
         // lands in the region whose stored boundary cycles carry exactly its
         // stored winding.
         assert_eq!(
-            chart_region_containing(chart, pt2(0.5, 0.5)).unwrap(),
+            chart_region_containing(chart, pt2(0.5, 0.5)).must("plate containment query"),
             Some(plate)
         );
         assert_eq!(
-            chart_region_containing(chart, pt2(2.0, 2.0)).unwrap(),
+            chart_region_containing(chart, pt2(2.0, 2.0)).must("hole containment query"),
             Some(hole_r)
         );
         assert_eq!(
-            chart_region_containing(chart, pt2(5.0, 5.0)).unwrap(),
+            chart_region_containing(chart, pt2(5.0, 5.0)).must("exterior containment query"),
             Some(exterior)
         );
 
         // Cross-check the semantics directly: the winding of the plate's
         // representative point over the plate boundary cycles equals the
         // stored winding.
-        let carriers = chart_carriers(&chart.profile).unwrap();
+        let carriers = chart_carriers(&chart.profile).must("chart carriers build");
         let mut plate_wound = 0i32;
-        for b in &regions.get(plate).unwrap().boundaries {
+        for b in &regions.get(plate).must("plate index in range").boundaries {
             let poly = cycle_polygon(b, &chart.arrangement.half_edges, &carriers);
-            plate_wound += polygon_winding(pt2(0.5, 0.5), &poly).unwrap();
+            plate_wound += polygon_winding(pt2(0.5, 0.5), &poly).must("plate point off boundary");
         }
         assert_eq!(plate_wound, plate_w);
     }
@@ -3277,7 +3337,9 @@ mod tests {
         ];
         for curve in &fixtures {
             assert!(
-                chart_self_crossings(curve).unwrap().is_empty(),
+                chart_self_crossings(curve)
+                    .must("self-crossing check succeeds")
+                    .is_empty(),
                 "fixture chart curve must be simple"
             );
         }
@@ -3285,9 +3347,9 @@ mod tests {
         // A deliberately self-crossing control curve (a bowtie) FAILS the
         // oracle at the certified crossing (1, 1) on segments 0 and 2.
         let bowtie = cc(vec![(0.0, 0.0), (2.0, 2.0), (0.0, 2.0), (2.0, 0.0)], false);
-        let crossings = chart_self_crossings(&bowtie).unwrap();
+        let crossings = chart_self_crossings(&bowtie).must("bowtie self-crossings succeed");
         assert_eq!(crossings.len(), 1);
-        let (ta, tb, pt) = crossings.first().copied().unwrap();
+        let (ta, tb, pt) = crossings.first().copied().must("bowtie crossing present");
         assert_eq!(ta, 0.5);
         assert_eq!(tb, 2.5);
         assert_eq!(pt, pt2(1.0, 1.0));
