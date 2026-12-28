@@ -36,7 +36,6 @@
 
 #![deny(clippy::unwrap_used)]
 #![deny(clippy::wildcard_enum_match_arm)]
-#![allow(clippy::indexing_slicing)]
 
 use std::collections::VecDeque;
 
@@ -186,8 +185,12 @@ impl ProjectedTrace {
         let mut spans = Vec::with_capacity(count);
         let mut accumulated = 0.0;
         for index in 0..count {
-            let a = vertices[index];
-            let b = vertices[(index + 1) % vertices.len()];
+            let (Some(&a), Some(&b)) = (
+                vertices.get(index),
+                vertices.get((index + 1) % vertices.len()),
+            ) else {
+                continue;
+            };
             let length = ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt();
             let next = accumulated + length;
             let canonical_id = id
@@ -532,8 +535,12 @@ fn collect_segments(projection: &ChartProjection) -> Vec<Segment> {
     for (trace_index, trace) in projection.traces.iter().enumerate() {
         let count = segment_count(trace.vertices.len(), trace.closed);
         for seg_index in 0..count {
-            let a = trace.vertices[seg_index];
-            let b = trace.vertices[(seg_index + 1) % trace.vertices.len()];
+            let (Some(&a), Some(&b)) = (
+                trace.vertices.get(seg_index),
+                trace.vertices.get((seg_index + 1) % trace.vertices.len()),
+            ) else {
+                continue;
+            };
             if a == b {
                 continue;
             }
@@ -558,10 +565,9 @@ fn collect_segments(projection: &ChartProjection) -> Vec<Segment> {
 
 fn detect_crossings(segments: &[Segment]) -> Result<Vec<CrossingGroup>, ArrangementRefusal> {
     let mut raw: Vec<(Point2, usize, usize)> = Vec::new();
-    for i in 0..segments.len() {
-        for j in (i + 1)..segments.len() {
-            let first = &segments[i];
-            let second = &segments[j];
+    for (i, first) in segments.iter().enumerate() {
+        for (offset, second) in segments.iter().skip(i + 1).enumerate() {
+            let j = i + 1 + offset;
             if first.trace_index == second.trace_index && same_trace_adjacent(first, second) {
                 continue;
             }
@@ -590,9 +596,8 @@ fn detect_crossings(segments: &[Segment]) -> Result<Vec<CrossingGroup>, Arrangem
                 break;
             }
         }
-        match found {
-            Some(index) => {
-                let group = &mut groups[index];
+        match found.and_then(|index| groups.get_mut(index)) {
+            Some(group) => {
                 if !group.segments.contains(&first) {
                     group.segments.push(first);
                 }
@@ -614,11 +619,11 @@ fn detect_crossings(segments: &[Segment]) -> Result<Vec<CrossingGroup>, Arrangem
         if group.segments.len() > 2 {
             return Err(ArrangementRefusal::Junction);
         }
-        if group.segments.len() == 2 {
-            let first = &segments[group.segments[0]];
-            let second = &segments[group.segments[1]];
-            if first.trace_index == second.trace_index {
-                return Err(ArrangementRefusal::Junction);
+        if let [i0, i1] = group.segments.as_slice() {
+            if let (Some(first), Some(second)) = (segments.get(*i0), segments.get(*i1)) {
+                if first.trace_index == second.trace_index {
+                    return Err(ArrangementRefusal::Junction);
+                }
             }
         }
     }
@@ -767,8 +772,9 @@ fn build_edges(
         });
         splits.dedup_by_key(|entry| entry.1);
         for window in splits.windows(2) {
-            let (_, from) = window[0];
-            let (_, to) = window[1];
+            let &[(_, from), (_, to)] = window else {
+                continue;
+            };
             if from == to {
                 continue;
             }
@@ -829,12 +835,18 @@ fn traverse_faces(edges: &[ArrEdge], points: &[Point2]) -> Vec<Vec<usize>> {
     let vertex_count = points.len();
     let mut outgoing: Vec<Vec<usize>> = vec![Vec::new(); vertex_count];
     for (index, half_edge) in half_edges.iter().enumerate() {
-        outgoing[half_edge.from].push(index);
+        if let Some(slot) = outgoing.get_mut(half_edge.from) {
+            slot.push(index);
+        }
     }
     for list in &mut outgoing {
         list.sort_by(|left, right| {
-            let angle_left = half_edge_angle(&half_edges[*left], points);
-            let angle_right = half_edge_angle(&half_edges[*right], points);
+            let angle_left = half_edges
+                .get(*left)
+                .map_or(0.0, |edge| half_edge_angle(edge, points));
+            let angle_right = half_edges
+                .get(*right)
+                .map_or(0.0, |edge| half_edge_angle(edge, points));
             angle_left
                 .partial_cmp(&angle_right)
                 .unwrap_or(std::cmp::Ordering::Equal)
@@ -845,9 +857,12 @@ fn traverse_faces(edges: &[ArrEdge], points: &[Point2]) -> Vec<Vec<usize>> {
     // `next(h)` is the clockwise neighbour of `twin(h)` at its tail: the face
     // lies to the left of every half-edge.
     for index in 0..half_edges.len() {
-        let tail = half_edges[index].to;
-        let twin = half_edges[index].twin;
-        let list = &outgoing[tail];
+        let Some((tail, twin)) = half_edges.get(index).map(|edge| (edge.to, edge.twin)) else {
+            continue;
+        };
+        let Some(list) = outgoing.get(tail) else {
+            continue;
+        };
         let position = list
             .iter()
             .position(|&candidate| candidate == twin)
@@ -857,21 +872,27 @@ fn traverse_faces(edges: &[ArrEdge], points: &[Point2]) -> Vec<Vec<usize>> {
         } else {
             position - 1
         };
-        half_edges[index].next = list[previous];
+        let next = list.get(previous).copied().unwrap_or(usize::MAX);
+        if let Some(edge) = half_edges.get_mut(index) {
+            edge.next = next;
+        }
     }
 
     let mut visited = vec![false; half_edges.len()];
     let mut cycles = Vec::new();
     for start in 0..half_edges.len() {
-        if visited[start] {
+        if visited.get(start).copied().unwrap_or(true) {
             continue;
         }
         let mut cycle = Vec::new();
         let mut current = start;
-        loop {
-            visited[current] = true;
-            cycle.push(half_edges[current].from);
-            current = half_edges[current].next;
+        while let Some(slot) = visited.get_mut(current) {
+            *slot = true;
+            let Some(edge) = half_edges.get(current) else {
+                break;
+            };
+            cycle.push(edge.from);
+            current = edge.next;
             if current == start {
                 break;
             }
@@ -882,8 +903,9 @@ fn traverse_faces(edges: &[ArrEdge], points: &[Point2]) -> Vec<Vec<usize>> {
 }
 
 fn half_edge_angle(half_edge: &HalfEdge, points: &[Point2]) -> f64 {
-    let from = points[half_edge.from];
-    let to = points[half_edge.to];
+    let (Some(&from), Some(&to)) = (points.get(half_edge.from), points.get(half_edge.to)) else {
+        return 0.0;
+    };
     (to[1] - from[1]).atan2(to[0] - from[0])
 }
 
@@ -891,8 +913,12 @@ fn polygon_area(cycle: &[usize], points: &[Point2]) -> f64 {
     let mut area = 0.0;
     let count = cycle.len();
     for index in 0..count {
-        let current = points[cycle[index]];
-        let next = points[cycle[(index + 1) % count]];
+        let (Some(&current), Some(&next)) = (
+            cycle.get(index).and_then(|&v| points.get(v)),
+            cycle.get((index + 1) % count).and_then(|&v| points.get(v)),
+        ) else {
+            continue;
+        };
         area += current[0] * next[1] - next[0] * current[1];
     }
     0.5 * area
@@ -944,30 +970,52 @@ fn build_faces(
             if other.area <= info.area.abs() {
                 continue;
             }
-            let polygon: Vec<Point2> = other.vertices.iter().map(|&v| points[v]).collect();
+            let polygon: Vec<Point2> = other
+                .vertices
+                .iter()
+                .filter_map(|&v| points.get(v).copied())
+                .collect();
             if point_in_polygon(representative, &polygon) {
                 match container {
-                    Some(current) if infos[current].area <= other.area => {}
+                    Some(current)
+                        if infos.get(current).is_some_and(|cur| cur.area <= other.area) => {}
                     _ => container = Some(other_index),
                 }
             }
         }
         match container {
-            Some(face_index) => holes[face_index].push(index),
+            Some(face_index) => {
+                if let Some(slot) = holes.get_mut(face_index) {
+                    slot.push(index);
+                }
+            }
             None => unbounded_cycles.push(index),
         }
     }
 
     // Process bounded faces in canonical order.
-    let mut bounded: Vec<usize> = (0..infos.len()).filter(|&index| infos[index].ccw).collect();
-    bounded.sort_by_key(|&index| infos[index].vertices.iter().copied().min().unwrap_or(0));
+    let mut bounded: Vec<usize> = infos
+        .iter()
+        .enumerate()
+        .filter_map(|(index, info)| info.ccw.then_some(index))
+        .collect();
+    bounded.sort_by_key(|&index| {
+        infos
+            .get(index)
+            .and_then(|info| info.vertices.iter().copied().min())
+            .unwrap_or(0)
+    });
 
     let mut faces = Vec::new();
     for face_index in bounded {
-        let outer = &infos[face_index].vertices;
-        let face_holes: Vec<Vec<usize>> = holes[face_index]
-            .iter()
-            .map(|&hole_index| infos[hole_index].vertices.clone())
+        let Some(outer) = infos.get(face_index).map(|info| &info.vertices) else {
+            continue;
+        };
+        let face_holes: Vec<Vec<usize>> = holes
+            .get(face_index)
+            .into_iter()
+            .flatten()
+            .filter_map(|&hole_index| infos.get(hole_index).map(|info| info.vertices.clone()))
             .collect();
         let (seed, class) = find_bounded_seed(outer, &face_holes, points, projection, segments)?;
         faces.push(ArrFace {
@@ -982,7 +1030,7 @@ fn build_faces(
     // The single unbounded face.
     let unbounded_boundaries: Vec<Vec<usize>> = unbounded_cycles
         .iter()
-        .map(|&index| infos[index].vertices.clone())
+        .filter_map(|&index| infos.get(index).map(|info| info.vertices.clone()))
         .collect();
     let (seed, class) = find_unbounded_seed(points, projection, segments)?;
     faces.push(ArrFace {
@@ -1002,8 +1050,11 @@ fn cycle_centroid(cycle: &[usize], points: &[Point2]) -> Point2 {
     }
     let mut sum = [0.0, 0.0];
     for &index in cycle {
-        sum[0] += points[index][0];
-        sum[1] += points[index][1];
+        let Some(point) = points.get(index) else {
+            continue;
+        };
+        sum[0] += point[0];
+        sum[1] += point[1];
     }
     let count = cycle.len() as f64;
     [sum[0] / count, sum[1] / count]
@@ -1019,7 +1070,9 @@ fn find_bounded_seed(
     let mut lo = [f64::INFINITY; 2];
     let mut hi = [f64::NEG_INFINITY; 2];
     for &index in outer {
-        let point = points[index];
+        let Some(&point) = points.get(index) else {
+            continue;
+        };
         lo[0] = lo[0].min(point[0]);
         lo[1] = lo[1].min(point[1]);
         hi[0] = hi[0].max(point[0]);
@@ -1150,8 +1203,12 @@ fn inside_face(seed: Point2, outer: &[usize], holes: &[Vec<usize>], points: &[Po
     for cycle in cycles {
         let count = cycle.len();
         for index in 0..count {
-            let a = points[cycle[index]];
-            let b = points[cycle[(index + 1) % count]];
+            let (Some(&a), Some(&b)) = (
+                cycle.get(index).and_then(|&v| points.get(v)),
+                cycle.get((index + 1) % count).and_then(|&v| points.get(v)),
+            ) else {
+                continue;
+            };
             let edge = [iv_sub(iv(b[0]), iv(a[0])), iv_sub(iv(b[1]), iv(a[1]))];
             let offset = [iv_sub(iv(seed[0]), iv(a[0])), iv_sub(iv(seed[1]), iv(a[1]))];
             let cross = iv_sub(iv_mul(edge[0], offset[1]), iv_mul(edge[1], offset[0]));
@@ -1171,8 +1228,9 @@ fn loop_contains(seed: Point2, vertices: &[Point2]) -> Result<bool, ()> {
     }
     let mut inside = false;
     for index in 0..count {
-        let a = vertices[index];
-        let b = vertices[(index + 1) % count];
+        let (Some(&a), Some(&b)) = (vertices.get(index), vertices.get((index + 1) % count)) else {
+            continue;
+        };
         let y_min = a[1].min(b[1]);
         let y_max = a[1].max(b[1]);
         if !(y_min < seed[1] && seed[1] < y_max) {
@@ -1204,9 +1262,11 @@ fn point_in_polygon(point: Point2, polygon: &[Point2]) -> bool {
     }
     let mut inside = false;
     let mut previous = count - 1;
-    for index in 0..count {
-        let a = polygon[index];
-        let b = polygon[previous];
+    for (index, &a) in polygon.iter().enumerate() {
+        let Some(&b) = polygon.get(previous) else {
+            previous = index;
+            continue;
+        };
         if (a[1] > point[1]) != (b[1] > point[1]) {
             let x = a[0] + (point[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
             if x > point[0] {
@@ -1226,12 +1286,19 @@ fn count_components(vertex_count: usize, edges: &[ArrEdge]) -> usize {
     let mut parent: Vec<usize> = (0..vertex_count).collect();
     fn find(parent: &mut [usize], mut node: usize) -> usize {
         let mut root = node;
-        while parent[root] != root {
-            root = parent[root];
+        while let Some(&next) = parent.get(root) {
+            if next == root {
+                break;
+            }
+            root = next;
         }
-        while parent[node] != root {
-            let next = parent[node];
-            parent[node] = root;
+        while let Some(&next) = parent.get(node) {
+            if next == root {
+                break;
+            }
+            if let Some(slot) = parent.get_mut(node) {
+                *slot = root;
+            }
             node = next;
         }
         root
@@ -1245,7 +1312,9 @@ fn count_components(vertex_count: usize, edges: &[ArrEdge]) -> usize {
             } else {
                 (root_to, root_from)
             };
-            parent[drop] = keep;
+            if let Some(slot) = parent.get_mut(drop) {
+                *slot = keep;
+            }
         }
     }
     (0..vertex_count)
@@ -1690,8 +1759,8 @@ pub mod trace_tube {
         /// endpoint is the flux supremum `M_i`.
         pub fn flux_density_interval(self) -> Interval {
             let mut accumulator = [0.0, 0.0];
-            for axis in 0..3 {
-                let product = interval_mul(self.ambient_flux[axis], self.normal.normal[axis]);
+            for (&flux, &normal) in self.ambient_flux.iter().zip(self.normal.normal.iter()) {
+                let product = interval_mul(flux, normal);
                 accumulator = interval_add(accumulator, product);
             }
             abs_interval(accumulator)
@@ -1868,14 +1937,17 @@ pub mod trace_tube {
         let half = (approximant.midpoint - approximant.span[0])
             .max(approximant.span[1] - approximant.midpoint);
         let mut per_axis = [0.0; 3];
-        for order in 2..ORDER {
+        for (order, coeffs) in approximant.coefficients.iter().enumerate().skip(2) {
             let factor = (order * (order - 1)) as f64 * half.powi(order as i32 - 2);
-            for axis in 0..3 {
-                per_axis[axis] += approximant.coefficients[order][axis].abs() * factor;
+            for (acc, &coeff) in per_axis.iter_mut().zip(coeffs.iter()) {
+                *acc += coeff.abs() * factor;
             }
         }
         let derivative = euclidean_upper(per_axis);
-        let speed = euclidean_norm(approximant.coefficients[1]);
+        let Some(&first_coeff) = approximant.coefficients.get(1) else {
+            return Err(TubeFluxRefusal::InsufficientOrder);
+        };
+        let speed = euclidean_norm(first_coeff);
         let spread = if derivative == 0.0 {
             0.0
         } else {
@@ -2062,7 +2134,8 @@ pub mod trace_march {
         chain: &CertifiedTraceChain,
         axes: [usize; 2],
     ) -> Result<ChartProjection, MarchRefusal> {
-        if axes[0] == axes[1] || axes[0] >= 4 || axes[1] >= 4 {
+        let [axis0, axis1] = axes;
+        if axis0 == axis1 || axis0 >= 4 || axis1 >= 4 {
             return Err(MarchRefusal::InvalidAxes);
         }
         let mut marched: Vec<MarchedTrace> = Vec::new();
@@ -2081,13 +2154,16 @@ pub mod trace_march {
                 }) {
                     return Err(MarchRefusal::MalformedChart);
                 }
-                let point = [midpoint(box_[axes[0]]), midpoint(box_[axes[1]])];
-                for axis in axes {
-                    let width = box_[axis][1] - box_[axis][0];
+                let (Some(&iv0), Some(&iv1)) = (box_.get(axis0), box_.get(axis1)) else {
+                    return Err(MarchRefusal::InvalidAxes);
+                };
+                let point = [midpoint(iv0), midpoint(iv1)];
+                for iv in [iv0, iv1] {
+                    let width = iv[1] - iv[0];
                     half_width = half_width.max(0.5 * width);
                 }
                 let certified = matches!(cell, ChainCell::Graph(_));
-                samples.push((point, cell.chart_index(), certified, box_[axes[0]]));
+                samples.push((point, cell.chart_index(), certified, iv0));
             }
             if samples.len() < 2 {
                 continue;
@@ -2112,8 +2188,9 @@ pub mod trace_march {
             };
             let closed =
                 (first[0] - last[0]).abs() <= 1.0e-9 && (first[1] - last[1]).abs() <= 1.0e-9;
-            let chart_index = samples[0].1;
-            let parameter = samples[0].3;
+            let Some(&(_, chart_index, _, parameter)) = samples.first() else {
+                continue;
+            };
             marched.push(MarchedTrace {
                 trace: ProjectedTrace::new(
                     chart_index as u64,
@@ -2249,19 +2326,22 @@ pub mod partition {
 
     pub(super) fn clip(cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> Option<[[f64; 2]; 4]> {
         let mut out = [[0.0, 0.0]; 4];
-        for axis in 0..4 {
-            let lo = cell[axis][0].max(domain[axis][0]);
-            let hi = cell[axis][1].min(domain[axis][1]);
+        for (slot, (&c, &d)) in out.iter_mut().zip(cell.iter().zip(domain.iter())) {
+            let lo = c[0].max(d[0]);
+            let hi = c[1].min(d[1]);
             if lo > hi {
                 return None;
             }
-            out[axis] = [lo, hi];
+            *slot = [lo, hi];
         }
         Some(out)
     }
 
     pub(super) fn covers(outer: [[f64; 2]; 4], inner: [[f64; 2]; 4]) -> bool {
-        (0..4).all(|axis| outer[axis][0] <= inner[axis][0] && outer[axis][1] >= inner[axis][1])
+        outer
+            .iter()
+            .zip(inner.iter())
+            .all(|(o, i)| o[0] <= i[0] && o[1] >= i[1])
     }
 
     /// Subtracts the interior of `hole` from `cell`, returning closed pieces
@@ -2270,28 +2350,34 @@ pub mod partition {
         if covers(hole, cell) {
             return Vec::new();
         }
-        let interiors_overlap =
-            (0..4).all(|axis| hole[axis][0] < cell[axis][1] && cell[axis][0] < hole[axis][1]);
+        let interiors_overlap = hole
+            .iter()
+            .zip(cell.iter())
+            .all(|(h, c)| h[0] < c[1] && c[0] < h[1]);
         if !interiors_overlap {
             return vec![cell];
         }
-        for axis in 0..4 {
-            let lo = hole[axis][0];
-            let hi = hole[axis][1];
-            if lo > cell[axis][0] && lo < cell[axis][1] {
+        for (axis, (&h, &c)) in hole.iter().zip(cell.iter()).enumerate() {
+            let lo = h[0];
+            let hi = h[1];
+            if lo > c[0] && lo < c[1] {
                 let mut lower = cell;
-                lower[axis] = [cell[axis][0], lo];
                 let mut upper = cell;
-                upper[axis] = [lo, cell[axis][1]];
+                if let (Some(ls), Some(us)) = (lower.get_mut(axis), upper.get_mut(axis)) {
+                    *ls = [c[0], lo];
+                    *us = [lo, c[1]];
+                }
                 let mut pieces = subtract(lower, hole);
                 pieces.extend(subtract(upper, hole));
                 return pieces;
             }
-            if hi > cell[axis][0] && hi < cell[axis][1] {
+            if hi > c[0] && hi < c[1] {
                 let mut lower = cell;
-                lower[axis] = [cell[axis][0], hi];
                 let mut upper = cell;
-                upper[axis] = [hi, cell[axis][1]];
+                if let (Some(ls), Some(us)) = (lower.get_mut(axis), upper.get_mut(axis)) {
+                    *ls = [c[0], hi];
+                    *us = [hi, c[1]];
+                }
                 let mut pieces = subtract(lower, hole);
                 pieces.extend(subtract(upper, hole));
                 return pieces;
@@ -2301,10 +2387,8 @@ pub mod partition {
     }
 
     pub(super) fn compare_box(left: &[[f64; 2]; 4], right: &[[f64; 2]; 4]) -> std::cmp::Ordering {
-        for axis in 0..4 {
-            let ordering = left[axis][0]
-                .total_cmp(&right[axis][0])
-                .then_with(|| left[axis][1].total_cmp(&right[axis][1]));
+        for (l, r) in left.iter().zip(right.iter()) {
+            let ordering = l[0].total_cmp(&r[0]).then_with(|| l[1].total_cmp(&r[1]));
             if ordering != std::cmp::Ordering::Equal {
                 return ordering;
             }
@@ -2780,14 +2864,18 @@ pub mod exclusion {
     }
 
     fn touches_boundary(domain: [[f64; 2]; 4], cell: [[f64; 2]; 4]) -> bool {
-        (0..4).any(|axis| cell[axis][0] <= domain[axis][0] || cell[axis][1] >= domain[axis][1])
+        cell.iter()
+            .zip(domain.iter())
+            .any(|(c, d)| c[0] <= d[0] || c[1] >= d[1])
     }
 
     /// Whether two boxes share a positive-measure interior overlap. A shared
     /// face is not an overlap: a partition residue and a drive residue that
     /// only touch along a cut do not tile one another.
     fn overlaps_positive(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
-        (0..4).all(|axis| left[axis][0] < right[axis][1] && right[axis][0] < left[axis][1])
+        left.iter()
+            .zip(right.iter())
+            .all(|(l, r)| l[0] < r[1] && r[0] < l[1])
     }
 
     /// Bisects the widest axis (ties toward the lowest index), mirroring the
@@ -2808,15 +2896,17 @@ pub mod exclusion {
         if !(width >= MIN_CELL_WIDTH) {
             return None;
         }
-        let (lo, hi) = (cell[axis][0], cell[axis][1]);
+        let &[lo, hi] = cell.get(axis)?;
         let middle = 0.5 * lo + 0.5 * hi;
         if middle == lo || middle == hi || !middle.is_finite() {
             return None;
         }
         let mut lower = cell;
-        lower[axis] = [lo, middle];
         let mut upper = cell;
-        upper[axis] = [middle, hi];
+        if let (Some(ls), Some(us)) = (lower.get_mut(axis), upper.get_mut(axis)) {
+            *ls = [lo, middle];
+            *us = [middle, hi];
+        }
         Some((lower, upper))
     }
 
@@ -3093,15 +3183,20 @@ pub mod exclusion {
                     let mut tiling = [0usize; 4];
                     for candidate in drive.residues() {
                         if overlaps_positive(candidate.cell(), *residue) {
-                            tiling[candidate.cause().index()] += 1;
+                            if let Some(slot) = tiling.get_mut(candidate.cause().index()) {
+                                *slot += 1;
+                            }
                         }
                     }
                     let majority = ResidueCause::ALL
                         .iter()
                         .copied()
-                        .filter(|cause| tiling[cause.index()] > 0)
+                        .filter(|cause| tiling.get(cause.index()).copied().unwrap_or(0) > 0)
                         .max_by_key(|cause| {
-                            (tiling[cause.index()], std::cmp::Reverse(cause.index()))
+                            (
+                                tiling.get(cause.index()).copied().unwrap_or(0),
+                                std::cmp::Reverse(cause.index()),
+                            )
                         });
                     if let Some(majority) = majority {
                         majority
@@ -3111,7 +3206,9 @@ pub mod exclusion {
                         oracle.residue_cause(*residue)
                     }
                 });
-            residue_causes[cause.index()] += 1;
+            if let Some(slot) = residue_causes.get_mut(cause.index()) {
+                *slot += 1;
+            }
         }
         let domain_measure = measure(domain);
         let typed_u_measure: f64 = outcome.residues().iter().copied().map(measure).sum();
@@ -3168,8 +3265,9 @@ pub mod exclusion {
             }
             self.counters.merge(&census.drive.counters());
             for cause in ResidueCause::ALL {
-                let slot = &mut self.residue_causes[cause.index()];
-                *slot += census.residue_count(cause);
+                if let Some(slot) = self.residue_causes.get_mut(cause.index()) {
+                    *slot += census.residue_count(cause);
+                }
             }
             self.graph_leaves += census.outcome.graph_leaves();
             self.exclude_leaves += census.outcome.exclude_leaves();
