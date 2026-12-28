@@ -3732,8 +3732,8 @@ pub fn check_partition(partition: &PartitionWitness) -> Result<(), CertFailure> 
 }
 
 /// The first uncovered midpoint of `domain` by the closed `boxes`, if any. The
-/// elementary-cell walk is coordinate-compressed in four dimensions, so it is
-/// exact for the finite stored boxes (no sampling tolerance).
+/// coordinate-compressed 4D k-d walk checks exact intervals of stored boxes
+/// (no sampling tolerance) while pruning completely covered subgrids in `O(1)`.
 fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]> {
     let mut coords: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for axis in 0..4 {
@@ -3750,6 +3750,7 @@ fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]>
             }
         }
     }
+    let mut mids: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
     for axis in 0..4 {
         coords[axis].sort_by(|left, right| left.total_cmp(right));
         coords[axis].dedup();
@@ -3761,38 +3762,92 @@ fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]>
                 domain[axis][0],
             ]);
         }
-    }
-    let lengths = [
-        coords[0].len() - 1,
-        coords[1].len() - 1,
-        coords[2].len() - 1,
-        coords[3].len() - 1,
-    ];
-    for i0 in 0..lengths[0] {
-        for i1 in 0..lengths[1] {
-            for i2 in 0..lengths[2] {
-                for i3 in 0..lengths[3] {
-                    let indices = [i0, i1, i2, i3];
-                    let mut midpoint = [0.0; 4];
-                    for axis in 0..4 {
-                        let index = indices[axis];
-                        let lo = coords[axis][index];
-                        let hi = coords[axis][index + 1];
-                        midpoint[axis] = 0.5 * (lo + hi);
-                    }
-                    let covered = boxes.iter().any(|box_| {
-                        (0..4).all(|axis| {
-                            box_[axis][0] <= midpoint[axis] && midpoint[axis] <= box_[axis][1]
-                        })
-                    });
-                    if !covered {
-                        return Some(midpoint);
-                    }
-                }
+        mids[axis].reserve(coords[axis].len().saturating_sub(1));
+        for window in coords[axis].windows(2) {
+            if let [lo, hi] = *window {
+                mids[axis].push(0.5 * (lo + hi));
             }
         }
     }
-    None
+    let [m0, m1, m2, m3] = &mids;
+    let bounds = [[0, m0.len()], [0, m1.len()], [0, m2.len()], [0, m3.len()]];
+    let active: Vec<usize> = boxes
+        .iter()
+        .enumerate()
+        .filter_map(|(index, box_)| box_ordered(*box_).then_some(index))
+        .collect();
+    cover_gap_region(boxes, &mids, bounds, &active)
+}
+
+fn cover_gap_region(
+    boxes: &[[[f64; 2]; 4]],
+    mids: &[Vec<f64>; 4],
+    bounds: [[usize; 2]; 4],
+    active: &[usize],
+) -> Option<[f64; 4]> {
+    let mut lo_mid = [0.0; 4];
+    let mut hi_mid = [0.0; 4];
+    let mut split_axis = 0usize;
+    let mut max_span = 0usize;
+    for (axis, (((&[lo, hi], axis_mids), lo_out), hi_out)) in bounds
+        .iter()
+        .zip(mids.iter())
+        .zip(lo_mid.iter_mut())
+        .zip(hi_mid.iter_mut())
+        .enumerate()
+    {
+        if lo >= hi {
+            return None;
+        }
+        *lo_out = *axis_mids.get(lo)?;
+        *hi_out = *axis_mids.get(hi - 1)?;
+        let span = hi - lo;
+        if span > max_span {
+            max_span = span;
+            split_axis = axis;
+        }
+    }
+    let mut filtered = Vec::with_capacity(active.len());
+    for &box_index in active {
+        let box_ = *boxes.get(box_index)?;
+        let overlaps = box_
+            .iter()
+            .zip(lo_mid.iter())
+            .zip(hi_mid.iter())
+            .all(|((&[b0, b1], &l), &h)| b0 <= h && b1 >= l);
+        if !overlaps {
+            continue;
+        }
+        let covers_all = box_
+            .iter()
+            .zip(lo_mid.iter())
+            .zip(hi_mid.iter())
+            .all(|((&[b0, b1], &l), &h)| b0 <= l && h <= b1);
+        if covers_all {
+            return None;
+        }
+        filtered.push(box_index);
+    }
+    if filtered.is_empty() {
+        return Some(lo_mid);
+    }
+    if max_span <= 1 {
+        // Every axis has one elementary interval (`lo_mid == hi_mid`), so any
+        // overlapping box already satisfied `covers_all` and returned `None`.
+        return None;
+    }
+    let &[lo, hi] = bounds.get(split_axis)?;
+    let mid = lo + (hi - lo) / 2;
+    let mut left = bounds;
+    if let Some(slot) = left.get_mut(split_axis) {
+        *slot = [lo, mid];
+    }
+    let mut right = bounds;
+    if let Some(slot) = right.get_mut(split_axis) {
+        *slot = [mid, hi];
+    }
+    cover_gap_region(boxes, mids, left, &filtered)
+        .or_else(|| cover_gap_region(boxes, mids, right, &filtered))
 }
 
 #[cfg(test)]
@@ -4771,6 +4826,45 @@ mod tt6_tests {
             "stage 5 must refuse a silently dropped hole: {}",
             verdict.summary_line()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn cover_gap_prunes_dense_dyadic_4d_tiling_and_detects_missing_corner() -> Result<(), String> {
+        let domain = [[0.0, 1.0]; 4];
+        // Build a non-uniform 4D dyadic chain of 11 disjoint boxes by bisecting
+        // the corner cell down 10 levels (5/5/4/4 breakpoints -> 4*4*3*3 = 144
+        // elementary grid cells) and verify exact gap detection and k-d pruning.
+        let mut boxes = Vec::new();
+        let mut cur = domain;
+        for depth in 0..10 {
+            let axis = depth % 4;
+            let mut rest = cur;
+            if let (Some(r_slot), Some(c_slot)) = (rest.get_mut(axis), cur.get_mut(axis)) {
+                let [c0, c1] = *c_slot;
+                let mid = 0.5 * (c0 + c1);
+                *r_slot = [mid, c1];
+                *c_slot = [c0, mid];
+            }
+            boxes.push(rest);
+        }
+        boxes.push(cur);
+        assert!(
+            cover_gap(domain, &boxes).is_none(),
+            "complete 4D dyadic partition has no gap"
+        );
+        let removed = boxes.pop();
+        assert!(removed.is_some());
+        let gap = cover_gap(domain, &boxes)
+            .ok_or_else(|| "removing the corner box creates a gap".to_string())?;
+        assert!(
+            gap.iter()
+                .zip(cur.iter())
+                .all(|(&g, &[_, hi])| g >= 0.0 && g <= hi),
+            "detected gap lies inside the missing corner box: {gap:?}"
+        );
+        // Reorder/split check: empty or inverted boxes never cover the domain.
+        assert!(cover_gap(domain, &[[[1.0, 0.0]; 4]]).is_some());
         Ok(())
     }
 }
