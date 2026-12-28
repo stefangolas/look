@@ -439,7 +439,6 @@ pub enum RealizationOutcome<R, M> {
 /// The proof that a mesh realizes its region. Not constructible in Step 1.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RealizationCertificate {
-    #[allow(dead_code)]
     obligations: NonEmptyVec<RealizationObligation>,
 }
 

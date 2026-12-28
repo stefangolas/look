@@ -146,7 +146,6 @@ pub enum DeckOperationalFailure {
     /// copies than the envelope permits. This is a *materialization* budget:
     /// it bites when copies are actually built (Milestone 7A), not when the
     /// cover interval is merely computed or a deck placement classified.
-    #[allow(dead_code)]
     CoverBudgetExceeded {
         /// How many copies the cover would require.
         count: u64,

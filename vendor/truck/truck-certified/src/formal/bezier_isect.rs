@@ -392,7 +392,6 @@ fn range_excludes_zero(r: &CertifiedInterval) -> bool {
 /// evidence (the operator inputs and enclosure) per the certificate contract;
 /// they are read by tests and by ARR-003's diagnostics.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(dead_code)] // evidence-retention fields are read by tests and ARR-003
 pub(crate) struct KrawczykCertificate {
     /// The box the certificate applies to (canonical-local `[0, 1]²`).
     pub domain: ParamBox,
@@ -1009,7 +1008,6 @@ impl CrossingOrientation {
 /// plumbing and ARR-003's registry use to match a root found in a derived
 /// (subdivided) sub-pair back to the immutable root id of the unsplit pair.
 #[derive(Debug, Clone)]
-#[allow(dead_code)] // certified evidence fields are read by tests and ARR-003
 pub(crate) struct CertifiedIsolatedRoot2 {
     /// The grid cell where the root was certified.
     pub leaf: ParamBox,
@@ -1051,7 +1049,6 @@ pub(crate) enum PairSolveResult {
     Complete(Vec<CertifiedIsolatedRoot2>),
     /// At least one region could not be certified. `certified` is diagnostic
     /// only and must not be consumed as a complete intersection relation.
-    #[allow(dead_code)] // diagnostic subset and regions are read by tests/ARR-003
     Unresolved {
         certified: Vec<CertifiedIsolatedRoot2>,
         reason: GenericUnresolved,
@@ -1264,7 +1261,6 @@ fn root_to_event(
 /// This is the registry contract ARR-003 will drive; GEN-001C provides the
 /// canonical root records and source-parameter isolators the matching operates
 /// on.
-#[allow(dead_code)] // ARR-003 registry contract; exercised by the subdivision tests
 pub(crate) fn refer_back_to_parent(
     child_roots: &mut [CertifiedIsolatedRoot2],
     parent_roots: &[CertifiedIsolatedRoot2],

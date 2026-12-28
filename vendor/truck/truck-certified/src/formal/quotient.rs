@@ -355,7 +355,6 @@ impl CertifiedDeckLabel {
     ///
     /// Representability for the certified transport laws; the value is explicit
     /// and certified by construction, never inferred by wrapping a coordinate.
-    #[allow(dead_code)] // certified-transport representability; exercised by tests, populated by ARR-003
     pub(crate) fn explicit_transport(context: DeckContext, vector: DeckLabel) -> Self {
         Self {
             context: context.lattice(),
@@ -368,7 +367,6 @@ impl CertifiedDeckLabel {
     ///
     /// Subdivision/derived pieces inherit their parent occurrence's lift
     /// context; this records that provenance without changing the vector.
-    #[allow(dead_code)] // subdivision-transport representability; exercised by tests
     pub(crate) fn inherited(self) -> Self {
         Self {
             context: self.context,

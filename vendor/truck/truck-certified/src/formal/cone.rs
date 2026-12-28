@@ -449,7 +449,6 @@ impl ConeSchema {
 /// the identifier.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ConeValidityCertificate {
-    #[allow(dead_code)]
     discharged: bool,
 }
 

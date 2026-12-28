@@ -225,7 +225,6 @@ impl HoleFixture {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 fn edge_use(
     bound: BoundId,
     local: usize,
