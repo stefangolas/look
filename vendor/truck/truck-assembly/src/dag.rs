@@ -502,7 +502,10 @@ impl<NE, EE> Dag<NE, EE> {
     pub fn node(&self, index: NodeIndex) -> Node<'_, NE, EE> {
         Node {
             index,
-            data: self.nodes.get(index.0).expect(MESSAGE_OR),
+            data: match self.nodes.get(index.0) {
+                Some(data) => data,
+                None => panic!("{MESSAGE_OR}"),
+            },
         }
     }
 
@@ -512,7 +515,10 @@ impl<NE, EE> Dag<NE, EE> {
     pub fn node_mut(&mut self, index: NodeIndex) -> NodeMut<'_, NE, EE> {
         NodeMut {
             index,
-            data: self.nodes.get_mut(index.0).expect(MESSAGE_OR),
+            data: match self.nodes.get_mut(index.0) {
+                Some(data) => data,
+                None => panic!("{MESSAGE_OR}"),
+            },
         }
     }
 

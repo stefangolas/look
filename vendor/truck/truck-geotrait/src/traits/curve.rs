@@ -49,7 +49,10 @@ pub trait BoundedCurve: ParametricCurve {
     /// Return the ends of `parameter_range` by tuple.
     #[inline(always)]
     fn range_tuple(&self) -> (f64, f64) {
-        self.try_range_tuple().expect(UNBOUNDED_ERROR)
+        match self.try_range_tuple() {
+            Some(range) => range,
+            None => panic!("{UNBOUNDED_ERROR}"),
+        }
     }
     /// Return the ends of the curve's actually evaluable parameter domain.
     ///
@@ -71,13 +74,21 @@ pub trait BoundedCurve: ParametricCurve {
     #[inline(always)]
     fn front(&self) -> Self::Point {
         let (x, _) = self.parameter_range();
-        self.subs(bound2opt(x).expect(UNBOUNDED_ERROR))
+        let t = match bound2opt(x) {
+            Some(t) => t,
+            None => panic!("{UNBOUNDED_ERROR}"),
+        };
+        self.subs(t)
     }
     /// The back end point of the curve.
     #[inline(always)]
     fn back(&self) -> Self::Point {
         let (_, y) = self.parameter_range();
-        self.subs(bound2opt(y).expect(UNBOUNDED_ERROR))
+        let t = match bound2opt(y) {
+            Some(t) => t,
+            None => panic!("{UNBOUNDED_ERROR}"),
+        };
+        self.subs(t)
     }
     /// Whether evaluation at parameter `t` is an ordinary represented point.
     ///

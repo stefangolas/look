@@ -166,7 +166,10 @@ mod tests {
         assert!(store.raise(wire0.clone(), 3.0).is_ok());
         assert!(store.raise(edge1.clone(), 2.0).is_ok());
         assert!(store.raise(vend.clone(), 1.0).is_ok());
-        let certified = check_store(&store).expect("monotone chain holds");
+        let certified = match check_store(&store) {
+            Ok(certified) => certified,
+            Err(err) => panic!("monotone chain holds: {err:?}"),
+        };
         assert_eq!(
             certified.cert.props.get(Prop::ToleranceMonotonicity),
             Truth::True

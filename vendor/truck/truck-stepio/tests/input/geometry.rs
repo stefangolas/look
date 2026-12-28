@@ -1390,7 +1390,7 @@ fn degenerate_toroidal_surface_refuses_invalid_radii() {
 #4 = DIRECTION('', (0.0, 0.0, 1.0));
 #5 = DIRECTION('', (1.0, 0.0, 0.0));
 ENDSEC;";
-    let step_deg = step_to_entity::<ElementarySurfaceAnyHolder>(&step_str);
+    let step_deg = step_to_entity::<ElementarySurfaceAnyHolder>(step_str);
     assert!(
         matches!(step_deg, ElementarySurfaceAny::DegenerateToroidalSurface(_)),
         "the record must parse into the degenerate arm",

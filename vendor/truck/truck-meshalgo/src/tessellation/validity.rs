@@ -548,6 +548,31 @@ pub fn rejection_enabled() -> bool {
 mod tests {
     use super::*;
 
+    trait TestExpect<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T;
+    }
+
+    impl<T> TestExpect<T> for Option<T> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Some(v) => v,
+                None => panic!("{msg}"),
+            }
+        }
+    }
+
+    impl<T, E: std::fmt::Debug> TestExpect<T> for std::result::Result<T, E> {
+        #[track_caller]
+        fn must(self, msg: &str) -> T {
+            match self {
+                Ok(v) => v,
+                Err(err) => panic!("{msg}: {err:?}"),
+            }
+        }
+    }
+
     fn sample(u: f64, v: f64, x: f64, y: f64, z: f64) -> TrimSample {
         TrimSample {
             uv: Point2::new(u, v),
@@ -565,7 +590,7 @@ mod tests {
     }
 
     fn classify(pieces: &[Vec<TrimSample>]) -> Option<FaceValidityCertificate> {
-        let measurement = measure_trim(pieces, None).expect("measurement");
+        let measurement = measure_trim(pieces, None).must("measurement");
         classify_trim_geometry(1, &measurement)
     }
 
@@ -594,7 +619,7 @@ mod tests {
     #[test]
     fn exact_line_loop_is_rejected_line_like() {
         let line = loop_from(&[(0.0, 0.0), (1.0, 0.0), (0.5, 0.0)], 1.0, 1.0);
-        let cert = classify(&[line]).expect("an exact line loop is rank 1");
+        let cert = classify(&[line]).must("an exact line loop is rank 1");
         assert_eq!(cert.reason, DegenerateFaceReason::LineLikeTrim);
         assert_eq!(cert.world_rank, 1);
     }
@@ -603,7 +628,7 @@ mod tests {
     #[test]
     fn exact_point_loop_is_rejected_point_like() {
         let pt = loop_from(&[(0.5, 0.5), (0.5, 0.5), (0.5, 0.5)], 1.0, 1.0);
-        let cert = classify(&[pt]).expect("a point loop is rank 0");
+        let cert = classify(&[pt]).must("a point loop is rank 0");
         assert_eq!(cert.reason, DegenerateFaceReason::PointLikeTrim);
         assert_eq!(cert.world_rank, 0);
     }
@@ -635,7 +660,7 @@ mod tests {
             sample(u, v1, cx, cy, v1),
             sample(u, v0, cx, cy, v0),
         ];
-        let cert = classify(&[gen]).expect("a generator line is rank 1");
+        let cert = classify(&[gen]).must("a generator line is rank 1");
         assert_eq!(cert.reason, DegenerateFaceReason::LineLikeTrim);
         assert_eq!(cert.world_rank, 1);
         assert!(cert.signed_area.unwrap().abs() < 1.0e-12);
@@ -656,7 +681,7 @@ mod tests {
             let t = i as f64 / (n - 1) as f64;
             band.push(sample(t * 0.062, 0.0, 0.0, 0.0, t * 0.062));
         }
-        let cert = classify(&[band]).expect("a zero-width band is rank 1");
+        let cert = classify(&[band]).must("a zero-width band is rank 1");
         assert!(matches!(
             cert.reason,
             DegenerateFaceReason::LineLikeTrim | DegenerateFaceReason::ZeroWidthBand
@@ -724,7 +749,7 @@ mod tests {
     #[test]
     fn certificate_fields_explain_every_rejection() {
         let line = loop_from(&[(0.0, 0.0), (2.0, 0.0), (1.0, 0.0)], 1.0, 1.0);
-        let cert = classify(&[line]).expect("line-like");
+        let cert = classify(&[line]).must("line-like");
         assert_eq!(cert.bound_count, 1);
         assert_eq!(cert.piece_count, 1);
         assert_eq!(cert.world_rank, 1);
@@ -750,7 +775,7 @@ mod tests {
             sample(10.0, 1.0, 10.0, 0.0, 0.0),
             sample(0.0, 1.0, 0.0, 0.0, 0.0),
         ];
-        let cert = classify(&[rect]).expect("a world-collapsed band is rank 1");
+        let cert = classify(&[rect]).must("a world-collapsed band is rank 1");
         assert_eq!(cert.reason, DegenerateFaceReason::ZeroWidthBand);
         assert_eq!(cert.world_rank, 1);
     }
@@ -783,7 +808,7 @@ mod tests {
             sample(0.0, 1.0e-3, 1.0e-6, 2.0e-6, z0 + 1.0e-3),
             sample(0.0, 0.0, 1.0e-6, 2.0e-6, z0),
         ];
-        let cert = classify(&[gen]).expect("a far-from-origin line is rank 1");
+        let cert = classify(&[gen]).must("a far-from-origin line is rank 1");
         assert_eq!(cert.reason, DegenerateFaceReason::LineLikeTrim);
         assert_eq!(cert.world_rank, 1);
     }

@@ -391,10 +391,11 @@ pub fn recognize_spline_surface(s: &Surface) -> std::result::Result<SplineFaceCa
 }
 
 #[cfg(test)]
-#[allow(clippy::panic)]
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    type TestResult<T = ()> = std::result::Result<T, String>;
 
     /// A placed full-range unit circle with the given center and radius.
     ///
@@ -445,9 +446,9 @@ mod tests {
         map: &CanonicalParamMap,
         (u0, u1): (f64, f64),
         (v0, v1): (f64, f64),
-    ) -> f64 {
+    ) -> TestResult<f64> {
         let CanonicalParamMap::Surface { u, v } = map else {
-            panic!("a surface witness must carry a two-armed parameter map");
+            return Err("a surface witness must carry a two-armed parameter map".into());
         };
         const SAMPLES: usize = 32;
         let mut max_deviation: f64 = 0.0;
@@ -465,14 +466,14 @@ mod tests {
                 max_deviation = max_deviation.max(deviation);
             }
         }
-        max_deviation
+        Ok(max_deviation)
     }
 
     /// A `Derived` witness's carrier and map, asserting the provenance.
     fn derived_parts(
         witness: CanonicalCarrierWitness,
         expected: ConstructionWitness,
-    ) -> (CanonicalCarrier, CanonicalParamMap) {
+    ) -> TestResult<(CanonicalCarrier, CanonicalParamMap)> {
         match witness {
             CanonicalCarrierWitness::Derived {
                 carrier,
@@ -480,25 +481,25 @@ mod tests {
                 map,
             } => {
                 assert_eq!(provenance, expected);
-                (carrier, map)
+                Ok((carrier, map))
             }
-            other => panic!("expected a Derived witness, got {other:?}"),
+            other => Err(format!("expected a Derived witness, got {other:?}")),
         }
     }
 
     #[test]
-    fn recognize_line_and_plane_are_exact_canonical() {
+    fn recognize_line_and_plane_are_exact_canonical() -> TestResult {
         let line = Line(Point3::new(0.0, 0.0, 0.0), Point3::new(1.0, 0.0, 0.0));
         let curve = Curve::Line(line);
         let witness = recognize_curve(&curve);
         let (carrier, map) = match witness {
             CanonicalCarrierWitness::ExactCanonical { carrier, map } => (carrier, map),
-            other => panic!("expected ExactCanonical, got {other:?}"),
+            other => return Err(format!("expected ExactCanonical, got {other:?}")),
         };
         assert_eq!(map, CanonicalParamMap::Curve(ParamMap::IDENTITY));
         match carrier {
             CanonicalCarrier::Curve(CanonicalCurve::Line(got)) => assert_eq!(got, line),
-            other => panic!("expected a Line carrier, got {other:?}"),
+            other => return Err(format!("expected a Line carrier, got {other:?}")),
         }
 
         let plane = Plane::xy();
@@ -506,7 +507,7 @@ mod tests {
         let witness = recognize_surface(&surface);
         let (carrier, map) = match witness {
             CanonicalCarrierWitness::ExactCanonical { carrier, map } => (carrier, map),
-            other => panic!("expected ExactCanonical, got {other:?}"),
+            other => return Err(format!("expected ExactCanonical, got {other:?}")),
         };
         assert_eq!(
             map,
@@ -517,18 +518,19 @@ mod tests {
         );
         match carrier {
             CanonicalCarrier::Surface(CanonicalSurface::Plane(got)) => assert_eq!(got, plane),
-            other => panic!("expected a Plane carrier, got {other:?}"),
+            other => return Err(format!("expected a Plane carrier, got {other:?}")),
         }
+        Ok(())
     }
 
     #[test]
-    fn recognize_extruded_line_is_plane() {
+    fn recognize_extruded_line_is_plane() -> TestResult {
         let surface = Surface::ExtrudedCurve(ExtrudedCurve::by_extrusion(
             Curve::Line(Line(Point3::new(0.0, 0.0, 0.0), Point3::new(2.0, 0.0, 0.0))),
             Vector3::unit_z(),
         ));
         let witness = recognize_surface(&surface);
-        let (carrier, map) = derived_parts(witness, ConstructionWitness::Extruded);
+        let (carrier, map) = derived_parts(witness, ConstructionWitness::Extruded)?;
         assert_eq!(
             map,
             CanonicalParamMap::Surface {
@@ -537,7 +539,7 @@ mod tests {
             }
         );
         let CanonicalCarrier::Surface(CanonicalSurface::Plane(plane)) = carrier else {
-            panic!("expected a Plane carrier");
+            return Err("expected a Plane carrier".into());
         };
         let max_deviation = max_map_deviation(
             &surface,
@@ -545,26 +547,27 @@ mod tests {
             &map,
             (0.0, 1.0),
             (0.0, 1.0),
-        );
+        )?;
         println!("extruded line -> plane: max sampled deviation {max_deviation}");
         assert!(max_deviation <= 64.0 * TOLERANCE);
+        Ok(())
     }
 
     #[test]
-    fn recognize_extruded_circle_is_cylinder() {
+    fn recognize_extruded_circle_is_cylinder() -> TestResult {
         let surface = Surface::ExtrudedCurve(ExtrudedCurve::by_extrusion(
             Curve::Circle(placed_circle(Point3::new(1.0, 2.0, 0.0), 3.0)),
             Vector3::new(0.0, 0.0, 5.0),
         ));
         let witness = recognize_surface(&surface);
-        let (carrier, map) = derived_parts(witness, ConstructionWitness::Extruded);
+        let (carrier, map) = derived_parts(witness, ConstructionWitness::Extruded)?;
         let CanonicalCarrier::Surface(CanonicalSurface::Cylinder(cylinder)) = carrier else {
-            panic!("expected a Cylinder carrier");
+            return Err("expected a Cylinder carrier".into());
         };
         assert_eq!(cylinder.center(), Point3::new(1.0, 2.0, 0.0));
         assert_eq!(cylinder.radius(), 3.0);
         let CanonicalParamMap::Surface { u: _, v } = map else {
-            panic!("a surface witness must carry a two-armed parameter map");
+            return Err("a surface witness must carry a two-armed parameter map".into());
         };
         assert_eq!(v.apply_f64(1.0), 5.0);
         let max_deviation = max_map_deviation(
@@ -573,9 +576,10 @@ mod tests {
             &map,
             (0.0, TAU),
             (0.0, 1.0),
-        );
+        )?;
         println!("extruded circle -> cylinder: max sampled deviation {max_deviation}");
         assert!(max_deviation <= 64.0 * TOLERANCE);
+        Ok(())
     }
 
     #[test]
@@ -609,20 +613,20 @@ mod tests {
     }
 
     #[test]
-    fn recognize_processor_places_the_inner_carrier() {
+    fn recognize_processor_places_the_inner_carrier() -> TestResult {
         let translation = Matrix4::from_translation(Vector3::new(1.0, 2.0, 3.0));
         let surface = Surface::Processor(Processor::with_transform(
             Box::new(Surface::Plane(Plane::xy())),
             translation,
         ));
         let witness = recognize_surface(&surface);
-        let (carrier, map) = derived_parts(witness, ConstructionWitness::Placed);
+        let (carrier, map) = derived_parts(witness, ConstructionWitness::Placed)?;
         let CanonicalCarrier::Surface(CanonicalSurface::Placed(placed)) = carrier else {
-            panic!("expected a Placed carrier");
+            return Err("expected a Placed carrier".into());
         };
         assert_eq!(*placed.transform(), translation);
         let CanonicalSurface::Plane(inner) = &**placed.entity() else {
-            panic!("the placed inner carrier must be a plane");
+            return Err("the placed inner carrier must be a plane".into());
         };
         assert_eq!(*inner, Plane::xy());
         assert_eq!(
@@ -642,8 +646,9 @@ mod tests {
             &map,
             (0.0, 1.0),
             (0.0, 1.0),
-        );
+        )?;
         println!("processor placed plane: max sampled deviation {max_deviation}");
         assert!(max_deviation <= 64.0 * TOLERANCE);
+        Ok(())
     }
 }

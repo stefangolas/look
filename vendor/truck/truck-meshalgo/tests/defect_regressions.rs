@@ -174,7 +174,7 @@ fn quo_euclidean_closure_001_partial_gap_stays_open() {
     match &mesh {
         None => {}
         Some(poly) => assert!(
-            poly.positions().len() == 0,
+            poly.positions().is_empty(),
             "an open quarter arc must not be closed into a material patch"
         ),
     }
@@ -195,7 +195,7 @@ fn dom_artificial_closure_001_lone_open_piece_is_not_closed_against_range_edge()
     match &mesh {
         None => {}
         Some(poly) => assert!(
-            poly.positions().len() == 0,
+            poly.positions().is_empty(),
             "the open piece must not be closed against the range edge"
         ),
     }

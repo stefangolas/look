@@ -1239,8 +1239,8 @@ fi
 # Whole-tree at HEAD (same rationale as GATE-4): counts may only move down;
 # lower these constants explicitly when debt is removed.
 # ---------------------------------------------------------------------------
-EXPECT_CEILING=1145
-ALLOW_CEILING=196
+EXPECT_CEILING=1108
+ALLOW_CEILING=191
 
 expect_count=$( { git grep -oh '\.expect(' HEAD -- \
     'vendor/truck/*/src/*.rs' 'truck123d/src/*.rs' 2>/dev/null || true; } | wc -l | tr -d ' ')

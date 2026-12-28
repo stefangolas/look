@@ -414,7 +414,6 @@ pub trait LatticeMeshableShape<S, C> {
     /// [`Self::robust_triangulation_with_schema_outcome`] unchanged. `look`,
     /// the composition layer that can name the concrete STEP representation,
     /// is the only expected caller of this form.
-    #[allow(clippy::too_many_arguments)]
     fn robust_triangulation_with_cylinder_outcome(
         &self,
         tol: f64,
@@ -441,7 +440,6 @@ pub trait LatticeMeshableShape<S, C> {
     /// surface-agnostic, so the cone route reads its complete source circles
     /// through the same readers the cylinder route does; what differs is what
     /// each cell then requires of the circle it was handed.
-    #[allow(clippy::too_many_arguments)]
     fn robust_triangulation_with_cone_outcome(
         &self,
         tol: f64,
@@ -469,7 +467,6 @@ pub trait LatticeMeshableShape<S, C> {
     /// through the same two curve readers the cylinder and cone routes do;
     /// what differs is what the cell then requires of the circle it was
     /// handed — on-torus membership and `Z²` winding.
-    #[allow(clippy::too_many_arguments)]
     fn robust_triangulation_with_torus_outcome(
         &self,
         tol: f64,

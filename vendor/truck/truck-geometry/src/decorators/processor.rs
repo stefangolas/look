@@ -292,9 +292,10 @@ where
             true => self.entity.normal(u, v),
             false => -self.entity.normal(v, u),
         };
-        let n = transtrans
-            .inverse_transform_vector(n)
-            .expect("invalid transform");
+        let n = match transtrans.inverse_transform_vector(n) {
+            Some(n) => n,
+            None => panic!("invalid transform"),
+        };
         (n / self.transform.determinant()).normalize()
     }
 }
@@ -374,9 +375,10 @@ where
                 self.get_curve_parameter(range.0),
             ),
         };
-        let (_, k, _) = a
-            .iwasawa_decomposition()
-            .expect("transform matrix must be invertible!");
+        let (_, k, _) = match a.iwasawa_decomposition() {
+            Some(decomp) => decomp,
+            None => panic!("transform matrix must be invertible!"),
+        };
         let n = f64::abs(k[0][0])
             .max(f64::abs(k[1][1]))
             .max(f64::abs(k[2][2]));
@@ -408,9 +410,10 @@ where
                 self.get_curve_parameter(range.0),
             ),
         };
-        let (_, k, _) = a
-            .iwasawa_decomposition()
-            .expect("transform matrix must be invertible!");
+        let (_, k, _) = match a.iwasawa_decomposition() {
+            Some(decomp) => decomp,
+            None => panic!("transform matrix must be invertible!"),
+        };
         let n = f64::abs(k[0][0])
             .max(f64::abs(k[1][1]))
             .max(f64::abs(k[2][2]))
@@ -440,9 +443,10 @@ impl<S: ParameterDivision2D> ParameterDivision2D for Processor<S, Matrix3> {
             true => range,
             false => (range.1, range.0),
         };
-        let (_, k, _) = a
-            .iwasawa_decomposition()
-            .expect("transform matrix must be invertible!");
+        let (_, k, _) = match a.iwasawa_decomposition() {
+            Some(decomp) => decomp,
+            None => panic!("transform matrix must be invertible!"),
+        };
         let n = f64::abs(k[0][0])
             .max(f64::abs(k[1][1]))
             .max(f64::abs(k[2][2]));
@@ -465,9 +469,10 @@ impl<S: ParameterDivision2D> ParameterDivision2D for Processor<S, Matrix4> {
             true => range,
             false => (range.1, range.0),
         };
-        let (_, k, _) = a
-            .iwasawa_decomposition()
-            .expect("transform matrix must be invertible!");
+        let (_, k, _) = match a.iwasawa_decomposition() {
+            Some(decomp) => decomp,
+            None => panic!("transform matrix must be invertible!"),
+        };
         let n = f64::abs(k[0][0])
             .max(f64::abs(k[1][1]))
             .max(f64::abs(k[2][2]))
