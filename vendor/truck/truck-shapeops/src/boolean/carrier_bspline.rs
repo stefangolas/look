@@ -1386,6 +1386,26 @@ struct VerifiedRoot {
     center: [f64; 3],
 }
 
+/// Two Krawczyk-verified roots on the same fixed-parameter slice represent the
+/// same mathematical zero whenever either lies inside the other's certified
+/// uniqueness box (preventing 1-ULP Newton stopping differences from emitting
+/// overlapping duplicate charts and `GraphCell`s).
+fn same_verified_root(a: &VerifiedRoot, b: &VerifiedRoot) -> bool {
+    if a.chart.existence().center() == b.chart.existence().center() {
+        return true;
+    }
+    if a.fixed != b.fixed || a.fixed_value != b.fixed_value {
+        return false;
+    }
+    let in_box = |box_root: &VerifiedRoot, point_root: &VerifiedRoot| {
+        (0..3).all(|slot| {
+            let c = point_root.center[slot].clamp(0.0, 1.0);
+            box_root.variables[slot][0] <= c && c <= box_root.variables[slot][1]
+        })
+    };
+    in_box(a, b) || in_box(b, a)
+}
+
 /// The interval `3 x 4` Jacobian and residual of the pair at one parameter box.
 fn interval_jacobian(
     left: &RationalPatch,
@@ -2189,10 +2209,9 @@ fn certify_intersection_with(
                         );
                         if let Some(verified) = verified_root {
                             certify_profile::add(&certify_profile::VERIFIED, 1);
-                            let duplicate = accepted.iter().any(|root| {
-                                root.chart.existence().center()
-                                    == verified.chart.existence().center()
-                            });
+                            let duplicate = accepted
+                                .iter()
+                                .any(|root| same_verified_root(root, &verified));
                             if !duplicate {
                                 certify_profile::add(&certify_profile::ACCEPTED, 1);
                                 accepted.push(verified);
@@ -3025,5 +3044,53 @@ mod tests {
 
         let verdict = certify_intersection(&low, &high).expect("separated pair is decided");
         assert!(verdict.is_empty());
+    }
+
+    #[test]
+    fn certify_intersection_deduplicates_ulp_converged_roots_inside_uniqueness_box() {
+        let mut l0 = [
+            [0.0, 0.4, 0.0],
+            [0.3, 0.33, 0.04],
+            [0.66, 0.22, 0.07],
+            [1.0, 0.1, 0.1],
+        ];
+        let mut l1 = l0.map(|p| [p[0], p[1] + 0.3, p[2] + 0.9]);
+        let mut r0 = [
+            [0.95, 0.05, 0.0],
+            [0.98, 0.22, 0.02],
+            [1.02, 0.39, 0.04],
+            [1.05, 0.55, 0.05],
+        ];
+        let mut r1 = r0.map(|p| [p[0], p[1] + 0.05, p[2] + 0.95]);
+        let patch = |row0: &[[f64; 3]; 4], row1: &[[f64; 3]; 4]| {
+            let mut pts = Vec::with_capacity(8);
+            pts.extend_from_slice(row0);
+            pts.extend_from_slice(row1);
+            RationalPatch::new(pts, vec![1.0; 8], 3, 1)
+                .unwrap_or_else(|e| panic!("cubic-linear patch admits: {e:?}"))
+        };
+        let left = patch(&l0, &l1);
+        let right = patch(&r0, &r1);
+        let chain = certify_intersection_with(&left, &right, true, true)
+            .unwrap_or_else(|e| panic!("curved crossing certifies: {e:?}"));
+        assert_eq!(chain.len(), 1, "one unique zero on u=1, not ULP duplicates");
+        assert_eq!(chain.graph_cell_count(), 1);
+        for cell in chain.cells() {
+            crate::boolean::cert_check::check_graph_cell(cell)
+                .unwrap_or_else(|e| panic!("unique graph cell passes check_graph: {e:?}"));
+        }
+
+        // Mirror Y and reverse both u and s directions (matching +-Y loft band symmetry).
+        l0.reverse();
+        l1.reverse();
+        r0.reverse();
+        r1.reverse();
+        let mirror_row = |row: &[[f64; 3]; 4]| row.map(|p| [p[0], -p[1], p[2]]);
+        let left_m = patch(&mirror_row(&l0), &mirror_row(&l1));
+        let right_m = patch(&mirror_row(&r0), &mirror_row(&r1));
+        let chain_m = certify_intersection_with(&left_m, &right_m, true, true)
+            .unwrap_or_else(|e| panic!("mirrored curved crossing certifies: {e:?}"));
+        assert_eq!(chain_m.len(), chain.len());
+        assert_eq!(chain_m.graph_cell_count(), chain.graph_cell_count());
     }
 }
