@@ -1,41 +1,7 @@
-// H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
-// These tests assert on hand-built dyadic fixtures; the unwraps cannot fire.
-#![allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
-
 use super::*;
 
-trait TestExpect<T> {
-    #[track_caller]
-    fn must(self, msg: &str) -> T;
-}
-
-impl<T> TestExpect<T> for Option<T> {
-    #[track_caller]
-    fn must(self, msg: &str) -> T {
-        match self {
-            Some(v) => v,
-            None => panic!("{msg}"),
-        }
-    }
-}
-
-impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-    #[track_caller]
-    fn must(self, msg: &str) -> T {
-        match self {
-            Ok(v) => v,
-            Err(err) => panic!("{msg}: {err:?}"),
-        }
-    }
-}
-
 #[test]
-fn chunked_chord_ratio_equals_the_scan() {
+fn chunked_chord_ratio_equals_the_scan() -> Result<(), String> {
     let mut state = 0x51ed_270b_27a4_f1c3u64;
     let mut next = || {
         state ^= state << 13;
@@ -45,7 +11,11 @@ fn chunked_chord_ratio_equals_the_scan() {
     };
     for case in 0..200 {
         let m = 65 + (next() * 600.0) as usize;
-        let scale = [1.0, 300.0, 1.0e-3][case % 3];
+        let scale = match case % 3 {
+            0 => 1.0,
+            1 => 300.0,
+            _ => 1.0e-3, // H-3: synthetic test scale
+        };
         let anchored: Vec<[f64; 2]> = (0..m)
             .map(|k| {
                 let t = k as f64 / m as f64;
@@ -88,19 +58,21 @@ fn chunked_chord_ratio_equals_the_scan() {
                 .collect(),
         };
         for bound in [INTERIOR_RETRACE_RATIO, f64::INFINITY, 0.0] {
+            let expected = scan_chord_ratio_up_to(&candidate, &anchored, bound)
+                .ok_or_else(|| String::from("a positive segment"))?
+                .map(f64::to_bits);
             assert_eq!(
                 chunked_chord_ratio_up_to(&candidate, &anchored, bound).map(f64::to_bits),
-                scan_chord_ratio_up_to(&candidate, &anchored, bound)
-                    .must("a positive segment")
-                    .map(f64::to_bits),
+                expected,
                 "case {case} bound {bound}"
             );
         }
     }
+    Ok(())
 }
 
 #[test]
-fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {
+fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() -> Result<(), String> {
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     let mut next = || {
         state ^= state << 13;
@@ -112,7 +84,12 @@ fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {
     for case in 0..3000 {
         let n = 1 + (next() * 12.0) as usize;
         let m = 1 + (next() * 12.0) as usize;
-        let noise = [0.0, 1.0e-4, 1.0e-2, 0.3][case % 4];
+        let noise = match case % 4 {
+            0 => 0.0,
+            1 => 1.0e-4, // H-3: synthetic test noise
+            2 => 1.0e-2, // H-3: synthetic test noise
+            _ => 0.3,
+        };
         let base: Vec<[f64; 2]> = (0..m)
             .map(|k| [k as f64 / m as f64, (k as f64 * 0.7).sin() * 0.1])
             .collect();
@@ -121,15 +98,15 @@ fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {
             // degenerate: every segment zero length
             anchored = vec![[0.5, 0.5]; m.max(2)];
         }
-        let candidate: Vec<[f64; 2]> = (0..n)
-            .map(|_| {
-                let k = (next() * m as f64) as usize % m;
-                [
-                    base[k][0] + noise * (next() - 0.5),
-                    base[k][1] + noise * (next() - 0.5),
-                ]
-            })
-            .collect();
+        let mut candidate = Vec::with_capacity(n);
+        for _ in 0..n {
+            let k = (next() * m as f64) as usize % m;
+            let &bk = base.get(k).ok_or_else(|| String::from("base[k]"))?;
+            candidate.push([
+                bk[0] + noise * (next() - 0.5),
+                bk[1] + noise * (next() - 0.5),
+            ]);
+        }
         let full = chord_ratio(&candidate, &anchored);
         let bounded = chord_ratio_up_to(&candidate, &anchored, bound);
         match (full, bounded) {
@@ -139,9 +116,10 @@ fn bounded_chord_ratio_decides_and_reports_as_the_full_ratio() {
                 assert_eq!(full.to_bits(), ratio.to_bits());
             }
             (Some(full), Some(Err(()))) => assert!(full > bound),
-            other => panic!("case {case}: {other:?}"),
+            other => return Err(format!("case {case}: {other:?}")),
         }
     }
+    Ok(())
 }
 use crate::boolean::float_march::MarchPoint;
 use crate::boolean::nary::carrier_bspline::RationalPatch;
@@ -156,7 +134,7 @@ use truck_meshalgo::prelude::StructuredMesh;
 
 use super::super::float_trace::{EdgeFaceSeed, SeedId};
 
-fn rational_net() -> super::super::nary::RationalNet {
+fn rational_net() -> Result<super::super::nary::RationalNet, String> {
     super::super::nary::RationalNet::from_parts(
         2,
         1,
@@ -173,35 +151,38 @@ fn rational_net() -> super::super::nary::RationalNet {
         vec![1.0; 6],
         vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
     )
-    .must("the synthetic net is well formed")
+    .ok_or_else(|| String::from("the synthetic net is well formed"))
 }
 
 #[test]
-fn conversion_evaluates_identically_on_a_grid() {
-    let net = rational_net();
-    let surface = net_surface(&net).must("the net converts");
+fn conversion_evaluates_identically_on_a_grid() -> Result<(), String> {
+    let net = rational_net()?;
+    let surface = net_surface(&net).map_err(|err| format!("the net converts: {err}"))?;
     let patch = RationalPatch::new(
         net.points().to_vec(),
         net.weights().to_vec(),
         net.degrees().0,
         net.degrees().1,
     )
-    .must("the rational patch admits");
+    .map_err(|err| format!("the rational patch admits: {err:?}"))?;
     for i in 0..=8 {
         for j in 0..=8 {
             let u = i as f64 / 8.0;
             let v = j as f64 / 8.0;
             let a = surface.subs(u, v);
-            let b = patch.eval(u, v).must("the patch evaluates");
+            let b = patch
+                .eval(u, v)
+                .map_err(|err| format!("the patch evaluates: {err:?}"))?;
             let scale = 1.0 + a.x.abs() + a.y.abs() + a.z.abs();
             assert!((a.x - b[0]).abs() <= 1.0e-12 * scale);
             assert!((a.y - b[1]).abs() <= 1.0e-12 * scale);
             assert!((a.z - b[2]).abs() <= 1.0e-12 * scale);
         }
     }
+    Ok(())
 }
 
-fn cube_boundary() -> LeafBoundary {
+fn cube_boundary() -> Result<LeafBoundary, String> {
     let vertices = vec![
         [0.0, 0.0, 0.0],
         [1.0, 0.0, 0.0],
@@ -227,20 +208,20 @@ fn cube_boundary() -> LeafBoundary {
             .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
             .collect(),
     )
-    .must("the cube is closed and oriented")
+    .ok_or_else(|| String::from("the cube is closed and oriented"))
 }
 
 #[test]
-fn a_float_leaf_is_never_certified() {
-    let leaf = LeafSolid::from_boundary(0, cube_boundary());
+fn a_float_leaf_is_never_certified() -> Result<(), String> {
+    let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
     let arcs = vec![ArcDraft {
         run: 0,
         preimages: Vec::new(),
         vertices: vec![[0.5, 0.0], [0.5, 1.0]],
         tube_radius: POINT_TOL,
     }];
-    let certificate =
-        assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).must("the float DCEL assembles");
+    let certificate = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs)
+        .map_err(|err| format!("the float DCEL assembles: {err:?}"))?;
     let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[], &[]);
     assert!(!cells.is_empty(), "the float arrangement lifts faces");
     let bounded = certificate
@@ -259,6 +240,7 @@ fn a_float_leaf_is_never_certified() {
             .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
         "no float-derived leaf is ever certified"
     );
+    Ok(())
 }
 
 fn unit_surface() -> NurbsSurface<Vector4> {
@@ -321,8 +303,8 @@ fn a_fallback_arc_with_no_ids_survives_dedup() {
 
 /// A fallback arc end on an authored edge with no seed names that edge.
 #[test]
-fn a_fallback_end_without_a_seed_names_its_authored_edge() {
-    let leaf = LeafSolid::from_boundary(0, cube_boundary());
+fn a_fallback_end_without_a_seed_names_its_authored_edge() -> Result<(), String> {
+    let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
     let tau_in = Policy::default_construction().tau_in;
     let edge = fallback_end_edge_without_seed(
         &leaf,
@@ -369,11 +351,12 @@ fn a_fallback_end_without_a_seed_names_its_authored_edge() {
         None,
         "a seed on the authored edge supplies the shared identity"
     );
+    Ok(())
 }
 
 /// A chart-seeded march lies on both surfaces within `tau_in`.
 #[test]
-fn a_chart_seeded_arc_lies_on_both_surfaces() {
+fn a_chart_seeded_arc_lies_on_both_surfaces() -> Result<(), String> {
     let left = unit_surface();
     let right = vertical_surface();
     let tau_in = Policy::default_construction().tau_in;
@@ -395,7 +378,7 @@ fn a_chart_seeded_arc_lies_on_both_surfaces() {
         Some(&unit_trim),
         tau_in,
     )
-    .must("the seed lies on the transversal intersection");
+    .map_err(|err| format!("the seed lies on the transversal intersection: {err:?}"))?;
     assert!(arc.left.len() >= 2 && arc.right.len() >= 2);
     for (uv_left, uv_right) in arc.left.iter().zip(arc.right.iter()) {
         let a = left.subs(uv_left[0], uv_left[1]);
@@ -406,6 +389,7 @@ fn a_chart_seeded_arc_lies_on_both_surfaces() {
             "the marched point is off the intersection: {gap:e}"
         );
     }
+    Ok(())
 }
 
 /// A non-converging seed is a typed residual, not a dropped arc.
@@ -437,7 +421,7 @@ fn a_non_converging_seed_is_a_typed_residual() {
 /// Two charts of one chain that lie on separate arcs each seed a march; a
 /// chart already covered by an emitted arc does not march again.
 #[test]
-fn a_two_chart_chain_emits_two_separate_arcs() {
+fn a_two_chart_chain_emits_two_separate_arcs() -> Result<(), String> {
     let left = unit_surface();
     let right = vertical_surface();
     let tau_in = Policy::default_construction().tau_in;
@@ -456,9 +440,9 @@ fn a_two_chart_chain_emits_two_separate_arcs() {
         holes: Vec::new(),
     };
     let chain = certified_chain(vec![
-        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
-        graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.0, 0.1]]),
-    ]);
+        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]])?,
+        graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.0, 0.1]])?,
+    ])?;
     let mut residuals = Vec::new();
     let arcs = certified_arcs(
         &chain,
@@ -475,11 +459,12 @@ fn a_two_chart_chain_emits_two_separate_arcs() {
         "two charts on separate arcs emit two arcs: {residuals:?}"
     );
     assert!(residuals.is_empty(), "no arc was truncated: {residuals:?}");
+    Ok(())
 }
 
 /// A half that stops at `StepFloor` is a typed residual and emits no arc.
 #[test]
-fn a_step_floor_stop_emits_no_arc_and_records_the_residual() {
+fn a_step_floor_stop_emits_no_arc_and_records_the_residual() -> Result<(), String> {
     let point = MarchPoint {
         uv0: [0.5, 0.25], // H-3: synthetic marched point
         uv1: [0.25, 0.0], // H-3: synthetic marched point
@@ -504,7 +489,16 @@ fn a_step_floor_stop_emits_no_arc_and_records_the_residual() {
             assert_eq!(stop, "step_floor");
             assert!((length - 0.1).abs() <= f64::EPSILON);
         }
-        _ => panic!("a StepFloor half must be a typed residual, not an arc"),
+        Err(err) => {
+            return Err(format!(
+                "a StepFloor half must be a typed residual, not an arc: {err:?}"
+            ));
+        }
+        Ok(_) => {
+            return Err(String::from(
+                "a StepFloor half must be a typed residual, not an arc",
+            ));
+        }
     }
 
     let left = unit_surface();
@@ -515,7 +509,7 @@ fn a_step_floor_stop_emits_no_arc_and_records_the_residual() {
         0,
         [0.4, 0.6],
         [[0.1, 0.2], [0.1, 0.2], [0.3, 0.4]],
-    )]);
+    )?])?;
     let mut residuals = Vec::new();
     let arcs = certified_arcs(&chain, &left, &right, None, None, tau_in, &mut residuals);
     assert!(arcs.is_empty(), "a non-converging chain emits no arc");
@@ -524,13 +518,17 @@ fn a_step_floor_stop_emits_no_arc_and_records_the_residual() {
         1,
         "the empty chain records one March residual: {residuals:?}"
     );
-    assert!(residuals[0].contains("no marchable chart"));
+    let r0 = residuals
+        .first()
+        .ok_or_else(|| String::from("residuals[0]"))?;
+    assert!(r0.contains("no marchable chart"));
+    Ok(())
 }
 
 /// A failed chart whose centre no emitted arc covers is a March residual;
 /// a failed chart that a later arc covers is only a witness count.
 #[test]
-fn a_failed_chart_far_from_every_emitted_arc_is_a_residual() {
+fn a_failed_chart_far_from_every_emitted_arc_is_a_residual() -> Result<(), String> {
     let left = unit_surface();
     let right = vertical_surface();
     let tau_in = Policy::default_construction().tau_in;
@@ -548,10 +546,10 @@ fn a_failed_chart_far_from_every_emitted_arc_is_a_residual() {
         holes: Vec::new(),
     };
     let chain = certified_chain(vec![
-        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]]),
+        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.1]])?,
         // The second chart's partner seed is 0.5 off the intersection.
-        graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.45, 0.55]]),
-    ]);
+        graph_cell(1, 0, [0.4, 0.6], [[0.7, 0.8], [0.7, 0.8], [0.45, 0.55]])?,
+    ])?;
     let mut residuals = Vec::new();
     let arcs = certified_arcs(
         &chain,
@@ -568,16 +566,20 @@ fn a_failed_chart_far_from_every_emitted_arc_is_a_residual() {
         1,
         "the failed chart far from the arc records one residual: {residuals:?}"
     );
+    let r0 = residuals
+        .first()
+        .ok_or_else(|| String::from("residuals[0]"))?;
     assert!(
-        residuals[0].contains("chart 1"),
+        r0.contains("chart 1"),
         "the residual carries the failed chart's detail: {residuals:?}"
     );
+    Ok(())
 }
 
 /// Coverage is measured to the marched curve, not only to its vertices, so
 /// a chart midway along a long segment emits no second arc.
 #[test]
-fn a_chart_midway_along_a_marched_segment_is_covered() {
+fn a_chart_midway_along_a_marched_segment_is_covered() -> Result<(), String> {
     let left = unit_surface();
     let right = vertical_surface();
     let tau_in = 1.0e-3; // H-3: below the marched point spacing
@@ -591,15 +593,15 @@ fn a_chart_midway_along_a_marched_segment_is_covered() {
         holes: Vec::new(),
     };
     let chain = certified_chain(vec![
-        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.001]]),
+        graph_cell(0, 0, [0.4, 0.6], [[0.2, 0.3], [0.2, 0.3], [0.0, 0.001]])?,
         // Midway between two marched vertices (0.50 and 0.55), on the arc.
         graph_cell(
             1,
             0,
             [0.4, 0.6],
             [[0.525, 0.535], [0.525, 0.535], [0.0, 0.001]],
-        ),
-    ]);
+        )?,
+    ])?;
     let mut residuals = Vec::new();
     let arcs = certified_arcs(
         &chain,
@@ -619,19 +621,20 @@ fn a_chart_midway_along_a_marched_segment_is_covered() {
         residuals.is_empty(),
         "no residual is recorded: {residuals:?}"
     );
+    Ok(())
 }
 
 #[test]
-fn a_tolerance_joined_vertex_is_float_decided() {
-    let leaf = LeafSolid::from_boundary(0, cube_boundary());
+fn a_tolerance_joined_vertex_is_float_decided() -> Result<(), String> {
+    let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
     let arcs = vec![ArcDraft {
         run: 0,
         preimages: Vec::new(),
         vertices: vec![[0.5, 0.0], [0.5, 1.0]],
         tube_radius: POINT_TOL,
     }];
-    let certificate =
-        assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).must("the float DCEL assembles");
+    let certificate = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs)
+        .map_err(|err| format!("the float DCEL assembles: {err:?}"))?;
     // The certified override names the run certified, but the run carries a
     // tolerance join: every leaf touching it must be FloatDecided.
     let cells = lift_float_leaves(&certificate, &leaf, FaceRef::new(0, 0), &[0], &[0]);
@@ -642,19 +645,20 @@ fn a_tolerance_joined_vertex_is_float_decided() {
             .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
         "a tolerance-joined certified run makes the leaf FloatDecided"
     );
+    Ok(())
 }
 
 #[test]
-fn a_bridge_to_a_joined_vertex_is_float_decided() {
-    let leaf = LeafSolid::from_boundary(0, cube_boundary());
+fn a_bridge_to_a_joined_vertex_is_float_decided() -> Result<(), String> {
+    let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
     let arcs = vec![ArcDraft {
         run: 0,
         preimages: Vec::new(),
         vertices: vec![[0.5, 0.05], [0.5, 0.95]],
         tube_radius: 0.1,
     }];
-    let certificate =
-        assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs).must("the float DCEL assembles");
+    let certificate = assemble_float([[0.0, 0.0], [1.0, 1.0]], arcs)
+        .map_err(|err| format!("the float DCEL assembles: {err:?}"))?;
     // The DCEL bridges both interior ends to the boundary. Those bridge
     // edges are not original face-boundary edges, so a leaf bounded by one
     // is never certified even though the run itself is certified.
@@ -666,15 +670,16 @@ fn a_bridge_to_a_joined_vertex_is_float_decided() {
             .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
         "a bridged tolerance vertex makes the leaf FloatDecided"
     );
+    Ok(())
 }
 
 #[test]
-fn no_intersection_yields_no_curve() {
+fn no_intersection_yields_no_curve() -> Result<(), String> {
     let left = quad_surface(
-        &LeafSolid::from_boundary(0, cube_boundary()),
+        &LeafSolid::from_boundary(0, cube_boundary()?),
         FaceRef::new(0, 1),
     )
-    .must("the top face converts");
+    .map_err(|err| format!("the top face converts: {err}"))?;
     let vertices = vec![
         [0.0, 0.0, 3.0],
         [1.0, 0.0, 3.0],
@@ -710,34 +715,38 @@ fn no_intersection_yields_no_curve() {
     let right_mesh = StructuredMesh::from_surface(&right, right_range, 0.05).destruct();
     assert!(intersection_curves(left, &left_mesh, right, &right_mesh)
         .is_none_or(|curves| curves.is_empty()));
+    Ok(())
 }
 
 #[test]
-fn an_end_farther_than_tau_in_is_a_residual() {
-    let residual = clip_and_join(
+fn an_end_farther_than_tau_in_is_a_residual() -> Result<(), String> {
+    let Err(residual) = clip_and_join(
         &[[0.5, 0.5], [0.5, 0.8]],
         Policy::default_construction().tau_in,
         (FaceRef::new(0, 0), FaceRef::new(1, 0)),
         &unit_surface(),
-    )
-    .expect_err("an interior end is not joined");
+    ) else {
+        return Err(String::from("an interior end is not joined"));
+    };
     assert_eq!(residual.kind, FloatResidualKind::FarEnd);
     assert!(residual.distance.unwrap_or(0.0) > 0.1);
+    Ok(())
 }
 
 #[test]
-fn an_end_within_tau_in_is_joined_and_recorded() {
+fn an_end_within_tau_in_is_joined_and_recorded() -> Result<(), String> {
     let joined = clip_and_join(
         &[[0.5, 0.0], [0.5, 0.98]],
         Policy::default_construction().tau_in,
         (FaceRef::new(0, 0), FaceRef::new(1, 0)),
         &unit_surface(),
     )
-    .must("the curve clips")
-    .must("the curve survives");
+    .map_err(|err| format!("the curve clips: {err:?}"))?
+    .ok_or_else(|| String::from("the curve survives"))?;
     assert!(joined.joined);
     assert!(joined.joined_distance > 0.0);
     assert_eq!(joined.polyline.last().copied(), Some([0.5, 1.0]));
+    Ok(())
 }
 
 fn corner_seed(
@@ -880,7 +889,7 @@ fn seeds_of_one_vertex_on_one_face_are_left_to_the_corner_rule() {
 }
 
 #[test]
-fn an_arc_point_rounded_just_past_the_square_lands_on_it() {
+fn an_arc_point_rounded_just_past_the_square_lands_on_it() -> Result<(), String> {
     // corner_fl m009 arc 0 on face 2:6 ends at v = 1 + 1e-9.
     let mut out = BTreeMap::new();
     out.insert(
@@ -892,10 +901,15 @@ fn an_arc_point_rounded_just_past_the_square_lands_on_it() {
         )],
     );
     clamp_arc_points_onto_square(&mut out);
-    let points = &out[&(2, 6)][0].points;
-    assert_eq!(points[1], [0.3905, 1.0]);
+    let points = &out
+        .get(&(2, 6))
+        .and_then(|arcs| arcs.first())
+        .ok_or_else(|| String::from("out[&(2, 6)][0]"))?
+        .points;
+    assert_eq!(points.get(1).copied(), Some([0.3905, 1.0]));
     // A real overshoot (2e-7 > 1e-8) is not rounding and stays outside.
-    assert_eq!(points[2], [-2.0e-7, 0.5]);
+    assert_eq!(points.get(2).copied(), Some([-2.0e-7, 0.5]));
+    Ok(())
 }
 
 fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
@@ -911,7 +925,7 @@ fn run_arc(points: Vec<[f64; 2]>, ids: Vec<u64>, origin: usize) -> FaceArc {
 }
 
 #[test]
-fn a_run_two_arcs_share_on_one_face_is_cut_from_the_later() {
+fn a_run_two_arcs_share_on_one_face_is_cut_from_the_later() -> Result<(), String> {
     // Arc 0 runs P..Q; arc 1 runs from R through P and Q on to S along
     // the same line with its own interior points (corner_fl m015 face
     // 1:56, arcs 633 and 835).
@@ -925,14 +939,23 @@ fn a_run_two_arcs_share_on_one_face_is_cut_from_the_later() {
     let mut out = BTreeMap::new();
     out.insert((1usize, 56u32), vec![first.clone(), second]);
     drop_coincident_runs(&mut out);
-    let arcs = &out[&(1, 56)];
+    let arcs = out
+        .get(&(1, 56))
+        .ok_or_else(|| String::from("out[&(1, 56)]"))?;
     assert_eq!(arcs.len(), 3);
-    assert_eq!(arcs[0].ids, first.ids);
-    assert_eq!(arcs[1].ids, vec![r, p]);
-    assert_eq!(arcs[2].ids, vec![q, s]);
+    assert_eq!(arcs.first().map(|a| &a.ids), Some(&first.ids));
+    assert_eq!(
+        arcs.get(1).map(|a| a.ids.as_slice()),
+        Some([r, p].as_slice())
+    );
+    assert_eq!(
+        arcs.get(2).map(|a| a.ids.as_slice()),
+        Some([q, s].as_slice())
+    );
+    Ok(())
 }
 
-fn test_box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+fn test_box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
     let corners = [
         [lo[0], lo[1], lo[2]],
         [hi[0], lo[1], lo[2]],
@@ -958,27 +981,28 @@ fn test_box_leaf(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
             .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
             .collect(),
     )
-    .must("the synthetic box is closed and oriented");
-    LeafSolid::from_boundary(leaf as u64, boundary)
+    .ok_or_else(|| String::from("the synthetic box is closed and oriented"))?;
+    Ok(LeafSolid::from_boundary(leaf as u64, boundary))
 }
 
 #[test]
-fn faces_of_two_leaves_on_one_plane_are_tagged_coplanar() {
+fn faces_of_two_leaves_on_one_plane_are_tagged_coplanar() -> Result<(), String> {
     // Box 1 sits on box 0's top: its bottom face (0) lies in box 0's top
     // plane (face 1), back to back. Box 2 floats 1e-3 above with its own
     // extents (no shared side planes): no tag.
     let leaves = vec![
-        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-        test_box_leaf(1, [0.2, 0.2, 1.0], [0.8, 0.8, 2.0]),
-        test_box_leaf(2, [0.3, 0.3, 1.001], [0.7, 0.7, 2.5]),
+        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+        test_box_leaf(1, [0.2, 0.2, 1.0], [0.8, 0.8, 2.0])?,
+        test_box_leaf(2, [0.3, 0.3, 1.001], [0.7, 0.7, 2.5])?,
     ];
     let tags = coplanar_face_pairs(&leaves);
     assert!(tags.contains(&((0, 1), (1, 0))));
     assert!(!tags.iter().any(|(a, b)| a.0 == 2 || b.0 == 2));
+    Ok(())
 }
 
 #[test]
-fn an_arc_end_on_a_coplanar_partners_arc_joins_it_and_the_runs_merge() {
+fn an_arc_end_on_a_coplanar_partners_arc_joins_it_and_the_runs_merge() -> Result<(), String> {
     // corner_rl m015 face 1:66: arc 737 (against 0:255) ends at seed 0x0a
     // a chord sag off arc 1209 (against 25:23, coplanar with 0:255). The
     // end is inserted into 1209 at the uv where 737 ends, the two then
@@ -996,15 +1020,20 @@ fn an_arc_end_on_a_coplanar_partners_arc_joins_it_and_the_runs_merge() {
     coplanar.insert(((0usize, 5u32), (1usize, 7u32)));
     let mut tagged = make();
     insert_arc_t_junctions_with(&mut tagged, &coplanar);
-    let long = &tagged[&(2, 9)][1];
+    let long = tagged
+        .get(&(2, 9))
+        .and_then(|arcs| arcs.get(1))
+        .ok_or_else(|| String::from("tagged[&(2, 9)][1]"))?;
     assert_eq!(long.ids, vec![1, 2, 3]);
     assert_eq!(
-        long.points[1],
-        [0.5, 0.2],
+        long.points.get(1).copied(),
+        Some([0.5, 0.2]),
         "the end's own uv, not the interpolated one"
     );
     drop_coincident_runs_with(&mut tagged, &coplanar);
-    let arcs = &tagged[&(2, 9)];
+    let arcs = tagged
+        .get(&(2, 9))
+        .ok_or_else(|| String::from("tagged[&(2, 9)]"))?;
     assert!(
         arcs.iter()
             .filter(|arc| arc.ids.contains(&1) && arc.ids.contains(&2))
@@ -1015,18 +1044,23 @@ fn an_arc_end_on_a_coplanar_partners_arc_joins_it_and_the_runs_merge() {
     // Untagged (or 4e-7 uv off without the tag) nothing is inserted.
     let mut untagged = make();
     insert_arc_t_junctions_with(&mut untagged, &BTreeSet::new());
-    assert_eq!(untagged[&(2, 9)][1].ids, vec![1, 3]);
+    let untagged_long = untagged
+        .get(&(2, 9))
+        .and_then(|arcs| arcs.get(1))
+        .ok_or_else(|| String::from("untagged[&(2, 9)][1]"))?;
+    assert_eq!(untagged_long.ids, vec![1, 3]);
+    Ok(())
 }
 
 #[test]
-fn a_coplanar_guest_edge_is_imprinted_on_the_host_from_its_seeds() {
+fn a_coplanar_guest_edge_is_imprinted_on_the_host_from_its_seeds() -> Result<(), String> {
     // Leaf 1's bottom face lies in leaf 0's bottom plane z = 0; its edge
     // x = 0.5 crosses leaf 0's bottom from y = 0 to y = 1. With seeds at
     // both ends, the edge is imprinted exactly as one chord on leaf 0's
     // bottom; without them, nothing (all or nothing per footprint).
     let leaves = [
-        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-        test_box_leaf(1, [0.5, 0.0, 0.0], [1.5, 1.0, 1.0]),
+        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+        test_box_leaf(1, [0.5, 0.0, 0.0], [1.5, 1.0, 1.0])?,
     ];
     let host = (0usize, 0u32);
     let seed = |lo: usize, hi: usize, model: [f64; 3], uv: [f64; 2]| EdgeFaceSeed {
@@ -1074,14 +1108,17 @@ fn a_coplanar_guest_edge_is_imprinted_on_the_host_from_its_seeds() {
         plan.contains(&(host, (1, 0))),
         "the footprint resolves: {plan:?}"
     );
-    let chords = out.get(&host).must("a chord on the host");
+    let chords = out
+        .get(&host)
+        .ok_or_else(|| String::from("a chord on the host"))?;
     assert_eq!(chords.len(), 1);
-    let mut ends = chords[0].ids.clone();
+    let chord0 = chords.first().ok_or_else(|| String::from("chords[0]"))?;
+    let mut ends = chord0.ids.clone();
     ends.sort_unstable();
     assert_eq!(ends, vec![0x4000_0000_0000_0100, 0x4000_0000_0000_0101]);
-    assert_eq!(chords[0].partner, Some(1));
+    assert_eq!(chord0.partner, Some(1));
     // The end 1e-12 inside the border is placed on it.
-    assert!(chords[0].points.iter().any(|uv| uv[1] == 1.0));
+    assert!(chord0.points.iter().any(|uv| uv[1] == 1.0));
     // No seeds: no chord, and the footprint is not planned.
     let mut empty: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
     let plan = coplanar_imprint(
@@ -1097,10 +1134,11 @@ fn a_coplanar_guest_edge_is_imprinted_on_the_host_from_its_seeds() {
         None,
     );
     assert!(plan.is_empty() && empty.is_empty());
+    Ok(())
 }
 
 #[test]
-fn runs_against_coplanar_partners_merge_at_chord_sag() {
+fn runs_against_coplanar_partners_merge_at_chord_sag() -> Result<(), String> {
     // Two arcs on one face against tagged coplanar partner faces differ
     // by 1e-3 of the chord: one curve. Untagged, the same gap is two.
     let make = || {
@@ -1120,14 +1158,23 @@ fn runs_against_coplanar_partners_merge_at_chord_sag() {
     let mut coplanar = BTreeSet::new();
     coplanar.insert(((0usize, 5u32), (1usize, 7u32)));
     drop_coincident_runs_with(&mut tagged, &coplanar);
-    assert_eq!(tagged[&(2, 9)].len(), 1);
+    assert_eq!(
+        tagged.get(&(2, 9)).map(Vec::len),
+        Some(1),
+        "tagged arcs merge"
+    );
     let mut untagged = make();
     drop_coincident_runs_with(&mut untagged, &BTreeSet::new());
-    assert_eq!(untagged[&(2, 9)].len(), 2);
+    assert_eq!(
+        untagged.get(&(2, 9)).map(Vec::len),
+        Some(2),
+        "untagged arcs remain distinct"
+    );
+    Ok(())
 }
 
 #[test]
-fn a_merged_coincident_run_keeps_the_dropped_arcs_leaf() {
+fn a_merged_coincident_run_keeps_the_dropped_arcs_leaf() -> Result<(), String> {
     // suspension_rear m000: on face 0:8 the walls of twin cutters 3 and 6
     // cross along one curve; the leaf-6 copy is merged into the leaf-3
     // arc, which must also cross leaf 6.
@@ -1141,25 +1188,32 @@ fn a_merged_coincident_run_keeps_the_dropped_arcs_leaf() {
     let mut out = BTreeMap::new();
     out.insert((0usize, 8u32), vec![first, second]);
     drop_coincident_runs(&mut out);
-    let kept = &out[&(0, 8)][0];
+    let kept = out
+        .get(&(0, 8))
+        .and_then(|arcs| arcs.first())
+        .ok_or_else(|| String::from("out[&(0, 8)][0]"))?;
     assert!(kept.also.contains(&((1, 10), 6)));
     assert!(kept.also.contains(&((2, 10), 6)));
+    Ok(())
 }
 
 #[test]
-fn a_dropped_duplicate_arc_against_another_leaf_is_a_partner_too() {
+fn a_dropped_duplicate_arc_against_another_leaf_is_a_partner_too() -> Result<(), String> {
     let first = run_arc(vec![[0.2, 0.2], [0.3, 0.2]], vec![1, 2], 3);
     let second = run_arc(vec![[0.3, 0.2], [0.2, 0.2]], vec![2, 1], 6);
     let mut out = BTreeMap::new();
     out.insert((0usize, 8u32), vec![first, second]);
     drop_duplicate_arcs(&mut out);
-    let arcs = &out[&(0, 8)];
+    let arcs = out
+        .get(&(0, 8))
+        .ok_or_else(|| String::from("out[&(0, 8)]"))?;
     assert_eq!(arcs.len(), 1);
-    assert_eq!(arcs[0].also, vec![((1, 2), 6)]);
+    assert_eq!(arcs.first().map(|a| &a.also), Some(&vec![((1, 2), 6)]));
+    Ok(())
 }
 
 #[test]
-fn a_dropped_duplicate_arc_keeps_the_leaves_it_also_crosses() {
+fn a_dropped_duplicate_arc_keeps_the_leaves_it_also_crosses() -> Result<(), String> {
     // The dropped copy crosses leaf 6 (its partner) and, on its first 1-cell,
     // leaf 9 (merged into it earlier). The kept copy must cross both there.
     let first = run_arc(vec![[0.2, 0.2], [0.25, 0.2], [0.3, 0.2]], vec![1, 5, 2], 3);
@@ -1168,15 +1222,19 @@ fn a_dropped_duplicate_arc_keeps_the_leaves_it_also_crosses() {
     let mut out = BTreeMap::new();
     out.insert((0usize, 8u32), vec![first, second]);
     drop_duplicate_arcs(&mut out);
-    let arcs = &out[&(0, 8)];
+    let arcs = out
+        .get(&(0, 8))
+        .ok_or_else(|| String::from("out[&(0, 8)]"))?;
     assert_eq!(arcs.len(), 1);
-    assert!(arcs[0].also.contains(&((1, 5), 6)));
-    assert!(arcs[0].also.contains(&((2, 5), 6)));
-    assert!(arcs[0].also.contains(&((1, 5), 9)), "{:?}", arcs[0].also);
-    assert!(!arcs[0]
+    let kept = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    assert!(kept.also.contains(&((1, 5), 6)));
+    assert!(kept.also.contains(&((2, 5), 6)));
+    assert!(kept.also.contains(&((1, 5), 9)), "{:?}", kept.also);
+    assert!(!kept
         .also
         .iter()
         .any(|&(pair, leaf)| leaf == 9 && pair == (2, 5)));
+    Ok(())
 }
 
 #[test]
@@ -1192,7 +1250,7 @@ fn a_thin_lens_between_two_points_is_two_cuts() {
     let mut out = BTreeMap::new();
     out.insert((1usize, 56u32), vec![first, second]);
     drop_coincident_runs(&mut out);
-    assert_eq!(out[&(1, 56)].len(), 2);
+    assert_eq!(out.get(&(1, 56)).map(Vec::len), Some(2));
 }
 
 fn u1_duplicate_identities(
@@ -1224,7 +1282,7 @@ fn u1_duplicate_identities(
 }
 
 #[test]
-fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
+fn u1_the_trace_owns_a_partner_seed_across_two_arcs() -> Result<(), String> {
     // 2026-11-24: seeds a and b are placed consistently: face 0 is the
     // quad [0, 3, 2, 1] (uv (0,0), (1,0), (1,1), (0,1)), so uv (0.5, 0)
     // is the model point (0, 0.5, 0) on edge 0-3 and uv (0.5, 1) is
@@ -1234,8 +1292,8 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
     // assertion (one vertex for s across its two copies) is unchanged.
     use crate::boolean::float_trace::{TraceArc, TraceOutcome};
     let leaves = vec![
-        LeafSolid::from_boundary(0, cube_boundary()),
-        LeafSolid::from_boundary(1, cube_boundary()),
+        LeafSolid::from_boundary(0, cube_boundary()?),
+        LeafSolid::from_boundary(1, cube_boundary()?),
     ];
     let a = EdgeFaceSeed {
         id: SeedId {
@@ -1331,7 +1389,9 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
         &mut EdgeTraceCells::new(),
         &mut identity_table,
     ); // H-3: no corner union
-    let arcs = face_arcs.remove(&(0, 0)).must("the face carries both arcs");
+    let arcs = face_arcs
+        .remove(&(0, 0))
+        .ok_or_else(|| String::from("the face carries both arcs"))?;
     let drafts: Vec<ArcDraft> = arcs
         .iter()
         .enumerate()
@@ -1344,7 +1404,7 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
         .collect();
     let ids: Vec<Vec<u64>> = arcs.iter().map(|arc| arc.ids.clone()).collect();
     let fixed = assemble_float_owned([[0.0, 0.0], [1.0, 1.0]], drafts, ids) // H-3: unit-square domain
-        .must("the fixed DCEL assembles");
+        .map_err(|err| format!("the fixed DCEL assembles: {err:?}"))?;
     assert_eq!(
         u1_duplicate_identities(&fixed),
         0,
@@ -1374,7 +1434,7 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
         ],
         vec![vec![0xaaa, 0xfeed], vec![0xfeed, 0xbbb]],
     )
-    .must("the base DCEL assembles");
+    .map_err(|err| format!("the base DCEL assembles: {err:?}"))?;
     assert_eq!(
         u1_duplicate_identities(&base),
         1,
@@ -1385,6 +1445,7 @@ fn u1_the_trace_owns_a_partner_seed_across_two_arcs() {
         1,
         "base leaves the slit unsplit"
     );
+    Ok(())
 }
 
 #[test]
@@ -1430,14 +1491,14 @@ fn groups_sharing_a_face_merge_only_within_the_realization_bound() {
 }
 
 #[test]
-fn a_planar_corner_merges_only_to_rounding() {
+fn a_planar_corner_merges_only_to_rounding() -> Result<(), String> {
     // Two seeds of straight edges against exactly planar facets are
     // line-plane intersections: one point only if equal. Box faces are
     // exactly planar, so the corner merges at rounding (1e-12) and not
     // at 5e-7 (within the band, not exact) or 1e-3.
     let leaves = [
-        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-        test_box_leaf(1, [1.0, 0.0, 0.0], [2.0, 1.0, 1.0]),
+        test_box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+        test_box_leaf(1, [1.0, 0.0, 0.0], [2.0, 1.0, 1.0])?,
     ];
     let seed =
         |edge_leaf: usize, lo: usize, hi: usize, other_leaf: usize, model: [f64; 3]| EdgeFaceSeed {
@@ -1499,6 +1560,7 @@ fn a_planar_corner_merges_only_to_rounding() {
         ids.get(&far.id),
         "beyond the band: two points on every path"
     );
+    Ok(())
 }
 
 #[test]
@@ -1541,38 +1603,33 @@ fn witness_count(
     snapshot.events.get(&(site, what)).copied().unwrap_or(0)
 }
 
-fn triangle_chart() -> RegularChart {
+fn triangle_chart() -> Result<RegularChart, String> {
     let witness = UniquenessWitness::certified(
         [0.5, 0.5, 0.5], // H-3: fixture centre
         [0.1, 0.1, 0.1], // H-3: fixture radius
         0.5,             // H-3: fixture contraction
     )
-    .must("the fixture witness is well formed");
+    .ok_or_else(|| String::from("the fixture witness is well formed"))?;
     RegularChart::from_parts(
         0,
         (1.0, 2.0), // H-3: non-singular Jacobian interval
         witness,
         Vec::new(),
     )
-    .must("the fixture chart is well formed")
+    .ok_or_else(|| String::from("the fixture chart is well formed"))
 }
 
 fn graph_witness(
     axis: u8,
     interval: [f64; 2],
     variables: [[f64; 2]; 3],
-) -> ParameterizedRootWitness {
+) -> Result<ParameterizedRootWitness, String> {
     let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
-    let mut jacobian = [[[0.0, 0.0]; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            jacobian[row][column] = if row == column {
-                [1.0, 1.0]
-            } else {
-                [0.0, 0.0]
-            };
-        }
-    }
+    let jacobian = [
+        [[1.0, 1.0], [0.0, 0.0], [0.0, 0.0]],
+        [[0.0, 0.0], [1.0, 1.0], [0.0, 0.0]],
+        [[0.0, 0.0], [0.0, 0.0], [1.0, 1.0]],
+    ];
     let center = [
         0.5 * (variables[0][0] + variables[0][1]),
         0.5 * (variables[1][0] + variables[1][1]),
@@ -1595,51 +1652,64 @@ fn graph_witness(
         contraction: 0.0,
         determinant: (1.0, 1.0),
     })
-    .must("the fixture uniform witness is well formed")
+    .ok_or_else(|| String::from("the fixture uniform witness is well formed"))
 }
 
-fn graph_cell(index: usize, axis: u8, interval: [f64; 2], variables: [[f64; 2]; 3]) -> GraphCell {
-    GraphCell::from_parts(index, graph_witness(axis, interval, variables))
+fn graph_cell(
+    index: usize,
+    axis: u8,
+    interval: [f64; 2],
+    variables: [[f64; 2]; 3],
+) -> Result<GraphCell, String> {
+    Ok(GraphCell::from_parts(
+        index,
+        graph_witness(axis, interval, variables)?,
+    ))
 }
 
-fn certified_chain(cells: Vec<GraphCell>) -> CertifiedTraceChain {
+fn certified_chain(cells: Vec<GraphCell>) -> Result<CertifiedTraceChain, String> {
     let count = cells
         .iter()
         .map(|cell| cell.chart_index() + 1)
         .max()
         .unwrap_or(0);
-    let charts: Vec<RegularChart> = (0..count)
-        .map(|_index| {
-            let existence = UniquenessWitness::certified([0.5; 3], [0.5; 3], 0.0)
-                .must("the uniqueness witness admits");
-            RegularChart::from_parts(0, (1.0, 2.0), existence, Vec::new()).must("the chart admits")
-        })
-        .collect();
+    let mut charts = Vec::with_capacity(count);
+    for _index in 0..count {
+        let existence = UniquenessWitness::certified([0.5; 3], [0.5; 3], 0.0)
+            .ok_or_else(|| String::from("the uniqueness witness admits"))?;
+        charts.push(
+            RegularChart::from_parts(0, (1.0, 2.0), existence, Vec::new())
+                .ok_or_else(|| String::from("the chart admits"))?,
+        );
+    }
     let enclosures = vec![[[0.0, 1.0]; 4]; count];
-    CertifiedTraceChain::from_accepted_upgraded(charts, enclosures, cells)
+    Ok(CertifiedTraceChain::from_accepted_upgraded(
+        charts, enclosures, cells,
+    ))
 }
 
-fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> RegularLeaf {
+fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> Result<RegularLeaf, String> {
     let vertices = vec![
         [0.0, 0.0, 0.0], // H-3: triangle fixture
         [1.0, 0.0, 0.0], // H-3: triangle fixture
         [0.0, 1.0, 0.0], // H-3: triangle fixture
     ];
     let loops = vec![vec![0, 1, 2]];
+    let [id0, id1, id2] = ids;
     let ids = ids.to_vec();
     let segments = vec![
-        CellSegment::new(ids[0], ids[1], CellSegmentSource::FaceBoundary),
-        CellSegment::new(ids[1], ids[2], CellSegmentSource::FaceBoundary),
-        CellSegment::new(ids[2], ids[0], CellSegmentSource::FaceBoundary),
+        CellSegment::new(id0, id1, CellSegmentSource::FaceBoundary),
+        CellSegment::new(id1, id2, CellSegmentSource::FaceBoundary),
+        CellSegment::new(id2, id0, CellSegmentSource::FaceBoundary),
     ];
-    let chart = triangle_chart();
+    let chart = triangle_chart()?;
     if matches!(&grade, P2Grade::Certified) {
         RegularLeaf::certified_with_cell(
             (0, 0, 0),
             (vertices, loops, ids),
             (chart, CellSide::Minus, segments),
         )
-        .must("the synthetic triangle is well formed")
+        .ok_or_else(|| String::from("the synthetic triangle is well formed"))
     } else {
         RegularLeaf::graded_with_cell(
             (0, 0, 0),
@@ -1648,17 +1718,17 @@ fn triangle_cell(ids: [u64; 3], grade: P2Grade) -> RegularLeaf {
             grade,
             1.0,
         )
-        .must("the synthetic triangle is well formed")
+        .ok_or_else(|| String::from("the synthetic triangle is well formed"))
     }
 }
 
 #[test]
-fn wit1_cover_witnesses_fire_and_stay_controlled() {
+fn wit1_cover_witnesses_fire_and_stay_controlled() -> Result<(), String> {
     let _guard = crate::boolean::witness::test_lock();
     let before = crate::boolean::witness::snapshot();
 
     // canonical_vertices: two arcs give one DCEL vertex two identities.
-    let leaf = LeafSolid::from_boundary(0, cube_boundary());
+    let leaf = LeafSolid::from_boundary(0, cube_boundary()?);
     let certificate = assemble_float(
         [[0.0, 0.0], [1.0, 1.0]], // H-3: unit-square domain
         vec![
@@ -1676,7 +1746,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
             },
         ],
     )
-    .must("the two arcs assemble");
+    .map_err(|err| format!("the two arcs assemble: {err:?}"))?;
     let arc_records = vec![
         Some((
             vec![10, 20],
@@ -1696,11 +1766,11 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
     );
 
     // cell_vertex_key: an empty coordinate map loses every seed vertex.
-    let cell = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+    let cell = triangle_cell([10, 20, 30], P2Grade::FloatDecided)?;
     assert!(cell_vertex_key(&cell, &BTreeMap::new()).is_none());
 
     // remap_float_cell: a certified cell fires the certified arm.
-    let certified = triangle_cell([10, 20, 30], P2Grade::Certified);
+    let certified = triangle_cell([10, 20, 30], P2Grade::Certified)?;
     let _ = remap_float_cell(
         &certified,
         (
@@ -1718,7 +1788,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
 
     // remap_float_cell: collapsing two loop vertices fires the slit drop
     // and the raw-cell fallback.
-    let slit = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+    let slit = triangle_cell([10, 20, 30], P2Grade::FloatDecided)?;
     let mut authored: BTreeMap<[u64; 3], (u64, [f64; 3])> = BTreeMap::new();
     authored.insert(bits3([0.0, 0.0, 0.0]), (1, [0.0, 0.0, 0.0])); // H-3: collapse head
     authored.insert(bits3([1.0, 0.0, 0.0]), (2, [1.0, 0.0, 0.0])); // H-3: middle identity
@@ -1791,7 +1861,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
     // Control: a clean cell with a complete coordinate map loses no seed and
     // does not fire the miss witness.
     let misses = witness_count(&after, "cover", "cell_key_miss");
-    let clean = triangle_cell([10, 20, 30], P2Grade::FloatDecided);
+    let clean = triangle_cell([10, 20, 30], P2Grade::FloatDecided)?;
     let mut complete = BTreeMap::new();
     for (index, coordinate) in clean.vertices().iter().enumerate() {
         complete.insert(bits3(*coordinate), index);
@@ -1803,6 +1873,7 @@ fn wit1_cover_witnesses_fire_and_stay_controlled() {
         misses,
         "the control fires no cell key miss"
     );
+    Ok(())
 }
 
 /// A DCEL vertex with no canonical record fires the no-record witness and,
@@ -1882,7 +1953,7 @@ fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
 /// A `find_dcel_vertex` miss returns `None` and records its margin instead
 /// of dropping the arc vertex silently.
 #[test]
-fn a_find_dcel_vertex_miss_records_a_margin() {
+fn a_find_dcel_vertex_miss_records_a_margin() -> Result<(), String> {
     let _guard = crate::boolean::witness::test_lock();
     crate::boolean::witness::reset();
     let vertices = vec![[0.0, 0.0], [1.0, 1.0]]; // H-3: unit-square fixture
@@ -1892,9 +1963,10 @@ fn a_find_dcel_vertex_miss_records_a_margin() {
     let record = snapshot
         .margins
         .get("cover.find_dcel_vertex")
-        .must("the miss records its tolerance margin");
+        .ok_or_else(|| String::from("the miss records its tolerance margin"))?;
     assert_eq!(record.decisions, 2, "both candidates are measured");
     crate::boolean::witness::reset();
+    Ok(())
 }
 
 /// Arc 143 and arc 144 of ladder/02 (leaf 3 face 314 against leaf 0 face
@@ -1945,27 +2017,32 @@ fn ladder02_face314_arcs() -> Vec<super::super::float_trace::TraceArc> {
 }
 
 #[test]
-fn an_interior_march_of_a_traced_open_curve_is_dropped() {
+fn an_interior_march_of_a_traced_open_curve_is_dropped() -> Result<(), String> {
     let arcs = ladder02_face314_arcs();
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-    let ratio = interior_retrace(1, &arcs[1], &arcs, &anchors)
-        .must("the interior re-trace of arc 143 is dropped");
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    let ratio = interior_retrace(1, arc1, &arcs, &anchors)
+        .ok_or_else(|| String::from("the interior re-trace of arc 143 is dropped"))?;
     assert!(
         ratio < 1.0e-2,
         "chord sag ratio {ratio} is the measured ~9e-3"
     );
     assert!(
-        interior_retrace(0, &arcs[0], &arcs, &anchors).is_none(),
+        interior_retrace(0, arc0, &arcs, &anchors).is_none(),
         "the boundary-seeded arc is never dropped"
     );
+    Ok(())
 }
 
 #[test]
-fn an_interior_curve_off_the_anchored_arc_is_kept() {
+fn an_interior_curve_off_the_anchored_arc_is_kept() -> Result<(), String> {
     let mut arcs = ladder02_face314_arcs();
     // Same seeds, but the curve bulges 0.02 into the face: a distinct
     // branch through the shared seed, not a re-trace.
-    let interior = &mut arcs[1];
+    let interior = arcs
+        .get_mut(1)
+        .ok_or_else(|| String::from("arcs.get_mut(1)"))?;
     for point in interior
         .left_points
         .iter_mut()
@@ -1976,13 +2053,18 @@ fn an_interior_curve_off_the_anchored_arc_is_kept() {
         }
     }
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-    assert!(interior_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert!(interior_retrace(1, arc1, &arcs, &anchors).is_none());
+    Ok(())
 }
 
 #[test]
-fn an_interior_curve_ending_at_an_unused_seed_is_kept() {
+fn an_interior_curve_ending_at_an_unused_seed_is_kept() -> Result<(), String> {
     let mut arcs = ladder02_face314_arcs();
-    arcs[1].end = Some(SeedId {
+    let arc1_mut = arcs
+        .get_mut(1)
+        .ok_or_else(|| String::from("arcs.get_mut(1)"))?;
+    arc1_mut.end = Some(SeedId {
         edge_leaf: 3,
         edge_lo: 314,
         edge_hi: 315,
@@ -1991,7 +2073,9 @@ fn an_interior_curve_ending_at_an_unused_seed_is_kept() {
         root: 7,
     });
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-    assert!(interior_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert!(interior_retrace(1, arc1, &arcs, &anchors).is_none());
+    Ok(())
 }
 
 /// Three faces A, B, C of three operands meeting at one point. Each pair
@@ -2036,7 +2120,7 @@ fn three_face_arcs() -> BTreeMap<(usize, u32), Vec<FaceArc>> {
 }
 
 #[test]
-fn a_triple_point_gets_one_shared_id_on_all_six_arc_copies() {
+fn a_triple_point_gets_one_shared_id_on_all_six_arc_copies() -> Result<(), String> {
     let mut out = three_face_arcs();
     weld_triple_points(&mut out);
     let mut triple_ids = BTreeSet::new();
@@ -2053,22 +2137,31 @@ fn a_triple_point_gets_one_shared_id_on_all_six_arc_copies() {
             triple_ids.extend(inserted);
             assert_eq!(arc.ids.len(), arc.points.len());
             assert_eq!(arc.canonical.len(), arc.points.len());
-            let ordinal = arc.origin.must("traced").0;
+            let ordinal = arc.origin.ok_or_else(|| String::from("traced"))?.0;
             sequences.entry(ordinal).or_default().push(arc.ids.clone());
         }
     }
     assert_eq!(triple_ids.len(), 1, "one point, one identity");
+    let first_triple_id = *triple_ids
+        .iter()
+        .next()
+        .ok_or_else(|| String::from("one id"))?;
     assert!(crate::boolean::nassemble::is_shared_identity(
-        *triple_ids.iter().next().must("one id")
+        first_triple_id
     ));
     for (ordinal, copies) in sequences {
         assert_eq!(copies.len(), 2);
-        assert_eq!(copies[0], copies[1], "both copies of arc {ordinal} agree");
+        assert_eq!(
+            copies.first(),
+            copies.get(1),
+            "both copies of arc {ordinal} agree"
+        );
     }
+    Ok(())
 }
 
 #[test]
-fn a_two_point_chord_crossed_twice_gets_both_triple_points_in_order() {
+fn a_two_point_chord_crossed_twice_gets_both_triple_points_in_order() -> Result<(), String> {
     // An exact planar chord has one segment. Two other arcs cross it there,
     // at two different triple points (faces A, B with C and with D). Both
     // must be inserted, in order along the chord, on both copies. Before,
@@ -2136,27 +2229,46 @@ fn a_two_point_chord_crossed_twice_gets_both_triple_points_in_order() {
         );
         assert_eq!(copy.ids.len(), 4);
         assert_eq!(copy.canonical.len(), 4);
+        let p1 = copy
+            .points
+            .get(1)
+            .copied()
+            .ok_or_else(|| String::from("copy.points[1]"))?;
+        let p2 = copy
+            .points
+            .get(2)
+            .copied()
+            .ok_or_else(|| String::from("copy.points[2]"))?;
+        assert!(p1[0] < p2[0], "in order along the chord");
         assert!(
-            copy.points[1][0] < copy.points[2][0],
-            "in order along the chord"
+            (p1[0] - 0.3).abs() < 1.0e-12 && (p2[0] - 0.7).abs() < 1.0e-12 // H-3: dimensionless UV check
         );
-        assert!(
-            (copy.points[1][0] - 0.3).abs() < 1.0e-12 && (copy.points[2][0] - 0.7).abs() < 1.0e-12
-        );
-        assert!(copy.ids[1] >= TRIPLE_POINT_BASE && copy.ids[2] >= TRIPLE_POINT_BASE);
-        assert_ne!(copy.ids[1], copy.ids[2]);
+        let id1 = copy
+            .ids
+            .get(1)
+            .copied()
+            .ok_or_else(|| String::from("copy.ids[1]"))?;
+        let id2 = copy
+            .ids
+            .get(2)
+            .copied()
+            .ok_or_else(|| String::from("copy.ids[2]"))?;
+        assert!(id1 >= TRIPLE_POINT_BASE && id2 >= TRIPLE_POINT_BASE);
+        assert_ne!(id1, id2);
     }
     assert_eq!(
-        chord_copies[0].ids, chord_copies[1].ids,
+        chord_copies.first().map(|c| &c.ids),
+        chord_copies.get(1).map(|c| &c.ids),
         "both copies agree"
     );
+    Ok(())
 }
 
 #[test]
-fn two_faces_crossing_at_different_triples_are_not_welded() {
+fn two_faces_crossing_at_different_triples_are_not_welded() -> Result<(), String> {
     let mut out = three_face_arcs();
     // Face C's arcs now meet faces of a fourth operand: no shared triple.
-    for arc in out.get_mut(&(2, 0)).must("face C") {
+    for arc in out.get_mut(&(2, 0)).ok_or_else(|| String::from("face C"))? {
         arc.origin = arc.origin.map(|(ordinal, _)| (ordinal + 10, (3, 0)));
     }
     weld_triple_points(&mut out);
@@ -2168,6 +2280,7 @@ fn two_faces_crossing_at_different_triples_are_not_welded() {
             );
         }
     }
+    Ok(())
 }
 
 /// ladder/07 arcs 213 and 214 on L0f1108 x L8f37, as traced. Arc 214 runs
@@ -2291,25 +2404,33 @@ fn ladder07_retrace_arcs() -> Vec<super::super::float_trace::TraceArc> {
 }
 
 #[test]
-fn an_unmatched_march_back_along_a_traced_arc_is_dropped() {
+fn an_unmatched_march_back_along_a_traced_arc_is_dropped() -> Result<(), String> {
     let arcs = ladder07_retrace_arcs();
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-    let ratio = unmatched_retrace(1, &arcs[1], &arcs, &anchors).must("arc 213 retraces arc 214");
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    let ratio = unmatched_retrace(1, arc1, &arcs, &anchors)
+        .ok_or_else(|| String::from("arc 213 retraces arc 214"))?;
     assert!(ratio < 1.0e-2, "measured chord ratio {ratio} (~1e-3)");
-    assert!(unmatched_retrace(0, &arcs[0], &arcs, &anchors).is_none());
+    assert!(unmatched_retrace(0, arc0, &arcs, &anchors).is_none());
     // The existing absolute-bound rule misses it (the reason for this one).
-    assert!(super::super::sliver_cell::retrace_drop(&arcs[1], &arcs, &anchors).is_none());
+    assert!(super::super::sliver_cell::retrace_drop(arc1, &arcs, &anchors).is_none());
+    Ok(())
 }
 
 #[test]
-fn an_unmatched_arc_off_the_traced_curve_is_kept() {
+fn an_unmatched_arc_off_the_traced_curve_is_kept() -> Result<(), String> {
     let mut arcs = ladder07_retrace_arcs();
-    let shifted = &mut arcs[1];
+    let shifted = arcs
+        .get_mut(1)
+        .ok_or_else(|| String::from("arcs.get_mut(1)"))?;
     for point in shifted.left_points.iter_mut().skip(1) {
         point[0] -= 2.0e-2;
     }
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
-    assert!(unmatched_retrace(1, &arcs[1], &arcs, &anchors).is_none());
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert!(unmatched_retrace(1, arc1, &arcs, &anchors).is_none());
+    Ok(())
 }
 
 /// The track_rod shape: one curve on face (0,5) x (1,18) between seed A
@@ -2366,7 +2487,7 @@ fn track_rod_like() -> (Vec<super::super::float_trace::TraceArc>, Vec<EdgeFaceSe
 }
 
 #[test]
-fn a_one_step_march_is_truncated_by_identity_not_by_segment_position() {
+fn a_one_step_march_is_truncated_by_identity_not_by_segment_position() -> Result<(), String> {
     // corner_fl m003 arc 369: a single march step from seed A overshoots a
     // triangle's diagonal and passes seed B at 64% of its only segment.
     // The old rule skipped the first segment (and arcs under 3 points) as
@@ -2374,49 +2495,60 @@ fn a_one_step_march_is_truncated_by_identity_not_by_segment_position() {
     // is decided by identity, so B truncates the step, and a twin of A
     // (same class) does not.
     let (mut arcs, seeds) = track_rod_like();
-    let (a, b) = (seeds[0].id, seeds[1].id);
+    let a = seeds.first().ok_or_else(|| String::from("seeds[0]"))?.id;
+    let b = seeds.get(1).ok_or_else(|| String::from("seeds[1]"))?.id;
     let step = |p: [f64; 2]| [p[0], 0.6 + 0.01 * p[0]];
     let left = vec![[0.035, 0.44 - 0.14 * 0.035], [1.0, 0.44 - 0.14 * 1.0]];
-    arcs[0].right_points = left.iter().map(|p| step(*p)).collect();
-    arcs[0].left_points = left;
+    let arc0 = arcs
+        .first_mut()
+        .ok_or_else(|| String::from("arcs.first_mut()"))?;
+    arc0.right_points = left.iter().map(|p| step(*p)).collect();
+    arc0.left_points = left;
     arcs.truncate(1);
     let old = truncate_unmatched_at_seeds(&arcs, &seeds, None);
     assert!(
-        old[0].unmatched,
+        old.first().is_some_and(|arc| arc.unmatched),
         "the segment rule cannot see a one-step overshoot"
     );
     let mut ids = BTreeMap::new();
     ids.insert(a, 1u64);
     ids.insert(b, 2u64);
     let new = truncate_unmatched_at_seeds(&arcs, &seeds, Some(&ids));
-    assert_eq!(new[0].end, Some(b), "truncated at the seed it passes");
-    assert!(!new[0].unmatched);
-    assert_eq!(new[0].left_points.len(), 2);
+    let new0 = new.first().ok_or_else(|| String::from("new[0]"))?;
+    assert_eq!(new0.end, Some(b), "truncated at the seed it passes");
+    assert!(!new0.unmatched);
+    assert_eq!(new0.left_points.len(), 2);
     // B in A's class (a twin of the start): not a truncation point.
     ids.insert(b, 1u64);
     let twin = truncate_unmatched_at_seeds(&arcs, &seeds, Some(&ids));
     assert!(
-        twin[0].unmatched,
+        twin.first().is_some_and(|arc| arc.unmatched),
         "a twin of the start is not where the arc ends"
     );
+    Ok(())
 }
 
 #[test]
-fn an_unmatched_march_is_truncated_at_the_seed_it_passes() {
+fn an_unmatched_march_is_truncated_at_the_seed_it_passes() -> Result<(), String> {
     let (arcs, seeds) = track_rod_like();
     let out = truncate_unmatched_at_seeds(&arcs, &seeds, None);
-    let (a, b) = (seeds[0].id, seeds[1].id);
-    assert_eq!(out[0].end, Some(b), "arc A ends at seed B");
-    assert_eq!(out[1].end, Some(a), "arc B ends at seed A");
+    let seed0 = seeds.first().ok_or_else(|| String::from("seeds[0]"))?;
+    let seed1 = seeds.get(1).ok_or_else(|| String::from("seeds[1]"))?;
+    let (a, b) = (seed0.id, seed1.id);
+    let out0 = out.first().ok_or_else(|| String::from("out[0]"))?;
+    let out1 = out.get(1).ok_or_else(|| String::from("out[1]"))?;
+    assert_eq!(out0.end, Some(b), "arc A ends at seed B");
+    assert_eq!(out1.end, Some(a), "arc B ends at seed A");
     for arc in &out {
         assert!(!arc.unmatched);
         assert_eq!(arc.left_points.len(), arc.right_points.len());
     }
-    assert_eq!(out[0].left_points.last().copied(), Some(seeds[1].uv_other));
+    assert_eq!(out0.left_points.last().copied(), Some(seed1.uv_other));
     assert!(
-        out[0].left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12),
+        out0.left_points.iter().all(|p| p[0] <= 0.9415 + 1.0e-12), // H-3: dimensionless UV overshoot bound
         "overshoot removed"
     );
+    Ok(())
 }
 
 /// steering_rack m005, leaf 0 face 56 x leaf 2 face 6 (dumped with
@@ -2492,24 +2624,33 @@ fn steering_rack_arcs() -> Vec<super::super::float_trace::TraceArc> {
 }
 
 #[test]
-fn an_unseeded_march_along_a_seeded_arc_is_a_retrace() {
+fn an_unseeded_march_along_a_seeded_arc_is_a_retrace() -> Result<(), String> {
     let arcs = steering_rack_arcs();
-    let ratio = unseeded_retrace(1, &arcs[1], &arcs).must("arc 168 repeats arc 167");
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    let ratio =
+        unseeded_retrace(1, arc1, &arcs).ok_or_else(|| String::from("arc 168 repeats arc 167"))?;
     assert!(ratio <= INTERIOR_RETRACE_RATIO);
     assert_eq!(
-        unseeded_retrace(0, &arcs[0], &arcs),
+        unseeded_retrace(0, arc0, &arcs),
         None,
         "a seeded arc is never one"
     );
+    Ok(())
 }
 
 #[test]
-fn an_unseeded_march_off_the_seeded_arc_is_kept() {
+fn an_unseeded_march_off_the_seeded_arc_is_kept() -> Result<(), String> {
     let mut arcs = steering_rack_arcs();
-    for point in &mut arcs[1].right_points {
+    let arc1_mut = arcs
+        .get_mut(1)
+        .ok_or_else(|| String::from("arcs.get_mut(1)"))?;
+    for point in &mut arc1_mut.right_points {
         point[1] -= 5.0e-2;
     }
-    assert_eq!(unseeded_retrace(1, &arcs[1], &arcs), None);
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert_eq!(unseeded_retrace(1, arc1, &arcs), None);
+    Ok(())
 }
 
 /// drivetrain m000 arcs 10309 (out from seed 49:74-82 and back) and
@@ -2567,20 +2708,29 @@ fn folded_arcs() -> Vec<super::super::float_trace::TraceArc> {
 }
 
 #[test]
-fn a_march_folding_back_to_its_seed_is_a_retrace() {
+fn a_march_folding_back_to_its_seed_is_a_retrace() -> Result<(), String> {
     let arcs = folded_arcs();
-    assert!(folded_retrace(0, &arcs[0], &arcs));
-    assert!(!folded_retrace(1, &arcs[1], &arcs));
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert!(folded_retrace(0, arc0, &arcs));
+    assert!(!folded_retrace(1, arc1, &arcs));
+    Ok(())
 }
 
 #[test]
-fn a_fold_alone_at_its_seed_or_a_point_contact_is_kept() {
+fn a_fold_alone_at_its_seed_or_a_point_contact_is_kept() -> Result<(), String> {
     let arcs = folded_arcs();
-    assert!(!folded_retrace(0, &arcs[0], &arcs[..1]));
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    assert!(!folded_retrace(0, arc0, std::slice::from_ref(arc0)));
     let mut point = arcs.clone();
-    point[0].left_points.truncate(2);
-    point[0].right_points.truncate(2);
-    assert!(!folded_retrace(0, &point[0], &point));
+    let point0_mut = point
+        .first_mut()
+        .ok_or_else(|| String::from("point.first_mut()"))?;
+    point0_mut.left_points.truncate(2);
+    point0_mut.right_points.truncate(2);
+    let point0 = point.first().ok_or_else(|| String::from("point[0]"))?;
+    assert!(!folded_retrace(0, point0, &point));
+    Ok(())
 }
 
 /// A seeded arc on two faces, and an interior-start march ending at its
@@ -2617,24 +2767,27 @@ fn interior_retrace_pair(left: f64, right: f64) -> Vec<super::super::float_trace
 }
 
 #[test]
-fn an_interior_retrace_on_one_face_is_one_curve() {
+fn an_interior_retrace_on_one_face_is_one_curve() -> Result<(), String> {
     let arcs = interior_retrace_pair(2.0e-2, 0.0);
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert!(
-        interior_retrace(1, &arcs[1], &arcs, &anchors).is_some(),
+        interior_retrace(1, arc1, &arcs, &anchors).is_some(),
         "coincident on the right face: the same curve, dropped"
     );
     let arcs = interior_retrace_pair(2.0e-2, 2.0e-2);
     let anchors = super::super::sliver_cell::seeded_anchors(&arcs);
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
     assert_eq!(
-        interior_retrace(1, &arcs[1], &arcs, &anchors),
+        interior_retrace(1, arc1, &arcs, &anchors),
         None,
         "off on both faces: a different curve, kept"
     );
+    Ok(())
 }
 
 #[test]
-fn a_rounding_sized_march_from_a_seed_is_a_point_contact() {
+fn a_rounding_sized_march_from_a_seed_is_a_point_contact() -> Result<(), String> {
     use super::super::float_trace::{SeedId, TraceArc};
     // corner_fl m007 arc 4429 (LOOK_ARC_DUMP): one 1e-9 step from the
     // seed, then off the partner face at that seed's corner.
@@ -2661,28 +2814,40 @@ fn a_rounding_sized_march_from_a_seed_is_a_point_contact() {
         eta: 0.0,
     };
     let mut long = stub.clone();
-    long.left_points[1][0] -= 1.0e-3;
+    let long_pt1 = long
+        .left_points
+        .get_mut(1)
+        .ok_or_else(|| String::from("long.left_points[1]"))?;
+    long_pt1[0] -= 1.0e-3; // H-3: synthetic non-stub step offset
     let mut arcs = vec![stub, long];
     collapse_stub_marches(&mut arcs);
-    assert_eq!(arcs[0].end, Some(start));
-    assert!(!arcs[0].unmatched);
-    assert_eq!(arcs[0].left_points[0], arcs[0].left_points[1]);
-    assert_eq!(arcs[1].end, None, "a real step is a march, not a point");
+    let arc0 = arcs.first().ok_or_else(|| String::from("arcs[0]"))?;
+    let arc1 = arcs.get(1).ok_or_else(|| String::from("arcs[1]"))?;
+    assert_eq!(arc0.end, Some(start));
+    assert!(!arc0.unmatched);
+    assert_eq!(arc0.left_points.first(), arc0.left_points.get(1));
+    assert_eq!(arc1.end, None, "a real step is a march, not a point");
+    Ok(())
 }
 
 #[test]
-fn a_seed_off_the_march_does_not_truncate_it() {
+fn a_seed_off_the_march_does_not_truncate_it() -> Result<(), String> {
     let (arcs, mut seeds) = track_rod_like();
-    seeds[1].uv_other[1] += 5.0e-2;
+    let seed1 = seeds
+        .get_mut(1)
+        .ok_or_else(|| String::from("seeds.get_mut(1)"))?;
+    seed1.uv_other[1] += 5.0e-2;
     let out = truncate_unmatched_at_seeds(&arcs, &seeds, None);
+    let out0 = out.first().ok_or_else(|| String::from("out[0]"))?;
     assert!(
-        out[0].unmatched && out[0].end.is_none(),
+        out0.unmatched && out0.end.is_none(),
         "arc A keeps its unmatched end"
     );
+    Ok(())
 }
 
 #[test]
-fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() {
+fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() -> Result<(), String> {
     let id = shared_seed_identity(3);
     let model = [8596.795, 1571.965, 489.691];
     let mut out = BTreeMap::new();
@@ -2695,18 +2860,27 @@ fn drop_duplicate_arcs_keeps_same_id_border_splits_at_distinct_uvs() {
         ],
     );
     drop_duplicate_arcs(&mut out);
-    let kept = &out[&(1, 849)];
+    let kept = out
+        .get(&(1, 849))
+        .ok_or_else(|| String::from("out[&(1, 849)]"))?;
     assert_eq!(
         kept.len(),
         2,
         "duplicate at same uv drops while second edge split stays: {kept:?}"
     );
-    assert_eq!(kept[0].points[0], [0.9908, 0.9908]);
-    assert_eq!(kept[1].points[0], [1.0, 0.9816]);
+    assert_eq!(
+        kept.first().and_then(|a| a.points.first()).copied(),
+        Some([0.9908, 0.9908])
+    );
+    assert_eq!(
+        kept.get(1).and_then(|a| a.points.first()).copied(),
+        Some([1.0, 0.9816])
+    );
+    Ok(())
 }
 
 #[test]
-fn a_chain_of_coincident_arc_points_welds_to_one_name() {
+fn a_chain_of_coincident_arc_points_welds_to_one_name() -> Result<(), String> {
     // A ~ C and C ~ B within `exact_at`, A and B farther apart: all three
     // are one point and take the least id, while `0.9e-6` apart stays separate.
     let base = crate::boolean::nassemble::SHARED_ARC_BASE;
@@ -2725,7 +2899,12 @@ fn a_chain_of_coincident_arc_points_welds_to_one_name() {
         ],
     );
     weld_coincident_arc_points(&mut exact_out);
-    let exact_middles: Vec<u64> = exact_out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
+    let exact_middles: Vec<u64> = exact_out
+        .get(&(0, 1))
+        .ok_or_else(|| String::from("exact_out[&(0, 1)]"))?
+        .iter()
+        .filter_map(|arc| arc.ids.get(1).copied())
+        .collect();
     assert_eq!(exact_middles, vec![a, a, a]);
 
     let mut separate_out = BTreeMap::new();
@@ -2738,12 +2917,18 @@ fn a_chain_of_coincident_arc_points_welds_to_one_name() {
         ],
     );
     weld_coincident_arc_points(&mut separate_out);
-    let separate_middles: Vec<u64> = separate_out[&(0, 1)].iter().map(|arc| arc.ids[1]).collect();
+    let separate_middles: Vec<u64> = separate_out
+        .get(&(0, 1))
+        .ok_or_else(|| String::from("separate_out[&(0, 1)]"))?
+        .iter()
+        .filter_map(|arc| arc.ids.get(1).copied())
+        .collect();
     assert_eq!(separate_middles, vec![a, c, b]);
+    Ok(())
 }
 
 #[test]
-fn an_arc_end_past_the_weld_gap_from_a_vertex_splits_a_long_segment() {
+fn an_arc_end_past_the_weld_gap_from_a_vertex_splits_a_long_segment() -> Result<(), String> {
     // The end lies 5e-6 along a 100-long segment: farther from the vertex
     // than the weld gap, so it is a T-junction, not the vertex.
     let hit = run_arc(
@@ -2755,15 +2940,18 @@ fn an_arc_end_past_the_weld_gap_from_a_vertex_splits_a_long_segment() {
     let mut out = BTreeMap::new();
     out.insert((0usize, 1u32), vec![hit, other]);
     insert_arc_t_junctions(&mut out);
-    let hit = out[&(0, 1)]
+    let hit = out
+        .get(&(0, 1))
+        .ok_or_else(|| String::from("out[&(0, 1)]"))?
         .iter()
         .find(|arc| arc.ids.contains(&1))
-        .must("the hit arc");
+        .ok_or_else(|| String::from("the hit arc"))?;
     assert_eq!(hit.ids, vec![1, 4, 2, 3], "{:?}", hit.ids);
+    Ok(())
 }
 
 #[test]
-fn same_pair_interior_crossing_welds_to_one_shared_identity() {
+fn same_pair_interior_crossing_welds_to_one_shared_identity() -> Result<(), String> {
     // Two arcs of the SAME face pair (0:1, 1:3) crossing in the interior of
     // both faces (e.g. a rotated-seam Steinmetz figure-8 crossing) must get
     // one shared TRIPLE_POINT_BASE identity inserted on both arcs and both
@@ -2814,13 +3002,23 @@ fn same_pair_interior_crossing_welds_to_one_shared_identity() {
         ],
     );
     weld_triple_points(&mut out);
-    let m0: Vec<u64> = out[&f0].iter().map(|a| a.ids[1]).collect();
-    let m1: Vec<u64> = out[&f1].iter().map(|a| a.ids[1]).collect();
-    assert_eq!(out[&f0][0].ids.len(), 3);
-    assert_eq!(out[&f0][1].ids.len(), 3);
-    assert_eq!(out[&f1][0].ids.len(), 3);
-    assert_eq!(out[&f1][1].ids.len(), 3);
-    assert_eq!(m0[0], m0[1]);
+    let f0_arcs = out.get(&f0).ok_or_else(|| String::from("out[&f0]"))?;
+    let f1_arcs = out.get(&f1).ok_or_else(|| String::from("out[&f1]"))?;
+    let m0: Vec<u64> = f0_arcs
+        .iter()
+        .filter_map(|a| a.ids.get(1).copied())
+        .collect();
+    let m1: Vec<u64> = f1_arcs
+        .iter()
+        .filter_map(|a| a.ids.get(1).copied())
+        .collect();
+    assert_eq!(f0_arcs.first().map(|a| a.ids.len()), Some(3));
+    assert_eq!(f0_arcs.get(1).map(|a| a.ids.len()), Some(3));
+    assert_eq!(f1_arcs.first().map(|a| a.ids.len()), Some(3));
+    assert_eq!(f1_arcs.get(1).map(|a| a.ids.len()), Some(3));
+    let m0_0 = m0.first().copied().ok_or_else(|| String::from("m0[0]"))?;
+    assert_eq!(Some(&m0_0), m0.get(1));
     assert_eq!(m0, m1);
-    assert!(m0[0] >= TRIPLE_POINT_BASE);
+    assert!(m0_0 >= TRIPLE_POINT_BASE);
+    Ok(())
 }
