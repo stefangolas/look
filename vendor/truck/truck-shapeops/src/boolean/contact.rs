@@ -1221,14 +1221,6 @@ pub(super) fn boxes_touch(left: [[f64; 3]; 2], right: [[f64; 3]; 2], pad: f64) -
 }
 
 #[cfg(test)]
-// H-1 bans unwrap/expect/panic on paths reachable from untrusted geometry.
-// These tests assert on hand-built dyadic fixtures; the unwraps cannot fire.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
     use crate::boolean::checks::{check_contacts, check_fragments, ContactError};
@@ -1236,31 +1228,7 @@ mod tests {
     use crate::boolean::nary::{Carrier, LeafBoundary, RationalNet};
     use crate::boolean::nsplit::nary_split;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn box_boundary(origin: [f64; 3], spline: bool) -> LeafBoundary {
+    fn box_boundary(origin: [f64; 3], spline: bool) -> Result<LeafBoundary, String> {
         let [x, y, z] = origin;
         let vertices = vec![
             [x, y, z],
@@ -1284,34 +1252,53 @@ mod tests {
             .iter()
             .enumerate()
             .map(|(index, quad)| {
-                let mut carriers = vec![CarrierClass::Line; 4];
-                if spline && index == 0 {
-                    carriers[0] = CarrierClass::Spline;
-                }
+                let carriers = if spline && index == 0 {
+                    vec![
+                        CarrierClass::Spline,
+                        CarrierClass::Line,
+                        CarrierClass::Line,
+                        CarrierClass::Line,
+                    ]
+                } else {
+                    vec![CarrierClass::Line; 4]
+                };
                 (quad.to_vec(), carriers)
             })
             .collect();
-        LeafBoundary::from_parts(vertices, faces).must("a box boundary is closed and oriented")
+        LeafBoundary::from_parts(vertices, faces)
+            .ok_or_else(|| String::from("a box boundary is closed and oriented"))
     }
 
     /// The same closed box with the authored bilinear net carried on its
     /// spline-tagged bottom face (the RZ-39 seam form).
-    fn box_boundary_with_net(origin: [f64; 3]) -> LeafBoundary {
-        let plain = box_boundary(origin, true);
+    fn box_boundary_with_net(origin: [f64; 3]) -> Result<LeafBoundary, String> {
+        let plain = box_boundary(origin, true)?;
         let points = plain.vertices().to_vec();
         let net = {
-            let face = plain.faces().first().must("face 0");
-            let corner = |index: usize| points[face.loop_()[index]];
+            let face = plain
+                .faces()
+                .first()
+                .ok_or_else(|| String::from("face 0"))?;
+            let corner = |index: usize| -> Result<[f64; 3], String> {
+                let &vi = face
+                    .loop_()
+                    .get(index)
+                    .ok_or_else(|| format!("face 0 corner {index}"))?;
+                points
+                    .get(vi)
+                    .copied()
+                    .ok_or_else(|| format!("vertex {vi}"))
+            };
             RationalNet::from_parts(
                 1,
                 1,
                 vec![0.0, 0.0, 1.0, 1.0],
                 vec![0.0, 0.0, 1.0, 1.0],
-                vec![corner(0), corner(1), corner(3), corner(2)],
+                vec![corner(0)?, corner(1)?, corner(3)?, corner(2)?],
                 vec![1.0; 4],
                 vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
             )
-            .must("a unit-weight bilinear net admits")
+            .ok_or_else(|| String::from("a unit-weight bilinear net admits"))?
         };
         let faces = plain
             .faces()
@@ -1325,7 +1312,8 @@ mod tests {
                 )
             })
             .collect();
-        LeafBoundary::from_parts_with_nets(points, faces).must("a box boundary is closed")
+        LeafBoundary::from_parts_with_nets(points, faces)
+            .ok_or_else(|| String::from("a box boundary is closed"))
     }
 
     fn bezier_knots(degree: usize) -> Vec<f64> {
@@ -1347,8 +1335,8 @@ mod tests {
     fn circle_factor(c: f64, d: f64, r: f64) -> Vec<Vec<f64>> {
         let u = [c * c, c * c - c, (1.0 - c) * (1.0 - c)];
         let v = [d * d, d * d - d, (1.0 - d) * (1.0 - d)];
-        (0..3)
-            .map(|j| (0..3).map(|i| u[i] + v[j] - r * r).collect())
+        v.iter()
+            .map(|vj| u.iter().map(|ui| ui + vj - r * r).collect())
             .collect()
     }
 
@@ -1356,8 +1344,8 @@ mod tests {
     /// indexed `[v][u]`.
     fn multiply_factors(a: &[Vec<f64>], b: &[Vec<f64>]) -> Vec<Vec<f64>> {
         let mut product = vec![vec![0.0; 5]; 5];
-        for k in 0..5usize {
-            for l in 0..5usize {
+        for (l, prod_row) in product.iter_mut().enumerate() {
+            for (k, slot) in prod_row.iter_mut().enumerate() {
                 let mut sum = 0.0;
                 for i in 0..3 {
                     let i2 = k.checked_sub(i);
@@ -1371,19 +1359,33 @@ mod tests {
                             continue;
                         };
                         let cv = binomial(2, j) * binomial(2, j2) / binomial(4, l);
-                        sum += cu * cv * a[j][i] * b[j2][i2];
+                        if let (Some(&av), Some(&bv)) = (
+                            a.get(j).and_then(|row| row.get(i)),
+                            b.get(j2).and_then(|row| row.get(i2)),
+                        ) {
+                            sum += cu * cv * av * bv;
+                        }
                     }
                 }
-                product[l][k] = sum;
+                *slot = sum;
             }
         }
         product
     }
 
     /// The graph patch `(u, v) -> (u, v, coeff(u, v))` over `[0, 1]^2`.
-    fn graph_net(coeff: &[Vec<f64>]) -> RationalNet {
-        let degree_u = coeff[0].len() - 1;
-        let degree_v = coeff.len() - 1;
+    fn graph_net(coeff: &[Vec<f64>]) -> Result<RationalNet, String> {
+        let first_row = coeff
+            .first()
+            .ok_or_else(|| String::from("graph_net requires at least one row"))?;
+        let degree_u = first_row
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| String::from("graph_net row is non-empty"))?;
+        let degree_v = coeff
+            .len()
+            .checked_sub(1)
+            .ok_or_else(|| String::from("graph_net has rows"))?;
         let mut points = Vec::with_capacity((degree_u + 1) * (degree_v + 1));
         for (j, row) in coeff.iter().enumerate() {
             for (i, value) in row.iter().enumerate() {
@@ -1403,15 +1405,15 @@ mod tests {
             vec![1.0; (degree_u + 1) * (degree_v + 1)],
             vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
         )
-        .must("the synthetic graph net admits")
+        .ok_or_else(|| String::from("the synthetic graph net admits"))
     }
 
     fn box_boundary_with_face_net(
         origin: [f64; 3],
         face_index: usize,
         net: RationalNet,
-    ) -> LeafBoundary {
-        let plain = box_boundary(origin, false);
+    ) -> Result<LeafBoundary, String> {
+        let plain = box_boundary(origin, false)?;
         let points = plain.vertices().to_vec();
         let faces = plain
             .faces()
@@ -1420,19 +1422,22 @@ mod tests {
             .map(|(index, face)| {
                 let mut carriers = face.carriers().to_vec();
                 if index == face_index {
-                    carriers[0] = CarrierClass::Spline;
+                    if let Some(first) = carriers.first_mut() {
+                        *first = CarrierClass::Spline;
+                    }
                     (face.loop_().to_vec(), carriers, Some(net.clone()))
                 } else {
                     (face.loop_().to_vec(), carriers, None)
                 }
             })
             .collect();
-        LeafBoundary::from_parts_with_nets(points, faces).must("a box boundary is closed")
+        LeafBoundary::from_parts_with_nets(points, faces)
+            .ok_or_else(|| String::from("a box boundary is closed"))
     }
 
     /// A degree-`(2, 2)` net whose four corner controls are `corners` and whose
     /// centre control is `centre` (the raised-centre counterexample shape).
-    fn raised_net(corners: [[f64; 3]; 4], centre: [f64; 3]) -> RationalNet {
+    fn raised_net(corners: [[f64; 3]; 4], centre: [f64; 3]) -> Result<RationalNet, String> {
         let mid = |a: [f64; 3], b: [f64; 3]| {
             [
                 0.5 * (a[0] + b[0]),
@@ -1460,30 +1465,31 @@ mod tests {
             vec![1.0; 9],
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .must("a raised unit-weight net admits")
+        .ok_or_else(|| String::from("a raised unit-weight net admits"))
     }
 
-    fn two_loop_net() -> RationalNet {
+    fn two_loop_net() -> Result<RationalNet, String> {
         let left = circle_factor(0.3, 0.5, 0.08);
         let right = circle_factor(0.7, 0.5, 0.08);
         graph_net(&multiply_factors(&left, &right))
     }
 
-    fn plane_net() -> RationalNet {
+    fn plane_net() -> Result<RationalNet, String> {
         graph_net(&[vec![0.0; 2], vec![0.0; 2]])
     }
 
-    fn folded_trace_net() -> RationalNet {
+    fn folded_trace_net() -> Result<RationalNet, String> {
         graph_net(&circle_factor(0.5, 0.2, 0.3))
     }
 
     #[test]
-    fn analytic_pairs_are_certified_through_the_carrier_dispatch() {
+    fn analytic_pairs_are_certified_through_the_carrier_dispatch() -> Result<(), String> {
         let leaves = vec![
-            LeafSolid::from_boundary(11, box_boundary([0.0; 3], false)),
-            LeafSolid::from_boundary(12, box_boundary([0.5, 0.0, 0.0], false)),
+            LeafSolid::from_boundary(11, box_boundary([0.0; 3], false)?),
+            LeafSolid::from_boundary(12, box_boundary([0.5, 0.0, 0.0], false)?),
         ];
-        let contacts = nary_contact(&leaves).must("analytic leaves reach R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("analytic leaves reach R2: {err:?}"))?;
         assert_eq!(
             contacts.pairs().len(),
             contacts.cover().face_incidence().len()
@@ -1496,10 +1502,11 @@ mod tests {
             "the analytic carrier certifies at least one transverse pair"
         );
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+        Ok(())
     }
 
     #[test]
-    fn a_box_resting_inside_the_exact_band_is_in_contact() {
+    fn a_box_resting_inside_the_exact_band_is_in_contact() -> Result<(), String> {
         // The upper box stands 1e-12 above the lower one's top face, inside
         // it in x and y. Every later stage treats the two as touching, so
         // the lower top face must be traced against the upper box's sides:
@@ -1507,23 +1514,24 @@ mod tests {
         // by 1e-12 across it.
         for gap in [0.0, 1.0e-12, 1.0e-10] {
             let upper = LeafBoundary::from_parts(
-                box_boundary([0.25, 0.25, 1.0 + gap], false)
+                box_boundary([0.25, 0.25, 1.0 + gap], false)?
                     .vertices()
                     .iter()
                     .map(|p| [0.25 + (p[0] - 0.25) * 0.5, 0.25 + (p[1] - 0.25) * 0.5, p[2]])
                     .collect(),
-                box_boundary([0.0; 3], false)
+                box_boundary([0.0; 3], false)?
                     .faces()
                     .iter()
                     .map(|face| (face.loop_().to_vec(), vec![CarrierClass::Line; 4]))
                     .collect(),
             )
-            .must("a scaled box boundary is closed and oriented");
+            .ok_or_else(|| String::from("a scaled box boundary is closed and oriented"))?;
             let leaves = vec![
-                LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
+                LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)?),
                 LeafSolid::from_boundary(22, upper),
             ];
-            let contacts = nary_contact(&leaves).must("touching boxes reach R2");
+            let contacts =
+                nary_contact(&leaves).map_err(|err| format!("touching boxes reach R2: {err:?}"))?;
             let certified = contacts
                 .pairs()
                 .iter()
@@ -1536,107 +1544,166 @@ mod tests {
         }
         // Apart by more than the band, nothing is traced.
         let leaves = vec![
-            LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)),
-            LeafSolid::from_boundary(22, box_boundary([0.0, 0.0, 1.0 + 1.0e-6], false)),
+            LeafSolid::from_boundary(21, box_boundary([0.0; 3], false)?),
+            LeafSolid::from_boundary(
+                22,
+                // H-3: synthetic fixture offset strictly outside the exact band.
+                box_boundary([0.0, 0.0, 1.0 + 1.0e-6], false)?, // H-3
+            ),
         ];
-        let contacts = nary_contact(&leaves).must("apart boxes reach R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("apart boxes reach R2: {err:?}"))?;
         assert!(contacts
             .pairs()
             .iter()
             .all(|pair| !pair.outcome().is_certified()));
+        Ok(())
     }
 
     /// RZ-66 pin (a): the raised-centre net counterexample. The face's corner
     /// hull is z = [0, 0] while the evaluated patch centre is z = 0.25; the
     /// certified face box must contain that image point.
     #[test]
-    fn a_raised_net_face_box_contains_the_evaluated_patch_centre() {
-        let plain = box_boundary([0.0; 3], false);
-        let face = plain.faces().first().must("face 0");
-        let corner = |index: usize| plain.vertices()[face.loop_()[index]];
+    fn a_raised_net_face_box_contains_the_evaluated_patch_centre() -> Result<(), String> {
+        let plain = box_boundary([0.0; 3], false)?;
+        let face = plain
+            .faces()
+            .first()
+            .ok_or_else(|| String::from("face 0"))?;
+        let corner = |index: usize| -> Result<[f64; 3], String> {
+            let &vi = face
+                .loop_()
+                .get(index)
+                .ok_or_else(|| format!("face 0 corner {index}"))?;
+            plain
+                .vertices()
+                .get(vi)
+                .copied()
+                .ok_or_else(|| format!("vertex {vi}"))
+        };
         let net = raised_net(
-            [corner(0), corner(1), corner(2), corner(3)],
+            [corner(0)?, corner(1)?, corner(2)?, corner(3)?],
             [0.5, 0.5, 1.0],
-        );
-        let leaf = LeafSolid::from_boundary(901, box_boundary_with_face_net([0.0; 3], 0, net));
+        )?;
+        let leaf = LeafSolid::from_boundary(901, box_boundary_with_face_net([0.0; 3], 0, net)?);
         let centre = BSplineCarrier
             .eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5])
-            .must("the raised net evaluates");
+            .map_err(|err| format!("the raised net evaluates: {err:?}"))?;
         assert!(
             (centre[2] - 0.25).abs() < 1.0e-12,
             "the raised-centre counterexample evaluates to z = 0.25: {centre:?}"
         );
-        let [lo, hi] = leaf.boundary().face_bbox(0).must("face 0 has a box");
-        for axis in 0..3 {
+        let [lo, hi] = leaf
+            .boundary()
+            .face_bbox(0)
+            .ok_or_else(|| String::from("face 0 has a box"))?;
+        for (axis, ((&lo_v, &hi_v), &c_v)) in
+            lo.iter().zip(hi.iter()).zip(centre.iter()).enumerate()
+        {
             assert!(
-                lo[axis] <= centre[axis] && centre[axis] <= hi[axis],
-                "axis {axis}: the box [{}, {}] does not contain the image point {}",
-                lo[axis],
-                hi[axis],
-                centre[axis]
+                lo_v <= c_v && c_v <= hi_v,
+                "axis {axis}: the box [{lo_v}, {hi_v}] does not contain the image point {c_v}"
             );
         }
         assert!(hi[2] >= 0.25, "the box reaches the patch centre's z");
+        Ok(())
     }
 
     /// RZ-66 pin (b): two faces whose corner boxes are disjoint (z = 1 versus
     /// z = 1.25) but whose net image reaches the partner's box must produce a
     /// broadphase pair.
     #[test]
-    fn a_net_bulge_admits_a_broadphase_pair_whose_corner_boxes_are_disjoint() {
-        let plain = box_boundary([0.0; 3], false);
-        let top = plain.faces().get(1).must("top face");
-        let corner = |index: usize| plain.vertices()[top.loop_()[index]];
+    fn a_net_bulge_admits_a_broadphase_pair_whose_corner_boxes_are_disjoint() -> Result<(), String>
+    {
+        let plain = box_boundary([0.0; 3], false)?;
+        let top = plain
+            .faces()
+            .get(1)
+            .ok_or_else(|| String::from("top face"))?;
+        let corner = |index: usize| -> Result<[f64; 3], String> {
+            let &vi = top
+                .loop_()
+                .get(index)
+                .ok_or_else(|| format!("top face corner {index}"))?;
+            plain
+                .vertices()
+                .get(vi)
+                .copied()
+                .ok_or_else(|| format!("vertex {vi}"))
+        };
         let net = raised_net(
-            [corner(0), corner(1), corner(2), corner(3)],
+            [corner(0)?, corner(1)?, corner(2)?, corner(3)?],
             [0.5, 0.5, 2.5],
-        );
-        let left = LeafSolid::from_boundary(911, box_boundary_with_face_net([0.0; 3], 1, net));
-        let right = LeafSolid::from_boundary(912, box_boundary([0.0, 0.0, 1.25], false));
-        let left_corner = plain.face_bbox(1).must("the top corner box");
-        let right_corner = right.boundary().face_bbox(0).must("the bottom corner box");
+        )?;
+        let left = LeafSolid::from_boundary(911, box_boundary_with_face_net([0.0; 3], 1, net)?);
+        let right = LeafSolid::from_boundary(912, box_boundary([0.0, 0.0, 1.25], false)?);
+        let left_corner = plain
+            .face_bbox(1)
+            .ok_or_else(|| String::from("the top corner box"))?;
+        let right_corner = right
+            .boundary()
+            .face_bbox(0)
+            .ok_or_else(|| String::from("the bottom corner box"))?;
         assert!(
             !boxes_touch(left_corner, right_corner, 0.0),
             "the authored corner boxes are disjoint: {left_corner:?} vs {right_corner:?}"
         );
-        let contacts = nary_contact(&[left, right]).must("the bulged pair reaches R2");
+        let contacts = nary_contact(&[left, right])
+            .map_err(|err| format!("the bulged pair reaches R2: {err:?}"))?;
         assert!(
             contacts.pairs().iter().any(|pair| {
                 pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0)
             }),
             "the net image reaches the partner's box, so the pair must be screened in"
         );
+        Ok(())
     }
 
     /// RZ-66 pin (c): an all-Line face keeps the exact corner hull, bit for bit.
     #[test]
-    fn an_all_line_face_box_stays_bit_identical() {
-        let boundary = box_boundary([0.0; 3], false);
+    fn an_all_line_face_box_stays_bit_identical() -> Result<(), String> {
+        let boundary = box_boundary([0.0; 3], false)?;
         for (index, face) in boundary.faces().iter().enumerate() {
-            let [lo, hi] = boundary.face_bbox(index).must("face box");
+            let [lo, hi] = boundary
+                .face_bbox(index)
+                .ok_or_else(|| String::from("face box"))?;
             let mut corner_lo = [f64::INFINITY; 3];
             let mut corner_hi = [f64::NEG_INFINITY; 3];
             for &vertex in face.loop_() {
-                let point = boundary.vertices()[vertex];
-                for axis in 0..3 {
-                    corner_lo[axis] = corner_lo[axis].min(point[axis]);
-                    corner_hi[axis] = corner_hi[axis].max(point[axis]);
+                let &point = boundary
+                    .vertices()
+                    .get(vertex)
+                    .ok_or_else(|| format!("vertex {vertex}"))?;
+                for ((clo, chi), &coord) in corner_lo
+                    .iter_mut()
+                    .zip(corner_hi.iter_mut())
+                    .zip(point.iter())
+                {
+                    *clo = clo.min(coord);
+                    *chi = chi.max(coord);
                 }
             }
-            for axis in 0..3 {
-                assert_eq!(lo[axis].to_bits(), corner_lo[axis].to_bits());
-                assert_eq!(hi[axis].to_bits(), corner_hi[axis].to_bits());
+            for ((&l, &cl), (&h, &ch)) in lo
+                .iter()
+                .zip(corner_lo.iter())
+                .zip(hi.iter().zip(corner_hi.iter()))
+            {
+                assert_eq!(l.to_bits(), cl.to_bits());
+                assert_eq!(h.to_bits(), ch.to_bits());
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn spline_pairs_refuse_at_r2_with_the_named_cell_and_kind() {
+    fn spline_pairs_refuse_at_r2_with_the_named_cell_and_kind() -> Result<(), String> {
         let leaves = vec![
-            LeafSolid::from_boundary(21, box_boundary([0.0; 3], true)),
-            LeafSolid::from_boundary(22, box_boundary([0.5, 0.0, 0.0], true)),
+            LeafSolid::from_boundary(21, box_boundary([0.0; 3], true)?),
+            LeafSolid::from_boundary(22, box_boundary([0.5, 0.0, 0.0], true)?),
         ];
-        let cause = nary_contact(&leaves).expect_err("the spline cover is not certified");
+        let Err(cause) = nary_contact(&leaves) else {
+            return Err(String::from("the spline cover is not certified"));
+        };
         assert_eq!(cause.backing(), Backing::NotBuilt);
         assert_eq!(
             cause.kind(),
@@ -1652,16 +1719,18 @@ mod tests {
         // blanket NotBuilt-for-spline capability gap.
         assert!(predicate.contains("missing field"), "{predicate}");
         assert!(predicate.contains("rational control net"), "{predicate}");
+        Ok(())
     }
 
     #[test]
-    fn spline_pairs_with_a_carried_net_reach_the_carrier() {
+    fn spline_pairs_with_a_carried_net_reach_the_carrier() -> Result<(), String> {
         let leaves = vec![
-            LeafSolid::from_boundary(23, box_boundary_with_net([0.0; 3])),
-            LeafSolid::from_boundary(24, box_boundary_with_net([0.5, 0.0, 0.0])),
+            LeafSolid::from_boundary(23, box_boundary_with_net([0.0; 3])?),
+            LeafSolid::from_boundary(24, box_boundary_with_net([0.5, 0.0, 0.0])?),
         ];
-        let contacts = nary_contact(&leaves)
-            .must("a carried rational net lets the spline family reach the carrier");
+        let contacts = nary_contact(&leaves).map_err(|err| {
+            format!("a carried rational net lets the spline family reach the carrier: {err:?}")
+        })?;
         assert!(
             !contacts.pairs().is_empty(),
             "the offset boxes share broadphase pairs"
@@ -1680,22 +1749,24 @@ mod tests {
             );
             if let Some(chain) = pair.outcome().chain() {
                 for cell in chain.cells() {
-                    crate::boolean::cert_check::check_graph_cell(cell)
-                        .must("a landed graph cell satisfies check_graph");
+                    crate::boolean::cert_check::check_graph_cell(cell).map_err(|err| {
+                        format!("a landed graph cell satisfies check_graph: {err:?}")
+                    })?;
                 }
             }
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+        Ok(())
     }
 
     /// RZ-49: a flat (all-Line) quad inside a leaf that also carries a
     /// spline-tagged face is served by the B-spline family's face-local patch
     /// method, not refused by the analytic carrier's whole-leaf gate.
     #[test]
-    fn a_mixed_leaf_flat_quad_certifies_through_the_bspline_family() {
+    fn a_mixed_leaf_flat_quad_certifies_through_the_bspline_family() -> Result<(), String> {
         let leaves = vec![LeafSolid::from_boundary(
             41,
-            box_boundary_with_net([0.0; 3]),
+            box_boundary_with_net([0.0; 3])?,
         )];
         let spline_face = FaceRef::new(0, 0);
         let flat_quad = FaceRef::new(0, 1);
@@ -1709,7 +1780,8 @@ mod tests {
             "a line face on a spline-bearing leaf routes to the B-spline family"
         );
 
-        let contacts = nary_contact(&leaves).must("the mixed leaf reaches R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the mixed leaf reaches R2: {err:?}"))?;
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert!(cover.excluded().is_empty());
@@ -1721,30 +1793,34 @@ mod tests {
             );
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+        Ok(())
     }
 
     /// The mixed-leaf rule does not touch a pure-analytic leaf: every face of a
     /// line-only box still dispatches to the analytic carrier.
     #[test]
-    fn a_pure_line_leaf_still_dispatches_analytic() {
-        let leaves = vec![LeafSolid::from_boundary(42, box_boundary([0.0; 3], false))];
+    fn a_pure_line_leaf_still_dispatches_analytic() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(42, box_boundary([0.0; 3], false)?)];
         for face in 0..6u32 {
             assert_eq!(
                 face_family(&leaves, FaceRef::new(0, face)),
                 Some(CarrierFamily::Analytic)
             );
         }
-        let contacts = nary_contact(&leaves).must("the pure-line box reaches R2");
+        let contacts = nary_contact(&leaves)
+            .map_err(|err| format!("the pure-line box reaches R2: {err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         assert_eq!(contacts.cover().regular().len(), 6);
+        Ok(())
     }
 
     /// A trace-free analytic box is a whole-face regular cover: every authored
     /// face is cell-certified, so R2 emits `Complete`.
     #[test]
-    fn r2_certifies_a_trace_free_analytic_box_complete() {
-        let leaves = vec![LeafSolid::from_boundary(31, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
+    fn r2_certifies_a_trace_free_analytic_box_complete() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(31, box_boundary([0.0; 3], false)?)];
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the analytic box reaches R2: {err:?}"))?;
         let cover = contacts.cover();
         assert_eq!(cover.tier(), ExhaustivenessTier::Complete);
         assert_eq!(cover.regular().len(), 6);
@@ -1763,6 +1839,7 @@ mod tests {
             );
         }
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+        Ok(())
     }
 
     /// The unforgivable failure mode is caught independently: a cell record
@@ -1770,7 +1847,7 @@ mod tests {
     /// A folding parameterization `(u, v) -> ((u - 1/2)^2, v, 0)`: the
     /// parameter square folds onto itself along `u = 1/2` and the image
     /// self-overlaps.
-    fn folding_net() -> RationalNet {
+    fn folding_net() -> Result<RationalNet, String> {
         let points = vec![
             [0.25, 0.0, 0.0],
             [-0.25, 0.0, 0.0],
@@ -1788,10 +1865,10 @@ mod tests {
             vec![1.0; 6],
             vec![[0.0, 0.0], [1.0, 0.0], [0.5, 1.0], [0.0, 1.0]],
         )
-        .must("the folding net admits as data")
+        .ok_or_else(|| String::from("the folding net admits as data"))
     }
 
-    fn zero_weight_net() -> RationalNet {
+    fn zero_weight_net() -> Result<RationalNet, String> {
         RationalNet::from_parts(
             1,
             1,
@@ -1806,16 +1883,17 @@ mod tests {
             vec![1.0, 1.0, 1.0, 0.0],
             vec![[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]],
         )
-        .must("a single zero weight is admissible data")
+        .ok_or_else(|| String::from("a single zero weight is admissible data"))
     }
 
     #[test]
-    fn disjoint_spline_shells_are_decided_whole_never_refused() {
+    fn disjoint_spline_shells_are_decided_whole_never_refused() -> Result<(), String> {
         let leaves = vec![
-            LeafSolid::from_boundary(101, box_boundary_with_net([0.0; 3])),
-            LeafSolid::from_boundary(102, box_boundary_with_net([4.0, 0.0, 0.0])),
+            LeafSolid::from_boundary(101, box_boundary_with_net([0.0; 3])?),
+            LeafSolid::from_boundary(102, box_boundary_with_net([4.0, 0.0, 0.0])?),
         ];
-        let contacts = nary_contact(&leaves).must("disjoint spline shells still reach R2");
+        let contacts = nary_contact(&leaves)
+            .map_err(|err| format!("disjoint spline shells still reach R2: {err:?}"))?;
         // A disconnected contact graph (no broadphase pair) is not a refusal:
         // every face is a whole cell decided by containment, FloatDecided at
         // best (owner directive 2026-10-28, build first, certify as coverage).
@@ -1823,14 +1901,17 @@ mod tests {
         assert!(contacts.cover().excluded().is_empty());
         assert_eq!(contacts.cover().regular().len(), 12);
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
-        nary_split(&leaves, &contacts).must("disjoint shells split into whole faces");
+        nary_split(&leaves, &contacts)
+            .map_err(|err| format!("disjoint shells split into whole faces: {err:?}"))?;
+        Ok(())
     }
 
     #[test]
-    fn an_unresolved_no_curve_face_is_restored_float_decided_never_certified() {
+    fn an_unresolved_no_curve_face_is_restored_float_decided_never_certified() -> Result<(), String>
+    {
         let leaves = vec![
-            LeafSolid::from_boundary(0, box_boundary([0.0, 0.0, 0.0], false)),
-            LeafSolid::from_boundary(1, box_boundary([1.0, 0.0, 0.0], false)),
+            LeafSolid::from_boundary(0, box_boundary([0.0, 0.0, 0.0], false)?),
+            LeafSolid::from_boundary(1, box_boundary([1.0, 0.0, 0.0], false)?),
         ];
         let left = FaceRef::new(0, 3);
         let right = FaceRef::new(1, 5);
@@ -1873,24 +1954,27 @@ mod tests {
                 .all(|cell| !matches!(cell.grade(), P2Grade::Certified)),
             "no restored face is certified"
         );
+        Ok(())
     }
 
     #[test]
-    fn two_separate_intersection_loops_refuse_naming_both_loop_crossed_faces() {
-        let plane = plane_net();
+    fn two_separate_intersection_loops_refuse_naming_both_loop_crossed_faces() -> Result<(), String>
+    {
+        let plane = plane_net()?;
         let leaves = vec![
             LeafSolid::from_boundary(
                 201,
-                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, two_loop_net()),
+                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, two_loop_net()?)?,
             ),
-            LeafSolid::from_boundary(202, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
+            LeafSolid::from_boundary(202, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)?),
         ];
-        let contacts = nary_contact(&leaves).must("the two-loop pair reaches R2");
+        let contacts = nary_contact(&leaves)
+            .map_err(|err| format!("the two-loop pair reaches R2: {err:?}"))?;
         let pair = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
-            .must("the loop-crossed face pair is in the broadphase");
+            .ok_or_else(|| String::from("the loop-crossed face pair is in the broadphase"))?;
         // EXPECTED: certified charts on both loops, or the typed
         // incomplete-cover refusal naming BOTH loop-crossed faces.
         if pair.outcome().is_certified() {
@@ -1929,34 +2013,39 @@ mod tests {
             }
         }
         if !contacts.cover().excluded().is_empty() {
-            let cause = nary_split(&leaves, &contacts)
-                .expect_err("an uncovered trace-crossed face refuses at R3");
+            let Err(cause) = nary_split(&leaves, &contacts) else {
+                return Err(String::from(
+                    "an uncovered trace-crossed face refuses at R3",
+                ));
+            };
             assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         }
+        Ok(())
     }
 
     #[test]
-    fn near_tangential_gaps_are_never_certified_across_the_gap() {
-        let base = graph_net(&circle_factor(0.5, 0.5, 0.2));
+    fn near_tangential_gaps_are_never_certified_across_the_gap() -> Result<(), String> {
+        let base = graph_net(&circle_factor(0.5, 0.5, 0.2))?;
         for delta in [1.0e-6, 1.0e-9] {
             let shifted = base
                 .map_points(|point| [point[0], point[1], point[2] + delta])
-                .must("the offset net admits");
+                .ok_or_else(|| String::from("the offset net admits"))?;
             let leaves = vec![
                 LeafSolid::from_boundary(
                     301,
-                    box_boundary_with_face_net([0.0; 3], 0, base.clone()),
+                    box_boundary_with_face_net([0.0; 3], 0, base.clone())?,
                 ),
-                LeafSolid::from_boundary(302, box_boundary_with_face_net([0.0; 3], 0, shifted)),
+                LeafSolid::from_boundary(302, box_boundary_with_face_net([0.0; 3], 0, shifted)?),
             ];
-            let contacts = nary_contact(&leaves).must("the near-tangential pair reaches R2");
+            let contacts = nary_contact(&leaves)
+                .map_err(|err| format!("the near-tangential pair reaches R2: {err:?}"))?;
             let pair = contacts
                 .pairs()
                 .iter()
                 .find(|pair| {
                     pair.left() == FaceRef::new(0, 0) && pair.right() == FaceRef::new(1, 0)
                 })
-                .must("the near-tangential pair is in the broadphase");
+                .ok_or_else(|| String::from("the near-tangential pair is in the broadphase"))?;
             // EXPECTED: never a certified claim across the positive gap; the
             // outcome is the typed enclosure refutation, the search-budget
             // unresolved witness, or (build first) the pair deferred to R3's
@@ -1968,7 +2057,7 @@ mod tests {
             let failure = pair
                 .outcome()
                 .failure()
-                .must("a non-certified pair carries a typed witness");
+                .ok_or_else(|| String::from("a non-certified pair carries a typed witness"))?;
             assert_eq!(failure.stage(), CARRIER_LINK);
             assert!(
                 failure
@@ -1984,24 +2073,27 @@ mod tests {
                 failure.detail()
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn a_parameter_projection_fold_is_trace_crossed_and_the_fold_centre_is_evident() {
-        let plane = plane_net();
+    fn a_parameter_projection_fold_is_trace_crossed_and_the_fold_centre_is_evident(
+    ) -> Result<(), String> {
+        let plane = plane_net()?;
         let leaves = vec![
             LeafSolid::from_boundary(
                 401,
-                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, folded_trace_net()),
+                box_boundary_with_face_net([0.0, 0.0, -1.0], 1, folded_trace_net()?)?,
             ),
-            LeafSolid::from_boundary(402, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)),
+            LeafSolid::from_boundary(402, box_boundary_with_face_net([0.0, 0.0, 0.0], 0, plane)?),
         ];
-        let contacts = nary_contact(&leaves).must("the folded trace pair reaches R2");
+        let contacts = nary_contact(&leaves)
+            .map_err(|err| format!("the folded trace pair reaches R2: {err:?}"))?;
         let pair = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == FaceRef::new(0, 1) && pair.right() == FaceRef::new(1, 0))
-            .must("the folded-trace face pair is in the broadphase");
+            .ok_or_else(|| String::from("the folded-trace face pair is in the broadphase"))?;
         // EXPECTED: trace-crossed exclusion with the fold visible in the trace
         // evidence; no panic, no silent mis-arrangement.
         if let PairOutcome::Certified(charts) = pair.outcome() {
@@ -2039,10 +2131,12 @@ mod tests {
                 "fold-crossed leaf {leaf} face {face} is covered or named trace-crossed"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn a_positive_area_coincident_region_refuses_and_is_recorded_as_a_vocabulary_divergence() {
+    fn a_positive_area_coincident_region_refuses_and_is_recorded_as_a_vocabulary_divergence(
+    ) -> Result<(), String> {
         // RZ-60 ORCHESTRATOR AMENDMENT (documented divergence, outcome-table row
         // "unexpected kind"): the EXPECTED class was `coincident`, but the
         // landed coincident branch keys on whole-LeafSolid equality
@@ -2052,10 +2146,11 @@ mod tests {
         // shared-region coincidence vocabulary is booked as its own packet.
         // This test pins the OBSERVED typed behavior until that packet lands.
         let leaves = vec![
-            LeafSolid::from_boundary(501, box_boundary([0.0, 0.0, 0.0], false)),
-            LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)),
+            LeafSolid::from_boundary(501, box_boundary([0.0, 0.0, 0.0], false)?),
+            LeafSolid::from_boundary(502, box_boundary([0.0, 0.0, 1.0], false)?),
         ];
-        let contacts = nary_contact(&leaves).must("the stacked boxes reach R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the stacked boxes reach R2: {err:?}"))?;
         // OBSERVED: the cover is incomplete Ã¢â‚¬â€ the shared region is never a
         // complete regular cover.
         assert_eq!(
@@ -2069,7 +2164,7 @@ mod tests {
                 .excluded()
                 .iter()
                 .find(|cell| cell.leaf() == leaf && cell.face() == face)
-                .must("the shared-region face is classified");
+                .ok_or_else(|| String::from("the shared-region face is classified"))?;
             // OBSERVED divergence: the shared-region faces are excluded as
             // trace-crossed (the pair refused) or by the G-2 float-cover
             // residual, NOT as the coincident class.
@@ -2083,17 +2178,20 @@ mod tests {
                 cell.witness().detail()
             );
         }
-        let cause = nary_split(&leaves, &contacts).expect_err("a coincident cover refuses");
+        let Err(cause) = nary_split(&leaves, &contacts) else {
+            return Err(String::from("a coincident cover refuses"));
+        };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
         let rendered = cause.evidence().causes.join("\n");
         assert!(
             rendered.contains("trace-crossed") || rendered.contains("no_faces"),
             "the documented divergence: an incomplete non-coincident cover: {rendered}"
         );
+        Ok(())
     }
 
     #[test]
-    fn three_faces_at_a_common_vertex_agree_on_every_shared_edge_record() {
+    fn three_faces_at_a_common_vertex_agree_on_every_shared_edge_record() -> Result<(), String> {
         // The literal three-faces-on-one-edge input is outside the manifold
         // admission envelope: the audited boundary requires each undirected
         // edge used exactly twice (once in each direction).
@@ -2115,13 +2213,15 @@ mod tests {
             triple_edge.is_none(),
             "a triple-incidence edge cannot be minted"
         );
-        let boundary = box_boundary([0.0; 3], false);
+        let boundary = box_boundary([0.0; 3], false)?;
         let leaves = vec![LeafSolid::from_boundary(601, boundary)];
-        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the analytic box reaches R2: {err:?}"))?;
         // EXPECTED: global incidence consistency; the cover's cell records and
         // the gluing checker agree on every shared vertex/edge.
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
-        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts)
+            .map_err(|err| format!("a complete cover splits: {err:?}"))?;
         assert_eq!(check_fragments(&fragments), Ok(()));
         let mut edge_uses: BTreeMap<(u64, u64), Vec<bool>> = BTreeMap::new();
         let mut at_vertex_zero = 0usize;
@@ -2151,15 +2251,17 @@ mod tests {
                 "edge {edge:?} is used once in each direction"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn a_folding_parameterization_is_singular_typed_never_regular() {
+    fn a_folding_parameterization_is_singular_typed_never_regular() -> Result<(), String> {
         let leaves = vec![LeafSolid::from_boundary(
             701,
-            box_boundary_with_face_net([0.0; 3], 0, folding_net()),
+            box_boundary_with_face_net([0.0; 3], 0, folding_net()?)?,
         )];
-        let contacts = nary_contact(&leaves).must("the folding face reaches R2");
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the folding face reaches R2: {err:?}"))?;
         // EXPECTED: the fold is singular-typed (or excluded), never a regular
         // cell silently certifying a self-overlapping parameterization.
         assert!(
@@ -2181,15 +2283,16 @@ mod tests {
                 .any(|cell| cell.leaf() == 0 && cell.face() == 0),
             "the folding face is never a regular cell"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_zero_weight_control_net_refuses_typed_at_admission() {
+    fn a_zero_weight_control_net_refuses_typed_at_admission() -> Result<(), String> {
         let malformed = LeafSolid::from_boundary(
             801,
-            box_boundary_with_face_net([0.0; 3], 0, zero_weight_net()),
+            box_boundary_with_face_net([0.0; 3], 0, zero_weight_net()?)?,
         );
-        let healthy = LeafSolid::from_boundary(802, box_boundary_with_net([0.0; 3]));
+        let healthy = LeafSolid::from_boundary(802, box_boundary_with_net([0.0; 3])?);
         let leaves = vec![malformed, healthy];
         let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(1, 0));
         let verdict = carrier_for_family(CarrierFamily::BSpline).invert(
@@ -2205,35 +2308,40 @@ mod tests {
                 let predicate = cause.evidence().predicate.unwrap_or_default();
                 assert!(predicate.contains("denominator"), "{predicate}");
             }
-            other => panic!("a zero weight must refuse admission: {other:?}"),
+            other => return Err(format!("a zero weight must refuse admission: {other:?}")),
         }
-        let contacts = nary_contact(&leaves).must("a malformed net still reaches R2");
+        let contacts = nary_contact(&leaves)
+            .map_err(|err| format!("a malformed net still reaches R2: {err:?}"))?;
         let outcome = contacts
             .pairs()
             .iter()
             .find(|candidate| {
                 candidate.left() == FaceRef::new(0, 0) && candidate.right() == FaceRef::new(1, 0)
             })
-            .must("the malformed pair is in the broadphase")
+            .ok_or_else(|| String::from("the malformed pair is in the broadphase"))?
             .outcome();
         assert!(
             !outcome.is_certified(),
             "the zero-weight net is not certified"
         );
-        let failure = outcome.failure().must("the pair carries a typed witness");
+        let failure = outcome
+            .failure()
+            .ok_or_else(|| String::from("the pair carries a typed witness"))?;
         assert!(failure.detail().contains("denominator"), "{:?}", failure);
+        Ok(())
     }
 
     #[test]
-    fn check_contacts_rejects_a_corrupted_complete_cell_record() {
-        let leaves = vec![LeafSolid::from_boundary(32, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
+    fn check_contacts_rejects_a_corrupted_complete_cell_record() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(32, box_boundary([0.0; 3], false)?)];
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the analytic box reaches R2: {err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
 
         let mut regular = contacts.cover().regular().to_vec();
-        let Some(cell) = regular.first_mut() else {
-            panic!("the complete box cover has a regular cell");
-        };
+        let cell = regular
+            .first_mut()
+            .ok_or_else(|| String::from("the complete box cover has a regular cell"))?;
         let mut segments = cell.segments().to_vec();
         segments.pop();
         cell.set_segments_for_tests(segments);
@@ -2248,14 +2356,16 @@ mod tests {
             check_contacts(&tampered, &leaves),
             Err(ContactError::CellBoundaryNotIncident { cell: 0 })
         );
+        Ok(())
     }
 
     /// A `Complete` cover that silently drops a face is rejected: completeness
     /// is audited against the input's authored faces, never trusted.
     #[test]
-    fn check_contacts_rejects_complete_with_an_unclassified_face() {
-        let leaves = vec![LeafSolid::from_boundary(33, box_boundary([0.0; 3], false))];
-        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
+    fn check_contacts_rejects_complete_with_an_unclassified_face() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(33, box_boundary([0.0; 3], false)?)];
+        let contacts =
+            nary_contact(&leaves).map_err(|err| format!("the analytic box reaches R2: {err:?}"))?;
         let mut regular = contacts.cover().regular().to_vec();
         regular.remove(0);
         let cover = IntersectionCover::from_parts(
@@ -2269,6 +2379,7 @@ mod tests {
             check_contacts(&tampered, &leaves),
             Err(ContactError::UnclassifiedCell { leaf: 0, face: 0 })
         );
+        Ok(())
     }
 }
 
