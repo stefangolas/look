@@ -1240,7 +1240,7 @@ fi
 # lower these constants explicitly when debt is removed.
 # ---------------------------------------------------------------------------
 EXPECT_CEILING=209
-ALLOW_CEILING=80
+ALLOW_CEILING=79
 
 expect_count=$( { git grep -oh '\.expect(' HEAD -- \
     'vendor/truck/*/src/*.rs' 'truck123d/src/*.rs' 2>/dev/null || true; } | wc -l | tr -d ' ')
