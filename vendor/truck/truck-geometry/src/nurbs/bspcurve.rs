@@ -29,7 +29,6 @@ impl<P> BSplineCurve<P> {
     /// [`Error::TooShortKnotVector`]: errors/enum.Error.html#variant.TooShortKnotVector
     /// [`Error::ZeroRange`]: errors/enum.Error.html#variant.ZeroRange
     pub fn try_new(knot_vec: KnotVec, control_points: Vec<P>) -> Result<BSplineCurve<P>> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if control_points.is_empty() {
             Err(Error::EmptyControlPoints)
         } else if knot_vec.len() <= control_points.len() {
@@ -37,7 +36,7 @@ impl<P> BSplineCurve<P> {
                 knot_vec.len(),
                 control_points.len(),
             ))
-        } else if ctx.is_small_ratio(knot_vec.range_length()) {
+        } else if knot_vec.range_length().abs() <= TOLERANCE {
             // BG-TOL-001: param
             Err(Error::ZeroRange)
         } else {
@@ -227,7 +226,6 @@ impl<P: ControlPoint<f64>> BSplineCurve<P> {
         div_coef: usize,
         ord: F,
     ) -> bool {
-        let ctx = ToleranceCtx::unscaled_legacy();
         if !self.knot_vec.same_range(&other.knot_vec) {
             return false;
         }
@@ -235,7 +233,7 @@ impl<P: ControlPoint<f64>> BSplineCurve<P> {
         let division = std::cmp::max(self.degree(), other.degree()) * div_coef;
         for i in 0..(self.knot_vec.len() - 1) {
             let delta = self.knot_vec[i + 1] - self.knot_vec[i];
-            if ctx.is_small_ratio(delta) {
+            if delta.abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 continue;
             }
@@ -698,7 +696,6 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineCurve<P> {
     /// assert_eq!(bspcurve.try_remove_knot(2), Err(Error::CannotRemoveKnot(2)));
     /// ```
     pub fn try_remove_knot(&mut self, idx: usize) -> Result<&mut BSplineCurve<P>> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let k = self.degree();
         let n = self.control_points.len();
         let knot_vec = &self.knot_vec;
@@ -712,7 +709,7 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineCurve<P> {
         for i in (idx - k)..idx {
             let delta = knot_vec[i + k + 1] - knot_vec[i];
             let a = inv_or_zero(delta) * (knot_vec[idx] - knot_vec[i]);
-            if ctx.is_small_ratio(a) {
+            if a.abs() <= TOLERANCE {
                 // BG-TOL-001: param
                 break;
             } else {
@@ -892,17 +889,16 @@ impl<P: ControlPoint<f64> + Tolerance> BSplineCurve<P> {
     /// assert!(bspcurve1.near2_as_curve(org_curve1.knot_normalize()));
     /// ```
     pub fn syncro_knots(&mut self, other: &mut BSplineCurve<P>) {
-        let ctx = ToleranceCtx::unscaled_legacy();
         self.knot_normalize();
         other.knot_normalize();
 
         let mut i = 0;
         let mut j = 0;
         while !self.knot(i).near2(&1.0) || !other.knot(j).near2(&1.0) {
-            if self.knot(i) - other.knot(j) > ctx.ratio_margin() {
+            if self.knot(i) - other.knot(j) > TOLERANCE {
                 // BG-TOL-001: param
                 self.add_knot(other.knot(j));
-            } else if other.knot(j) - self.knot(i) > ctx.ratio_margin() {
+            } else if other.knot(j) - self.knot(i) > TOLERANCE {
                 // BG-TOL-001: param
                 other.add_knot(self.knot(i));
             }
@@ -1094,7 +1090,6 @@ impl<P: ControlPoint<f64>> ParameterTransform for BSplineCurve<P> {
 
 impl<P: ControlPoint<f64> + Tolerance> Cut for BSplineCurve<P> {
     fn cut(&mut self, mut t: f64) -> BSplineCurve<P> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let degree = self.degree();
 
         let idx = match self.knot_vec.floor(t) {
@@ -1107,7 +1102,7 @@ impl<P: ControlPoint<f64> + Tolerance> Cut for BSplineCurve<P> {
                 return bspline;
             }
         };
-        let s = if ctx.is_small_ratio(t - self.knot_vec[idx]) {
+        let s = if (t - self.knot_vec[idx]).abs() <= TOLERANCE {
             // BG-TOL-001: param
             t = self.knot_vec[idx];
             self.knot_vec.multiplicity(idx)
@@ -1232,7 +1227,16 @@ where
     /// assert!(part.is_arc_of(&bspcurve, 0.6).is_none());
     /// ```
     pub fn is_arc_of(&self, curve: &BSplineCurve<P>, mut hint: f64) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
+        let scale = self
+            .control_points
+            .iter()
+            .chain(curve.control_points.iter())
+            .map(|p| EuclideanSpace::to_vec(*p).magnitude())
+            .filter(|s| s.is_finite() && *s > 0.0)
+            .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         let degree = std::cmp::max(self.degree(), curve.degree()) * 3 + 1;
         let (knots, _) = self.knot_vec.to_single_multi();
         if !ctx.near_points(self.subs(knots[0]), curve.subs(hint)) {

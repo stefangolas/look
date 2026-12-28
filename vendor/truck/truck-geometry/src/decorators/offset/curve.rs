@@ -38,9 +38,8 @@ where
     }
     #[inline(always)]
     fn period(&self) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         match (self.entity.period(), self.offset.period()) {
-            (Some(x), Some(y)) if ctx.is_small_ratio(x - y) => Some((x + y) / 2.0), // BG-TOL-001: param
+            (Some(x), Some(y)) if (x - y).abs() <= TOLERANCE => Some((x + y) / 2.0), // BG-TOL-001: param
             _ => None,
         }
     }

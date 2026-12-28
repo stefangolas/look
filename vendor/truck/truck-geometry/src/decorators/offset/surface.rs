@@ -50,17 +50,15 @@ where
     }
     #[inline(always)]
     fn u_period(&self) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         match (self.entity.u_period(), self.offset.u_period()) {
-            (Some(x), Some(y)) if ctx.is_small_ratio(x - y) => Some((x + y) / 2.0), // BG-TOL-001: param
+            (Some(x), Some(y)) if (x - y).abs() <= TOLERANCE => Some((x + y) / 2.0), // BG-TOL-001: param
             _ => None,
         }
     }
     #[inline(always)]
     fn v_period(&self) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         match (self.entity.v_period(), self.offset.v_period()) {
-            (Some(x), Some(y)) if ctx.is_small_ratio(x - y) => Some((x + y) / 2.0), // BG-TOL-001: param
+            (Some(x), Some(y)) if (x - y).abs() <= TOLERANCE => Some((x + y) / 2.0), // BG-TOL-001: param
             _ => None,
         }
     }

@@ -615,6 +615,23 @@ impl std::ops::Sub<PointVector3> for PointVector3 {
     }
 }
 
+fn rbf_tolerance_ctx(points: &[Point3], radius: f64) -> Option<ToleranceCtx> {
+    let mut scale = if radius.is_finite() {
+        radius.abs().max(1.0)
+    } else {
+        1.0
+    };
+    for &p in points {
+        let m = EuclideanSpace::to_vec(p).magnitude();
+        if m.is_finite() && m > scale {
+            scale = m;
+        }
+    }
+    ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+        .ok()
+        .map(|cert| cert.value)
+}
+
 impl<C, S0, S1, R> SearchParameter<D2> for RbfSurface<C, S0, S1, R>
 where
     C: ParametricCurve3D + SearchNearestParameter<D1, Point = Point3>,
@@ -633,7 +650,6 @@ where
         hint: H,
         trials: usize,
     ) -> Option<(f64, f64)> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let Self {
             edge_curve,
             surface0,
@@ -647,6 +663,7 @@ where
         };
         let mut t = edge_curve.search_nearest_parameter(point, curve_hint, trials)?;
         let mut c = edge_curve.subs(t);
+        let ctx = rbf_tolerance_ctx(&[point, c], radius.subs(t))?;
         let ((mut u0, mut v0), (mut u1, mut v1)) = (
             surface0.search_nearest_parameter(point, None, trials)?,
             surface1.search_nearest_parameter(point, None, trials)?,
@@ -778,7 +795,6 @@ where
     where
         C0: ParametricCurve3D,
     {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let Self {
             edge_curve,
             surface0,
@@ -787,6 +803,7 @@ where
         } = self;
         let (mut t, mut s, mut w) = (edge_hint, adjacent_hint, 0.0);
         let mut c = edge_curve.subs(t);
+        let ctx = rbf_tolerance_ctx(&[c], radius.subs(t))?;
         let ((mut u0, mut v0), (mut u1, mut v1)) = (
             surface0.search_parameter(c, None, trials)?,
             surface1.search_parameter(c, None, trials)?,
@@ -896,7 +913,6 @@ where
     where
         C0: ParametricCurve3D,
     {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let Self {
             edge_curve,
             surface0,
@@ -905,6 +921,7 @@ where
         } = self;
         let (mut t, mut s, mut w) = (edge_hint, adjacent_hint, 0.0);
         let mut c = edge_curve.subs(t);
+        let ctx = rbf_tolerance_ctx(&[c], radius.subs(t))?;
         let ((mut u0, mut v0), (mut u1, mut v1)) = (
             surface0.search_parameter(c, None, trials)?,
             surface1.search_parameter(c, None, trials)?,

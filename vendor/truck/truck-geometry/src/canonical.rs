@@ -1037,7 +1037,6 @@ impl Surface {
 /// within tolerance the answer is `NumericallyUnresolved`
 /// (`UncertifiedContainment`), never `Proven(true)`.
 fn plane_include_intersection_curve(plane: &Plane, leader: &Curve) -> Outcome<bool> {
-    let ctx = ToleranceCtx::unscaled_legacy();
     let origin = plane.origin();
     let normal = plane.normal();
     // Bounded uniform sample of the leader (H-5: a documented bound, not a
@@ -1058,9 +1057,19 @@ fn plane_include_intersection_curve(plane: &Plane, leader: &Curve) -> Outcome<bo
         });
     }
     let (t0, t1) = leader.range_tuple();
-    for i in 0..LEADER_WITNESS_SAMPLES {
+    let mut scale = 1.0_f64;
+    let mut signed_vals = [0.0_f64; LEADER_WITNESS_SAMPLES];
+    for (i, slot) in signed_vals.iter_mut().enumerate() {
         let t = t0 + (t1 - t0) * (i as f64) / (LEADER_WITNESS_SAMPLES as f64);
-        let signed = (leader.subs(t) - origin).dot(normal);
+        let delta = leader.subs(t) - origin;
+        let d = delta.magnitude();
+        if d.is_finite() && d > scale {
+            scale = d;
+        }
+        *slot = delta.dot(normal);
+    }
+    let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)?.value;
+    for signed in signed_vals {
         if signed.abs() > LEADER_WITNESS_MARGIN * ctx.length_margin() {
             // BG-TOL-001: model
             return Ok(Certified::new(

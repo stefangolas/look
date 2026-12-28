@@ -346,11 +346,20 @@ where
         hint: H,
         trials: usize,
     ) -> Option<f64> {
-        let ctx = ToleranceCtx::unscaled_legacy();
         let t = self
             .leader()
             .search_nearest_parameter(point, hint, trials)?;
         let pt = self.subs(t);
+        let scale = [
+            EuclideanSpace::to_vec(pt).magnitude(),
+            EuclideanSpace::to_vec(point).magnitude(),
+        ]
+        .into_iter()
+        .filter(|s| s.is_finite() && *s > 0.0)
+        .fold(1.0_f64, f64::max);
+        let ctx = ToleranceCtx::new(scale, TOLERANCE, TOLERANCE, TOLERANCE)
+            .ok()?
+            .value;
         match ctx.near_pt(pt, point) {
             // BG-TOL-001: model
             true => Some(t),
