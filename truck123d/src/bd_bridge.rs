@@ -2762,8 +2762,8 @@ pub fn canonical_boolean_with_policy(
 
     // P1: the existing validity gate; at this granularity the FS s1.1
     // wedge-non-degeneracy invariant of each operand solid.
-    check_p1_operand(a, ep::OperandSide::A)?;
-    check_p1_operand(b, ep::OperandSide::B)?;
+    check_p1_operand(a, ep::OperandSide::A).map_err(|err| *err)?;
+    check_p1_operand(b, ep::OperandSide::B).map_err(|err| *err)?;
 
     // P2 decision grade: the canonical pair is decided by the landed canonical
     // machinery. When the measured volume certificate closes it is CERTIFIED;
@@ -2775,7 +2775,7 @@ pub fn canonical_boolean_with_policy(
     };
 
     // D7: consult the policy's required P2 grade.
-    consult_required_p2_grade(policy, &grade)?;
+    consult_required_p2_grade(policy, &grade).map_err(|err| *err)?;
 
     let ledger = canonical_policy_ledger(grade, margin, p4_magnitude);
     Ok(ep::Outcome::Delivered(ep::Delivered {
@@ -2868,28 +2868,27 @@ fn p1_located(
 /// existing evaluation's validity substrate is the FS s1.1 invariants; at the
 /// canonical granularity a non-positive or non-finite volume is the
 /// wedge-non-degeneracy failure.
-#[allow(clippy::result_large_err)]
 fn check_p1_operand(
     node: &TreeNode,
     side: truck_epistemics::OperandSide,
-) -> Result<(), truck_epistemics::LocatedRefusal> {
+) -> Result<(), Box<truck_epistemics::LocatedRefusal>> {
     match node {
         TreeNode::Part { part } => {
             let volume = solid_volume(&part.solid).map_err(|refusal| {
-                p1_located(
+                Box::new(p1_located(
                     side,
                     "domain_boundary_correspondence",
                     format!("operand solid did not measure: {refusal:?}"),
-                )
+                ))
             })?;
             if volume.is_finite() && volume > 0.0 {
                 Ok(())
             } else {
-                Err(p1_located(
+                Err(Box::new(p1_located(
                     side,
                     "wedge_non_degeneracy",
                     "operand solid is degenerate (non-positive or non-finite volume)".to_string(),
-                ))
+                )))
             }
         }
         TreeNode::Group { group, .. } => {
@@ -2907,21 +2906,20 @@ fn check_p1_operand(
         TreeNode::ShellRewrite { shell_rewrite } => check_p1_operand(&shell_rewrite.base, side),
         // A skip marker is not a solid operand: the FS s1.1 validity invariant
         // cannot be discharged.
-        TreeNode::SkipMarker { skip_marker } => Err(p1_located(
+        TreeNode::SkipMarker { skip_marker } => Err(Box::new(p1_located(
             side,
             "domain_boundary_correspondence",
             format!("operand is a dry-trace skip marker ({skip_marker}), not a solid"),
-        )),
+        ))),
     }
 }
 
 /// D7: a decision whose grade is below the policy's required grade refuses
 /// LOCATED at P2, naming the grade gap.
-#[allow(clippy::result_large_err)]
 fn consult_required_p2_grade(
     policy: &truck_epistemics::Policy,
     grade: &truck_epistemics::P2Grade,
-) -> Result<(), truck_epistemics::LocatedRefusal> {
+) -> Result<(), Box<truck_epistemics::LocatedRefusal>> {
     use truck_epistemics as ep;
     let satisfied = match policy.required_p2_grade {
         ep::P2GradeRequirement::CertifiedMinimum => matches!(grade, ep::P2Grade::Certified),
@@ -2931,7 +2929,7 @@ fn consult_required_p2_grade(
     if satisfied {
         Ok(())
     } else {
-        Err(located_refusal(
+        Err(Box::new(located_refusal(
             ep::PropertyId::P2,
             ep::RefusalKind::NumericallyUnresolved {
                 witness: ep::NumericalWitness {
@@ -2943,7 +2941,7 @@ fn consult_required_p2_grade(
             None,
             "p2 decision grade below the policy requirement".to_string(),
             "record a certified p2 decision or relax required_p2_grade".to_string(),
-        ))
+        )))
     }
 }
 

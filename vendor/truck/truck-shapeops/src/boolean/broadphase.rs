@@ -267,44 +267,10 @@ fn boxes_touch(alo: Point3, ahi: Point3, blo: Point3, bhi: Point3) -> bool {
 }
 
 #[cfg(test)]
-// Test-only allow: H-1 bans unwrap/expect/panic on paths reachable from
-// untrusted geometry. The index's own deterministic tests operate on
-// hand-built boxes, and the unwraps/indexing below cannot fire for them.
-#[allow(
-    clippy::unwrap_used,
-    clippy::expect_used,
-    clippy::panic,
-    clippy::indexing_slicing
-)]
 mod tests {
     use super::*;
 
     /// A raw indexable box with `Point3` corners (the index's test probe).
-
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     #[derive(Clone, Copy, Debug, PartialEq)]
     struct ProbeBox {
         lo: Point3,
@@ -330,25 +296,29 @@ mod tests {
 
     /// The brute-force flat pair list over the same predicate (the oracle the
     /// index must reproduce).
-    fn flat_candidates<L: HasBox, R: HasBox>(left: &[L], right: &[R]) -> Vec<(usize, usize)> {
+    fn flat_candidates<L: HasBox, R: HasBox>(
+        left: &[L],
+        right: &[R],
+    ) -> Result<Vec<(usize, usize)>, String> {
         let mut out = Vec::new();
         for (i, l) in left.iter().enumerate() {
-            let (llo, lhi) = finite_box(l).must("the probe is finite");
+            let (llo, lhi) = finite_box(l).ok_or_else(|| "left probe must be finite".to_string())?;
             for (j, r) in right.iter().enumerate() {
-                let (rlo, rhi) = finite_box(r).must("the probe is finite");
+                let (rlo, rhi) =
+                    finite_box(r).ok_or_else(|| "right probe must be finite".to_string())?;
                 if boxes_touch(llo, lhi, rlo, rhi) {
                     out.push((i, j));
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     /// Required test 2: two builds on identical input produce identical
     /// structures (cell maps and grid parameters) and identical pair
     /// sequences, and the index reproduces the brute-force flat pair set.
     #[test]
-    fn index_build_deterministic() {
+    fn index_build_deterministic() -> Result<(), String> {
         let left = vec![
             probe([0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
             probe([0.9, 0.9, 0.9], [1.1, 1.1, 1.1]),
@@ -364,8 +334,10 @@ mod tests {
         ];
 
         // Identical input -> identical grid parameters and cell maps.
-        let (origin, cell) = grid_params(&left, &right).must("finite probes yield params");
-        let (origin2, cell2) = grid_params(&left, &right).must("finite probes yield params");
+        let (origin, cell) =
+            grid_params(&left, &right).ok_or_else(|| "finite probes yield params".to_string())?;
+        let (origin2, cell2) =
+            grid_params(&left, &right).ok_or_else(|| "finite probes yield params".to_string())?;
         assert_eq!((origin, cell), (origin2, cell2));
         let grid_a = UniformGrid::over(&left, origin, cell);
         let grid_b = UniformGrid::over(&left, origin, cell);
@@ -393,11 +365,12 @@ mod tests {
         // touching edges, coincident point boxes, and same-cell-but-separated
         // boxes (the far box shares no cell; the overlap predicate drops any
         // co-cell separated pair).
-        assert_eq!(first, flat_candidates(&left, &right));
+        assert_eq!(first, flat_candidates(&left, &right)?);
         assert_eq!(
             first,
             vec![(0, 0), (0, 1), (1, 0), (2, 2), (3, 3)],
             "the exact pair list: boundary/point/corner touches only"
         );
+        Ok(())
     }
 }
