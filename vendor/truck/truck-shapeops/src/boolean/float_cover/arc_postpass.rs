@@ -2,6 +2,51 @@
 
 use super::*;
 
+#[inline]
+fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+#[inline]
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+#[inline]
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn newell_unit(points: &[[f64; 3]]) -> Option<[f64; 3]> {
+    let mut n = [0.0f64; 3];
+    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+        n[0] += (a[1] - b[1]) * (a[2] + b[2]);
+        n[1] += (a[2] - b[2]) * (a[0] + b[0]);
+        n[2] += (a[0] - b[0]) * (a[1] + b[1]);
+    }
+    let len = dot3(n, n).sqrt();
+    if len.is_nan() || len <= 0.0 {
+        return None;
+    }
+    Some([n[0] / len, n[1] / len, n[2] / len])
+}
+
+fn point_bbox(points: &[[f64; 3]]) -> ([f64; 3], [f64; 3]) {
+    let mut lo = [f64::INFINITY; 3];
+    let mut hi = [f64::NEG_INFINITY; 3];
+    for p in points {
+        for ((l, h), &c) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+            *l = l.min(c);
+            *h = h.max(c);
+        }
+    }
+    (lo, hi)
+}
+
 /// The largest gap between a polyline's points and another polyline,
 /// both in face uv.
 pub(super) fn polyline_gap_uv(points: &[[f64; 2]], other: &[[f64; 2]]) -> f64 {
@@ -307,7 +352,7 @@ fn point_line_dist2_3d(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     let dy = b[1] - a[1];
     let dz = b[2] - a[2];
     let len2 = dx * dx + dy * dy + dz * dz;
-    if !(len2 > 0.0) {
+    if len2.is_nan() || len2 <= 0.0 {
         return (p[0] - a[0]).powi(2) + (p[1] - a[1]).powi(2) + (p[2] - a[2]).powi(2);
     }
     let t = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy + (p[2] - a[2]) * dz) / len2;
@@ -505,7 +550,7 @@ fn synchronize_coincident_partner_runs(
                     let run_a = &a.points[low_a..=high_a];
                     let chord = (run_b[0][0] - run_b[run_b.len() - 1][0])
                         .hypot(run_b[0][1] - run_b[run_b.len() - 1][1]);
-                    if !(chord > 0.0) {
+                    if chord.is_nan() || chord <= 0.0 {
                         continue;
                     }
                     let limit = if partners_coplanar(coplanar, a, b) {
@@ -606,9 +651,9 @@ fn synchronize_coincident_partner_runs(
             let ci = &runs[i].canon_uv;
             let chord_3d = {
                 let (p, q) = (ci[0], ci[ci.len() - 1]);
-                ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
+                dist3(p, q)
             };
-            if !(chord_3d > 0.0) {
+            if chord_3d.is_nan() || chord_3d <= 0.0 {
                 continue;
             }
             for j in i + 1..runs.len() {
@@ -894,7 +939,7 @@ pub(super) fn drop_coincident_runs_with(
                         let (p, q) = (run_b[0], run_b[run_b.len() - 1]);
                         (p[0] - q[0]).hypot(p[1] - q[1])
                     };
-                    if !(chord > 0.0) {
+                    if chord.is_nan() || chord <= 0.0 {
                         continue;
                     }
                     let limit = if partners_coplanar(coplanar, a, &b) {
@@ -1135,8 +1180,8 @@ pub(super) fn unify_coincident_shared_points(
                 {
                     continue;
                 }
-                let a = census_root(&mut parent, i);
-                let b = census_root(&mut parent, j);
+                let a = coincidence::find(&mut parent, i);
+                let b = coincidence::find(&mut parent, j);
                 if a != b {
                     let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
                     let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
@@ -1163,7 +1208,7 @@ pub(super) fn unify_coincident_shared_points(
     };
     let mut rep_idx: Vec<usize> = vec![usize::MAX; keys.len()];
     for (i, &key) in keys.iter().enumerate() {
-        let r = census_root(&mut parent, i);
+        let r = coincidence::find(&mut parent, i);
         let cur = rep_idx[r];
         if cur == usize::MAX || rank(key) < rank(keys[cur]) {
             rep_idx[r] = i;
@@ -1171,7 +1216,7 @@ pub(super) fn unify_coincident_shared_points(
     }
     let mut rename: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
     for (i, &key) in keys.iter().enumerate() {
-        let r = census_root(&mut parent, i);
+        let r = coincidence::find(&mut parent, i);
         let ri = rep_idx[r];
         let rep = keys[ri];
         if rep != key {
@@ -1420,7 +1465,7 @@ pub(super) fn exact_curved_chord(
     let (a, b) = (canonical[0], canonical[n - 1]);
     let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-    if !(d2 > 0.0) {
+    if d2.is_nan() || d2 <= 0.0 {
         return None;
     }
     let off_chord = |p: [f64; 3]| {
@@ -1761,8 +1806,7 @@ pub(super) fn clamp_arc_points_onto_square(out: &mut BTreeMap<(usize, u32), Vec<
 /// RECIPEDUP and RECIPEVERTEX lines and one RECIPECENSUS summary.
 pub(super) fn recipe_census(leaves: &[LeafSolid]) {
     type P = [f64; 3];
-    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let dot = dot3;
     // (leaf, face, unit normal, offset, bbox lo, bbox hi, vertices)
     let mut planes: Vec<(usize, u32, P, f64, P, P, Vec<P>)> = Vec::new();
     let geom_extent = incidence::leaves_extent(leaves);
@@ -1778,33 +1822,20 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
             if points.len() < 3 {
                 continue;
             }
-            let mut n = [0.0f64; 3];
-            for i in 0..points.len() {
-                let (a, b) = (points[i], points[(i + 1) % points.len()]);
-                n[0] += (a[1] - b[1]) * (a[2] + b[2]);
-                n[1] += (a[2] - b[2]) * (a[0] + b[0]);
-                n[2] += (a[0] - b[0]) * (a[1] + b[1]);
-            }
-            let len = dot(n, n).sqrt();
-            if !(len > 0.0) {
+            let Some(n) = newell_unit(&points) else {
                 continue;
-            }
-            let n = [n[0] / len, n[1] / len, n[2] / len];
-            let d = dot(n, points[0]);
+            };
+            let Some(&p0) = points.first() else {
+                continue;
+            };
+            let d = dot(n, p0);
             let flat_tol = incidence::ExactBand::from_span(geom_extent)
                 .with_arithmetic(incidence::ArithmeticBound::of_coords(&points));
             let flat = points.iter().all(|p| (dot(n, *p) - d).abs() <= flat_tol);
             if !flat {
                 continue;
             }
-            let mut lo = [f64::INFINITY; 3];
-            let mut hi = [f64::NEG_INFINITY; 3];
-            for p in &points {
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
-                }
-            }
+            let (lo, hi) = point_bbox(&points);
             planes.push((leaf_index, face_index as u32, n, d, lo, hi, points));
         }
     }
@@ -1889,7 +1920,6 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
             }
         }
     }
-    let _ = sub;
     eprintln!(
         "RECIPECENSUS planar_faces={} coplanar_pairs exact={} <1e-12={} <1e-9={} <1e-6={} <1e-3={} duplicate_leaves={duplicates} vertices_on_other_planes={on_plane}",
         planes.len(),
@@ -1937,7 +1967,7 @@ pub(super) fn compute_coplanar_face_pairs(
     leaves: &[LeafSolid],
 ) -> BTreeSet<((usize, u32), (usize, u32))> {
     type P = [f64; 3];
-    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let dot = dot3;
     let geom_extent = incidence::leaves_extent(leaves);
     let mut planes: Vec<((usize, u32), P, f64, P, P, Vec<P>)> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
@@ -1951,18 +1981,9 @@ pub(super) fn compute_coplanar_face_pairs(
             if points.len() < 3 {
                 continue;
             }
-            let mut n = [0.0f64; 3];
-            for i in 0..points.len() {
-                let (a, b) = (points[i], points[(i + 1) % points.len()]);
-                n[0] += (a[1] - b[1]) * (a[2] + b[2]);
-                n[1] += (a[2] - b[2]) * (a[0] + b[0]);
-                n[2] += (a[0] - b[0]) * (a[1] + b[1]);
-            }
-            let len = dot(n, n).sqrt();
-            if !(len > 0.0) {
+            let Some(mut n) = newell_unit(&points) else {
                 continue;
-            }
-            let mut n = [n[0] / len, n[1] / len, n[2] / len];
+            };
             // Canonical orientation, so both facings share one key.
             let flip = n
                 .iter()
@@ -1979,14 +2000,7 @@ pub(super) fn compute_coplanar_face_pairs(
             {
                 continue;
             }
-            let mut lo = [f64::INFINITY; 3];
-            let mut hi = [f64::NEG_INFINITY; 3];
-            for p in &points {
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
-                }
-            }
+            let (lo, hi) = point_bbox(&points);
             // Diagnostic: LOOK_PLANE_OF=leaf:face;... prints those planes.
             if let Ok(spec) = std::env::var("LOOK_PLANE_OF") {
                 if spec
@@ -2105,14 +2119,6 @@ pub(super) fn census_key(leaf: usize, id: u64) -> (usize, u64) {
     }
 }
 
-pub(super) fn census_root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
-
 /// LOOK_IDENTITY_CENSUS (debug only, decides nothing): unions every
 /// identity on the final face arcs, plus the authored vertices of those
 /// faces, by model position, and reports point classes that carry more than
@@ -2124,9 +2130,6 @@ pub(super) fn identity_census(
     tau_in: f64,
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
-    let gap = |a: [f64; 3], b: [f64; 3]| {
-        ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
-    };
     let mut nodes: Vec<((usize, u64), [f64; 3], (usize, u32))> = Vec::new();
     for (&face, arcs) in out {
         for arc in arcs {
@@ -2154,7 +2157,7 @@ pub(super) fn identity_census(
                 places.insert(*key, *model);
             }
             Some(first) => {
-                let distance = gap(*first, *model);
+                let distance = dist3(*first, *model);
                 if distance > 1.0e-6 {
                     *moved.entry(identity_kind(key.1)).or_default() += 1;
                     if moved_shown < 6 {
@@ -2190,9 +2193,9 @@ pub(super) fn identity_census(
                     for dz in -1..=1 {
                         if let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
                             for &j in list {
-                                if gap(places[&keys[j]], p) <= limit {
-                                    let a = census_root(&mut parent, i);
-                                    let b = census_root(&mut parent, j);
+                                if dist3(places[&keys[j]], p) <= limit {
+                                    let a = coincidence::find(&mut parent, i);
+                                    let b = coincidence::find(&mut parent, j);
                                     if a != b {
                                         parent[a] = b;
                                     }
@@ -2206,7 +2209,7 @@ pub(super) fn identity_census(
         }
         let mut classes: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
         for i in 0..keys.len() {
-            let r = census_root(&mut parent, i);
+            let r = coincidence::find(&mut parent, i);
             classes.entry(r).or_default().push(i);
         }
         let mut split = 0usize;
@@ -2463,7 +2466,7 @@ pub(super) fn insert_arc_t_junctions_with(
                         }
                         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                         let length2 = dx * dx + dy * dy;
-                        if !(length2 > 0.0) {
+                        if length2.is_nan() || length2 <= 0.0 {
                             continue;
                         }
                         let t = ((uv[0] - a[0]) * dx + (uv[1] - a[1]) * dy) / length2;
@@ -2677,15 +2680,7 @@ pub(in crate::boolean) fn affine_chart_uv(
     point: [f64; 3],
 ) -> Option<[f64; 2]> {
     type P = [f64; 3];
-    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: P, b: P| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
+    let (sub, dot, cross) = (sub3, dot3, cross3);
     let leaf = leaves.get(face.0)?;
     let uvs = authored_loop_uv(leaf, FaceRef::new(face.0, face.1))?;
     let vertices = leaf.boundary().vertices();
@@ -2711,7 +2706,7 @@ pub(in crate::boolean) fn affine_chart_uv(
             }
         }
     }
-    if !(best.2 > 0.0) {
+    if best.2.is_nan() || best.2 <= 0.0 {
         return None;
     }
     let (e1, e2) = (sub(corners[best.0], o), sub(corners[best.1], o));
@@ -2835,15 +2830,7 @@ fn segment_inside_polygon(
     on: f64,
 ) -> Vec<(f64, f64)> {
     type P = [f64; 3];
-    let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-    let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let cross = |a: P, b: P| {
-        [
-            a[1] * b[2] - a[2] * b[1],
-            a[2] * b[0] - a[0] * b[2],
-            a[0] * b[1] - a[1] * b[0],
-        ]
-    };
+    let (sub, dot, cross) = (sub3, dot3, cross3);
     let helper_axis = if n[0].abs() <= n[1].abs() && n[0].abs() <= n[2].abs() {
         [1.0, 0.0, 0.0]
     } else if n[1].abs() <= n[2].abs() {
@@ -2853,7 +2840,7 @@ fn segment_inside_polygon(
     };
     let u = cross(n, helper_axis);
     let u_len = dot(u, u).sqrt();
-    if !(u_len > 0.0) || h.len() < 3 {
+    if u_len.is_nan() || u_len <= 0.0 || h.len() < 3 {
         return Vec::new();
     }
     let u = [u[0] / u_len, u[1] / u_len, u[2] / u_len];
@@ -2867,7 +2854,7 @@ fn segment_inside_polygon(
     let d = [b[0] - a[0], b[1] - a[1]];
     let len2 = d[0] * d[0] + d[1] * d[1];
     let len = len2.sqrt();
-    if !(len > on) {
+    if len.is_nan() || on.is_nan() || len <= on {
         return Vec::new();
     }
     let cross2 = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
@@ -2957,15 +2944,7 @@ pub(super) fn coplanar_imprint(
 ) -> BTreeSet<((usize, u32), (usize, u32))> {
     let mut resolved: BTreeSet<((usize, u32), (usize, u32))> = BTreeSet::new();
     type P = [f64; 3];
-    fn sub(a: P, b: P) -> P {
-        [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-    }
-    fn dot(a: P, b: P) -> f64 {
-        a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-    }
-    fn dist(a: P, b: P) -> f64 {
-        dot(sub(a, b), sub(a, b)).sqrt()
-    }
+    let (sub, dot, dist) = (sub3, dot3, dist3);
     let seed_models_list: Vec<P> = seeds.iter().map(|seed| seed.model).collect();
     let on = if seed_models_list.is_empty() {
         same_point_cell(seeds.iter().map(|seed| &seed.model))
@@ -3064,18 +3043,9 @@ pub(super) fn coplanar_imprint(
             if h.len() < 3 || g.len() < 2 {
                 continue;
             }
-            let mut n = [0.0f64; 3];
-            for i in 0..h.len() {
-                let (p, q) = (h[i], h[(i + 1) % h.len()]);
-                n[0] += (p[1] - q[1]) * (p[2] + q[2]);
-                n[1] += (p[2] - q[2]) * (p[0] + q[0]);
-                n[2] += (p[0] - q[0]) * (p[1] + q[1]);
-            }
-            let length = dot(n, n).sqrt();
-            if !(length > 0.0) {
+            let Some(n) = newell_unit(&h) else {
                 continue;
-            }
-            let n = [n[0] / length, n[1] / length, n[2] / length];
+            };
             // All or nothing per footprint: a partly imprinted footprint
             // leaves a chord dangling inside H (a slit; suspension_rear m000
             // face 7:9).
@@ -3545,8 +3515,7 @@ pub(super) fn identity_table_audit(
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
     type P = [f64; 3];
-    let dist =
-        |a: P, b: P| ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+    let dist = dist3;
     // (1) classes
     let mut classes: BTreeMap<u64, Vec<usize>> = BTreeMap::new();
     for (index, seed) in seeds.iter().enumerate() {
@@ -3578,7 +3547,7 @@ pub(super) fn identity_table_audit(
     let off_segment = |m: P, (p, q): (P, P)| {
         let e = [q[0] - p[0], q[1] - p[1], q[2] - p[2]];
         let e2 = e[0] * e[0] + e[1] * e[1] + e[2] * e[2];
-        if !(e2 > 0.0) {
+        if e2.is_nan() || e2 <= 0.0 {
             return dist(m, p);
         }
         let t = (((m[0] - p[0]) * e[0] + (m[1] - p[1]) * e[1] + (m[2] - p[2]) * e[2]) / e2)
@@ -3955,17 +3924,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     // to prevent transitive chain drift across distinct nearby curves.
     let mut parent: Vec<usize> = (0..points.len()).collect();
     let mut cluster_box: Vec<([f64; 3], [f64; 3])> = points.iter().map(|&(_, p)| (p, p)).collect();
-    fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
-        }
-        i
-    }
     let mut first_of: rustc_hash::FxHashMap<u64, usize> = rustc_hash::FxHashMap::default();
     for (index, (id, _)) in points.iter().enumerate() {
         let first = *first_of.entry(*id).or_insert(index);
-        let (a, b) = (root(&mut parent, first), root(&mut parent, index));
+        let (a, b) = (
+            coincidence::find(&mut parent, first),
+            coincidence::find(&mut parent, index),
+        );
         if a != b {
             parent[b] = a;
             cluster_box[a] = merge_point_boxes(cluster_box[a], cluster_box[b]);
@@ -3976,13 +3941,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         if other == id {
             continue;
         }
-        let gap = ((model[0] - other_model[0]).powi(2)
-            + (model[1] - other_model[1]).powi(2)
-            + (model[2] - other_model[2]).powi(2))
-        .sqrt();
+        let gap = dist3(*model, *other_model);
         let pair_limit = incidence::exact_at(&[*model, *other_model]);
         if gap <= pair_limit {
-            let (a, b) = (root(&mut parent, index), root(&mut parent, other_index));
+            let (a, b) = (
+                coincidence::find(&mut parent, index),
+                coincidence::find(&mut parent, other_index),
+            );
             if a != b {
                 let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
                 let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
@@ -4002,7 +3967,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
     }
     let mut target: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
     for index in 0..points.len() {
-        let keep = root(&mut parent, index);
+        let keep = coincidence::find(&mut parent, index);
         let (id, keep_point) = (points[index].0, points[keep]);
         if keep_point.0 != id {
             target.insert(id, keep_point);
