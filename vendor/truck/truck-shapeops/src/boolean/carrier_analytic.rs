@@ -331,21 +331,18 @@ fn fit_ring(vertices: &[[f64; 3]], component: &[usize]) -> Option<CircleRing> {
         .iter()
         .filter_map(|index| vertices.get(*index).copied())
         .collect();
-    if points.len() < 3 {
+    let &[p0, p1, ..] = points.as_slice() else {
         return None;
-    }
-    let p0 = points[0];
+    };
     let mut normal = [0.0; 3];
-    for i in 0..points.len() {
-        let a = points[i];
-        let b = points[(i + 1) % points.len()];
+    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
         normal = add(normal, cross(sub(a, p0), sub(b, p0)));
     }
     let mut normal = normalize(normal)?;
     if normal.iter().any(|value| !value.is_finite()) {
         return None;
     }
-    let mut e1 = normalize(sub(points[1], p0))?;
+    let mut e1 = normalize(sub(p1, p0))?;
     let e2 = normalize(cross(normal, e1))?;
     if !e1.iter().all(|value| value.is_finite()) || !e2.iter().all(|value| value.is_finite()) {
         return None;
@@ -381,10 +378,10 @@ fn fit_circle_2d(points: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
     for &(x, y) in points {
         let row = [2.0 * x, 2.0 * y, 1.0];
         let value = x * x + y * y;
-        for i in 0..3 {
-            rhs[i] += row[i] * value;
-            for j in 0..3 {
-                matrix[i][j] += row[i] * row[j];
+        for ((dst_r, &ri), mat_row) in rhs.iter_mut().zip(row.iter()).zip(matrix.iter_mut()) {
+            *dst_r += ri * value;
+            for (dst_m, &rj) in mat_row.iter_mut().zip(row.iter()) {
+                *dst_m += ri * rj;
             }
         }
     }
@@ -410,35 +407,44 @@ fn fit_circle_2d(points: &[(f64, f64)]) -> Option<(f64, f64, f64, f64)> {
 }
 
 fn solve3(mut matrix: [[f64; 3]; 3], mut rhs: [f64; 3]) -> Option<[f64; 3]> {
+    const MIN_PIVOT: f64 = 1.0e-18; // H-3
     for column in 0..3 {
         let mut pivot = column;
-        for row in (column + 1)..3 {
-            if matrix[row][column].abs() > matrix[pivot][column].abs() {
+        let mut pivot_abs = matrix.get(column)?.get(column)?.abs();
+        for (row, rvals) in matrix.iter().enumerate().skip(column + 1) {
+            let cand = rvals.get(column)?.abs();
+            if cand > pivot_abs {
+                pivot_abs = cand;
                 pivot = row;
             }
         }
-        if matrix[pivot][column].abs() < 1.0e-18 {
+        if pivot_abs < MIN_PIVOT {
             return None;
         }
-        matrix.swap(column, pivot);
-        rhs.swap(column, pivot);
-        let diagonal = matrix[column][column];
-        for j in column..3 {
-            matrix[column][j] /= diagonal;
+        if pivot != column {
+            matrix.swap(column, pivot);
+            rhs.swap(column, pivot);
         }
-        rhs[column] /= diagonal;
-        for row in 0..3 {
-            if row == column {
+        let diagonal = *matrix.get(column)?.get(column)?;
+        for val in matrix.get_mut(column)?.get_mut(column..)? {
+            *val /= diagonal;
+        }
+        *rhs.get_mut(column)? /= diagonal;
+        let piv_row = *matrix.get(column)?;
+        let piv_rhs = *rhs.get(column)?;
+        let piv_tail = piv_row.get(column..)?;
+        for (row_idx, (row_vals, rhs_val)) in matrix.iter_mut().zip(rhs.iter_mut()).enumerate() {
+            if row_idx == column {
                 continue;
             }
-            let factor = matrix[row][column];
+            let factor = *row_vals.get(column)?;
             if factor == 0.0 {
                 continue;
             }
-            for j in column..3 {
-                matrix[row][j] -= factor * matrix[column][j];
+            for (dst, &src) in row_vals.get_mut(column..)?.iter_mut().zip(piv_tail.iter()) {
+                *dst -= factor * src;
             }
-            rhs[row] -= factor * rhs[column];
+            *rhs_val -= factor * piv_rhs;
         }
     }
     Some(rhs)
@@ -475,12 +481,12 @@ pub(crate) struct RevSurface {
 
 fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr> {
     let rings = circle_rings(boundary);
-    if rings.is_empty() {
+    let Some(first_ring) = rings.first() else {
         return Err(AnalyticErr::Unsupported(
             "the revolution leaf carries no circle ring",
         ));
-    }
-    let first_normal = rings[0].normal;
+    };
+    let first_normal = first_ring.normal;
     let mut axis = [0.0; 3];
     let mut origin = [0.0; 3];
     for ring in &rings {
@@ -832,13 +838,18 @@ impl RevSurface {
                     scale_interval(radial_y, radius),
                     scale_interval(radial_z, radius),
                 ];
-                for axis in 0..3 {
+                for (((lo_k, hi_k), &rk), (&ok, &ak)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(radial.iter())
+                    .zip(self.origin.iter().zip(self.axis.iter()))
+                {
                     let value = add_interval(
-                        constant_interval(self.origin[axis]),
-                        add_interval(scale_interval(level, self.axis[axis]), radial[axis]),
+                        constant_interval(ok),
+                        add_interval(scale_interval(level, ak), rk),
                     );
-                    lo[axis] = value.lo;
-                    hi[axis] = value.hi;
+                    *lo_k = value.lo;
+                    *hi_k = value.hi;
                 }
                 [lo, hi]
             }
@@ -852,13 +863,18 @@ impl RevSurface {
                 ];
                 let mut lo = [0.0; 3];
                 let mut hi = [0.0; 3];
-                for axis in 0..3 {
+                for (((lo_k, hi_k), &rk), (&ok, &ak)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(radial.iter())
+                    .zip(self.origin.iter().zip(self.axis.iter()))
+                {
                     let value = add_interval(
-                        constant_interval(self.origin[axis]),
-                        add_interval(scale_interval(level, self.axis[axis]), radial[axis]),
+                        constant_interval(ok),
+                        add_interval(scale_interval(level, ak), rk),
                     );
-                    lo[axis] = value.lo;
-                    hi[axis] = value.hi;
+                    *lo_k = value.lo;
+                    *hi_k = value.hi;
                 }
                 [lo, hi]
             }
@@ -873,16 +889,18 @@ impl RevSurface {
                 let axial = scale_interval(cos_phi, 1.0);
                 let mut lo = [0.0; 3];
                 let mut hi = [0.0; 3];
-                for axis in 0..3 {
+                for (((lo_k, hi_k), &rk), (&ck, &ak)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(radial.iter())
+                    .zip(center.iter().zip(self.axis.iter()))
+                {
                     let value = add_interval(
-                        constant_interval(center[axis]),
-                        scale_interval(
-                            add_interval(radial[axis], scale_interval(axial, self.axis[axis])),
-                            radius,
-                        ),
+                        constant_interval(ck),
+                        scale_interval(add_interval(rk, scale_interval(axial, ak)), radius),
                     );
-                    lo[axis] = value.lo;
-                    hi[axis] = value.hi;
+                    *lo_k = value.lo;
+                    *hi_k = value.hi;
                 }
                 [lo, hi]
             }
@@ -903,13 +921,18 @@ impl RevSurface {
                 let axial = scale_interval(sin_psi, minor);
                 let mut lo = [0.0; 3];
                 let mut hi = [0.0; 3];
-                for axis in 0..3 {
+                for (((lo_k, hi_k), &rk), (&ck, &ak)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(radial.iter())
+                    .zip(center.iter().zip(self.axis.iter()))
+                {
                     let value = add_interval(
-                        constant_interval(center[axis]),
-                        add_interval(radial[axis], scale_interval(axial, self.axis[axis])),
+                        constant_interval(ck),
+                        add_interval(rk, scale_interval(axial, ak)),
                     );
-                    lo[axis] = value.lo;
-                    hi[axis] = value.hi;
+                    *lo_k = value.lo;
+                    *hi_k = value.hi;
                 }
                 [lo, hi]
             }
@@ -937,18 +960,20 @@ impl PlanarPatch {
                     .ok_or_else(|| non_finite("a face loop names an out-of-range vertex"))?,
             );
         }
-        if points.len() < 3 {
-            return Err(unsupported("a planar face has fewer than three vertices"));
-        }
-        if points.len() > 4 {
-            return Err(unsupported("a planar face has more than four vertices"));
-        }
-        let p0 = points[0];
-        let p1 = points[1];
-        let p2 = points[2];
-        let p3 = if points.len() == 4 { points[3] } else { p0 };
+        let (p0, p1, p2, p3, quad) = match points.as_slice() {
+            &[p0, p1, p2] => (p0, p1, p2, p0, false),
+            &[p0, p1, p2, p3] => (p0, p1, p2, p3, true),
+            _ => {
+                return Err(unsupported(if points.len() < 3 {
+                    "a planar face has fewer than three vertices"
+                } else {
+                    "a planar face has more than four vertices"
+                }));
+            }
+        };
+        const DEGEN_NORM_TOL: f64 = 1.0e-15; // H-3
         let normal = cross(sub(p1, p0), sub(p2, p0));
-        if norm(normal) <= 1.0e-15 {
+        if norm(normal) <= DEGEN_NORM_TOL {
             return Err(unsupported("a planar face is degenerate"));
         }
         Ok(Self {
@@ -956,7 +981,7 @@ impl PlanarPatch {
             p1,
             p2,
             p3,
-            quad: points.len() == 4,
+            quad,
         })
     }
 
@@ -1032,10 +1057,14 @@ impl RevFace {
                 thetas.push(theta);
             }
         }
-        if levels.is_empty() || thetas.len() < 2 {
+        let (Some(&level_reference), Some((&first_theta, rest_thetas))) =
+            (levels.first(), thetas.split_first())
+        else {
+            return Err(unsupported("a revolved face has no angular span"));
+        };
+        if rest_thetas.is_empty() {
             return Err(unsupported("a revolved face has no angular span"));
         }
-        let level_reference = levels[0];
         let mut level_min = f64::INFINITY;
         let mut level_max = f64::NEG_INFINITY;
         for &level in &levels {
@@ -1045,10 +1074,10 @@ impl RevFace {
         }
         // Sequentially unwrap azimuths around the face loop so revolved faces
         // spanning > pi radians do not fold back across the +/-pi cut.
-        let mut cur_theta = thetas[0];
+        let mut cur_theta = first_theta;
         let mut theta_min = cur_theta;
         let mut theta_max = cur_theta;
-        for &theta in &thetas[1..] {
+        for &theta in rest_thetas {
             cur_theta += wrap_angle(theta - cur_theta);
             theta_min = theta_min.min(cur_theta);
             theta_max = theta_max.max(cur_theta);
@@ -1132,9 +1161,11 @@ impl FaceChart {
                 for &u in &[u0, u1] {
                     for &v in &[v0, v1] {
                         let point = patch.eval(u, v);
-                        for axis in 0..3 {
-                            lo[axis] = lo[axis].min(point[axis]);
-                            hi[axis] = hi[axis].max(point[axis]);
+                        for ((lo_k, hi_k), &pk) in
+                            lo.iter_mut().zip(hi.iter_mut()).zip(point.iter())
+                        {
+                            *lo_k = lo_k.min(pk);
+                            *hi_k = hi_k.max(pk);
                         }
                     }
                 }
@@ -1267,15 +1298,17 @@ fn certified_planar_quad(boundary: &LeafBoundary, face: &super::LeafFace) -> boo
         return false;
     }
     let mut points = [[0.0; 3]; 4];
-    for (slot, &index) in loop_.iter().enumerate() {
+    for (dst, &index) in points.iter_mut().zip(loop_.iter()) {
         let Some(point) = boundary.vertices().get(index) else {
             return false;
         };
-        points[slot] = *point;
+        *dst = *point;
     }
+    const MAG_MIN: f64 = 1.0e-15; // H-3
+    const DEV_REL_TOL: f64 = 1.0e-9; // H-3
     let normal = cross(sub(points[1], points[0]), sub(points[2], points[0]));
     let magnitude = norm(normal);
-    if !(magnitude > 1.0e-15) {
+    if magnitude.is_nan() || magnitude <= MAG_MIN {
         return false;
     }
     let deviation = dot(normal, sub(points[3], points[0])).abs() / magnitude;
@@ -1283,7 +1316,7 @@ fn certified_planar_quad(boundary: &LeafBoundary, face: &super::LeafFace) -> boo
         .iter()
         .flat_map(|point| point.iter())
         .fold(1.0_f64, |acc, value| acc.max(value.abs()));
-    deviation <= 1.0e-9 * scale
+    deviation <= DEV_REL_TOL * scale
 }
 
 /// The polygon of one authored face, in loop order.
@@ -1300,8 +1333,7 @@ fn face_polygon(leaf: &LeafSolid, face: FaceRef) -> Option<Vec<[f64; 3]>> {
 /// The Newell plane of a polygon: its unit normal and offset.
 fn polygon_plane(polygon: &[[f64; 3]]) -> Option<([f64; 3], f64)> {
     let mut normal = [0.0; 3];
-    for (index, &a) in polygon.iter().enumerate() {
-        let b = polygon[(index + 1) % polygon.len()];
+    for (&a, &b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -1319,24 +1351,39 @@ fn line_in_polygon(
     point: [f64; 3],
     direction: [f64; 3],
 ) -> Vec<(f64, f64)> {
-    let mut drop = 0usize;
-    for axis in 1..3 {
-        if normal[axis].abs() > normal[drop].abs() {
-            drop = axis;
+    let drop = if normal[1].abs() > normal[0].abs() {
+        if normal[2].abs() > normal[1].abs() {
+            2
+        } else {
+            1
         }
-    }
+    } else if normal[2].abs() > normal[0].abs() {
+        2
+    } else {
+        0
+    };
     let (i, j) = ((drop + 1) % 3, (drop + 2) % 3);
-    let (px, py, dx, dy) = (point[i], point[j], direction[i], direction[j]);
+    let (Some(&px), Some(&py), Some(&dx), Some(&dy)) = (
+        point.get(i),
+        point.get(j),
+        direction.get(i),
+        direction.get(j),
+    ) else {
+        return Vec::new();
+    };
     let mut hits: Vec<f64> = Vec::new();
-    for (index, &a) in polygon.iter().enumerate() {
-        let b = polygon[(index + 1) % polygon.len()];
-        let (ex, ey) = (b[i] - a[i], b[j] - a[j]);
+    for (&a, &b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
+        let (Some(&ai), Some(&aj), Some(&bi), Some(&bj)) = (a.get(i), a.get(j), b.get(i), b.get(j))
+        else {
+            continue;
+        };
+        let (ex, ey) = (bi - ai, bj - aj);
         let denominator = dx * ey - dy * ex;
         if denominator == 0.0 {
             continue;
         }
         // Solve point + t d = a + s e.
-        let (wx, wy) = (a[i] - px, a[j] - py);
+        let (wx, wy) = (ai - px, aj - py);
         let t = (wx * ey - wy * ex) / denominator;
         let s = (wx * dy - wy * dx) / denominator;
         // Half-open edge rule so a vertex hit counts once.
@@ -1354,8 +1401,10 @@ fn line_in_polygon(
         };
     }
     hits.chunks(2)
-        .filter(|pair| pair.len() == 2)
-        .map(|pair| (pair[0], pair[1]))
+        .filter_map(|pair| match *pair {
+            [a, b] => Some((a, b)),
+            _ => None,
+        })
         .collect()
 }
 
@@ -1374,8 +1423,7 @@ fn line_near_polygon(
         norm(sub(w, scale(direction, dot(w, direction))))
     };
     let mut spans = Vec::new();
-    for (index, &a) in polygon.iter().enumerate() {
-        let b = polygon[(index + 1) % polygon.len()];
+    for (&a, &b) in polygon.iter().zip(polygon.iter().cycle().skip(1)) {
         let mut near: Vec<f64> = [a, b]
             .into_iter()
             .filter(|&p| off(p) <= band)
@@ -1492,16 +1540,29 @@ fn planar_pair_chart(
         return Ok(None);
     }
     let direction = scale(direction, 1.0 / length);
-    let mut projection = 0usize;
-    for axis in 1..3 {
-        if direction[axis].abs() > direction[projection].abs() {
-            projection = axis;
+    let projection = if direction[1].abs() > direction[0].abs() {
+        if direction[2].abs() > direction[1].abs() {
+            2
+        } else {
+            1
         }
-    }
-    let other = [(projection + 1) % 3, (projection + 2) % 3];
-    let determinant = left_normal[other[0]] * right_normal[other[1]]
-        - left_normal[other[1]] * right_normal[other[0]];
-    if determinant.abs() <= 1.0e-12 {
+    } else if direction[2].abs() > direction[0].abs() {
+        2
+    } else {
+        0
+    };
+    let (o0, o1) = ((projection + 1) % 3, (projection + 2) % 3);
+    let (Some(&ln0), Some(&ln1), Some(&rn0), Some(&rn1)) = (
+        left_normal.get(o0),
+        left_normal.get(o1),
+        right_normal.get(o0),
+        right_normal.get(o1),
+    ) else {
+        return Ok(None);
+    };
+    let determinant = ln0 * rn1 - ln1 * rn0;
+    const DET_MIN: f64 = 1.0e-12; // H-3
+    if determinant.abs() <= DET_MIN {
         return Ok(None);
     }
 
@@ -1526,23 +1587,33 @@ fn planar_pair_chart(
         right_box[0],
         right_box[1],
     ]);
-    for axis in 0..3 {
-        lo[axis] = left_box[0][axis].max(right_box[0][axis]) - slack;
-        hi[axis] = left_box[1][axis].min(right_box[1][axis]) + slack;
-        if lo[axis] > hi[axis] {
+    for (((lo_k, hi_k), (&lb0, &lb1)), (&rb0, &rb1)) in lo
+        .iter_mut()
+        .zip(hi.iter_mut())
+        .zip(left_box[0].iter().zip(left_box[1].iter()))
+        .zip(right_box[0].iter().zip(right_box[1].iter()))
+    {
+        *lo_k = lb0.max(rb0) - slack;
+        *hi_k = lb1.min(rb1) + slack;
+        if *lo_k > *hi_k {
             return Ok(None);
         }
     }
+    const DIR_MIN: f64 = 1.0e-15; // H-3
     let mut t_min = f64::NEG_INFINITY;
     let mut t_max = f64::INFINITY;
-    for axis in 0..3 {
-        if direction[axis].abs() <= 1.0e-15 {
-            if point[axis] < lo[axis] || point[axis] > hi[axis] {
+    for ((&lo_k, &hi_k), (&pk, &dk)) in lo
+        .iter()
+        .zip(hi.iter())
+        .zip(point.iter().zip(direction.iter()))
+    {
+        if dk.abs() <= DIR_MIN {
+            if pk < lo_k || pk > hi_k {
                 return Ok(None);
             }
         } else {
-            let a = (lo[axis] - point[axis]) / direction[axis];
-            let b = (hi[axis] - point[axis]) / direction[axis];
+            let a = (lo_k - pk) / dk;
+            let b = (hi_k - pk) / dk;
             t_min = t_min.max(a.min(b));
             t_max = t_max.min(a.max(b));
         }
@@ -1651,22 +1722,21 @@ fn trig_interval(value: Interval, maximum: f64, minimum: f64) -> Interval {
     } else {
         f64::cos
     };
-    let mut values = vec![function(lo), function(hi)];
+    let f_lo = function(lo);
+    let f_hi = function(hi);
+    let mut lo_value = f_lo.min(f_hi);
+    let mut hi_value = f_lo.max(f_hi);
     let maximum_k = ((lo - maximum) / two_pi).ceil();
     let maximum_angle = maximum + maximum_k * two_pi;
     if maximum_angle <= hi {
-        values.push(1.0);
+        lo_value = lo_value.min(1.0);
+        hi_value = hi_value.max(1.0);
     }
     let minimum_k = ((lo - minimum) / two_pi).ceil();
     let minimum_angle = minimum + minimum_k * two_pi;
     if minimum_angle <= hi {
-        values.push(-1.0);
-    }
-    let mut lo_value = values[0];
-    let mut hi_value = values[0];
-    for value in values.iter().skip(1) {
-        lo_value = lo_value.min(*value);
-        hi_value = hi_value.max(*value);
+        lo_value = lo_value.min(-1.0);
+        hi_value = hi_value.max(-1.0);
     }
     Interval {
         lo: lo_value.max(-1.0),
@@ -1732,31 +1802,7 @@ mod tests {
 
     use super::*;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn box_boundary(center: [f64; 3], a: f64, b: f64, c: f64) -> LeafBoundary {
+    fn box_boundary(center: [f64; 3], a: f64, b: f64, c: f64) -> Result<LeafBoundary, Cause> {
         let vertex = |x: f64, y: f64, z: f64| [center[0] + x, center[1] + y, center[2] + z];
         let vertices = vec![
             vertex(-a, -b, -c),
@@ -1780,10 +1826,11 @@ mod tests {
             .iter()
             .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
             .collect();
-        LeafBoundary::from_parts(vertices, faces).must("a box boundary is closed and oriented")
+        LeafBoundary::from_parts(vertices, faces)
+            .ok_or_else(|| unsupported("a box boundary is closed and oriented"))
     }
 
-    fn tetra_boundary() -> LeafBoundary {
+    fn tetra_boundary() -> Result<LeafBoundary, Cause> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -1798,24 +1845,22 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("a tetrahedron boundary is closed and oriented")
+        .ok_or_else(|| unsupported("a tetrahedron boundary is closed and oriented"))
     }
 
     #[test]
-    fn box_faces_are_exact_planar_carriers() {
-        let leaf = LeafSolid::from_boundary(1, box_boundary([0.0; 3], 1.0, 2.0, 3.0));
+    fn box_faces_are_exact_planar_carriers() -> Result<(), Cause> {
+        const POINT_TOL: f64 = 1.0e-12; // H-3: unit test tol
+        const ENCLOSE_TOL: f64 = 1.0e-9; // H-3: unit test tol
+        let leaf = LeafSolid::from_boundary(1, box_boundary([0.0; 3], 1.0, 2.0, 3.0)?);
         let carrier = AnalyticCarrier;
         let face = FaceRef::new(0, 0);
-        let point = carrier
-            .eval(&leaf, face, [0.5, 0.5])
-            .must("a box face evaluates");
-        assert!((point[0]).abs() < 1.0e-12);
-        assert!((point[1]).abs() < 1.0e-12);
-        assert!((point[2] + 3.0).abs() < 1.0e-12);
+        let point = carrier.eval(&leaf, face, [0.5, 0.5])?;
+        assert!((point[0]).abs() < POINT_TOL);
+        assert!((point[1]).abs() < POINT_TOL);
+        assert!((point[2] + 3.0).abs() < POINT_TOL);
 
-        let jet = carrier
-            .jet(&leaf, face, [0.5, 0.5])
-            .must("a box face has a jet");
+        let jet = carrier.jet(&leaf, face, [0.5, 0.5])?;
         assert_eq!(jet.point(), point);
         assert!(jet
             .du()
@@ -1823,31 +1868,29 @@ mod tests {
             .chain(jet.dv().iter())
             .all(|value| value.is_finite()));
 
-        let [lo, hi] = carrier
-            .enclose(&leaf, face, [[0.0, 0.0], [1.0, 1.0]])
-            .must("a box face encloses");
+        let [lo, hi] = carrier.enclose(&leaf, face, [[0.0, 0.0], [1.0, 1.0]])?;
         for u in [0.0, 0.5, 1.0] {
             for v in [0.0, 0.5, 1.0] {
-                let p = carrier
-                    .eval(&leaf, face, [u, v])
-                    .must("a box face evaluates");
-                for axis in 0..3 {
-                    assert!(lo[axis] - 1.0e-9 <= p[axis]);
-                    assert!(p[axis] <= hi[axis] + 1.0e-9);
+                let p = carrier.eval(&leaf, face, [u, v])?;
+                for ((&lk, &hk), &pk) in lo.iter().zip(hi.iter()).zip(p.iter()) {
+                    assert!(lk - ENCLOSE_TOL <= pk);
+                    assert!(pk <= hk + ENCLOSE_TOL);
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn analytic_pair_through_the_dispatch_produces_a_real_trace_set() {
+    fn analytic_pair_through_the_dispatch_produces_a_real_trace_set() -> Result<(), Cause> {
         let leaves = vec![
-            LeafSolid::from_boundary(11, box_boundary([0.0; 3], 1.0, 1.0, 1.0)),
-            LeafSolid::from_boundary(12, box_boundary([1.5, 0.0, 0.0], 1.0, 1.0, 1.0)),
+            LeafSolid::from_boundary(11, box_boundary([0.0; 3], 1.0, 1.0, 1.0)?),
+            LeafSolid::from_boundary(12, box_boundary([1.5, 0.0, 0.0], 1.0, 1.0, 1.0)?),
         ];
-        let carrier = super::super::carrier_for(CarrierClass::Line).must("the analytic dispatch");
+        let carrier = super::super::carrier_for(CarrierClass::Line)
+            .ok_or_else(|| unsupported("missing analytic dispatch"))?;
         assert_eq!(carrier.class(), CarrierFamily::Analytic);
-        let contacts = super::super::nary_contact(&leaves).must("analytic leaves reach R2");
+        let contacts = super::super::nary_contact(&leaves)?;
         let mut charts = 0usize;
         for pair in contacts.pairs() {
             let incidence = FaceIncidencePair::new(pair.left(), pair.right());
@@ -1858,26 +1901,31 @@ mod tests {
             }
         }
         assert!(charts > 0, "the analytic carrier certifies a real trace");
+        Ok(())
     }
 
     #[test]
-    fn unrecognised_boundaries_still_refuse_with_the_link() {
-        let leaves = vec![LeafSolid::from_boundary(5, tetra_boundary())];
+    fn unrecognised_boundaries_still_refuse_with_the_link() -> Result<(), Cause> {
+        let leaf = LeafSolid::from_boundary(5, tetra_boundary()?);
         let carrier = AnalyticCarrier;
         let face = FaceRef::new(0, 0);
         let cause = carrier
-            .eval(&leaves[0], face, [0.0, 0.0])
+            .eval(&leaf, face, [0.0, 0.0])
             .expect_err("a non-RZ-22a polyhedron is not an analytic leaf");
         assert_eq!(cause.backing(), Backing::NotBuilt);
         assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
 
+        let leaves = [leaf];
         let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(0, 1));
-        match carrier.invert(&leaves, pair, &IntersectionCover::default()) {
-            ClaimVerdict::Uncertifiable(cause) => {
-                assert_eq!(cause.backing(), Backing::NotBuilt);
-                assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
-            }
-            _ => panic!("an unrecognised leaf is a typed NotBuilt refusal"),
-        }
+        let ClaimVerdict::Uncertifiable(cause) =
+            carrier.invert(&leaves, pair, &IntersectionCover::default())
+        else {
+            return Err(unsupported(
+                "an unrecognised leaf is a typed NotBuilt refusal",
+            ));
+        };
+        assert_eq!(cause.backing(), Backing::NotBuilt);
+        assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
+        Ok(())
     }
 }

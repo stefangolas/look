@@ -283,6 +283,9 @@ impl DistanceOracle {
             if verts.len() < 3 {
                 continue;
             }
+            let Some(&v0) = verts.first() else {
+                continue;
+            };
             match &face.carrier {
                 FaceCarrier::Plane { normal, .. } => {
                     for (sub_idx, [a, b, c]) in
@@ -322,7 +325,7 @@ impl DistanceOracle {
                     let sample = net
                         .as_ref()
                         .and_then(|n| n.eval_uv([0.5, 0.5]))
-                        .unwrap_or(verts[0]);
+                        .unwrap_or(v0);
                     pieces.push(DistancePiece {
                         face_id: face.id,
                         sub_index: 0,
@@ -355,7 +358,7 @@ impl DistanceOracle {
                     let sample = net
                         .as_ref()
                         .and_then(|n| n.eval_uv([0.5, 0.5]))
-                        .unwrap_or(verts[0]);
+                        .unwrap_or(v0);
                     pieces.push(DistancePiece {
                         face_id: face.id,
                         sub_index: 0,
@@ -372,15 +375,16 @@ impl DistanceOracle {
                 FaceCarrier::Cone { net, .. } | FaceCarrier::Torus { net, .. } => {
                     if let Some(rnet) = net {
                         push_rational_net_pieces(face.id, rnet, &mut pieces);
-                    } else {
-                        for i in 1..(verts.len() - 1) {
-                            let (a, b, c) = (verts[0], verts[i], verts[i + 1]);
-                            pieces.push(DistancePiece {
-                                face_id: face.id,
-                                sub_index: i - 1,
-                                aabb: aabb_of_points(&[a, b, c]),
-                                geom: PieceGeom::Triangle { a, b, c },
-                            });
+                    } else if let Some((_, rest)) = verts.split_first() {
+                        for (sub_index, w) in rest.windows(2).enumerate() {
+                            if let &[b, c] = w {
+                                pieces.push(DistancePiece {
+                                    face_id: face.id,
+                                    sub_index,
+                                    aabb: aabb_of_points(&[v0, b, c]),
+                                    geom: PieceGeom::Triangle { a: v0, b, c },
+                                });
+                            }
                         }
                     }
                 }
@@ -390,6 +394,19 @@ impl DistanceOracle {
             }
         }
         Self::from_pieces(pieces)
+    }
+
+    #[inline]
+    fn node(&self, idx: usize) -> Option<&BvhNode> {
+        self.nodes.get(idx)
+    }
+
+    #[inline]
+    fn leaf_pieces(&self, start: usize, count: usize) -> &[DistancePiece] {
+        start
+            .checked_add(count)
+            .and_then(|end| self.pieces.get(start..end))
+            .unwrap_or(&[])
     }
 
     /// Number of indexed leaf pieces.
@@ -413,7 +430,12 @@ impl DistanceOracle {
                 lower_bound: f64::INFINITY,
             };
         };
-        let root_lb = point_aabb_distance(query, self.nodes[root].aabb);
+        let Some(root_node) = self.node(root) else {
+            return ThresholdVerdict::StrictlyFarther {
+                lower_bound: f64::INFINITY,
+            };
+        };
+        let root_lb = point_aabb_distance(query, root_node.aabb);
         super::witness::event("m5", "distance_nodes_visited");
         if root_lb > threshold {
             super::witness::event("m5", "distance_threshold_early_exits");
@@ -438,10 +460,12 @@ impl DistanceOracle {
                     lower_bound: item.lb.min(best_lb),
                 };
             }
-            let node = &self.nodes[item.node_idx];
+            let Some(node) = self.node(item.node_idx) else {
+                continue;
+            };
             match node.kind {
                 BvhNodeKind::Leaf { start, count } => {
-                    for p in &self.pieces[start..start + count] {
+                    for p in self.leaf_pieces(start, count) {
                         let (lb, ub) = p.geom.distance_bounds(query, p.aabb);
                         if ub < threshold {
                             super::witness::event("m5", "distance_threshold_early_exits");
@@ -454,7 +478,10 @@ impl DistanceOracle {
                 BvhNodeKind::Internal { left, right } => {
                     for child in [left, right] {
                         super::witness::event("m5", "distance_nodes_visited");
-                        let c_lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        let Some(child_node) = self.node(child) else {
+                            continue;
+                        };
+                        let c_lb = point_aabb_distance(query, child_node.aabb);
                         if c_lb <= threshold || c_lb < best_ub {
                             heap.push(QueueItem {
                                 lb: c_lb,
@@ -492,8 +519,11 @@ impl DistanceOracle {
         let Some(root) = self.root else {
             return (f64::INFINITY, f64::INFINITY);
         };
+        let Some(root_node) = self.node(root) else {
+            return (f64::INFINITY, f64::INFINITY);
+        };
         let mut heap = BinaryHeap::new();
-        let root_lb = point_aabb_distance(query, self.nodes[root].aabb);
+        let root_lb = point_aabb_distance(query, root_node.aabb);
         super::witness::event("m5", "distance_nodes_visited");
         heap.push(QueueItem {
             lb: root_lb,
@@ -506,10 +536,12 @@ impl DistanceOracle {
             if item.lb > best_ub {
                 break;
             }
-            let node = &self.nodes[item.node_idx];
+            let Some(node) = self.node(item.node_idx) else {
+                continue;
+            };
             match node.kind {
                 BvhNodeKind::Leaf { start, count } => {
-                    for p in &self.pieces[start..start + count] {
+                    for p in self.leaf_pieces(start, count) {
                         if excluded_faces.is_some_and(|ex| ex.contains(&p.face_id)) {
                             continue;
                         }
@@ -521,7 +553,10 @@ impl DistanceOracle {
                 BvhNodeKind::Internal { left, right } => {
                     for child in [left, right] {
                         super::witness::event("m5", "distance_nodes_visited");
-                        let c_lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        let Some(child_node) = self.node(child) else {
+                            continue;
+                        };
+                        let c_lb = point_aabb_distance(query, child_node.aabb);
                         if c_lb <= best_ub {
                             heap.push(QueueItem {
                                 lb: c_lb,
@@ -598,16 +633,15 @@ pub fn screen_self_collision_pairs(
     reach_radii: &[f64],
     locally_embedded_pairs: &BTreeSet<(usize, usize)>,
 ) -> Vec<(usize, usize)> {
-    let n = pieces.len();
     let mut retained = Vec::new();
-    for i in 0..n {
+    for (i, pi) in pieces.iter().enumerate() {
         let ri = reach_radii.get(i).copied().unwrap_or(0.0).abs();
-        for j in (i + 1)..n {
+        for (j, pj) in pieces.iter().enumerate().skip(i + 1) {
             if locally_embedded_pairs.contains(&(i, j)) {
                 continue;
             }
             let rj = reach_radii.get(j).copied().unwrap_or(0.0).abs();
-            let d_lb = aabb_aabb_distance(pieces[i].aabb, pieces[j].aabb);
+            let d_lb = aabb_aabb_distance(pi.aabb, pj.aabb);
             if d_lb <= ri + rj {
                 retained.push((i, j));
             }
@@ -634,17 +668,21 @@ fn push_rational_net_pieces(face_id: FaceId, net: &RationalNet, out: &mut Vec<Di
             if !all_pos {
                 continue;
             }
-            let mut ctrl_pts = Vec::with_capacity(grid.len() * grid[0].len());
+            let row_len = grid.first().map_or(0, Vec::len);
+            let mut ctrl_pts = Vec::with_capacity(grid.len() * row_len);
             for row in &grid {
                 for &h in row {
                     ctrl_pts.push([h[0] / h[3], h[1] / h[3], h[2] / h[3]]);
                 }
             }
+            let Some(&first_pt) = ctrl_pts.first() else {
+                continue;
+            };
             let aabb = aabb_of_points(&ctrl_pts);
             let sample = ext
                 .span_bounds(iu, iv)
                 .and_then(|((u0, u1), (v0, v1))| net.eval_uv([0.5 * (u0 + u1), 0.5 * (v0 + v1)]))
-                .unwrap_or(ctrl_pts[0]);
+                .unwrap_or(first_pt);
             out.push(DistancePiece {
                 face_id,
                 sub_index: sub_idx,
@@ -663,9 +701,7 @@ fn net_aabb(net: &RationalNet) -> Aabb {
 /// Computes the Newell normal of a 3-D polygon.
 pub fn newell_normal(pts: &[[f64; 3]]) -> [f64; 3] {
     let mut n = [0.0_f64; 3];
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
+    for (&a, &b) in pts.iter().zip(pts.iter().cycle().skip(1)) {
         n[0] += (a[1] - b[1]) * (a[2] + b[2]);
         n[1] += (a[2] - b[2]) * (a[0] + b[0]);
         n[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -685,8 +721,8 @@ pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3
     if n < 3 {
         return Vec::new();
     }
-    if n == 3 {
-        return vec![[verts[0], verts[1], verts[2]]];
+    if let &[a, b, c] = verts {
+        return vec![[a, b, c]];
     }
     let n_hat = {
         let l = norm(normal);
@@ -708,7 +744,9 @@ pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3
     }
     let u_ax = scale(u_raw, 1.0 / u_len);
     let v_ax = cross(n_hat, u_ax);
-    let origin = verts[0];
+    let Some(&origin) = verts.first() else {
+        return Vec::new();
+    };
     let pts2: Vec<[f64; 2]> = verts
         .iter()
         .map(|&p| {
@@ -728,12 +766,10 @@ pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3
 
     let mut idx: Vec<usize> = (0..n).collect();
     // Ensure CCW in 2-D projection; if reversed, flip for ear clipping then emit original winding.
-    let area2: f64 = (0..n)
-        .map(|i| {
-            let a = pts2[i];
-            let b = pts2[(i + 1) % n];
-            a[0] * b[1] - a[1] * b[0]
-        })
+    let area2: f64 = pts2
+        .iter()
+        .zip(pts2.iter().cycle().skip(1))
+        .map(|(&a, &b)| a[0] * b[1] - a[1] * b[0])
         .sum();
     let flipped = area2 < 0.0;
     if flipped {
@@ -742,26 +778,44 @@ pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3
 
     let mut tris = Vec::with_capacity(n - 2);
     let mut guard = n * n + 10;
+    const EAR_AREA_TOL: f64 = 1.0e-12; // H-3: ear-clipping convexity threshold
     while idx.len() > 3 && guard > 0 {
         guard -= 1;
         let m = idx.len();
         let mut clipped = false;
         for i in 0..m {
-            let i_prev = idx[(i + m - 1) % m];
-            let i_curr = idx[i];
-            let i_next = idx[(i + 1) % m];
-            let (a, b, c) = (pts2[i_prev], pts2[i_curr], pts2[i_next]);
-            if cross2(a, b, c) <= 1.0e-12 {
+            let Some(&i_prev) = idx.get((i + m - 1) % m) else {
+                break;
+            };
+            let Some(&i_curr) = idx.get(i) else {
+                break;
+            };
+            let Some(&i_next) = idx.get((i + 1) % m) else {
+                break;
+            };
+            let (Some(&a), Some(&b), Some(&c)) =
+                (pts2.get(i_prev), pts2.get(i_curr), pts2.get(i_next))
+            else {
+                break;
+            };
+            if cross2(a, b, c) <= EAR_AREA_TOL {
                 continue;
             }
-            let any_inside = idx
-                .iter()
-                .any(|&k| k != i_prev && k != i_curr && k != i_next && pt_in_tri(pts2[k], a, b, c));
+            let any_inside = idx.iter().any(|&k| {
+                k != i_prev
+                    && k != i_curr
+                    && k != i_next
+                    && pts2.get(k).is_some_and(|&pk| pt_in_tri(pk, a, b, c))
+            });
             if !any_inside {
-                if flipped {
-                    tris.push([verts[i_prev], verts[i_next], verts[i_curr]]);
-                } else {
-                    tris.push([verts[i_prev], verts[i_curr], verts[i_next]]);
+                if let (Some(&va), Some(&vb), Some(&vc)) =
+                    (verts.get(i_prev), verts.get(i_curr), verts.get(i_next))
+                {
+                    if flipped {
+                        tris.push([va, vc, vb]);
+                    } else {
+                        tris.push([va, vb, vc]);
+                    }
                 }
                 idx.remove(i);
                 clipped = true;
@@ -772,11 +826,13 @@ pub fn ear_clip_polygon_3d(verts: &[[f64; 3]], normal: [f64; 3]) -> Vec<[[f64; 3
             break;
         }
     }
-    if idx.len() == 3 {
-        if flipped {
-            tris.push([verts[idx[0]], verts[idx[2]], verts[idx[1]]]);
-        } else {
-            tris.push([verts[idx[0]], verts[idx[1]], verts[idx[2]]]);
+    if let &[i0, i1, i2] = idx.as_slice() {
+        if let (Some(&v0), Some(&v1), Some(&v2)) = (verts.get(i0), verts.get(i1), verts.get(i2)) {
+            if flipped {
+                tris.push([v0, v2, v1]);
+            } else {
+                tris.push([v0, v1, v2]);
+            }
         }
     }
     tris
@@ -787,9 +843,9 @@ pub fn aabb_of_points(points: &[[f64; 3]]) -> Aabb {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for p in points {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
+        for ((lo_k, hi_k), &pk) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+            *lo_k = lo_k.min(pk);
+            *hi_k = hi_k.max(pk);
         }
     }
     (lo.map(f64::next_down), hi.map(f64::next_up))
@@ -806,11 +862,11 @@ fn merge_aabb(a: Aabb, b: Aabb) -> Aabb {
 #[inline]
 pub fn point_aabb_distance(p: [f64; 3], b: Aabb) -> f64 {
     let mut d2 = 0.0_f64;
-    for k in 0..3 {
-        let v = if p[k] < b.0[k] {
-            b.0[k] - p[k]
-        } else if p[k] > b.1[k] {
-            p[k] - b.1[k]
+    for ((&pk, &b0k), &b1k) in p.iter().zip(b.0.iter()).zip(b.1.iter()) {
+        let v = if pk < b0k {
+            b0k - pk
+        } else if pk > b1k {
+            pk - b1k
         } else {
             0.0
         };
@@ -823,11 +879,11 @@ pub fn point_aabb_distance(p: [f64; 3], b: Aabb) -> f64 {
 #[inline]
 pub fn aabb_aabb_distance(a: Aabb, b: Aabb) -> f64 {
     let mut d2 = 0.0_f64;
-    for k in 0..3 {
-        let gap = if a.1[k] < b.0[k] {
-            b.0[k] - a.1[k]
-        } else if b.1[k] < a.0[k] {
-            a.0[k] - b.1[k]
+    for (((&a0k, &a1k), &b0k), &b1k) in a.0.iter().zip(a.1.iter()).zip(b.0.iter()).zip(b.1.iter()) {
+        let gap = if a1k < b0k {
+            b0k - a1k
+        } else if b1k < a0k {
+            a0k - b1k
         } else {
             0.0
         };
@@ -901,8 +957,11 @@ fn build_bvh(
     end: usize,
     nodes: &mut Vec<BvhNode>,
 ) -> usize {
-    let mut aabb = pieces[start].aabb;
-    for p in &pieces[(start + 1)..end] {
+    let Some(first_piece) = pieces.get(start) else {
+        return 0;
+    };
+    let mut aabb = first_piece.aabb;
+    for p in pieces.get((start + 1)..end).unwrap_or(&[]) {
         aabb = merge_aabb(aabb, p.aabb);
     }
     let count = end - start;
@@ -927,11 +986,14 @@ fn build_bvh(
     } else {
         2
     };
-    pieces[start..end].sort_by(|a, b| {
-        let ca = 0.5 * (a.aabb.0[axis] + a.aabb.1[axis]);
-        let cb = 0.5 * (b.aabb.0[axis] + b.aabb.1[axis]);
-        ca.total_cmp(&cb)
-    });
+    let axis_center = |b: &Aabb| match axis {
+        0 => 0.5 * (b.0[0] + b.1[0]),
+        1 => 0.5 * (b.0[1] + b.1[1]),
+        _ => 0.5 * (b.0[2] + b.1[2]),
+    };
+    if let Some(slice) = pieces.get_mut(start..end) {
+        slice.sort_by(|a, b| axis_center(&a.aabb).total_cmp(&axis_center(&b.aabb)));
+    }
     let mid = start + count / 2;
     let left = build_bvh(pieces, start, mid, nodes);
     let right = build_bvh(pieces, mid, end, nodes);
@@ -1052,7 +1114,13 @@ impl DistanceOracle {
         }
 
         // Stage 1: Root AABB lower bound excludes entire model immediately!
-        let root_lb = point_aabb_distance(query, self.nodes[root_idx].aabb);
+        let Some(root_node) = self.node(root_idx) else {
+            return WitnessQueryOutcome::Survived {
+                stage: 1,
+                competing_lower_bound: f64::INFINITY,
+            };
+        };
+        let root_lb = point_aabb_distance(query, root_node.aabb);
         if root_lb >= target {
             crate::boolean::witness::event("c4", "witness_early_exits");
             return WitnessQueryOutcome::Survived {
@@ -1075,11 +1143,16 @@ impl DistanceOracle {
                 global_lb = global_lb.min(entry.lb);
                 break;
             }
-            let node = &self.nodes[entry.node_idx];
+            let Some(node) = self.node(entry.node_idx) else {
+                continue;
+            };
             match node.kind {
                 BvhNodeKind::Internal { left, right } => {
                     for child in [left, right] {
-                        let lb = point_aabb_distance(query, self.nodes[child].aabb);
+                        let Some(child_node) = self.node(child) else {
+                            continue;
+                        };
+                        let lb = point_aabb_distance(query, child_node.aabb);
                         if lb < target {
                             heap.push(QueueItem {
                                 lb,
@@ -1091,7 +1164,7 @@ impl DistanceOracle {
                     }
                 }
                 BvhNodeKind::Leaf { start, count } => {
-                    for piece in &self.pieces[start..(start + count)] {
+                    for piece in self.leaf_pieces(start, count) {
                         if !include_self_face && piece.face_id == generating_face {
                             continue;
                         }
