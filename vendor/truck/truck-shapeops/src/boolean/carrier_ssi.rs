@@ -100,13 +100,20 @@ fn invert_nxn<const N: usize>(mat: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
     let mut a = *mat;
     let mut inv = [[0.0_f64; N]; N];
     for (i, row) in inv.iter_mut().enumerate() {
-        row[i] = 1.0;
+        if let Some(slot) = row.get_mut(i) {
+            *slot = 1.0;
+        }
     }
     for col in 0..N {
         let mut pivot_row = col;
-        let mut pivot_mag = a[col][col].abs();
+        let mut pivot_mag = a
+            .get(col)
+            .and_then(|row| row.get(col))
+            .copied()
+            .unwrap_or(0.0)
+            .abs();
         for (r, row) in a.iter().enumerate().skip(col + 1) {
-            let m = row[col].abs();
+            let m = row.get(col).copied().unwrap_or(0.0).abs();
             if m > pivot_mag {
                 pivot_mag = m;
                 pivot_row = r;
@@ -119,26 +126,39 @@ fn invert_nxn<const N: usize>(mat: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
             a.swap(col, pivot_row);
             inv.swap(col, pivot_row);
         }
-        let diag = a[col][col];
-        for c in col..N {
-            a[col][c] /= diag;
-        }
-        for c in 0..N {
-            inv[col][c] /= diag;
-        }
-        for r in 0..N {
-            if r == col {
-                continue;
+        let diag = a.get(col).and_then(|row| row.get(col)).copied()?;
+        if let Some(a_col) = a.get_mut(col) {
+            for cell in a_col.iter_mut().skip(col) {
+                *cell /= diag;
             }
-            let factor = a[r][col];
+        }
+        if let Some(inv_col) = inv.get_mut(col) {
+            for cell in inv_col.iter_mut() {
+                *cell /= diag;
+            }
+        }
+        let (a_before, a_col_rest) = a.split_at_mut(col);
+        let Some((a_pivot, a_after)) = a_col_rest.split_first_mut() else {
+            return None;
+        };
+        let (inv_before, inv_col_rest) = inv.split_at_mut(col);
+        let Some((inv_pivot, inv_after)) = inv_col_rest.split_first_mut() else {
+            return None;
+        };
+        for (a_row, inv_row) in a_before
+            .iter_mut()
+            .chain(a_after.iter_mut())
+            .zip(inv_before.iter_mut().chain(inv_after.iter_mut()))
+        {
+            let factor = a_row.get(col).copied()?;
             if factor == 0.0 {
                 continue;
             }
-            for c in col..N {
-                a[r][c] -= factor * a[col][c];
+            for (dst, &src) in a_row.iter_mut().zip(a_pivot.iter()).skip(col) {
+                *dst -= factor * src;
             }
-            for c in 0..N {
-                inv[r][c] -= factor * inv[col][c];
+            for (dst, &src) in inv_row.iter_mut().zip(inv_pivot.iter()) {
+                *dst -= factor * src;
             }
         }
     }
@@ -171,11 +191,32 @@ fn assemble4<T: Copy>(free_axis: usize, free_val: T, dep: &[T; 3]) -> [T; 4] {
     }
 }
 
+/// Extracts the 3 dependent Jacobian columns after omitting `skip_axis`
+/// into 3×3 row-major form without runtime array indexing.
+#[inline]
+fn jac3_without_axis<T: Copy>(cols: &[[T; 3]; 4], skip_axis: usize) -> [[T; 3]; 3] {
+    let [c0, c1, c2] = match skip_axis {
+        0 => [cols[1], cols[2], cols[3]],
+        1 => [cols[0], cols[2], cols[3]],
+        2 => [cols[0], cols[1], cols[3]],
+        _ => [cols[0], cols[1], cols[2]],
+    };
+    [
+        [c0[0], c1[0], c2[0]],
+        [c0[1], c1[1], c2[1]],
+        [c0[2], c1[2], c2[2]],
+    ]
+}
+
 /// Splits a 4-element array into `(free_val, dep[3])`.
 #[inline]
 fn split4<T: Copy>(free_axis: usize, all: &[T; 4]) -> (T, [T; 3]) {
-    let idx = other_three_axes(free_axis);
-    (all[free_axis], [all[idx[0]], all[idx[1]], all[idx[2]]])
+    match free_axis {
+        0 => (all[0], [all[1], all[2], all[3]]),
+        1 => (all[1], [all[0], all[2], all[3]]),
+        2 => (all[2], [all[0], all[1], all[3]]),
+        _ => (all[3], [all[0], all[1], all[2]]),
+    }
 }
 
 /// Evaluates the 4 Jacobian columns `[S_u, S_v, -T_s, -T_t]` of `F = S - T` in float.
@@ -195,16 +236,11 @@ fn f_jacobian_cols_fp(s: &SpanIndex, t: &SpanIndex, x: &[f64; 4]) -> ([f64; 3], 
 /// Computes the canonical 4D tangent null vector `tau in ker DF(x)` via signed
 /// 3×3 minors: `tau_k = (-1)^k det(DF without column k)`.
 pub fn tangent_null_vector_fp(cols: &[[f64; 3]; 4]) -> [f64; 4] {
+    let signs = [1.0, -1.0, 1.0, -1.0];
     let mut tau = [0.0_f64; 4];
-    for k in 0..4 {
-        let o = other_three_axes(k);
-        let m = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
-        let sign = if k % 2 == 0 { 1.0 } else { -1.0 };
-        tau[k] = sign * det3_f(&m);
+    for (k, (slot, sign)) in tau.iter_mut().zip(signs).enumerate() {
+        let m = jac3_without_axis(cols, k);
+        *slot = sign * det3_f(&m);
     }
     tau
 }
@@ -219,27 +255,22 @@ fn tangent_null_vector_iv(s_jet: &CrossSpanJet1, t_jet: &CrossSpanJet1) -> [Inte
         [-t_jet.dv[0], -t_jet.dv[1], -t_jet.dv[2]],
     ];
     let mut tau = [Interval::EMPTY; 4];
-    for k in 0..4 {
-        let o = other_three_axes(k);
-        let m = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
-        let d = det3_iv(&m);
-        tau[k] = if k % 2 == 0 { d } else { -d };
+    for (k, slot) in tau.iter_mut().enumerate() {
+        let d = det3_iv(&jac3_without_axis(&cols, k));
+        *slot = if k % 2 == 0 { d } else { -d };
     }
     tau
 }
 
 /// Checks whether a parameter interval strictly straddles any interior break in `breaks`.
 fn interval_crosses_interior_break(iv: Interval, breaks: &[f64]) -> bool {
-    if breaks.len() <= 2 {
+    let Some((_, tail)) = breaks.split_first() else {
         return false;
-    }
-    breaks[1..breaks.len() - 1]
-        .iter()
-        .any(|&k| iv.inf() < k && k < iv.sup())
+    };
+    let Some((_, interior)) = tail.split_last() else {
+        return false;
+    };
+    interior.iter().any(|&k| iv.inf() < k && k < iv.sup())
 }
 
 // ---------------------------------------------------------------------------
@@ -273,10 +304,10 @@ pub fn certify_monotone_no_loop(
     let sj = s.enclose_jet1_cross_span(box4[0], box4[1])?;
     let tj = t.enclose_jet1_cross_span(box4[2], box4[3])?;
     let tau = tangent_null_vector_iv(&sj, &tj);
-    let mut proj = iv_pt(0.0);
-    for k in 0..4 {
-        proj = proj + iv_pt(direction[k]) * tau[k];
-    }
+    let proj = direction
+        .into_iter()
+        .zip(tau)
+        .fold(iv_pt(0.0), |acc, (d, tk)| acc + iv_pt(d) * tk);
     if proj.is_empty() || !proj.inf().is_finite() || !proj.sup().is_finite() {
         return None;
     }
@@ -388,25 +419,15 @@ impl ParamKrawczykSystem<3> for CarrierParamSsi<'_> {
             [-tj.du[0], -tj.du[1], -tj.du[2]],
             [-tj.dv[0], -tj.dv[1], -tj.dv[2]],
         ];
-        let o = other_three_axes(self.free_axis);
-        let dx = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
-        let dl = cols[self.free_axis];
+        let dx = jac3_without_axis(&cols, self.free_axis);
+        let (dl, _) = split4(self.free_axis, &cols);
         (dx, dl)
     }
 
     fn preconditioner(&self, x0: &[f64; 3], lambda0: f64) -> Option<[[f64; 3]; 3]> {
         let p = assemble4(self.free_axis, lambda0, x0);
         let (_, cols) = f_jacobian_cols_fp(self.s, self.t, &p);
-        let o = other_three_axes(self.free_axis);
-        let jac = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
+        let jac = jac3_without_axis(&cols, self.free_axis);
         invert_nxn(&jac)
     }
 }
@@ -434,15 +455,14 @@ pub fn certify_cross_span_arc(
     let (lambda0, x0) = split4(free_axis, &anchor4);
     let (_, cols) = f_jacobian_cols_fp(s, t, &anchor4);
     let tau4 = tangent_null_vector_fp(&cols);
-    let denom = tau4[free_axis];
+    let (denom, tau_dep) = split4(free_axis, &tau4);
     if !(denom.abs() > 1.0e-15 && denom.is_finite()) {
         return Err(Refusal::NumericallyUnresolved {
             spent: Budget::new(0, 0, 0),
             witness: truck_base::evidence::UnresolvedWitness::KrawczykIndeterminate,
         });
     }
-    let o = other_three_axes(free_axis);
-    let tau_x = [tau4[o[0]] / denom, tau4[o[1]] / denom, tau4[o[2]] / denom];
+    let tau_x = [tau_dep[0] / denom, tau_dep[1] / denom, tau_dep[2] / denom];
     let sys = CarrierParamSsi { s, t, free_axis };
     let out = krawczyk_param(
         &sys,
@@ -570,23 +590,13 @@ impl KrawczykSystem<3> for IsoSeparatorSystem<'_> {
             [-tj.du[0], -tj.du[1], -tj.du[2]],
             [-tj.dv[0], -tj.dv[1], -tj.dv[2]],
         ];
-        let o = other_three_axes(self.sep.axis as usize);
-        [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ]
+        jac3_without_axis(&cols, self.sep.axis as usize)
     }
 
     fn preconditioner(&self, x: &[f64; 3]) -> Option<[[f64; 3]; 3]> {
         let p = assemble4(self.sep.axis as usize, self.sep.value, x);
         let (_, cols) = f_jacobian_cols_fp(self.s, self.t, &p);
-        let o = other_three_axes(self.sep.axis as usize);
-        let jac = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
+        let jac = jac3_without_axis(&cols, self.sep.axis as usize);
         invert_nxn(&jac)
     }
 }
@@ -824,24 +834,28 @@ fn children_cover_parent(parent: &[Interval; 4], children: &[&[Interval; 4]]) ->
     // Check if there is a split axis `ax` where all children match `parent` on
     // the other 3 axes and their sorted intervals on `ax` cover `[parent[ax].inf(), parent[ax].sup()]`
     // without gaps.
-    for ax in 0..4 {
+    for (ax, &parent_ax) in parent.iter().enumerate() {
         let others_match = children.iter().all(|c| {
-            (0..4).all(|k| {
-                k == ax || (c[k].inf() <= parent[k].inf() && c[k].sup() >= parent[k].sup())
-            })
+            c.iter()
+                .zip(parent)
+                .enumerate()
+                .all(|(k, (ck, pk))| k == ax || (ck.inf() <= pk.inf() && ck.sup() >= pk.sup()))
         });
         if !others_match {
             continue;
         }
         let mut segs: Vec<(f64, f64)> = children
             .iter()
-            .map(|c| (c[ax].inf(), c[ax].sup()))
+            .filter_map(|c| c.get(ax).map(|iv| (iv.inf(), iv.sup())))
             .collect();
         segs.sort_by(|a, b| a.0.total_cmp(&b.0));
-        if segs[0].0 > parent[ax].inf() {
+        let Some(&(first_lo, first_hi)) = segs.first() else {
+            continue;
+        };
+        if first_lo > parent_ax.inf() {
             continue;
         }
-        let mut reach = segs[0].1;
+        let mut reach = first_hi;
         let mut gap = false;
         for &(lo, hi) in segs.iter().skip(1) {
             if lo > reach {
@@ -852,7 +866,7 @@ fn children_cover_parent(parent: &[Interval; 4], children: &[&[Interval; 4]]) ->
                 reach = hi;
             }
         }
-        if !gap && reach >= parent[ax].sup() {
+        if !gap && reach >= parent_ax.sup() {
             return true;
         }
     }
@@ -969,15 +983,10 @@ fn crosses_unsmooth_d2_seam(
 /// Locates a unique span index `i` such that `[breaks[i], breaks[i+1]]` contains
 /// the entire interval `iv`; returns `None` if `iv` crosses a knot boundary.
 fn single_span_containing(iv: Interval, breaks: &[f64]) -> Option<usize> {
-    if breaks.len() < 2 {
-        return None;
-    }
-    for i in 0..(breaks.len() - 1) {
-        if iv.inf() >= breaks[i] && iv.sup() <= breaks[i + 1] {
-            return Some(i);
-        }
-    }
-    None
+    breaks
+        .iter()
+        .zip(breaks.iter().skip(1))
+        .position(|(&a, &b)| iv.inf() >= a && iv.sup() <= b)
 }
 
 /// Maps a global sub-interval inside `[span_lo, span_hi]` to span-local `[0, 1]`.
@@ -1005,10 +1014,26 @@ impl CarrierPolarSystem4<'_> {
     fn jets(&self, b: &[Interval; 4]) -> Option<(SpanIntervalJet, SpanIntervalJet)> {
         let (iu_s, iv_s) = self.s_span;
         let (iu_t, iv_t) = self.t_span;
-        let s_u = to_local_iv(b[0], self.s.u_breaks()[iu_s], self.s.u_breaks()[iu_s + 1])?;
-        let s_v = to_local_iv(b[1], self.s.v_breaks()[iv_s], self.s.v_breaks()[iv_s + 1])?;
-        let t_u = to_local_iv(b[2], self.t.u_breaks()[iu_t], self.t.u_breaks()[iu_t + 1])?;
-        let t_v = to_local_iv(b[3], self.t.v_breaks()[iv_t], self.t.v_breaks()[iv_t + 1])?;
+        let su_b = self.s.u_breaks();
+        let sv_b = self.s.v_breaks();
+        let tu_b = self.t.u_breaks();
+        let tv_b = self.t.v_breaks();
+        let s_u = su_b
+            .get(iu_s)
+            .zip(su_b.get(iu_s + 1))
+            .and_then(|(&lo, &hi)| to_local_iv(b[0], lo, hi))?;
+        let s_v = sv_b
+            .get(iv_s)
+            .zip(sv_b.get(iv_s + 1))
+            .and_then(|(&lo, &hi)| to_local_iv(b[1], lo, hi))?;
+        let t_u = tu_b
+            .get(iu_t)
+            .zip(tu_b.get(iu_t + 1))
+            .and_then(|(&lo, &hi)| to_local_iv(b[2], lo, hi))?;
+        let t_v = tv_b
+            .get(iv_t)
+            .zip(tv_b.get(iv_t + 1))
+            .and_then(|(&lo, &hi)| to_local_iv(b[3], lo, hi))?;
         let sj = self.s.interval_jet(iu_s, iv_s, s_u, s_v)?;
         let tj = self.t.interval_jet(iu_t, iv_t, t_u, t_v)?;
         Some((sj, tj))
@@ -1077,12 +1102,7 @@ impl KrawczykSystem<4> for CarrierPolarSystem4<'_> {
             [-tj.du[0], -tj.du[1], -tj.du[2]],
             [-tj.dv[0], -tj.dv[1], -tj.dv[2]],
         ];
-        let o = other_three_axes(self.free_axis);
-        let minor = [
-            [cols[o[0]][0], cols[o[1]][0], cols[o[2]][0]],
-            [cols[o[0]][1], cols[o[1]][1], cols[o[2]][1]],
-            [cols[o[0]][2], cols[o[1]][2], cols[o[2]][2]],
-        ];
+        let minor = jac3_without_axis(&cols, self.free_axis);
         [
             sj.value[0] - tj.value[0],
             sj.value[1] - tj.value[1],
@@ -1101,30 +1121,31 @@ impl KrawczykSystem<4> for CarrierPolarSystem4<'_> {
             [-tj.du[0], -tj.du[1], -tj.du[2]],
             [-tj.dv[0], -tj.dv[1], -tj.dv[2]],
         ];
-        let o = other_three_axes(self.free_axis);
+        let [o0, o1, o2] = other_three_axes(self.free_axis);
+        let (_, [c0, c1, c2]) = split4(self.free_axis, &cols);
         // Derivative of det([c0, c1, c2]) w.r.t. x_k is
         // det([dc0/dx_k, c1, c2]) + det([c0, dc1/dx_k, c2]) + det([c0, c1, dc2/dx_k]).
         let mut grad_polar = [iv_pt(0.0); 4];
-        for k in 0..4 {
-            let dc0 = Self::second_col_iv(&sj, &tj, o[0], k);
-            let dc1 = Self::second_col_iv(&sj, &tj, o[1], k);
-            let dc2 = Self::second_col_iv(&sj, &tj, o[2], k);
+        for (k, slot) in grad_polar.iter_mut().enumerate() {
+            let dc0 = Self::second_col_iv(&sj, &tj, o0, k);
+            let dc1 = Self::second_col_iv(&sj, &tj, o1, k);
+            let dc2 = Self::second_col_iv(&sj, &tj, o2, k);
             let m0 = [
-                [dc0[0], cols[o[1]][0], cols[o[2]][0]],
-                [dc0[1], cols[o[1]][1], cols[o[2]][1]],
-                [dc0[2], cols[o[1]][2], cols[o[2]][2]],
+                [dc0[0], c1[0], c2[0]],
+                [dc0[1], c1[1], c2[1]],
+                [dc0[2], c1[2], c2[2]],
             ];
             let m1 = [
-                [cols[o[0]][0], dc1[0], cols[o[2]][0]],
-                [cols[o[0]][1], dc1[1], cols[o[2]][1]],
-                [cols[o[0]][2], dc1[2], cols[o[2]][2]],
+                [c0[0], dc1[0], c2[0]],
+                [c0[1], dc1[1], c2[1]],
+                [c0[2], dc1[2], c2[2]],
             ];
             let m2 = [
-                [cols[o[0]][0], cols[o[1]][0], dc2[0]],
-                [cols[o[0]][1], cols[o[1]][1], dc2[1]],
-                [cols[o[0]][2], cols[o[1]][2], dc2[2]],
+                [c0[0], c1[0], dc2[0]],
+                [c0[1], c1[1], dc2[1]],
+                [c0[2], c1[2], dc2[2]],
             ];
-            grad_polar[k] = det3_iv(&m0) + det3_iv(&m1) + det3_iv(&m2);
+            *slot = det3_iv(&m0) + det3_iv(&m1) + det3_iv(&m2);
         }
         [
             [cols[0][0], cols[1][0], cols[2][0], cols[3][0]],
@@ -1136,28 +1157,29 @@ impl KrawczykSystem<4> for CarrierPolarSystem4<'_> {
 
     fn preconditioner(&self, x: &[f64; 4]) -> Option<[[f64; 4]; 4]> {
         let (_, cols) = f_jacobian_cols_fp(self.s, self.t, x);
-        let o = other_three_axes(self.free_axis);
+        let [o0, o1, o2] = other_three_axes(self.free_axis);
+        let (_, [c0, c1, c2]) = split4(self.free_axis, &cols);
         let mut grad_polar = [0.0_f64; 4];
-        for k in 0..4 {
-            let dc0 = self.second_col_fp(x, o[0], k);
-            let dc1 = self.second_col_fp(x, o[1], k);
-            let dc2 = self.second_col_fp(x, o[2], k);
+        for (k, slot) in grad_polar.iter_mut().enumerate() {
+            let dc0 = self.second_col_fp(x, o0, k);
+            let dc1 = self.second_col_fp(x, o1, k);
+            let dc2 = self.second_col_fp(x, o2, k);
             let m0 = [
-                [dc0[0], cols[o[1]][0], cols[o[2]][0]],
-                [dc0[1], cols[o[1]][1], cols[o[2]][1]],
-                [dc0[2], cols[o[1]][2], cols[o[2]][2]],
+                [dc0[0], c1[0], c2[0]],
+                [dc0[1], c1[1], c2[1]],
+                [dc0[2], c1[2], c2[2]],
             ];
             let m1 = [
-                [cols[o[0]][0], dc1[0], cols[o[2]][0]],
-                [cols[o[0]][1], dc1[1], cols[o[2]][1]],
-                [cols[o[0]][2], dc1[2], cols[o[2]][2]],
+                [c0[0], dc1[0], c2[0]],
+                [c0[1], dc1[1], c2[1]],
+                [c0[2], dc1[2], c2[2]],
             ];
             let m2 = [
-                [cols[o[0]][0], cols[o[1]][0], dc2[0]],
-                [cols[o[0]][1], cols[o[1]][1], dc2[1]],
-                [cols[o[0]][2], cols[o[1]][2], dc2[2]],
+                [c0[0], c1[0], dc2[0]],
+                [c0[1], c1[1], dc2[1]],
+                [c0[2], c1[2], dc2[2]],
             ];
-            grad_polar[k] = det3_f(&m0) + det3_f(&m1) + det3_f(&m2);
+            *slot = det3_f(&m0) + det3_f(&m1) + det3_f(&m2);
         }
         let jac = [
             [cols[0][0], cols[1][0], cols[2][0], cols[3][0]],
@@ -1484,8 +1506,7 @@ fn segment_distance_2d(a0: [f64; 2], a1: [f64; 2], b0: [f64; 2], b1: [f64; 2]) -
 /// positive clearance.
 pub fn check_corridors_disjoint(corridors: &[TraceCorridor]) -> CorridorDisjointWitness {
     let mut min_clearance = f64::INFINITY;
-    for i in 0..corridors.len() {
-        let ca = &corridors[i];
+    for (i, ca) in corridors.iter().enumerate() {
         if !ca.half_width.is_finite() || ca.half_width < 0.0 {
             return CorridorDisjointWitness::CorridorsOverlap {
                 arc_a: ca.arc_id,
@@ -1502,9 +1523,9 @@ pub fn check_corridors_disjoint(corridors: &[TraceCorridor]) -> CorridorDisjoint
                 };
             }
             let req = ca.half_width + cb.half_width;
-            for wa in ca.points.windows(2) {
-                for wb in cb.points.windows(2) {
-                    let d = segment_distance_2d(wa[0], wa[1], wb[0], wb[1]);
+            for (&a0, &a1) in ca.points.iter().zip(ca.points.iter().skip(1)) {
+                for (&b0, &b1) in cb.points.iter().zip(cb.points.iter().skip(1)) {
+                    let d = segment_distance_2d(a0, a1, b0, b1);
                     // Conservative downward rounding margin for f64 arithmetic.
                     let clearance = d.next_down() - req.next_up();
                     if !(clearance > 0.0) {
@@ -1671,20 +1692,25 @@ mod tests {
         let dv = nurbs.vdegree();
         let cp = nurbs.control_points();
         let cu = cp.len();
-        let cv = cp[0].len();
+        let cv = cp
+            .first()
+            .ok_or_else(|| "empty control point grid".to_string())?
+            .len();
         let mut points = Vec::with_capacity(cu * cv);
         let mut weights = Vec::with_capacity(cu * cv);
         for j in 0..cv {
             for row in cp {
-                let v = row[j];
+                let v = row
+                    .get(j)
+                    .ok_or_else(|| "jagged control point row".to_string())?;
                 points.push([v.x / v.w, v.y / v.w, v.z / v.w]);
                 weights.push(v.w);
             }
         }
-        let u_min = ku[0];
-        let u_max = ku[ku.len() - 1];
-        let v_min = kv[0];
-        let v_max = kv[kv.len() - 1];
+        let u_min = *ku.first().ok_or_else(|| "empty uknot vec".to_string())?;
+        let u_max = *ku.last().ok_or_else(|| "empty uknot vec".to_string())?;
+        let v_min = *kv.first().ok_or_else(|| "empty vknot vec".to_string())?;
+        let v_max = *kv.last().ok_or_else(|| "empty vknot vec".to_string())?;
         let net = RationalNet::from_parts(
             du,
             dv,
@@ -1792,11 +1818,11 @@ mod tests {
         let by = [-1.0, 0.0, 1.0];
         let by2 = [1.0, -1.0, 1.0];
         let mut cp = Vec::with_capacity(3);
-        for i in 0..3 {
+        for (&bx_i, &bx2_i) in bx.iter().zip(&bx2) {
             let mut row = Vec::with_capacity(3);
-            for j in 0..3 {
-                let z = ax * bx2[i] + ay * by2[j] + c;
-                row.push(Vector4::new(bx[i], by[j], z, 1.0));
+            for (&by_j, &by2_j) in by.iter().zip(&by2) {
+                let z = ax * bx2_i + ay * by2_j + c;
+                row.push(Vector4::new(bx_i, by_j, z, 1.0));
             }
             cp.push(row);
         }
@@ -2166,11 +2192,11 @@ mod tests {
             let b1 = [-1.0, 0.0, 1.0];
             let b2 = [1.0, -1.0, 1.0];
             let mut cp = Vec::with_capacity(3);
-            for i in 0..3 {
+            for (&x1, &x2) in b1.iter().zip(&b2) {
                 let mut row = Vec::with_capacity(3);
-                for j in 0..3 {
-                    let h = 0.1 * (b2[i] + b2[j]);
-                    let p = perm(b1[i], b1[j], h);
+                for (&y1, &y2) in b1.iter().zip(&b2) {
+                    let h = 0.1 * (x2 + y2);
+                    let p = perm(x1, y1, h);
                     row.push(Vector4::new(p[0], p[1], p[2], 1.0));
                 }
                 cp.push(row);
@@ -2349,10 +2375,10 @@ mod tests {
             let by = [-1.0, 0.0, 1.0];
             let by_sq = [1.0, -1.0, 1.0];
             let mut cp = Vec::with_capacity(3);
-            for i in 0..3 {
+            for (&bx_i, &bx2_i) in bx.iter().zip(&bx_sq) {
                 let mut row = Vec::with_capacity(3);
-                for j in 0..3 {
-                    row.push(Vector4::new(bx[i], by[j], bx_sq[i] + by_sq[j], 1.0));
+                for (&by_j, &by2_j) in by.iter().zip(&by_sq) {
+                    row.push(Vector4::new(bx_i, by_j, bx2_i + by2_j, 1.0));
                 }
                 cp.push(row);
             }
