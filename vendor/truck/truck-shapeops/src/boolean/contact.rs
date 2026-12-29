@@ -74,15 +74,17 @@ const CENTRE_EVAL_SLACK_ULPS: f64 = 4.0;
 /// high and centre magnitudes, so a value one float step below `low` on a
 /// zero-width axis is contained.
 pub fn centre_in_enclosure(lo: [f64; 3], hi: [f64; 3], centre: [f64; 3]) -> bool {
-    (0..3usize).all(|axis| {
-        let (low, high, value) = (lo[axis], hi[axis], centre[axis]);
-        if !(low.is_finite() && high.is_finite() && value.is_finite() && low <= high) {
-            return false;
-        }
-        let magnitude = low.abs().max(high.abs()).max(value.abs());
-        let slack = CENTRE_EVAL_SLACK_ULPS * f64::EPSILON * magnitude;
-        low - slack <= value && value <= high + slack
-    })
+    lo.iter()
+        .zip(hi.iter())
+        .zip(centre.iter())
+        .all(|((&low, &high), &value)| {
+            if !(low.is_finite() && high.is_finite() && value.is_finite() && low <= high) {
+                return false;
+            }
+            let magnitude = low.abs().max(high.abs()).max(value.abs());
+            let slack = CENTRE_EVAL_SLACK_ULPS * f64::EPSILON * magnitude;
+            low - slack <= value && value <= high + slack
+        })
 }
 
 /// The certified contacts over every broadphase-overlapping face pair, together
@@ -151,9 +153,15 @@ fn nary_contact_inner(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     let mut keyed: Vec<(usize, usize, usize, usize)> = Vec::new();
     let mut active: Vec<usize> = Vec::new();
     for (index, &(leaf, face, bounds)) in boxed.iter().enumerate() {
-        active.retain(|&other| boxed[other].2[1][0] + pad >= bounds[0][0]);
+        active.retain(|&other| {
+            boxed
+                .get(other)
+                .is_some_and(|entry| entry.2[1][0] + pad >= bounds[0][0])
+        });
         for &other in &active {
-            let (other_leaf, other_face, other_bounds) = boxed[other];
+            let Some(&(other_leaf, other_face, other_bounds)) = boxed.get(other) else {
+                continue;
+            };
             if other_leaf == leaf
                 || !boxes_touch(bounds, other_bounds, pad)
                 || !super::interact::leaves_interact(leaf, other_leaf)
@@ -164,18 +172,20 @@ fn nary_contact_inner(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 roi_skipped += 1;
                 continue;
             }
-            if leaves[leaf].boundary().faces_slab_disjoint(
-                face,
-                leaves[other_leaf].boundary(),
-                other_face,
-            ) {
+            let (Some(leaf_obj), Some(other_obj)) = (leaves.get(leaf), leaves.get(other_leaf))
+            else {
+                continue;
+            };
+            if leaf_obj
+                .boundary()
+                .faces_slab_disjoint(face, other_obj.boundary(), other_face)
+            {
                 continue;
             }
-            if leaves[leaf].boundary().faces_span_bvh_disjoint(
-                face,
-                leaves[other_leaf].boundary(),
-                other_face,
-            ) {
+            if leaf_obj
+                .boundary()
+                .faces_span_bvh_disjoint(face, other_obj.boundary(), other_face)
+            {
                 continue;
             }
             keyed.push(if other_leaf < leaf {
@@ -872,9 +882,7 @@ fn certify_cell_typed(
     let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
     let mut segments = Vec::with_capacity(ids.len());
     if !ids.is_empty() {
-        for index in 0..ids.len() {
-            let from = ids[index];
-            let to = ids[(index + 1) % ids.len()];
+        for (&from, &to) in ids.iter().zip(ids.iter().cycle().skip(1)) {
             segments.push(CellSegment::new(from, to, CellSegmentSource::FaceBoundary));
         }
     }
@@ -903,7 +911,12 @@ fn cell_projection(du: [f64; 3], dv: [f64; 3]) -> Option<(u8, f64)> {
     for axis in 0..3usize {
         let first = (axis + 1) % 3;
         let second = (axis + 2) % 3;
-        let determinant = du[first] * dv[second] - du[second] * dv[first];
+        let (Some(&du1), Some(&du2), Some(&dv1), Some(&dv2)) =
+            (du.get(first), du.get(second), dv.get(first), dv.get(second))
+        else {
+            continue;
+        };
+        let determinant = du1 * dv2 - du2 * dv1;
         if !determinant.is_finite() || determinant == 0.0 {
             continue;
         }
@@ -1075,11 +1088,7 @@ fn first_uncarried_spline_cell(
     let mut first: Option<(usize, u32)> = None;
     let mut second: Option<(usize, u32)> = None;
     for (leaf_index, leaf) in leaves.iter().enumerate() {
-        for face_index in 0..leaf.boundary().faces().len() {
-            let Some(face) = leaf.boundary().faces().get(face_index) else {
-                // @allow(R2-silent-loss): an out-of-range face cannot be an uncarried spline cell; the caller refuses the leaf
-                continue;
-            };
+        for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
             let carries_spline = face.carriers().contains(&CarrierClass::Spline);
             if !carries_spline || face.net().is_some() {
                 continue;
