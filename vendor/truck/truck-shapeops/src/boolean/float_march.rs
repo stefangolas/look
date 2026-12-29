@@ -411,9 +411,9 @@ impl Factor3x3 {
         let mut perm = [0usize, 1, 2];
         for k in 0..3 {
             let mut piv_row = k;
-            let mut piv_val = a[k][k].abs();
+            let mut piv_val = a.get(k).and_then(|row| row.get(k))?.abs();
             for (r, row) in a.iter().enumerate().skip(k + 1) {
-                let v = row[k].abs();
+                let v = row.get(k)?.abs();
                 if v > piv_val {
                     piv_val = v;
                     piv_row = r;
@@ -426,12 +426,20 @@ impl Factor3x3 {
                 a.swap(k, piv_row);
                 perm.swap(k, piv_row);
             }
-            let diag = a[k][k];
-            for i in (k + 1)..3 {
-                a[i][k] /= diag;
-                let lik = a[i][k];
-                for j in (k + 1)..3 {
-                    a[i][j] -= lik * a[k][j];
+            let Some((pivot_row, lower_rows)) = a.get_mut(k..).and_then(|s| s.split_first_mut())
+            else {
+                return None;
+            };
+            let diag = *pivot_row.get(k)?;
+            let pivot_tail = pivot_row.get(k + 1..)?;
+            for row_i in lower_rows {
+                let col_k = row_i.get_mut(k)?;
+                *col_k /= diag;
+                let lik = *col_k;
+                if let Some(row_tail) = row_i.get_mut(k + 1..) {
+                    for (aij, &akj) in row_tail.iter_mut().zip(pivot_tail.iter()) {
+                        *aij -= lik * akj;
+                    }
                 }
             }
         }
@@ -444,9 +452,9 @@ impl Factor3x3 {
 
     fn solve(&self, rhs: Vector3) -> Option<[f64; 3]> {
         let b = [rhs.x, rhs.y, rhs.z];
-        let y0 = b[self.perm[0]];
-        let y1 = b[self.perm[1]] - self.lu[1][0] * y0;
-        let y2 = b[self.perm[2]] - self.lu[2][0] * y0 - self.lu[2][1] * y1;
+        let y0 = *b.get(self.perm[0])?;
+        let y1 = *b.get(self.perm[1])? - self.lu[1][0] * y0;
+        let y2 = *b.get(self.perm[2])? - self.lu[2][0] * y0 - self.lu[2][1] * y1;
         let x2 = y2 / self.lu[2][2];
         let x1 = (y1 - self.lu[1][2] * x2) / self.lu[1][1];
         let x0 = (y0 - self.lu[0][1] * x1 - self.lu[0][2] * x2) / self.lu[0][0];
@@ -467,6 +475,27 @@ impl Factor3x3 {
 #[inline]
 fn det3(a: Vector3, b: Vector3, c: Vector3) -> f64 {
     a.dot(b.cross(c))
+}
+
+/// Evaluates surface position and first partial derivatives `(S, S_u, S_v)`
+/// without slice indexing.
+#[inline]
+fn surface_pt_ders1<S: ParametricSurface3D>(
+    surface: &S,
+    u: f64,
+    v: f64,
+) -> (Vector3, Vector3, Vector3) {
+    let ders = surface.ders(1, u, v);
+    let mut rows = ders.slice_iter();
+    if let (Some(&[pt, sv, ..]), Some(&[su, ..])) = (rows.next(), rows.next()) {
+        (pt, su, sv)
+    } else {
+        (
+            surface.subs(u, v).to_vec(),
+            surface.uder(u, v),
+            surface.vder(u, v),
+        )
+    }
 }
 
 /// Computes the exact Theorem 4.6 4-D parameter-space nullspace tangent `T` of
@@ -584,10 +613,8 @@ where
     let mut best: Option<(f64, [f64; 4], Factor3x3, [Vector3; 4])> = None;
 
     for iter in 0..MONOTONE_NEWTON_TRIALS {
-        let ders0 = left.ders(1, q[0], q[1]);
-        let (pt0, su0, sv0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
-        let ders1 = right.ders(1, q[2], q[3]);
-        let (pt1, su1, sv1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        let (pt0, su0, sv0) = surface_pt_ders1(left, q[0], q[1]);
+        let (pt1, su1, sv1) = surface_pt_ders1(right, q[2], q[3]);
         let f = pt0 - pt1;
         let res = f.magnitude();
         if !res.is_finite() {
@@ -595,7 +622,10 @@ where
         }
         let cols = [su0, sv0, -su1, -sv1];
         let raw_ders = [su0, sv0, su1, sv1];
-        let Some(factor) = Factor3x3::factor([cols[i0], cols[i1], cols[i2]]) else {
+        let (Some(&c0), Some(&c1), Some(&c2)) = (cols.get(i0), cols.get(i1), cols.get(i2)) else {
+            break;
+        };
+        let Some(factor) = Factor3x3::factor([c0, c1, c2]) else {
             break;
         };
         if best.is_none_or(|(b_res, _, _, _)| res < b_res) {
@@ -605,9 +635,11 @@ where
             break;
         };
         let dy_max = dy[0].abs().max(dy[1].abs()).max(dy[2].abs());
-        q[i0] += dy[0];
-        q[i1] += dy[1];
-        q[i2] += dy[2];
+        for (idx, d) in [i0, i1, i2].into_iter().zip(dy) {
+            if let Some(slot) = q.get_mut(idx) {
+                *slot += d;
+            }
+        }
         if !q.iter().all(|v| v.is_finite()) {
             break;
         }
@@ -622,7 +654,7 @@ where
             };
             if final_res.is_finite() && final_res <= accept_floor {
                 let deriv_4d = if compute_deriv {
-                    implicit_deriv_4d(free_axis, &factor, cols[free_idx])?
+                    implicit_deriv_4d(free_axis, &factor, *cols.get(free_idx)?)?
                 } else {
                     [0.0; 4]
                 };
@@ -643,7 +675,7 @@ where
     if best_res <= accept_floor {
         let cols = [best_ders[0], best_ders[1], -best_ders[2], -best_ders[3]];
         let deriv_4d = if compute_deriv {
-            implicit_deriv_4d(free_axis, &best_factor, cols[free_idx])?
+            implicit_deriv_4d(free_axis, &best_factor, *cols.get(free_idx)?)?
         } else {
             [0.0; 4]
         };
@@ -687,9 +719,9 @@ where
             {
                 return None;
             }
-            let ders0 = left.ders(1, uv0[0], uv0[1]);
-            let ders1 = right.ders(1, uv1[0], uv1[1]);
-            [ders0[1][0], ders0[0][1], ders1[1][0], ders1[0][1]]
+            let (_, su0, sv0) = surface_pt_ders1(left, uv0[0], uv0[1]);
+            let (_, su1, sv1) = surface_pt_ders1(right, uv1[0], uv1[1]);
+            [su0, sv0, su1, sv1]
         }
     };
     let (mut t4, free_axis) = cofactor_tangent_4d(su0, sv0, su1, sv1)?;
@@ -712,7 +744,10 @@ where
     ];
     let free_idx = free_axis.index();
     let q_cur = [uv0[0], uv0[1], uv1[0], uv1[1]];
-    if !q_pred.iter().all(|v| v.is_finite()) || (q_pred[free_idx] - q_cur[free_idx]).abs() <= 0.0 {
+    let (Some(&qp_free), Some(&qc_free)) = (q_pred.get(free_idx), q_cur.get(free_idx)) else {
+        return None;
+    };
+    if !q_pred.iter().all(|v| v.is_finite()) || (qp_free - qc_free).abs() <= 0.0 {
         return None;
     }
     crate::boolean::witness::event("m8", "monotone_steps_attempted"); // @witness(m8.monotone_steps_attempted)
@@ -754,9 +789,16 @@ where
     S1: ParametricSurface3D,
 {
     let mut charts = Vec::with_capacity(outcome.points.len().saturating_sub(1));
+    let axis_span = |q0: &[f64; 4], q1: &[f64; 4], axis: MonotoneAxis| -> Option<f64> {
+        let (Some(&a), Some(&b)) = (q0.get(axis.index()), q1.get(axis.index())) else {
+            return None;
+        };
+        Some((b - a).abs())
+    };
     for seg in outcome.points.windows(2) {
-        let p0 = seg[0];
-        let p1 = seg[1];
+        let &[p0, p1] = seg else {
+            continue;
+        };
         let d0 = unwrap_delta(left, p0.uv0, p1.uv0);
         let d1 = unwrap_delta(right, p0.uv1, p1.uv1);
         let q0 = [p0.uv0[0], p0.uv0[1], p0.uv1[0], p0.uv1[1]];
@@ -767,19 +809,19 @@ where
             0.5 * (q0[2] + q1[2]),
             0.5 * (q0[3] + q1[3]),
         ];
-        let dm0 = left.ders(1, q_mid[0], q_mid[1]);
-        let dm1 = right.ders(1, q_mid[2], q_mid[3]);
-        let Some((_, mut free_axis)) =
-            cofactor_tangent_4d(dm0[1][0], dm0[0][1], dm1[1][0], dm1[0][1])
-        else {
+        let (_, dm0_u, dm0_v) = surface_pt_ders1(left, q_mid[0], q_mid[1]);
+        let (_, dm1_u, dm1_v) = surface_pt_ders1(right, q_mid[2], q_mid[3]);
+        let Some((_, mut free_axis)) = cofactor_tangent_4d(dm0_u, dm0_v, dm1_u, dm1_v) else {
             continue;
         };
-        if (q1[free_axis.index()] - q0[free_axis.index()]).abs() <= 1.0e-12 {
+        const MIN_AXIS_SPAN: f64 = 1.0e-12; // H-3: minimum monotone UV chart span
+        if axis_span(&q0, &q1, free_axis).is_none_or(|s| s <= MIN_AXIS_SPAN) {
             let mut best = None;
             for axis in MonotoneAxis::ALL {
-                let span = (q1[axis.index()] - q0[axis.index()]).abs();
-                if span > 1.0e-12 && best.is_none_or(|(_, s)| span > s) {
-                    best = Some((axis, span));
+                if let Some(span) = axis_span(&q0, &q1, axis) {
+                    if span > MIN_AXIS_SPAN && best.is_none_or(|(_, s)| span > s) {
+                        best = Some((axis, span));
+                    }
                 }
             }
             if let Some((axis, _)) = best {
@@ -789,20 +831,23 @@ where
             }
         }
         let deriv_at = |q: [f64; 4]| -> Option<[f64; 4]> {
-            let l = left.ders(1, q[0], q[1]);
-            let r = right.ders(1, q[2], q[3]);
-            let cols = [l[1][0], l[0][1], -r[1][0], -r[0][1]];
+            let (_, l_u, l_v) = surface_pt_ders1(left, q[0], q[1]);
+            let (_, r_u, r_v) = surface_pt_ders1(right, q[2], q[3]);
+            let cols = [l_u, l_v, -r_u, -r_v];
             let [i0, i1, i2] = free_axis.constrained_indices();
-            let factor = Factor3x3::factor([cols[i0], cols[i1], cols[i2]])?;
-            implicit_deriv_4d(free_axis, &factor, cols[free_axis.index()])
+            let factor = Factor3x3::factor([*cols.get(i0)?, *cols.get(i1)?, *cols.get(i2)?])?;
+            implicit_deriv_4d(free_axis, &factor, *cols.get(free_axis.index())?)
         };
         let (Some(start_deriv), Some(end_deriv)) = (deriv_at(q0), deriv_at(q1)) else {
             continue;
         };
         let idx = free_axis.index();
+        let (Some(&dom0), Some(&dom1)) = (q0.get(idx), q1.get(idx)) else {
+            continue;
+        };
         charts.push(ArcChart {
             free_axis,
-            domain: [q0[idx], q1[idx]],
+            domain: [dom0, dom1],
             start_q: q0,
             end_q: q1,
             start_deriv,
@@ -976,10 +1021,8 @@ fn floor_report<S0, S1>(
         f64::NAN
     };
     let function = move |Vector4 { x, y, z, w }| {
-        let ders0 = left.ders(1, x, y);
-        let (pt0, uder0, vder0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
-        let ders1 = right.ders(1, z, w);
-        let (pt1, uder1, vder1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        let (pt0, uder0, vder0) = surface_pt_ders1(left, x, y);
+        let (pt1, uder1, vder1) = surface_pt_ders1(right, z, w);
         CalcOutput {
             value: (pt0 - pt1).extend(plane_normal.dot((pt0 + pt1) / 2.0 - plane_point.to_vec())),
             derivation: Matrix4::from_cols(
@@ -1097,10 +1140,8 @@ where
     let last_ders: std::cell::Cell<Option<[Vector3; 4]>> = std::cell::Cell::new(None);
     let last_ders_ref = &last_ders;
     let function = move |Vector4 { x, y, z, w }| {
-        let ders0 = left.ders(1, x, y);
-        let (pt0, uder0, vder0) = (ders0[0][0], ders0[1][0], ders0[0][1]);
-        let ders1 = right.ders(1, z, w);
-        let (pt1, uder1, vder1) = (ders1[0][0], ders1[1][0], ders1[0][1]);
+        let (pt0, uder0, vder0) = surface_pt_ders1(left, x, y);
+        let (pt1, uder1, vder1) = surface_pt_ders1(right, z, w);
         last_ders_ref.set(Some([uder0, vder0, uder1, vder1]));
         CalcOutput {
             value: (pt0 - pt1).extend(plane_normal.dot((pt0 + pt1) / 2.0 - plane_point.to_vec())),
@@ -2183,26 +2224,15 @@ mod tests {
             FRAC_1_SQRT_2,
             1.0,
         ];
-        let mut rows = Vec::with_capacity(2);
-        for y in [y0, y1] {
-            let row: Vec<(Point3, f64)> = weights
-                .iter()
-                .enumerate()
-                .map(|(index, weight)| {
-                    let theta = index as f64 * PI / 4.0;
-                    (
-                        Point3::new(center_x + radius * theta.cos(), y, radius * theta.sin()),
-                        *weight,
-                    )
-                })
-                .collect();
-            rows.push(row);
-        }
-        let control: Vec<Vec<Vector4>> = (0..9)
-            .map(|index| {
-                let (p0, w0) = rows[0][index];
-                let (p1, w1) = rows[1][index];
-                vec![homogeneous(p0, w0), homogeneous(p1, w1)]
+        let control: Vec<Vec<Vector4>> = weights
+            .iter()
+            .enumerate()
+            .map(|(index, &weight)| {
+                let theta = index as f64 * PI / 4.0;
+                let (ct, st) = (theta.cos(), theta.sin());
+                let p0 = Point3::new(center_x + radius * ct, y0, radius * st);
+                let p1 = Point3::new(center_x + radius * ct, y1, radius * st);
+                vec![homogeneous(p0, weight), homogeneous(p1, weight)]
             })
             .collect();
         let knots_u = KnotVec::from(vec![
@@ -2430,11 +2460,14 @@ mod tests {
             legacy.points.len()
         );
         for pair in adaptive.points.windows(2) {
-            let p0 = cyl.subs(pair[0].uv0[0], pair[0].uv0[1]);
-            let p1 = cyl.subs(pair[1].uv0[0], pair[1].uv0[1]);
+            let &[pt_a, pt_b] = pair else {
+                continue;
+            };
+            let p0 = cyl.subs(pt_a.uv0[0], pt_a.uv0[1]);
+            let p1 = cyl.subs(pt_b.uv0[0], pt_b.uv0[1]);
             let mid_uv0 = [
-                0.5 * (pair[0].uv0[0] + pair[1].uv0[0]),
-                0.5 * (pair[0].uv0[1] + pair[1].uv0[1]),
+                0.5 * (pt_a.uv0[0] + pt_b.uv0[0]),
+                0.5 * (pt_a.uv0[1] + pt_b.uv0[1]),
             ];
             let sag = point_segment_distance(
                 cyl.subs(mid_uv0[0], mid_uv0[1]).into(),
@@ -2576,19 +2609,19 @@ mod tests {
             .ok_or("project onto second cylinder")?;
         let uv1 = [u1, v1];
 
-        let d0 = first.ders(1, uv0[0], uv0[1]);
-        let d1 = second.ders(1, uv1[0], uv1[1]);
-        let (t4, free_axis) = cofactor_tangent_4d(d0[1][0], d0[0][1], d1[1][0], d1[0][1])
-            .ok_or("cofactor tangent")?;
+        let (_, d0_u, d0_v) = surface_pt_ders1(&first, uv0[0], uv0[1]);
+        let (_, d1_u, d1_v) = surface_pt_ders1(&second, uv1[0], uv1[1]);
+        let (t4, free_axis) =
+            cofactor_tangent_4d(d0_u, d0_v, d1_u, d1_v).ok_or("cofactor tangent")?;
 
         // Exact nullspace identity: J * T = 0.
-        let jt = d0[1][0] * t4[0] + d0[0][1] * t4[1] - d1[1][0] * t4[2] - d1[0][1] * t4[3];
+        let jt = d0_u * t4[0] + d0_v * t4[1] - d1_u * t4[2] - d1_v * t4[3];
         assert!(jt.magnitude() < 1.0e-12, "J*T = {jt:?}");
 
         // Exact 3-D tangent identity: T0 S0_u + T1 S0_v = n0 x n1.
-        let n0 = d0[1][0].cross(d0[0][1]);
-        let n1 = d1[1][0].cross(d1[0][1]);
-        let v3 = d0[1][0] * t4[0] + d0[0][1] * t4[1];
+        let n0 = d0_u.cross(d0_v);
+        let n1 = d1_u.cross(d1_v);
+        let v3 = d0_u * t4[0] + d0_v * t4[1];
         assert!((v3 - n0.cross(n1)).magnitude() < 1.0e-12);
 
         // Implicit derivative y' = -F_y^{-1} F_t matches central finite difference.
@@ -2596,31 +2629,43 @@ mod tests {
         let base = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q0, 1.0e-2)
             .ok_or("base 3x3 solve")?;
         assert!(base.residual < 1.0e-11);
-        assert!((base.deriv_4d[free_axis.index()] - 1.0).abs() < 1.0e-15);
+        const UNIT_TOL: f64 = 1.0e-15; // H-3: unit derivative test tolerance
+        let free_deriv = base
+            .deriv_4d
+            .get(free_axis.index())
+            .copied()
+            .unwrap_or(f64::NAN);
+        assert!((free_deriv - 1.0).abs() < UNIT_TOL);
 
         let h = 1.0e-5;
         let mut q_plus = base.q;
         let mut q_minus = base.q;
-        for k in 0..4 {
-            q_plus[k] += h * base.deriv_4d[k];
-            q_minus[k] -= h * base.deriv_4d[k];
+        for ((qp, qm), d) in q_plus.iter_mut().zip(q_minus.iter_mut()).zip(base.deriv_4d) {
+            *qp += h * d;
+            *qm -= h * d;
         }
         let p_plus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_plus, 1.0e-2)
             .ok_or("plus solve")?;
         let p_minus = monotone_3x3_corrector_and_deriv(&first, &second, free_axis, q_minus, 1.0e-2)
             .ok_or("minus solve")?;
-        for k in 0..4 {
-            let fd = (p_plus.q[k] - p_minus.q[k]) / (2.0 * h);
+        const FD_TOL: f64 = 1.0e-7; // H-3: finite difference test tolerance
+        for (k, ((pp, pm), d)) in p_plus
+            .q
+            .iter()
+            .zip(p_minus.q.iter())
+            .zip(base.deriv_4d)
+            .enumerate()
+        {
+            let fd = (pp - pm) / (2.0 * h);
             assert!(
-                (fd - base.deriv_4d[k]).abs() < 1.0e-7,
-                "coord {k}: fd={fd:.9} vs analytic={:.9}",
-                base.deriv_4d[k]
+                (fd - d).abs() < FD_TOL,
+                "coord {k}: fd={fd:.9} vs analytic={d:.9}"
             );
         }
 
         // Scale invariance: scaling column 0 by 1000x selects the same free_axis.
-        let (_, scaled_axis) = cofactor_tangent_4d(d0[1][0] * 1000.0, d0[0][1], d1[1][0], d1[0][1])
-            .ok_or("scaled cofactor")?;
+        let (_, scaled_axis) =
+            cofactor_tangent_4d(d0_u * 1000.0, d0_v, d1_u, d1_v).ok_or("scaled cofactor")?;
         assert_eq!(scaled_axis, free_axis);
         Ok(())
     }
