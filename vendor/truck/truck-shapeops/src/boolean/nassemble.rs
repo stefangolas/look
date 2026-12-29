@@ -35,6 +35,13 @@ use super::nary::{
 use super::nclassify::classify_census;
 use super::select::Signatures;
 
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
 /// The start of the cross-operand shared-identity namespace (G-3 weld).
 ///
 /// Shared identities live in `[0x4000_0000_0000_0000, 0x8000_0000_0000_0000)`,
@@ -90,8 +97,7 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
         let vertices = geometry.vertices();
         let newell = |loop_: &[usize]| -> [f64; 3] {
             let mut n = [0.0f64; 3];
-            for (position, &a) in loop_.iter().enumerate() {
-                let b = loop_[(position + 1) % loop_.len()];
+            for (a, b) in closed_pairs(loop_) {
                 let (Some(p), Some(q)) = (vertices.get(a), vertices.get(b)) else {
                     continue;
                 };
@@ -128,8 +134,11 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
         let mut centroid = [0.0f64; 3];
         let mut weight = 0.0f64;
         if let Some(&o) = outer.first().and_then(|&v| vertices.get(v)) {
-            for pair in outer[1..].windows(2) {
-                let (Some(&p), Some(&q)) = (vertices.get(pair[0]), vertices.get(pair[1])) else {
+            for pair in outer.get(1..).unwrap_or(&[]).windows(2) {
+                let [i0, i1] = *pair else {
+                    continue;
+                };
+                let (Some(&p), Some(&q)) = (vertices.get(i0), vertices.get(i1)) else {
                     continue;
                 };
                 let (u, w) = (
@@ -142,8 +151,11 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
                     u[0] * w[1] - u[1] * w[0],
                 ];
                 let a = 0.5 * (cross[0] * unit[0] + cross[1] * unit[1] + cross[2] * unit[2]);
-                for axis in 0..3 {
-                    centroid[axis] += a * (o[axis] + p[axis] + q[axis]) / 3.0;
+                for (slot, ((&oc, &pc), &qc)) in centroid
+                    .iter_mut()
+                    .zip(o.iter().zip(p.iter()).zip(q.iter()))
+                {
+                    *slot += a * (oc + pc + qc) / 3.0;
                 }
                 weight += a;
             }
@@ -414,15 +426,14 @@ fn nary_assemble_inner(
             let mut seg_idx = 0usize;
             let sources = geometry.edge_sources();
             for lp in geometry.loops() {
-                let n = lp.len();
-                for k in 0..n {
+                for (la, lb) in closed_pairs(lp) {
                     let src = sources.get(seg_idx);
                     if src == Some(&CellSegmentSource::Trace)
                         || src == Some(&CellSegmentSource::Cut)
                     {
                         if let (Some(ga), Some(gb)) = (
-                            local_to_global.get(lp[k]).copied().flatten(),
-                            local_to_global.get(lp[(k + 1) % n]).copied().flatten(),
+                            local_to_global.get(la).copied().flatten(),
+                            local_to_global.get(lb).copied().flatten(),
                         ) {
                             if ga != gb {
                                 let edge = (ga.min(gb), ga.max(gb));
@@ -477,9 +488,7 @@ fn nary_assemble_inner(
         let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
         for (outer, holes) in &faces {
             for loop_ in std::iter::once(outer).chain(holes.iter()) {
-                let count = loop_.len();
-                for step in 0..count {
-                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                for (a, b) in closed_pairs(loop_) {
                     let entry = uses.entry((a.min(b), a.max(b))).or_default();
                     entry.0 += 1;
                     entry.1 += usize::from(a < b);
@@ -522,9 +531,7 @@ fn nary_assemble_inner(
         let mut uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
         for (face_index, (outer, holes)) in faces.iter().enumerate() {
             for loop_ in std::iter::once(outer).chain(holes.iter()) {
-                let count = loop_.len();
-                for step in 0..count {
-                    let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                for (a, b) in closed_pairs(loop_) {
                     let key = (a.min(b), a.max(b));
                     uses.entry(key).or_default().push((face_index, a < b));
                 }
@@ -609,8 +616,7 @@ fn nary_assemble_inner(
         for (face, (outer, _)) in faces.iter().enumerate() {
             let count = outer.len();
             let mut seen: BTreeMap<(usize, usize), usize> = BTreeMap::new();
-            for step in 0..count {
-                let (a, b) = (outer[step], outer[(step + 1) % count]);
+            for (step, (a, b)) in closed_pairs(outer).enumerate() {
                 if let Some(first) = seen.insert((a.min(b), a.max(b)), step) {
                     eprintln!(
                         "ASSEMBLY fin face={face} source={:?} n={count} edge=({a},{b}) steps={first},{step} loop={outer:?}",
@@ -3204,11 +3210,7 @@ fn point_in_triangle(point: [f64; 2], a: [f64; 2], b: [f64; 2], c: [f64; 2]) -> 
 
 fn newell(points: &[[f64; 3]]) -> [f64; 3] {
     let mut normal = [0.0f64; 3];
-    let count = points.len();
-    for index in 0..count {
-        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else {
-            continue;
-        };
+    for (a, b) in closed_pairs(points) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
