@@ -735,14 +735,16 @@ fn polygon_self_intersects(points: &[[f64; 2]]) -> bool {
         return false;
     }
     for i in 0..count {
-        let a = points[i];
-        let b = points[(i + 1) % count];
+        let (Some(&a), Some(&b)) = (points.get(i), points.get((i + 1) % count)) else {
+            continue;
+        };
         for j in (i + 1)..count {
             if j == i || (j + 1) % count == i || j == (i + 1) % count {
                 continue;
             }
-            let c = points[j];
-            let d = points[(j + 1) % count];
+            let (Some(&c), Some(&d)) = (points.get(j), points.get((j + 1) % count)) else {
+                continue;
+            };
             if segments_intersect(a, b, c, d) {
                 return true;
             }
@@ -768,24 +770,38 @@ fn bbox_net_excess(boundary: &LeafBoundary, face: &LeafFace, _bbox: [[f64; 3]; 2
     let mut corner_hi = [f64::NEG_INFINITY; 3];
     for &index in face.loop_() {
         let point = boundary.vertices().get(index)?;
-        for axis in 0..3 {
-            corner_lo[axis] = corner_lo[axis].min(point[axis]);
-            corner_hi[axis] = corner_hi[axis].max(point[axis]);
-        }
+        corner_lo = [
+            corner_lo[0].min(point[0]),
+            corner_lo[1].min(point[1]),
+            corner_lo[2].min(point[2]),
+        ];
+        corner_hi = [
+            corner_hi[0].max(point[0]),
+            corner_hi[1].max(point[1]),
+            corner_hi[2].max(point[2]),
+        ];
     }
     let mut net_lo = [f64::INFINITY; 3];
     let mut net_hi = [f64::NEG_INFINITY; 3];
     for point in net.points() {
-        for axis in 0..3 {
-            net_lo[axis] = net_lo[axis].min(point[axis]);
-            net_hi[axis] = net_hi[axis].max(point[axis]);
-        }
+        net_lo = [
+            net_lo[0].min(point[0]),
+            net_lo[1].min(point[1]),
+            net_lo[2].min(point[2]),
+        ];
+        net_hi = [
+            net_hi[0].max(point[0]),
+            net_hi[1].max(point[1]),
+            net_hi[2].max(point[2]),
+        ];
     }
     let mut excess = 0.0f64;
-    for axis in 0..3 {
-        excess = excess
-            .max((corner_lo[axis] - net_lo[axis]).max(0.0))
-            .max((net_hi[axis] - corner_hi[axis]).max(0.0));
+    for ((&clo, &chi), (&nlo, &nhi)) in corner_lo
+        .iter()
+        .zip(corner_hi.iter())
+        .zip(net_lo.iter().zip(net_hi.iter()))
+    {
+        excess = excess.max((clo - nlo).max(0.0)).max((nhi - chi).max(0.0));
     }
     Some(excess)
 }
@@ -1317,7 +1333,7 @@ fn arc_trim_min(leaves: &[LeafSolid], arc: &TraceArc) -> Option<f64> {
         if points.len() <= 2 {
             Vec::new()
         } else {
-            points[1..points.len() - 1].to_vec()
+            points.get(1..points.len() - 1).unwrap_or(&[]).to_vec()
         }
     };
     for uv in interior(&arc.left_points) {
@@ -1342,8 +1358,10 @@ fn trim_distance(
     let mut minimum = f64::INFINITY;
     let count = polygon.len();
     for index in 0..count {
-        let from = polygon[index];
-        let to = polygon[(index + 1) % count];
+        let (Some(&from), Some(&to)) = (polygon.get(index), polygon.get((index + 1) % count))
+        else {
+            continue;
+        };
         for sample in 0..=16 {
             let t = sample as f64 / 16.0;
             let candidate = [
@@ -1431,9 +1449,11 @@ fn coincidence_candidates(
 }
 
 fn boxes_overlap(left: [[f64; 3]; 2], right: [[f64; 3]; 2], pad: f64) -> bool {
-    (0..3).all(|axis| {
-        left[0][axis] - pad <= right[1][axis] + pad && right[0][axis] - pad <= left[1][axis] + pad
-    })
+    left[0]
+        .iter()
+        .zip(left[1].iter())
+        .zip(right[0].iter().zip(right[1].iter()))
+        .all(|((&l0, &l1), (&r0, &r1))| l0 - pad <= r1 + pad && r0 - pad <= l1 + pad)
 }
 
 // ---------------------------------------------------------------------------
@@ -2351,7 +2371,9 @@ fn cell_use_count(
 
 fn point_polyline_distance(point: Point, polyline: &[Point]) -> f64 {
     if polyline.len() == 1 {
-        return distance(point, polyline[0]);
+        if let Some(&first) = polyline.first() {
+            return distance(point, first);
+        }
     }
     let mut minimum = f64::INFINITY;
     for pair in polyline.windows(2) {
@@ -2434,13 +2456,14 @@ pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -
         if loop_.len() < 3 {
             continue;
         }
-        let Some(&first) = vertices.get(loop_[0]) else {
+        let Some(&first) = loop_.first().and_then(|&idx| vertices.get(idx)) else {
             continue;
         };
-        for index in 1..loop_.len() - 1 {
-            let (Some(&second), Some(&third)) =
-                (vertices.get(loop_[index]), vertices.get(loop_[index + 1]))
-            else {
+        for pair in loop_.get(1..).unwrap_or(&[]).windows(2) {
+            let (Some(&i1), Some(&i2)) = (pair.first(), pair.get(1)) else {
+                continue;
+            };
+            let (Some(&second), Some(&third)) = (vertices.get(i1), vertices.get(i2)) else {
                 continue;
             };
             let gap = point_triangle_distance(point, first, second, third);
@@ -2455,13 +2478,11 @@ pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -
 
 fn point_box_distance(point: Point, bounds: [[f64; 3]; 2]) -> f64 {
     let mut squared = 0.0;
-    for axis in 0..3 {
-        let low = bounds[0][axis];
-        let high = bounds[1][axis];
-        let delta = if point[axis] < low {
-            low - point[axis]
-        } else if point[axis] > high {
-            point[axis] - high
+    for ((&p, &low), &high) in point.iter().zip(bounds[0].iter()).zip(bounds[1].iter()) {
+        let delta = if p < low {
+            low - p
+        } else if p > high {
+            p - high
         } else {
             0.0
         };
@@ -2664,8 +2685,10 @@ fn solve3(columns: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
     }
     let replace = |column: usize| {
         let mut copy = matrix;
-        for row in 0..3 {
-            copy[row][column] = rhs[row];
+        for (copy_row, &rhs_val) in copy.iter_mut().zip(rhs.iter()) {
+            if let Some(slot) = copy_row.get_mut(column) {
+                *slot = rhs_val;
+            }
         }
         det3(copy) / determinant
     };
@@ -2681,11 +2704,11 @@ fn det3(m: [[f64; 3]; 3]) -> f64 {
 fn ray_box(origin: Point, direction: Point, bounds: [[f64; 3]; 2]) -> Option<(f64, f64)> {
     let mut enter = f64::NEG_INFINITY;
     let mut exit = f64::INFINITY;
-    for axis in 0..3 {
-        let low = bounds[0][axis];
-        let high = bounds[1][axis];
-        let d = direction[axis];
-        let o = origin[axis];
+    for ((&o, &d), (&low, &high)) in origin
+        .iter()
+        .zip(direction.iter())
+        .zip(bounds[0].iter().zip(bounds[1].iter()))
+    {
         if d.abs() <= 1.0e-15 {
             if o < low || o > high {
                 return None;
@@ -2791,15 +2814,21 @@ pub(crate) fn leaf_extent(leaves: &[LeafSolid]) -> f64 {
     let mut hi = [f64::NEG_INFINITY; 3];
     for leaf in leaves {
         for vertex in leaf.boundary().vertices() {
-            for axis in 0..3 {
-                lo[axis] = lo[axis].min(vertex[axis]);
-                hi[axis] = hi[axis].max(vertex[axis]);
-            }
+            lo = [
+                lo[0].min(vertex[0]),
+                lo[1].min(vertex[1]),
+                lo[2].min(vertex[2]),
+            ];
+            hi = [
+                hi[0].max(vertex[0]),
+                hi[1].max(vertex[1]),
+                hi[2].max(vertex[2]),
+            ];
         }
     }
     let mut squared = 0.0;
-    for axis in 0..3 {
-        let span = hi[axis] - lo[axis];
+    for (&h, &l) in hi.iter().zip(lo.iter()) {
+        let span = h - l;
         if span.is_finite() {
             squared += span * span;
         }
@@ -2863,12 +2892,14 @@ fn stats_value(values: &[f64]) -> Option<Value> {
     }
     finite.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
     let count = finite.len();
-    let minimum = finite[0];
-    let maximum = finite[count - 1];
+    let minimum = *finite.first()?;
+    let maximum = *finite.last()?;
     let median = if count % 2 == 1 {
-        finite[count / 2]
+        *finite.get(count / 2)?
     } else {
-        0.5 * (finite[count / 2 - 1] + finite[count / 2])
+        let mid_lo = *finite.get(count / 2 - 1)?;
+        let mid_hi = *finite.get(count / 2)?;
+        0.5 * (mid_lo + mid_hi)
     };
     Some(json!({
         "count": count,
@@ -3025,8 +3056,10 @@ fn trim_model_segments(leaves: &[LeafSolid], key: (usize, u32)) -> Option<Vec<(P
         return None;
     }
     let mut segments = Vec::with_capacity(points.len());
-    for index in 0..points.len() {
-        segments.push((points[index], points[(index + 1) % points.len()]));
+    for (index, &from) in points.iter().enumerate() {
+        if let Some(&to) = points.get((index + 1) % points.len()) {
+            segments.push((from, to));
+        }
     }
     Some(segments)
 }
@@ -3489,7 +3522,13 @@ fn classify_conflict(
         fragments
             .get(index)
             .and_then(|fragment| fragment.geometry())
-            .is_some_and(|geometry| geometry.loops().len() == 1 && geometry.loops()[0].len() >= 3)
+            .is_some_and(|geometry| {
+                geometry.loops().len() == 1
+                    && geometry
+                        .loops()
+                        .first()
+                        .is_some_and(|loop_| loop_.len() >= 3)
+            })
     };
     if !connected_open(site.left) || !connected_open(site.right) {
         return "C4";
@@ -5024,8 +5063,8 @@ pub(crate) fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) 
     }
     out.sort_by_key(|face| {
         (
-            face["leaf"].as_usize().unwrap_or(0),
-            face["face"].as_usize().unwrap_or(0),
+            face.get("leaf").and_then(Json::as_usize).unwrap_or(0),
+            face.get("face").and_then(Json::as_usize).unwrap_or(0),
         )
     });
     out
@@ -5281,8 +5320,9 @@ fn gm4_edge_tangent(
         side.from_uv[1] + tau * delta[1],
     ];
     let ders = surface.ders(1, uv[0], uv[1]);
-    let du = *ders[1].first()?;
-    let dv = *ders[0].get(1)?;
+    let mut rows = ders.slice_iter();
+    let dv = *rows.next()?.get(1)?;
+    let du = *rows.next()?.first()?;
     normalize([
         du.x * delta[0] + dv.x * delta[1],
         du.y * delta[0] + dv.y * delta[1],
@@ -6199,8 +6239,8 @@ pub(crate) fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus
     }
     images.sort_by_key(|image| {
         (
-            image["leaf"].as_usize().unwrap_or(0),
-            image["face"].as_usize().unwrap_or(0),
+            image.get("leaf").and_then(Json::as_usize).unwrap_or(0),
+            image.get("face").and_then(Json::as_usize).unwrap_or(0),
         )
     });
     json!({
@@ -6750,9 +6790,7 @@ fn best_reflection(leaves: &[LeafSolid], left: (usize, u32), right: (usize, u32)
     let centroid = |points: &[Point]| {
         let mut sum = [0.0; 3];
         for point in points {
-            for axis in 0..3 {
-                sum[axis] += point[axis];
-            }
+            sum = [sum[0] + point[0], sum[1] + point[1], sum[2] + point[2]];
         }
         let scale = points.len() as f64;
         [sum[0] / scale, sum[1] / scale, sum[2] / scale]
@@ -6807,11 +6845,9 @@ fn l3_section(leaves: &[LeafSolid], rows: &[SlitChainCensus]) -> Value {
     let mut faces: Vec<(usize, u32)> = rows.iter().map(|row| (row.leaf, row.face)).collect();
     faces.sort_unstable();
     faces.dedup();
-    if faces.len() < 2 {
+    let [left, right, ..] = *faces.as_slice() else {
         return json!({"measured": false, "reason": "fewer than two slit faces"});
-    }
-    let left = faces[0];
-    let right = faces[1];
+    };
     let face_mirror = best_reflection(leaves, left, right);
     let left_row = rows.iter().find(|row| (row.leaf, row.face) == left);
     let right_row = rows.iter().find(|row| (row.leaf, row.face) == right);
@@ -7029,10 +7065,13 @@ fn l4_section(
 }
 
 fn parse_stl(data: &[u8]) -> Vec<[Point; 3]> {
-    if data.len() < 84 {
+    let Some(header_count) = data.get(80..84) else {
         return Vec::new();
-    }
-    let count = u32::from_le_bytes([data[80], data[81], data[82], data[83]]) as usize;
+    };
+    let Ok(count_bytes) = <[u8; 4]>::try_from(header_count) else {
+        return Vec::new();
+    };
+    let count = u32::from_le_bytes(count_bytes) as usize;
     let mut triangles = Vec::with_capacity(count);
     for index in 0..count {
         let base = 84 + index * 50;
@@ -7041,19 +7080,23 @@ fn parse_stl(data: &[u8]) -> Vec<[Point; 3]> {
         }
         let mut corners = [[0.0f64; 3]; 3];
         let mut valid = true;
-        for corner in 0..3 {
-            for axis in 0..3 {
-                let offset = base + 12 + corner * 12 + axis * 4;
+        for (corner_idx, corner) in corners.iter_mut().enumerate() {
+            for (axis_idx, coord) in corner.iter_mut().enumerate() {
+                let offset = base + 12 + corner_idx * 12 + axis_idx * 4;
                 let Some(bytes) = data.get(offset..offset + 4) else {
                     valid = false;
                     break;
                 };
-                let value = f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64;
+                let Ok(float_bytes) = <[u8; 4]>::try_from(bytes) else {
+                    valid = false;
+                    break;
+                };
+                let value = f32::from_le_bytes(float_bytes) as f64;
                 if !value.is_finite() {
                     valid = false;
                     break;
                 }
-                corners[corner][axis] = value;
+                *coord = value;
             }
         }
         if valid {
