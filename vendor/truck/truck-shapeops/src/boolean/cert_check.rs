@@ -2492,8 +2492,7 @@ fn check_arrangement_dcel(certificate: &FaceArrangementCertificate) -> Vec<Strin
                     failures.push(format!("stage 3: face {index} has an empty boundary"));
                     continue;
                 }
-                for pair in face.cycle.windows(2) {
-                    let &[first, second] = pair else { continue };
+                for (&first, &second) in face.cycle.iter().zip(face.cycle.iter().skip(1)) {
                     if !dcel
                         .edges
                         .iter()
@@ -3125,10 +3124,8 @@ fn compressed_grid_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> (Vec<f64>
 
 fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> {
     let (xs, ys) = compressed_grid_2d(domain, boxes);
-    for x in xs.windows(2) {
-        let &[x0, x1] = x else { continue };
-        for y in ys.windows(2) {
-            let &[y0, y1] = y else { continue };
+    for (&x0, &x1) in xs.iter().zip(xs.iter().skip(1)) {
+        for (&y0, &y1) in ys.iter().zip(ys.iter().skip(1)) {
             let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
             if !boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
                 return Some(midpoint);
@@ -3141,10 +3138,8 @@ fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> 
 fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
     let (xs, ys) = compressed_grid_2d(domain, boxes);
     let mut area = 0.0;
-    for x in xs.windows(2) {
-        let &[x0, x1] = x else { continue };
-        for y in ys.windows(2) {
-            let &[y0, y1] = y else { continue };
+    for (&x0, &x1) in xs.iter().zip(xs.iter().skip(1)) {
+        for (&y0, &y1) in ys.iter().zip(ys.iter().skip(1)) {
             let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
             if boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
                 area += (x1 - x0) * (y1 - y0);
@@ -3411,7 +3406,7 @@ fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFai
         .center()
         .iter()
         .zip(witness.variables().iter())
-        .any(|(&value, box_)| !value.is_finite() || value < box_[0] || value > box_[1])
+        .any(|(&value, box_)| !value.is_finite() || !(box_[0]..=box_[1]).contains(&value))
     {
         return reject("the Krawczyk centre is outside the variable box".to_string());
     }
@@ -3741,10 +3736,8 @@ fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]>
             return Some([d0, d0, d0, d0]);
         }
         axis_mids.reserve(axis_coords.len().saturating_sub(1));
-        for window in axis_coords.windows(2) {
-            if let [lo, hi] = *window {
-                axis_mids.push(0.5 * (lo + hi));
-            }
+        for (&lo, &hi) in axis_coords.iter().zip(axis_coords.iter().skip(1)) {
+            axis_mids.push(0.5 * (lo + hi));
         }
     }
     let [m0, m1, m2, m3] = &mids;
@@ -4702,7 +4695,7 @@ mod tt6_tests {
         assert!(verdict.accepted, "{}", verdict.summary_line());
         assert!(verdict.pairs.iter().all(|pair| pair.accepted));
         assert_eq!(merged.cover().regular().len(), expected);
-        assert!(merged.cover().regular().len() > 0);
+        assert!(!merged.cover().regular().is_empty());
         assert_eq!(merged.cover().face_incidence().len(), 2);
         assert_eq!(merged.cover().tier(), ExhaustivenessTier::Complete);
         eprintln!("TT-6.1 merged synthetic: {}", verdict.summary_line());
