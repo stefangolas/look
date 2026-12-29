@@ -46,18 +46,9 @@ fn surf_ders1<S: ParametricSurface<Vector = Vector3>>(
     let mut rows = ders.slice_iter();
     let r0 = rows.next().unwrap_or(&[]);
     let r1 = rows.next().unwrap_or(&[]);
-    let p = r0
-        .first()
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
-    let dv = r0
-        .get(1)
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
-    let du = r1
-        .first()
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
+    let p = r0.first().copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
+    let dv = r0.get(1).copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
+    let du = r1.first().copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
     (p, du, dv)
 }
 
@@ -71,18 +62,9 @@ fn surf_ders2_only<S: ParametricSurface<Vector = Vector3>>(
     let r0 = rows.next().unwrap_or(&[]);
     let r1 = rows.next().unwrap_or(&[]);
     let r2 = rows.next().unwrap_or(&[]);
-    let dvv = r0
-        .get(2)
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
-    let duv = r1
-        .get(1)
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
-    let duu = r2
-        .first()
-        .copied()
-        .unwrap_or_else(|| Vector3::new(0.0, 0.0, 0.0));
+    let dvv = r0.get(2).copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
+    let duv = r1.get(1).copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
+    let duu = r2.first().copied().unwrap_or(Vector3::new(0.0, 0.0, 0.0));
     (duu, duv, dvv)
 }
 
@@ -1080,10 +1062,7 @@ where
     };
 
     let mut roots: Vec<EdgeFaceRoot> = Vec::new();
-    for win in samples.windows(2) {
-        let [s0, s1] = *win else {
-            continue;
-        };
+    for (&s0, &s1) in samples.iter().zip(samples.iter().skip(1)) {
         let ((tau0, uv0, phi0, _), (tau1, uv1, phi1, _)) = (s0, s1);
         let (Some(phi0), Some(phi1)) = (phi0, phi1) else {
             continue;
@@ -1262,15 +1241,16 @@ where
         }
     };
 
-    for (s_win, c_win) in samples.windows(2).zip(local_chords.windows(2)) {
-        let ([s0, s1], [c0, c1]) = (s_win, c_win) else {
-            continue;
-        };
-        let ((tau0, uv0, phi0, _), (tau1, uv1, phi1, _)) = (*s0, *s1);
+    for ((&s0, &s1), (&c0, &c1)) in samples
+        .iter()
+        .zip(samples.iter().skip(1))
+        .zip(local_chords.iter().zip(local_chords.iter().skip(1)))
+    {
+        let ((tau0, uv0, phi0, _), (tau1, uv1, phi1, _)) = (s0, s1);
         let (Some(phi0), Some(phi1), Some(uv0), Some(uv1)) = (phi0, phi1, uv0, uv1) else {
             continue;
         };
-        let reach = c0.min(*c1);
+        let reach = c0.min(c1);
         if !(phi0.is_finite() && phi1.is_finite())
             || phi0 == 0.0
             || phi1 == 0.0
@@ -1317,18 +1297,16 @@ where
         }
         let mut searched = [false; SUBSAMPLES];
         let searched_cells = Cell::from_mut(searched.as_mut_slice()).as_slice_of_cells();
-        for ((f_win, s_win), search_win) in flipped
-            .windows(2)
-            .zip(sub.windows(3))
-            .zip(searched_cells.windows(2))
+        for (((&f0, &f1), ((&a_opt, &mid_opt), &b_opt)), (sr0, sr1)) in flipped
+            .iter()
+            .zip(flipped.iter().skip(1))
+            .zip(sub.iter().zip(sub.iter().skip(1)).zip(sub.iter().skip(2)))
+            .zip(searched_cells.iter().zip(searched_cells.iter().skip(1)))
         {
-            let ([f0, f1], [a_opt, mid_opt, b_opt], [sr0, sr1]) = (f_win, s_win, search_win) else {
-                continue;
-            };
-            if *f0 || *f1 {
+            if f0 || f1 {
                 continue;
             }
-            let (Some(a), Some(mid), Some(b)) = (*a_opt, *mid_opt, *b_opt) else {
+            let (Some(a), Some(mid), Some(b)) = (a_opt, mid_opt, b_opt) else {
                 continue;
             };
             let (ga, gm, gb) = (base_sign * a.2, base_sign * mid.2, base_sign * b.2);
@@ -1345,15 +1323,15 @@ where
             if edge_dd_max > root_machine_floor {
                 let dt = (tau1 - tau0) / SUBSAMPLES as f64;
                 let dip_gate = (0.5 * edge_dd_max * dt * dt).max(4.0 * coincident_edge_gap);
-                for ((&flip, s_win), search_cell) in flipped
+                for ((&flip, (&a_opt, &b_opt)), search_cell) in flipped
                     .iter()
-                    .zip(sub.windows(2))
+                    .zip(sub.iter().zip(sub.iter().skip(1)))
                     .zip(searched_cells.iter())
                 {
                     if flip || search_cell.get() {
                         continue;
                     }
-                    let [Some(a), Some(b)] = *s_win else {
+                    let (Some(a), Some(b)) = (a_opt, b_opt) else {
                         continue;
                     };
                     let (ga, gb) = (base_sign * a.2, base_sign * b.2);
@@ -1482,10 +1460,7 @@ where
         })
         .collect();
     let mut refined = 0u64;
-    for (index, on_pair) in on.windows(2).enumerate() {
-        let [on0, on1] = *on_pair else {
-            continue;
-        };
+    for (index, (&on0, &on1)) in on.iter().zip(on.iter().skip(1)).enumerate() {
         if on0 == on1 {
             continue;
         }
@@ -1670,11 +1645,9 @@ where
         before_local.saturating_sub(roots.len()) as u64,
     ); // @witness(trace.coincident_interior_root_dropped)
     let coincident: Vec<bool> = roots
-        .windows(2)
-        .map(|pair| {
-            let [left, right] = *pair else {
-                return false;
-            };
+        .iter()
+        .zip(roots.iter().skip(1))
+        .map(|(left, right)| {
             let (a, b) = (left.0, right.0);
             [0.25, 0.5, 0.75].iter().all(|f| on_other(a + f * (b - a)))
         })
@@ -2212,15 +2185,12 @@ fn clip_segment_to_trim(
             cuts.push((wb[0] * d[0] + wb[1] * d[1]) / dd);
         }
     }
-    cuts.retain(|t| t.is_finite() && *t >= range[0] && *t <= range[1]);
+    cuts.retain(|t| t.is_finite() && (range[0]..=range[1]).contains(t));
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|x, y| (*x - *y).abs() <= f64::EPSILON);
     let mut span: Option<[f64; 2]> = None;
     let mut closed = false;
-    for pair in cuts.windows(2) {
-        let [t0, t1] = *pair else {
-            continue;
-        };
+    for (&t0, &t1) in cuts.iter().zip(cuts.iter().skip(1)) {
         let mid = at(0.5 * (t0 + t1));
         if on_side(mid) || odd(mid) {
             match &mut span {
@@ -2306,17 +2276,14 @@ fn clip_segment_to_trim_intervals(
             cuts.push((wb[0] * d[0] + wb[1] * d[1]) / dd);
         }
     }
-    cuts.retain(|t| t.is_finite() && *t >= range[0] - tol && *t <= range[1] + tol);
+    cuts.retain(|t| t.is_finite() && ((range[0] - tol)..=(range[1] + tol)).contains(t));
     for t in &mut cuts {
         *t = t.clamp(range[0], range[1]);
     }
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|x, y| (*x - *y).abs() <= 1.0e-12);
     let mut intervals: Vec<[f64; 2]> = Vec::new();
-    for pair in cuts.windows(2) {
-        let [t0, t1] = *pair else {
-            continue;
-        };
+    for (&t0, &t1) in cuts.iter().zip(cuts.iter().skip(1)) {
         if t1 - t0 <= 1.0e-12 {
             continue;
         }
@@ -2774,9 +2741,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         .into_iter()
         .chain(directions(b, quadratic_b))
         .collect();
-    let Some(&reference) = rulings.first() else {
-        return None;
-    };
+    let &reference = rulings.first()?;
     let ref_mag = reference.magnitude();
     if !(ref_mag > 0.0 && ref_mag.is_finite()) {
         return None;
@@ -3346,9 +3311,7 @@ fn planar_rational_chord(
             && inside_left(lin_left)
             && inside_right(lin_right)
             && nodes.len() > 2;
-        let Some(&cur_depth) = depth.get(index) else {
-            return None;
-        };
+        let &cur_depth = depth.get(index)?;
         if straight || cur_depth >= 6 {
             if !straight {
                 return None;
@@ -3620,9 +3583,7 @@ fn corrected_loop_uv(
                 exact_in_order = false;
                 continue;
             };
-            let Some(v) = leaf.boundary().vertices().get(vi) else {
-                return None;
-            };
+            let v = leaf.boundary().vertices().get(vi)?;
             let target = Point3::new(v[0], v[1], v[2]);
             if distance(p, target) > super::incidence::exact_at(&[*v]) {
                 exact_in_order = false;
@@ -4218,9 +4179,10 @@ fn trace_operands_inner(
     let mut leaf_boxes: BTreeMap<usize, LeafBoxes<'_>> = BTreeMap::new();
     for partners in partner_leaves.values() {
         for &partner_leaf in partners {
-            if leaf_boxes.contains_key(&partner_leaf) {
+            let std::collections::btree_map::Entry::Vacant(slot) = leaf_boxes.entry(partner_leaf)
+            else {
                 continue;
-            }
+            };
             let Some(leaf) = leaves.get(partner_leaf) else {
                 continue;
             };
@@ -4240,16 +4202,13 @@ fn trace_operands_inner(
                 .flatten()
                 .map(|bbox| bbox[1][0] - bbox[0][0])
                 .fold(0.0_f64, f64::max);
-            leaf_boxes.insert(
-                partner_leaf,
-                LeafBoxes {
-                    boxes,
-                    span_indices,
-                    missing,
-                    by_low_x,
-                    widest_x,
-                },
-            );
+            slot.insert(LeafBoxes {
+                boxes,
+                span_indices,
+                missing,
+                by_low_x,
+                widest_x,
+            });
         }
     }
     let mut hits: Vec<usize> = Vec::new();
@@ -5983,7 +5942,7 @@ fn trace_operands_inner(
                 let dom = fdata
                     .surface
                     .as_ref()
-                    .map(|s| surface_domain_of(s))
+                    .map(surface_domain_of)
                     .unwrap_or(UvDomain::UNIT);
                 let u_span = (dom.u[1] - dom.u[0]).abs().max(1.0e-12); // H-3: non-zero UV span floor
                 let v_span = (dom.v[1] - dom.v[0]).abs().max(1.0e-12); // H-3: non-zero UV span floor
@@ -6397,10 +6356,7 @@ fn trace_operands_inner(
                     pts.push(uv);
                 }
                 pts.push(u_end);
-                for (k, seg) in pts.windows(2).enumerate() {
-                    let [p0, p1] = *seg else {
-                        continue;
-                    };
+                for (k, (&p0, &p1)) in pts.iter().zip(pts.iter().skip(1)).enumerate() {
                     let t = (k as f64 + 0.5) / SUB as f64;
                     let target = point3([
                         a.model[0] + t * (b.model[0] - a.model[0]),
@@ -6531,10 +6487,7 @@ fn trace_operands_inner(
     }
     let pt_to_poly_uv = |p: [f64; 2], poly: &[[f64; 2]]| -> f64 {
         let mut best = f64::INFINITY;
-        for seg in poly.windows(2) {
-            let [a, b] = *seg else {
-                continue;
-            };
+        for (&a, &b) in poly.iter().zip(poly.iter().skip(1)) {
             let dx = b[0] - a[0];
             let dy = b[1] - a[1];
             let len2 = dx * dx + dy * dy;
