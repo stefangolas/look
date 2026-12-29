@@ -3,6 +3,14 @@
 use super::*;
 
 #[inline]
+fn adj_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice.windows(2).filter_map(|w| match *w {
+        [a, b] => Some((a, b)),
+        _ => None,
+    })
+}
+
+#[inline]
 fn sub3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -53,9 +61,8 @@ pub(super) fn polyline_gap_uv(points: &[[f64; 2]], other: &[[f64; 2]]) -> f64 {
     points
         .iter()
         .map(|&point| {
-            other
-                .windows(2)
-                .map(|pair| point_segment_gap_uv(point, pair[0], pair[1]))
+            adj_pairs(other)
+                .map(|(a, b)| point_segment_gap_uv(point, a, b))
                 .fold(f64::INFINITY, f64::min)
         })
         .fold(0.0, f64::max)
@@ -140,8 +147,9 @@ pub(super) fn polyline_gap_uv_within(
     let max_gap2 = max_gap * max_gap;
     let seg_count = other.len() - 1;
     let seg_ok = |point: [f64; 2], s: usize| -> bool {
-        let a = other[s];
-        let b = other[s + 1];
+        let (Some(&a), Some(&b)) = (other.get(s), other.get(s + 1)) else {
+            return false;
+        };
         let min_u = a[0].min(b[0]) - max_gap;
         let max_u = a[0].max(b[0]) + max_gap;
         if point[0] < min_u || point[0] > max_u {
@@ -174,19 +182,22 @@ pub(super) fn polyline_gap_uv_within(
     };
     let mid = points.len() / 2;
     let mut mid_seg = 0usize;
-    if !point_ok(points[mid], &mut mid_seg) {
+    let Some(&mid_pt) = points.get(mid) else {
+        return false;
+    };
+    if !point_ok(mid_pt, &mut mid_seg) {
         return false;
     }
     // Walk outward from `mid` so `last_seg` tracks adjacent segments in O(1)
     // along both forward and reversed coincident runs.
     let mut seg = mid_seg;
-    for &point in &points[mid + 1..] {
+    for &point in points.get(mid + 1..).unwrap_or(&[]) {
         if !point_ok(point, &mut seg) {
             return false;
         }
     }
     seg = mid_seg;
-    for &point in points[..mid].iter().rev() {
+    for &point in points.get(..mid).unwrap_or(&[]).iter().rev() {
         if !point_ok(point, &mut seg) {
             return false;
         }
@@ -195,15 +206,14 @@ pub(super) fn polyline_gap_uv_within(
 }
 
 fn uv_arc_len(arc: &FaceArc) -> f64 {
-    arc.points
-        .windows(2)
-        .map(|w| (w[1][0] - w[0][0]).hypot(w[1][1] - w[0][1]))
+    adj_pairs(&arc.points)
+        .map(|(a, b)| (b[0] - a[0]).hypot(b[1] - a[1]))
         .sum()
 }
 
 fn cmp_point<const K: usize>(a: &[f64; K], b: &[f64; K]) -> std::cmp::Ordering {
-    for d in 0..K {
-        let ord = a[d].total_cmp(&b[d]);
+    for (da, db) in a.iter().zip(b.iter()) {
+        let ord = da.total_cmp(db);
         if ord != std::cmp::Ordering::Equal {
             return ord;
         }
@@ -229,8 +239,12 @@ fn cmp_pts_sym<const K: usize>(a: &[[f64; K]], b: &[[f64; K]]) -> std::cmp::Orde
     let fa = is_forward_pts(a);
     let fb = is_forward_pts(b);
     for idx in 0..a.len() {
-        let pa = &a[if fa { idx } else { a.len() - 1 - idx }];
-        let pb = &b[if fb { idx } else { b.len() - 1 - idx }];
+        let (Some(pa), Some(pb)) = (
+            a.get(if fa { idx } else { a.len() - 1 - idx }),
+            b.get(if fb { idx } else { b.len() - 1 - idx }),
+        ) else {
+            continue;
+        };
         let ord = cmp_point(pa, pb);
         if ord != std::cmp::Ordering::Equal {
             return ord;
@@ -297,9 +311,8 @@ fn polyline_gap_3d_within(points: &[[f64; 3]], other: &[[f64; 3]], max_gap: f64)
     }
     let max_gap2 = max_gap * max_gap;
     points.iter().all(|&p| {
-        other
-            .windows(2)
-            .map(|w| point_segment_proj_3d(p, w[0], w[1]).0)
+        adj_pairs(other)
+            .map(|(a, b)| point_segment_proj_3d(p, a, b).0)
             .fold(f64::INFINITY, f64::min)
             <= max_gap2
     })
@@ -313,16 +326,21 @@ fn interpolate_uv_on_3d_polyline(
     let mut best_seg = 0usize;
     let mut best_t = 0.0_f64;
     let mut best_d2 = f64::INFINITY;
-    for s in 0..canon.len().saturating_sub(1) {
-        let (d2, t) = point_segment_proj_3d(query, canon[s], canon[s + 1]);
+    for (s, (c0, c1)) in adj_pairs(canon).enumerate() {
+        let (d2, t) = point_segment_proj_3d(query, c0, c1);
         if d2 < best_d2 {
             best_d2 = d2;
             best_seg = s;
             best_t = t;
         }
     }
-    let a = uvs[best_seg];
-    let b = uvs[(best_seg + 1).min(uvs.len().saturating_sub(1))];
+    let Some(&a) = uvs.get(best_seg) else {
+        return [0.0, 0.0];
+    };
+    let b = uvs
+        .get((best_seg + 1).min(uvs.len().saturating_sub(1)))
+        .copied()
+        .unwrap_or(a);
     [a[0] + best_t * (b[0] - a[0]), a[1] + best_t * (b[1] - a[1])]
 }
 
@@ -334,8 +352,12 @@ fn cmp_ids_sym(a: &[u64], b: &[u64]) -> std::cmp::Ordering {
         return len_ord;
     }
     for i in 0..a.len() {
-        let va = a[if fa { i } else { a.len() - 1 - i }];
-        let vb = b[if fb { i } else { b.len() - 1 - i }];
+        let (Some(&va), Some(&vb)) = (
+            a.get(if fa { i } else { a.len() - 1 - i }),
+            b.get(if fb { i } else { b.len() - 1 - i }),
+        ) else {
+            continue;
+        };
         let ord = va.cmp(&vb);
         if ord != std::cmp::Ordering::Equal {
             return ord;
@@ -375,15 +397,17 @@ fn interior_points_coincide_3d(
     }
     let tol2 = tol_3d * tol_3d;
     let end_tol2 = end_tol * end_tol;
+    let interior = points.get(1..n - 1).unwrap_or(&[]);
     let interior_collinear = n < 4
-        || points[1..n - 1]
-            .iter()
-            .all(|&p| point_line_dist2_3d(p, points[1], points[n - 2]) <= tol2);
-    for &p in &points[1..n - 1] {
+        || matches!(
+            (points.get(1), points.get(n - 2)),
+            (Some(&p1), Some(&pn2)) if interior.iter().all(|&p| point_line_dist2_3d(p, p1, pn2) <= tol2)
+        );
+    for &p in interior {
         let mut best_seg = 0usize;
         let mut best_d2 = f64::INFINITY;
-        for (s, w) in other.windows(2).enumerate() {
-            let (d2, _) = point_segment_proj_3d(p, w[0], w[1]);
+        for (s, (a, b)) in adj_pairs(other).enumerate() {
+            let (d2, _) = point_segment_proj_3d(p, a, b);
             if d2 < best_d2 {
                 best_d2 = d2;
                 best_seg = s;
@@ -402,8 +426,16 @@ fn interior_points_coincide_3d(
             return false;
         }
         if m >= 4 {
-            let line_ok = (touches_start && point_line_dist2_3d(p, other[1], other[2]) <= tol2)
-                || (touches_end && point_line_dist2_3d(p, other[m - 3], other[m - 2]) <= tol2);
+            let line_ok = (touches_start
+                && matches!(
+                    (other.get(1), other.get(2)),
+                    (Some(&o1), Some(&o2)) if point_line_dist2_3d(p, o1, o2) <= tol2
+                ))
+                || (touches_end
+                    && matches!(
+                        (other.get(m - 3), other.get(m - 2)),
+                        (Some(&om3), Some(&om2)) if point_line_dist2_3d(p, om3, om2) <= tol2
+                    ));
             if !line_ok {
                 return false;
             }
@@ -500,28 +532,35 @@ fn synchronize_coincident_partner_runs(
                     if ia >= ib {
                         continue;
                     }
-                    if hit_stamp[ia] != stamp {
-                        hit_stamp[ia] = stamp;
-                        hit_count[ia] = 1;
+                    let (Some(hs), Some(hc)) = (hit_stamp.get_mut(ia), hit_count.get_mut(ia))
+                    else {
+                        continue;
+                    };
+                    if *hs != stamp {
+                        *hs = stamp;
+                        *hc = 1;
                     } else {
-                        hit_count[ia] += 1;
-                        if hit_count[ia] == 2 {
+                        *hc += 1;
+                        if *hc == 2 {
                             cands.push(ia);
                         }
                     }
                 }
             }
             for ia in cands {
-                let a = sorted[ia];
+                let Some(&a) = sorted.get(ia) else {
+                    continue;
+                };
                 let shared: Vec<usize> = b
                     .ids
                     .iter()
                     .enumerate()
                     .filter_map(|(pos, id)| a.ids.contains(id).then_some(pos))
                     .collect();
-                for pair in shared.windows(2) {
-                    let (from_b, to_b) = (pair[0], pair[1]);
-                    let (u, v) = (b.ids[from_b], b.ids[to_b]);
+                for (from_b, to_b) in adj_pairs(&shared) {
+                    let (Some(&u), Some(&v)) = (b.ids.get(from_b), b.ids.get(to_b)) else {
+                        continue;
+                    };
                     if u == v {
                         continue;
                     }
@@ -532,24 +571,33 @@ fn synchronize_coincident_partner_runs(
                         continue;
                     };
                     let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
-                    if high_a == low_a
-                        || a.ids[low_a + 1..high_a].iter().any(|id| b.ids.contains(id))
-                    {
+                    let Some(a_mid) = a.ids.get(low_a + 1..high_a) else {
+                        continue;
+                    };
+                    if high_a == low_a || a_mid.iter().any(|id| b.ids.contains(id)) {
                         continue;
                     }
                     let both_len_two = high_a == low_a + 1 && to_b == from_b + 1;
                     if both_len_two {
                         continue;
                     }
-                    let a_priv = a.ids[low_a + 1..high_a].iter().all(|&id| is_private_id(id));
-                    let b_priv = b.ids[from_b + 1..to_b].iter().all(|&id| is_private_id(id));
+                    let a_priv = a_mid.iter().all(|&id| is_private_id(id));
+                    let Some(b_mid) = b.ids.get(from_b + 1..to_b) else {
+                        continue;
+                    };
+                    let b_priv = b_mid.iter().all(|&id| is_private_id(id));
                     if !a_priv && !b_priv {
                         continue;
                     }
-                    let run_b = &b.points[from_b..=to_b];
-                    let run_a = &a.points[low_a..=high_a];
-                    let chord = (run_b[0][0] - run_b[run_b.len() - 1][0])
-                        .hypot(run_b[0][1] - run_b[run_b.len() - 1][1]);
+                    let (Some(run_b), Some(run_a)) =
+                        (b.points.get(from_b..=to_b), a.points.get(low_a..=high_a))
+                    else {
+                        continue;
+                    };
+                    let (Some(&rb0), Some(&rb_last)) = (run_b.first(), run_b.last()) else {
+                        continue;
+                    };
+                    let chord = (rb0[0] - rb_last[0]).hypot(rb0[1] - rb_last[1]);
                     if chord.is_nan() || chord <= 0.0 {
                         continue;
                     }
@@ -559,8 +607,12 @@ fn synchronize_coincident_partner_runs(
                         COINCIDENT_RUN_RATIO
                     };
                     let max_gap = limit * chord;
-                    let canon_b = &b.canonical[from_b..=to_b];
-                    let canon_a = &a.canonical[low_a..=high_a];
+                    let (Some(canon_b), Some(canon_a)) = (
+                        b.canonical.get(from_b..=to_b),
+                        a.canonical.get(low_a..=high_a),
+                    ) else {
+                        continue;
+                    };
                     if polyline_gap_uv_within(run_b, run_a, max_gap)
                         && polyline_gap_uv_within(run_a, run_b, max_gap)
                         && runs_coincide_3d(canon_b, canon_a)
@@ -597,10 +649,13 @@ fn synchronize_coincident_partner_runs(
             {
                 continue;
             }
-            for lo in 0..arc.ids.len() - 1 {
-                let u = arc.ids[lo];
-                for hi in lo + 1..arc.ids.len() {
-                    let v = arc.ids[hi];
+            for (lo, &u) in arc
+                .ids
+                .iter()
+                .enumerate()
+                .take(arc.ids.len().saturating_sub(1))
+            {
+                for (hi, &v) in arc.ids.iter().enumerate().skip(lo + 1) {
                     if u == v {
                         break;
                     }
@@ -608,19 +663,27 @@ fn synchronize_coincident_partner_runs(
                     if !candidate_pairs.contains(&key) {
                         continue;
                     }
-                    if arc.ids[lo + 1..hi].iter().any(|&x| x == u || x == v) {
+                    let Some(mid_ids) = arc.ids.get(lo + 1..hi) else {
+                        continue;
+                    };
+                    if mid_ids.iter().any(|&x| x == u || x == v) {
                         continue;
                     }
+                    let (Some(span_ids), Some(span_canon)) =
+                        (arc.ids.get(lo..=hi), arc.canonical.get(lo..=hi))
+                    else {
+                        continue;
+                    };
                     let forward_uv = u < v;
                     let (ids_uv, canon_uv): (Vec<u64>, Vec<[f64; 3]>) = if forward_uv {
-                        (arc.ids[lo..=hi].to_vec(), arc.canonical[lo..=hi].to_vec())
+                        (span_ids.to_vec(), span_canon.to_vec())
                     } else {
                         (
-                            arc.ids[lo..=hi].iter().copied().rev().collect(),
-                            arc.canonical[lo..=hi].iter().copied().rev().collect(),
+                            span_ids.iter().copied().rev().collect(),
+                            span_canon.iter().copied().rev().collect(),
                         )
                     };
-                    let all_private = arc.ids[lo + 1..hi].iter().all(|&id| is_private_id(id));
+                    let all_private = mid_ids.iter().all(|&id| is_private_id(id));
                     by_pair.entry(key).or_default().push(RunRef {
                         face,
                         arc_idx,
@@ -642,36 +705,44 @@ fn synchronize_coincident_partner_runs(
             continue;
         }
         let mut used = vec![false; runs.len()];
-        for i in 0..runs.len() {
-            if used[i] {
+        let used_cells = std::cell::Cell::from_mut(used.as_mut_slice()).as_slice_of_cells();
+        for (i, (run_i, used_i)) in runs.iter().zip(used_cells.iter()).enumerate() {
+            if used_i.get() {
                 continue;
             }
-            used[i] = true;
+            used_i.set(true);
             let mut cluster = vec![i];
-            let ci = &runs[i].canon_uv;
-            let chord_3d = {
-                let (p, q) = (ci[0], ci[ci.len() - 1]);
-                dist3(p, q)
+            let ci = &run_i.canon_uv;
+            let (Some(&p), Some(&q)) = (ci.first(), ci.last()) else {
+                continue;
             };
+            let chord_3d = dist3(p, q);
             if chord_3d.is_nan() || chord_3d <= 0.0 {
                 continue;
             }
-            for j in i + 1..runs.len() {
-                if used[j] {
+            for (j, (run_j, used_j)) in runs.iter().zip(used_cells.iter()).enumerate().skip(i + 1) {
+                if used_j.get() {
                     continue;
                 }
-                let cj = &runs[j].canon_uv;
+                let cj = &run_j.canon_uv;
                 if runs_coincide_3d(ci, cj) {
-                    used[j] = true;
+                    used_j.set(true);
                     cluster.push(j);
                 }
             }
             if cluster.len() < 2 {
                 continue;
             }
+            let Some(first_ids) = cluster
+                .first()
+                .and_then(|&idx| runs.get(idx))
+                .map(|r| &r.ids_uv)
+            else {
+                continue;
+            };
             let has_diff = cluster
                 .iter()
-                .any(|&idx| runs[idx].ids_uv != runs[cluster[0]].ids_uv);
+                .any(|&idx| runs.get(idx).is_some_and(|r| r.ids_uv != *first_ids));
             if !has_diff {
                 continue;
             }
@@ -679,21 +750,21 @@ fn synchronize_coincident_partner_runs(
             // carries non-private interior stations, prefer keeping them only
             // when all other synchronizable runs in the bundle are private.
             let winner_idx = cluster.iter().copied().min_by(|&a, &b| {
-                let ra = &runs[a];
-                let rb = &runs[b];
+                let (Some(ra), Some(rb)) = (runs.get(a), runs.get(b)) else {
+                    return std::cmp::Ordering::Equal;
+                };
                 ra.all_private
                     .cmp(&rb.all_private)
                     .then_with(|| rb.ids_uv.len().cmp(&ra.ids_uv.len()))
                     .then_with(|| cmp_pts_sym(&ra.canon_uv, &rb.canon_uv))
                     .then_with(|| cmp_ids_sym(&ra.ids_uv, &rb.ids_uv))
             });
-            let Some(w_idx) = winner_idx else {
+            let Some(winner) = winner_idx.and_then(|idx| runs.get(idx)) else {
                 continue;
             };
-            let w_ids = runs[w_idx].ids_uv.clone();
-            let w_canon = runs[w_idx].canon_uv.clone();
-            for &idx in &cluster {
-                let r = &runs[idx];
+            let w_ids = winner.ids_uv.clone();
+            let w_canon = winner.canon_uv.clone();
+            for r in cluster.iter().filter_map(|&idx| runs.get(idx)) {
                 if r.all_private && r.ids_uv != w_ids {
                     rewrites.push((r.clone(), w_ids.clone(), w_canon.clone()));
                 }
@@ -730,26 +801,41 @@ fn synchronize_coincident_partner_runs(
                 w_canon_uv.into_iter().rev().collect(),
             )
         };
-        if arc.ids[r.lo] != target_ids[0] || arc.ids[r.hi] != target_ids[target_ids.len() - 1] {
+        if arc.ids.get(r.lo) != target_ids.first() || arc.ids.get(r.hi) != target_ids.last() {
             continue;
         }
-        let old_canon = &arc.canonical[r.lo..=r.hi];
-        let old_uv = &arc.points[r.lo..=r.hi];
+        let (Some(old_canon), Some(old_uv), Some(span_ids)) = (
+            arc.canonical.get(r.lo..=r.hi),
+            arc.points.get(r.lo..=r.hi),
+            arc.ids.get(r.lo..=r.hi),
+        ) else {
+            continue;
+        };
+        let (Some(&uv_first), Some(&uv_last), Some(&c_first), Some(&c_last)) = (
+            old_uv.first(),
+            old_uv.last(),
+            old_canon.first(),
+            old_canon.last(),
+        ) else {
+            continue;
+        };
+        let target_mid = target_canon
+            .get(1..target_canon.len().saturating_sub(1))
+            .unwrap_or(&[]);
         let mut target_uv = Vec::with_capacity(target_ids.len());
-        target_uv.push(old_uv[0]);
-        for &p in &target_canon[1..target_canon.len() - 1] {
+        target_uv.push(uv_first);
+        for &p in target_mid {
             target_uv.push(interpolate_uv_on_3d_polyline(old_canon, old_uv, p));
         }
-        target_uv.push(old_uv[old_uv.len() - 1]);
+        target_uv.push(uv_last);
 
         let mut final_canon = Vec::with_capacity(target_canon.len());
-        final_canon.push(old_canon[0]);
-        final_canon.extend_from_slice(&target_canon[1..target_canon.len() - 1]);
-        final_canon.push(old_canon[old_canon.len() - 1]);
+        final_canon.push(c_first);
+        final_canon.extend_from_slice(target_mid);
+        final_canon.push(c_last);
 
-        let span_pairs: BTreeSet<(u64, u64)> = arc.ids[r.lo..=r.hi]
-            .windows(2)
-            .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
+        let span_pairs: BTreeSet<(u64, u64)> = adj_pairs(span_ids)
+            .map(|(u, v)| (u.min(v), u.max(v)))
             .collect();
         let mut transfer_leaves: BTreeSet<usize> = arc
             .also
@@ -764,8 +850,8 @@ fn synchronize_coincident_partner_runs(
         arc.points.splice(r.lo..=r.hi, target_uv);
         arc.canonical.splice(r.lo..=r.hi, final_canon);
         if !transfer_leaves.is_empty() {
-            for w in target_ids.windows(2) {
-                let pair = (w[0].min(w[1]), w[0].max(w[1]));
+            for (u, v) in adj_pairs(&target_ids) {
+                let pair = (u.min(v), u.max(v));
                 for &leaf in &transfer_leaves {
                     if !arc.also.contains(&(pair, leaf)) {
                         arc.also.push((pair, leaf));
@@ -869,12 +955,17 @@ pub(super) fn drop_coincident_runs_with(
             candidates.clear();
             for id in &b.ids {
                 for &earlier in carriers.get(id).into_iter().flatten() {
-                    if hit_stamp[earlier] != stamp {
-                        hit_stamp[earlier] = stamp;
-                        hit_count[earlier] = 1;
+                    let (Some(hs), Some(hc)) =
+                        (hit_stamp.get_mut(earlier), hit_count.get_mut(earlier))
+                    else {
+                        continue;
+                    };
+                    if *hs != stamp {
+                        *hs = stamp;
+                        *hc = 1;
                     } else {
-                        hit_count[earlier] += 1;
-                        if hit_count[earlier] == 2 {
+                        *hc += 1;
+                        if *hc == 2 {
                             candidates.push(earlier);
                         }
                     }
@@ -893,8 +984,10 @@ pub(super) fn drop_coincident_runs_with(
                     .and_then(|by_origin| by_origin.get(&(b_ord, *key)))
             });
             'earlier: for &earlier in &candidates {
-                let a = &kept[earlier];
-                let first_in_a_map = first_pos_maps[earlier].as_ref();
+                let Some(a) = kept.get(earlier) else {
+                    continue;
+                };
+                let first_in_a_map = first_pos_maps.get(earlier).and_then(Option::as_ref);
                 let pos_in_a = |id: u64| -> Option<usize> {
                     match first_in_a_map {
                         Some(m) => m.get(&id).copied(),
@@ -913,32 +1006,36 @@ pub(super) fn drop_coincident_runs_with(
                         shared.push(position);
                     }
                 }
-                for pair in shared.windows(2) {
-                    let (from_b, to_b) = (pair[0], pair[1]);
-                    let (Some(from_a), Some(to_a)) =
-                        (pos_in_a(b.ids[from_b]), pos_in_a(b.ids[to_b]))
+                for (from_b, to_b) in adj_pairs(&shared) {
+                    let (Some(&b_from_id), Some(&b_to_id)) = (b.ids.get(from_b), b.ids.get(to_b))
+                    else {
+                        continue;
+                    };
+                    let (Some(from_a), Some(to_a)) = (pos_in_a(b_from_id), pos_in_a(b_to_id))
                     else {
                         continue;
                     };
                     let (low_a, high_a) = (from_a.min(to_a), from_a.max(to_a));
-                    if high_a == low_a || a.ids[low_a + 1..high_a].iter().any(|&id| b_contains(id))
-                    {
+                    let Some(a_mid) = a.ids.get(low_a + 1..high_a) else {
+                        continue;
+                    };
+                    if high_a == low_a || a_mid.iter().any(|&id| b_contains(id)) {
                         continue;
                     }
                     if let Some(partner_ids) = b_partner_ids {
-                        if a.ids[low_a + 1..high_a]
-                            .iter()
-                            .any(|id| !partner_ids.contains(id))
-                        {
+                        if a_mid.iter().any(|id| !partner_ids.contains(id)) {
                             continue;
                         }
                     }
-                    let run_b = &b.points[from_b..=to_b];
-                    let run_a = &a.points[low_a..=high_a];
-                    let chord = {
-                        let (p, q) = (run_b[0], run_b[run_b.len() - 1]);
-                        (p[0] - q[0]).hypot(p[1] - q[1])
+                    let (Some(run_b), Some(run_a)) =
+                        (b.points.get(from_b..=to_b), a.points.get(low_a..=high_a))
+                    else {
+                        continue;
                     };
+                    let (Some(&p), Some(&q)) = (run_b.first(), run_b.last()) else {
+                        continue;
+                    };
+                    let chord = (p[0] - q[0]).hypot(p[1] - q[1]);
                     if chord.is_nan() || chord <= 0.0 {
                         continue;
                     }
@@ -953,11 +1050,10 @@ pub(super) fn drop_coincident_runs_with(
                     {
                         continue;
                     }
-                    let piece = |range: std::ops::RangeInclusive<usize>| {
-                        let sub_ids = b.ids[range.clone()].to_vec();
-                        let sub_pairs: BTreeSet<(u64, u64)> = sub_ids
-                            .windows(2)
-                            .map(|w| (w[0].min(w[1]), w[0].max(w[1])))
+                    let piece = |range: std::ops::RangeInclusive<usize>| -> Option<FaceArc> {
+                        let sub_ids = b.ids.get(range.clone())?.to_vec();
+                        let sub_pairs: BTreeSet<(u64, u64)> = adj_pairs(&sub_ids)
+                            .map(|(u, v)| (u.min(v), u.max(v)))
                             .collect();
                         let sub_also: Vec<((u64, u64), usize)> = b
                             .also
@@ -965,21 +1061,25 @@ pub(super) fn drop_coincident_runs_with(
                             .copied()
                             .filter(|(pair, _)| sub_pairs.contains(pair))
                             .collect();
-                        FaceArc {
-                            points: b.points[range.clone()].to_vec(),
+                        Some(FaceArc {
+                            points: b.points.get(range.clone())?.to_vec(),
                             ids: sub_ids,
-                            canonical: b.canonical[range].to_vec(),
+                            canonical: b.canonical.get(range)?.to_vec(),
                             partner: b.partner,
                             origin: b.origin,
                             also: sub_also,
-                        }
+                        })
                     };
                     let mut pieces = Vec::new();
                     if from_b > 0 {
-                        pieces.push(piece(0..=from_b));
+                        if let Some(p) = piece(0..=from_b) {
+                            pieces.push(p);
+                        }
                     }
                     if to_b + 1 < b.ids.len() {
-                        pieces.push(piece(to_b..=b.ids.len() - 1));
+                        if let Some(p) = piece(to_b..=b.ids.len() - 1) {
+                            pieces.push(p);
+                        }
                     }
                     if run_merge_trace {
                         let gap = polyline_gap_uv(run_b, run_a).max(polyline_gap_uv(run_a, run_b));
@@ -987,18 +1087,21 @@ pub(super) fn drop_coincident_runs_with(
                             "RUNMERGE origin={:?} vs {:?} run {:#x}..{:#x} gap/chord={:e}",
                             b.origin,
                             a.origin,
-                            b.ids[from_b],
-                            b.ids[to_b],
+                            b_from_id,
+                            b_to_id,
                             gap / chord
                         );
                     }
-                    let run_pairs: Vec<(u64, u64)> = a.ids[low_a..=high_a]
-                        .windows(2)
-                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                    let (Some(a_span), Some(b_span)) =
+                        (a.ids.get(low_a..=high_a), b.ids.get(from_b..=to_b))
+                    else {
+                        continue;
+                    };
+                    let run_pairs: Vec<(u64, u64)> = adj_pairs(a_span)
+                        .map(|(u, v)| (u.min(v), u.max(v)))
                         .collect();
-                    let dropped_b_pairs: BTreeSet<(u64, u64)> = b.ids[from_b..=to_b]
-                        .windows(2)
-                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                    let dropped_b_pairs: BTreeSet<(u64, u64)> = adj_pairs(b_span)
+                        .map(|(u, v)| (u.min(v), u.max(v)))
                         .collect();
                     if let Some(merged) = b.partner.filter(|leaf| Some(*leaf) != a.partner) {
                         extra.push((earlier, run_pairs.clone(), merged));
@@ -1072,9 +1175,15 @@ pub(super) fn with_table_points_frozen(
             if arc.ids.len() != arc.points.len() || arc.canonical.len() != arc.points.len() {
                 continue;
             }
-            for (k, id) in arc.ids.iter().enumerate() {
+            for (k, ((id, pt), canon)) in arc
+                .ids
+                .iter()
+                .zip(arc.points.iter())
+                .zip(arc.canonical.iter())
+                .enumerate()
+            {
                 if owned.contains(&(*face, *id)) {
-                    saved.push((*face, a, k, *id, arc.points[k], arc.canonical[k]));
+                    saved.push((*face, a, k, *id, *pt, *canon));
                 }
             }
         }
@@ -1085,12 +1194,16 @@ pub(super) fn with_table_points_frozen(
         let Some(arc) = out.get_mut(&face).and_then(|arcs| arcs.get_mut(a)) else {
             continue;
         };
-        if arc.ids.get(k) != Some(&id) || k >= arc.points.len() || k >= arc.canonical.len() {
+        if arc.ids.get(k) != Some(&id) {
             continue;
         }
-        if arc.points[k] != uv || arc.canonical[k] != model {
-            arc.points[k] = uv;
-            arc.canonical[k] = model;
+        let (Some(pt_slot), Some(canon_slot)) = (arc.points.get_mut(k), arc.canonical.get_mut(k))
+        else {
+            continue;
+        };
+        if *pt_slot != uv || *canon_slot != model {
+            *pt_slot = uv;
+            *canon_slot = model;
             restored += 1;
         }
     }
@@ -1149,15 +1262,18 @@ pub(super) fn unify_coincident_shared_points(
         })
         .collect();
     swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
-    for a_idx in 0..swept.len() {
-        let (ti, i) = swept[a_idx];
-        let p = coords[i];
+    for (a_idx, &(ti, i)) in swept.iter().enumerate() {
+        let (Some(&p), Some(&ki)) = (coords.get(i), keys.get(i)) else {
+            continue;
+        };
         let limit = ti + sweep_tol;
-        for &(tj, j) in &swept[a_idx + 1..] {
+        for &(tj, j) in swept.get(a_idx + 1..).unwrap_or(&[]) {
             if tj > limit {
                 break;
             }
-            let q = coords[j];
+            let (Some(&q), Some(&kj)) = (coords.get(j), keys.get(j)) else {
+                continue;
+            };
             let dx = p[0] - q[0];
             if dx.abs() > cell {
                 continue;
@@ -1175,22 +1291,27 @@ pub(super) fn unify_coincident_shared_points(
                 // Never merge an artificial border-split spike tip (kind 2) onto a
                 // non-spike point (e.g. its own base on a tiny face at large coordinates),
                 // while still merging coincident spike tips with each other.
-                if (identity_census::id_kind(keys[i]) == 2)
-                    != (identity_census::id_kind(keys[j]) == 2)
-                {
+                if (identity_census::id_kind(ki) == 2) != (identity_census::id_kind(kj) == 2) {
                     continue;
                 }
                 let a = coincidence::find(&mut parent, i);
                 let b = coincidence::find(&mut parent, j);
                 if a != b {
-                    let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
+                    let (Some(&ba), Some(&bb)) = (cluster_box.get(a), cluster_box.get(b)) else {
+                        continue;
+                    };
+                    let merged = merge_point_boxes(ba, bb);
                     let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
                     if point_box_diag(merged) > max_diag {
                         witness::event("cover", "shared_point_weld_chain_refused"); // @witness(cover.shared_point_weld_chain_refused)
                         continue;
                     }
-                    parent[a] = b;
-                    cluster_box[b] = merged;
+                    if let Some(slot) = parent.get_mut(a) {
+                        *slot = b;
+                    }
+                    if let Some(slot) = cluster_box.get_mut(b) {
+                        *slot = merged;
+                    }
                 }
             }
         }
@@ -1209,18 +1330,27 @@ pub(super) fn unify_coincident_shared_points(
     let mut rep_idx: Vec<usize> = vec![usize::MAX; keys.len()];
     for (i, &key) in keys.iter().enumerate() {
         let r = coincidence::find(&mut parent, i);
-        let cur = rep_idx[r];
-        if cur == usize::MAX || rank(key) < rank(keys[cur]) {
-            rep_idx[r] = i;
+        let Some(&cur) = rep_idx.get(r) else {
+            continue;
+        };
+        let replace = cur == usize::MAX || keys.get(cur).is_some_and(|&kc| rank(key) < rank(kc));
+        if replace {
+            if let Some(slot) = rep_idx.get_mut(r) {
+                *slot = i;
+            }
         }
     }
     let mut rename: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
     for (i, &key) in keys.iter().enumerate() {
         let r = coincidence::find(&mut parent, i);
-        let ri = rep_idx[r];
-        let rep = keys[ri];
+        let Some(&ri) = rep_idx.get(r) else {
+            continue;
+        };
+        let (Some(&rep), Some(&coord_ri)) = (keys.get(ri), coords.get(ri)) else {
+            continue;
+        };
         if rep != key {
-            rename.insert(key, (rep, coords[ri]));
+            rename.insert(key, (rep, coord_ri));
         }
     }
     if rename.is_empty() {
@@ -1237,9 +1367,9 @@ pub(super) fn unify_coincident_shared_points(
     }
     for arcs in out.values_mut() {
         for arc in arcs.iter_mut() {
-            for index in 0..arc.ids.len() {
-                if let Some((rep, model)) = rename.get(&arc.ids[index]) {
-                    arc.ids[index] = *rep;
+            for (index, id) in arc.ids.iter_mut().enumerate() {
+                if let Some((rep, model)) = rename.get(id) {
+                    *id = *rep;
                     if let Some(slot) = arc.canonical.get_mut(index) {
                         *slot = *model;
                     }
@@ -1247,8 +1377,9 @@ pub(super) fn unify_coincident_shared_points(
             }
             // A rename can make two neighbours one point: keep one.
             let mut index = 1;
-            while index < arc.ids.len() {
-                if arc.ids[index] == arc.ids[index - 1] && arc.ids.len() > 2 {
+            while let (Some(&cur_id), Some(&prev_id)) = (arc.ids.get(index), arc.ids.get(index - 1))
+            {
+                if cur_id == prev_id && arc.ids.len() > 2 {
                     arc.ids.remove(index);
                     arc.points.remove(index);
                     arc.canonical.remove(index);
@@ -1298,17 +1429,31 @@ pub(super) fn insert_named_on_edge(
     let fixed = side_parameter(edge.domain(), side);
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
+    const SEED_BBOX_PAD: f64 = 1.0e-3; // H-3: pre-existing model bounding-box search pad
     for m in models.iter() {
-        for k in 0..3 {
-            lo[k] = lo[k].min(m[k] - 1.0e-3);
-            hi[k] = hi[k].max(m[k] + 1.0e-3);
+        for ((&mc, l_c), h_c) in m.iter().zip(lo.iter_mut()).zip(hi.iter_mut()) {
+            *l_c = l_c.min(mc - SEED_BBOX_PAD);
+            *h_c = h_c.max(mc + SEED_BBOX_PAD);
         }
     }
-    let (w0, w1) = (edge_uv[0][along], edge_uv[n - 1][along]);
+    let (Some(&uv_first), Some(&uv_last)) = (edge_uv.first(), edge_uv.get(n - 1)) else {
+        return;
+    };
+    let (w0, w1) = if along == 0 {
+        (uv_first[0], uv_last[0])
+    } else {
+        (uv_first[1], uv_last[1])
+    };
     let (wmin, wmax) = (w0.min(w1), w0.max(w1));
     let mut added = 0u64;
     for (id, p) in named {
-        if kept.contains(&id) || !(0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]) {
+        if kept.contains(&id)
+            || !p
+                .iter()
+                .zip(lo.iter())
+                .zip(hi.iter())
+                .all(|((&pc, &lc), &hc)| pc >= lc && pc <= hc)
+        {
             continue;
         }
         let hint = edge_uv
@@ -1321,15 +1466,20 @@ pub(super) fn insert_named_on_edge(
                 d(da).total_cmp(&d(db))
             })
             .copied()
-            .unwrap_or(edge_uv[0]);
+            .unwrap_or(uv_first);
         let point = Point3::new(p[0], p[1], p[2]);
         let Some((u, v)) = edge.search_nearest_parameter(point, Some((hint[0], hint[1])), 20)
         else {
             continue;
         };
         let mut uv = [u, v];
-        uv[1 - along] = fixed;
-        let w = uv[along];
+        let w = if along == 0 {
+            uv[1] = fixed;
+            uv[0]
+        } else {
+            uv[0] = fixed;
+            uv[1]
+        };
         if !(w > wmin && w < wmax) {
             continue;
         }
@@ -1339,14 +1489,23 @@ pub(super) fn insert_named_on_edge(
         {
             continue;
         }
-        let at = (1..edge_uv.len()).find(|&i| {
-            let (a, b) = (edge_uv[i - 1][along], edge_uv[i][along]);
-            (a.min(b)..=a.max(b)).contains(&w)
+        let at = edge_uv.windows(2).enumerate().find_map(|(i, win)| {
+            let [e0, e1] = *win else {
+                return None;
+            };
+            let (a, b) = if along == 0 {
+                (e0[0], e1[0])
+            } else {
+                (e0[1], e1[1])
+            };
+            (a.min(b)..=a.max(b)).contains(&w).then_some(i + 1)
         });
         let Some(at) = at else {
             continue;
         };
-        let h = host_uv[at - 1];
+        let Some(&h) = host_uv.get(at - 1) else {
+            continue;
+        };
         let Some((hu, hv)) = host.search_nearest_parameter(point, Some((h[0], h[1])), 20) else {
             continue;
         };
@@ -1391,7 +1550,12 @@ pub(super) fn table_edge_chord(
         return None;
     }
     let host_surface = host_surface?;
-    let (a, b) = (canonical[0], canonical[n - 1]);
+    let (Some(&a), Some(&b)) = (canonical.first(), canonical.last()) else {
+        return None;
+    };
+    let Some(&c_mid) = canonical.get(n / 2) else {
+        return None;
+    };
     let gap = |p: [f64; 3], q: [f64; 3]| {
         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
     };
@@ -1404,7 +1568,7 @@ pub(super) fn table_edge_chord(
         }
         let band = curve.band();
         let on = |p: [f64; 3], slack: f64| curve.project(p).gap <= slack;
-        (on(a, band) && on(b, band) && on(canonical[n / 2], band.max(incidence::SAMPLE_SAG)))
+        (on(a, band) && on(b, band) && on(c_mid, band.max(incidence::SAMPLE_SAG)))
             .then_some((*key, curve))
     })?;
     let band = curve.band();
@@ -1419,16 +1583,27 @@ pub(super) fn table_edge_chord(
     if ta > tb {
         inside.reverse();
     }
-    let mut host_uv = vec![host_points[0]];
-    let mut edge_uv = vec![edge_points[0]];
+    let (Some(&hp0), Some(&hp_last), Some(&ep0), Some(&ep_last), Some(&id0), Some(&id_last)) = (
+        host_points.first(),
+        host_points.last(),
+        edge_points.first(),
+        edge_points.last(),
+        ids.first(),
+        ids.last(),
+    ) else {
+        return None;
+    };
+    let mut host_uv = vec![hp0];
+    let mut edge_uv = vec![ep0];
     let mut models = vec![a];
-    let mut kept = vec![ids[0]];
+    let mut kept = vec![id0];
     for q in inside {
         // hint: the marched point nearest in 3D
-        let nearest = (0..n)
-            .min_by(|&i, &j| gap(canonical[i], q.point).total_cmp(&gap(canonical[j], q.point)))
-            .unwrap_or(0);
-        let hint = host_points[nearest];
+        let hint = canonical
+            .iter()
+            .zip(host_points.iter())
+            .min_by(|(&ca, _), (&cb, _)| gap(ca, q.point).total_cmp(&gap(cb, q.point)))
+            .map_or(hp0, |(_, &h)| h);
         let target = Point3::new(q.point[0], q.point[1], q.point[2]);
         let (u, v) = host_surface.search_nearest_parameter(target, Some((hint[0], hint[1])), 20)?;
         let image = host_surface.subs(u, v);
@@ -1440,10 +1615,10 @@ pub(super) fn table_edge_chord(
         models.push(q.point);
         kept.push(q.id);
     }
-    host_uv.push(host_points[n - 1]);
-    edge_uv.push(edge_points[n - 1]);
+    host_uv.push(hp_last);
+    edge_uv.push(ep_last);
     models.push(b);
-    kept.push(ids[n - 1]);
+    kept.push(id_last);
     Some((host_uv, edge_uv, models, kept))
 }
 
@@ -1462,7 +1637,9 @@ pub(super) fn exact_curved_chord(
     if n <= 2 || host_points.len() != n || edge_points.len() != n || canonical.len() != n {
         return None;
     }
-    let (a, b) = (canonical[0], canonical[n - 1]);
+    let (Some(&a), Some(&b)) = (canonical.first(), canonical.last()) else {
+        return None;
+    };
     let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let d2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
     if d2.is_nan() || d2 <= 0.0 {
@@ -1476,13 +1653,22 @@ pub(super) fn exact_curved_chord(
             + (p[2] - a[2] - t * d[2]).powi(2))
         .sqrt()
     };
+    let (Some(&ua), Some(&ub), Some(&ep0), Some(&ep_last), Some(&id0), Some(&id_last)) = (
+        host_points.first(),
+        host_points.last(),
+        edge_points.first(),
+        edge_points.last(),
+        ids.first(),
+        ids.last(),
+    ) else {
+        return None;
+    };
     // A straight E collapses to its ends only when the host's uv chord IS
     // the 3D chord: on a non-affine host chart (a cap triangle with curved
     // rim sides) the uv segment between the ends bows off E (gridshell
     // capcut_flat_bare: 0.125 mm at the midpoint, the cutter line then met
     // the inner rim at an unnamed vertex).
     let bows = {
-        let (ua, ub) = (host_points[0], host_points[n - 1]);
         let mid = host.subs(0.5 * (ua[0] + ub[0]), 0.5 * (ua[1] + ub[1]));
         let chord_mid = [
             0.5 * (a[0] + b[0]),
@@ -1496,24 +1682,38 @@ pub(super) fn exact_curved_chord(
             > same_point(&[chord_mid])
     };
     if !bows
-        && !canonical[1..n - 1]
+        && !canonical
+            .get(1..n - 1)
+            .unwrap_or(&[])
             .iter()
             .any(|p| off_chord(*p) > same_point(&[*p]))
     {
         return None;
     }
     witness::event_if("cover", "edge_chord_chart_bow", bows); // @witness(cover.edge_chord_chart_bow)
-    let mut host_uv = vec![host_points[0]];
-    let mut edge_uv = vec![edge_points[0]];
+    let mut host_uv = vec![ua];
+    let mut edge_uv = vec![ep0];
     let mut models = vec![a];
-    let mut kept = vec![ids[0]];
+    let mut kept = vec![id0];
     let side_value = side_parameter(edge.domain(), side);
-    for i in 1..n - 1 {
-        let mut uv = edge_points[i];
-        uv[usize::from(side >= 2)] = side_value;
+    for ((&ep_i, &hp_i), &id_i) in edge_points
+        .iter()
+        .zip(host_points.iter())
+        .zip(ids.iter())
+        .skip(1)
+        .take(n - 2)
+    {
+        let mut uv = ep_i;
+        if side >= 2 {
+            uv[1] = side_value;
+        } else {
+            uv[0] = side_value;
+        }
         let p = edge.subs(uv[0], uv[1]);
         let model = [p.x, p.y, p.z];
-        let last = models[models.len() - 1];
+        let Some(&last) = models.last() else {
+            continue;
+        };
         let step = ((model[0] - last[0]).powi(2)
             + (model[1] - last[1]).powi(2)
             + (model[2] - last[2]).powi(2))
@@ -1521,7 +1721,7 @@ pub(super) fn exact_curved_chord(
         if step <= same_point(&[model]) {
             continue;
         }
-        let hint = (host_points[i][0], host_points[i][1]);
+        let hint = (hp_i[0], hp_i[1]);
         let (u, v) = host.search_nearest_parameter(p, Some(hint), 20)?;
         let q = host.subs(u, v);
         let miss = ((q.x - p.x).powi(2) + (q.y - p.y).powi(2) + (q.z - p.z).powi(2)).sqrt();
@@ -1531,12 +1731,12 @@ pub(super) fn exact_curved_chord(
         host_uv.push([u, v]);
         edge_uv.push(uv);
         models.push(model);
-        kept.push(ids[i]);
+        kept.push(id_i);
     }
-    host_uv.push(host_points[n - 1]);
-    edge_uv.push(edge_points[n - 1]);
+    host_uv.push(ub);
+    edge_uv.push(ep_last);
     models.push(b);
-    kept.push(ids[n - 1]);
+    kept.push(id_last);
     Some((host_uv, edge_uv, models, kept))
 }
 
@@ -1567,7 +1767,7 @@ pub(super) fn unify_face_placements(
     let trace = diag::on("LOOK_PLACEMENT_TRACE");
     let mut moved = 0u64;
     let mut unrealized = 0u64;
-    let mut places: rustc_hash::FxHashMap<u64, PlaceSlot> = rustc_hash::FxHashMap::default();
+    let mut places: BTreeMap<u64, PlaceSlot> = BTreeMap::new();
     let mut updates: Vec<(usize, usize, [f64; 2])> = Vec::new();
     for (&face, arcs) in out.iter_mut() {
         let Some(surface) = surfaces.get(&face) else {
@@ -1602,16 +1802,18 @@ pub(super) fn unify_face_placements(
                 .enumerate()
             {
                 match places.entry(*id) {
-                    std::collections::hash_map::Entry::Vacant(slot) => {
+                    std::collections::btree_map::Entry::Vacant(slot) => {
                         slot.insert(PlaceSlot::One(a, k, *uv, *point));
                     }
-                    std::collections::hash_map::Entry::Occupied(mut slot) => match slot.get_mut() {
-                        PlaceSlot::One(a0, k0, uv0, p0) => {
-                            let first = (*a0, *k0, *uv0, *p0);
-                            *slot.get_mut() = PlaceSlot::Many(vec![first, (a, k, *uv, *point)]);
+                    std::collections::btree_map::Entry::Occupied(mut slot) => {
+                        match slot.get_mut() {
+                            PlaceSlot::One(a0, k0, uv0, p0) => {
+                                let first = (*a0, *k0, *uv0, *p0);
+                                *slot.get_mut() = PlaceSlot::Many(vec![first, (a, k, *uv, *point)]);
+                            }
+                            PlaceSlot::Many(list) => list.push((a, k, *uv, *point)),
                         }
-                        PlaceSlot::Many(list) => list.push((a, k, *uv, *point)),
-                    },
+                    }
                 }
             }
         }
@@ -1620,7 +1822,10 @@ pub(super) fn unify_face_placements(
             let PlaceSlot::Many(list) = slot else {
                 continue;
             };
-            let first = list[0].2;
+            let Some(first_entry) = list.first() else {
+                continue;
+            };
+            let first = first_entry.2;
             if list.iter().all(|entry| entry.2 == first) {
                 continue;
             }
@@ -1643,8 +1848,11 @@ pub(super) fn unify_face_placements(
                     parts.join(" ")
                 );
             }
-            let realizing: Vec<usize> = (0..list.len())
-                .filter(|&i| misses[i] <= same_point(&[list[i].3]))
+            let realizing: Vec<usize> = list
+                .iter()
+                .zip(misses.iter())
+                .enumerate()
+                .filter_map(|(i, (entry, &m))| (m <= same_point(&[entry.3])).then_some(i))
                 .collect();
             // One identity, one place on a face: copies that each realize
             // the point but differ in uv by rounding (a point on several
@@ -1653,55 +1861,67 @@ pub(super) fn unify_face_placements(
             // exactly, so three copies 1e-13 apart are three vertices and
             // the cells between them pair with nothing. Copies a period
             // apart (a seam) are different places and stay.
-            if let Some(&rep) = realizing
-                .iter()
-                .min_by(|&&x, &&y| misses[x].total_cmp(&misses[y]))
-            {
-                let target = list[rep].2;
-                for &i in &realizing {
-                    let uv = list[i].2;
-                    let gap = ((uv[0] - target[0]).powi(2) + (uv[1] - target[1]).powi(2)).sqrt();
-                    if uv != target && gap <= one_place_uv {
-                        updates.push((list[i].0, list[i].1, target));
-                        moved += 1;
-                        witness::event("cover", "one_place_unified");
-                        // @witness(cover.one_place_unified)
+            if let Some(&rep) = realizing.iter().min_by(|&&x, &&y| {
+                misses
+                    .get(x)
+                    .unwrap_or(&f64::INFINITY)
+                    .total_cmp(misses.get(y).unwrap_or(&f64::INFINITY))
+            }) {
+                if let Some(rep_entry) = list.get(rep) {
+                    let target = rep_entry.2;
+                    for &i in &realizing {
+                        let Some(entry) = list.get(i) else {
+                            continue;
+                        };
+                        let uv = entry.2;
+                        let gap =
+                            ((uv[0] - target[0]).powi(2) + (uv[1] - target[1]).powi(2)).sqrt();
+                        if uv != target && gap <= one_place_uv {
+                            updates.push((entry.0, entry.1, target));
+                            moved += 1;
+                            witness::event("cover", "one_place_unified");
+                            // @witness(cover.one_place_unified)
+                        }
                     }
                 }
             }
-            for i in 0..list.len() {
-                if misses[i] <= same_point(&[list[i].3]) {
+            for (i, (entry_i, &miss_i)) in list.iter().zip(misses.iter()).enumerate() {
+                if miss_i <= same_point(&[entry_i.3]) {
                     continue;
                 }
-                let uv = list[i].2;
+                let uv = entry_i.2;
                 let best = realizing
                     .iter()
                     .copied()
                     .filter(|&j| {
                         // The same point: the identities' coordinates agree.
-                        let (p, q) = (list[i].3, list[j].3);
+                        let Some(entry_j) = list.get(j) else {
+                            return false;
+                        };
+                        let (p, q) = (entry_i.3, entry_j.3);
                         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
                             .sqrt()
                             <= same_point(&[p, q])
                     })
                     .min_by(|&x, &y| {
                         let d = |j: usize| {
-                            let w = list[j].2;
+                            let w = list.get(j).map_or([0.0; 2], |e| e.2);
                             (w[0] - uv[0]).powi(2) + (w[1] - uv[1]).powi(2)
                         };
                         d(x).total_cmp(&d(y))
                     });
-                match best {
-                    Some(j) => {
-                        updates.push((list[i].0, list[i].1, list[j].2));
+                match best.and_then(|j| list.get(j)) {
+                    Some(entry_j) => {
+                        updates.push((entry_i.0, entry_i.1, entry_j.2));
                         moved += 1;
-                        let (from, to, missed) = (list[i].2, list[j].2, misses[i]);
+                        let (from, to, missed) = (entry_i.2, entry_j.2, miss_i);
                         provenance::note(id, || {
                             format!("unify_face_placements: face {face:?} uv {from:?} -> {to:?} (missed its point by {missed:.3e})")
                         });
                     }
                     None => unrealized += 1,
                 }
+                let _ = i;
             }
         }
         for &(a, k, uv) in &updates {
@@ -1840,13 +2060,15 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
         }
     }
     let overlap = |alo: P, ahi: P, blo: P, bhi: P, pad: f64| {
-        (0..3).all(|k| alo[k] <= bhi[k] + pad && blo[k] <= ahi[k] + pad)
+        alo.iter()
+            .zip(ahi.iter())
+            .zip(blo.iter().zip(bhi.iter()))
+            .all(|((&al, &ah), (&bl, &bh))| al <= bh + pad && bl <= ah + pad)
     };
     let mut buckets = [0usize; 6]; // 0, <1e-12, <1e-9, <1e-6, <1e-3, (unused)
     let mut shown = 0usize;
-    for i in 0..planes.len() {
-        for j in i + 1..planes.len() {
-            let (a, b) = (&planes[i], &planes[j]);
+    for (i, a) in planes.iter().enumerate() {
+        for b in planes.iter().skip(i + 1) {
             if a.0 == b.0 {
                 continue;
             }
@@ -1875,7 +2097,9 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
             } else {
                 4
             };
-            buckets[bucket] += 1;
+            if let Some(slot) = buckets.get_mut(bucket) {
+                *slot += 1;
+            }
             if shown < 400 {
                 shown += 1;
                 eprintln!(
@@ -1890,9 +2114,9 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
         }
     }
     let mut duplicates = 0usize;
-    for i in 0..leaves.len() {
-        for j in i + 1..leaves.len() {
-            if leaves[i].boundary().vertices() == leaves[j].boundary().vertices() {
+    for (i, leaf_i) in leaves.iter().enumerate() {
+        for (j, leaf_j) in leaves.iter().enumerate().skip(i + 1) {
+            if leaf_i.boundary().vertices() == leaf_j.boundary().vertices() {
                 duplicates += 1;
                 eprintln!("RECIPEDUP {i} {j}");
             }
@@ -2049,7 +2273,9 @@ pub(super) fn compute_coplanar_face_pairs(
                             if j <= index {
                                 continue;
                             }
-                            let b = &planes[j];
+                            let Some(b) = planes.get(j) else {
+                                continue;
+                            };
                             if a.0 .0 == b.0 .0
                                 || dot(a.1, b.1) < 1.0 - 1.0e-12 // H-3: dimensionless normal dot threshold
                                 || !interact::leaves_interact(a.0 .0, b.0 .0)
@@ -2182,7 +2408,9 @@ pub(super) fn identity_census(
             if tier == "vtau" && identity_kind(key.1) == "arc" {
                 continue;
             }
-            let p = places[key];
+            let Some(&p) = places.get(key) else {
+                continue;
+            };
             let c = [
                 (p[0] / cell).floor() as i64,
                 (p[1] / cell).floor() as i64,
@@ -2193,11 +2421,16 @@ pub(super) fn identity_census(
                     for dz in -1..=1 {
                         if let Some(list) = grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz]) {
                             for &j in list {
-                                if dist3(places[&keys[j]], p) <= limit {
+                                let Some(pj) = keys.get(j).and_then(|k| places.get(k)) else {
+                                    continue;
+                                };
+                                if dist3(*pj, p) <= limit {
                                     let a = coincidence::find(&mut parent, i);
                                     let b = coincidence::find(&mut parent, j);
                                     if a != b {
-                                        parent[a] = b;
+                                        if let Some(slot) = parent.get_mut(a) {
+                                            *slot = b;
+                                        }
                                     }
                                 }
                             }
@@ -2218,11 +2451,13 @@ pub(super) fn identity_census(
             if members.len() < 2 {
                 continue;
             }
-            let shared = members.iter().filter(|&&i| keys[i].0 == usize::MAX).count();
+            let shared = members
+                .iter()
+                .filter(|&&i| keys.get(i).is_some_and(|k| k.0 == usize::MAX))
+                .count();
             let mut leaf_list: Vec<usize> = members
                 .iter()
-                .filter(|&&i| keys[i].0 != usize::MAX)
-                .map(|&i| keys[i].0)
+                .filter_map(|&i| keys.get(i).filter(|k| k.0 != usize::MAX).map(|k| k.0))
                 .collect();
             let leaf_ids = leaf_list.len();
             leaf_list.sort_unstable();
@@ -2234,18 +2469,21 @@ pub(super) fn identity_census(
                 continue;
             }
             split += 1;
-            let mut kinds: Vec<&'static str> =
-                members.iter().map(|&i| identity_kind(keys[i].1)).collect();
+            let mut kinds: Vec<&'static str> = members
+                .iter()
+                .filter_map(|&i| keys.get(i).map(|k| identity_kind(k.1)))
+                .collect();
             kinds.sort_unstable();
             kinds.dedup();
             *by_kinds.entry(kinds.join("+")).or_default() += 1;
             let rendered: Vec<String> = members
                 .iter()
-                .map(|&i| {
-                    if keys[i].0 == usize::MAX {
-                        format!("S:{:#x}", keys[i].1)
+                .filter_map(|&i| keys.get(i))
+                .map(|k| {
+                    if k.0 == usize::MAX {
+                        format!("S:{:#x}", k.1)
                     } else {
-                        format!("{}:{:#x}", keys[i].0, keys[i].1)
+                        format!("{}:{:#x}", k.0, k.1)
                     }
                 })
                 .collect();
@@ -2275,7 +2513,10 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
             let forward = arc.ids.clone();
             let mut backward = forward.clone();
             backward.reverse();
-            let split_uv = arc.is_border_split().then(|| arc.points[0]);
+            let split_uv = arc
+                .is_border_split()
+                .then(|| arc.points.first().copied())
+                .flatten();
             if let Some(first) = seen.iter().position(|(ids, uv)| {
                 if *ids != forward && *ids != backward {
                     return false;
@@ -2289,13 +2530,17 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
                 }
             }) {
                 dropped += 1;
-                keep[index] = false;
+                if let Some(slot) = keep.get_mut(index) {
+                    *slot = false;
+                }
                 // The first arc with these ids is the kept copy.
-                let kept = (0..index).filter(|&k| keep[k]).nth(first).unwrap_or(first);
+                let kept = (0..index)
+                    .filter(|&k| keep.get(k).copied().unwrap_or(false))
+                    .nth(first)
+                    .unwrap_or(first);
                 if let Some(leaf) = arc.partner {
-                    let pairs = forward
-                        .windows(2)
-                        .map(|pair| (pair[0].min(pair[1]), pair[0].max(pair[1])))
+                    let pairs = adj_pairs(&forward)
+                        .map(|(u, v)| (u.min(v), u.max(v)))
                         .collect();
                     merged.push((kept, leaf, pairs));
                 }
@@ -2322,7 +2567,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
         }
         let mut position = 0;
         arcs.retain(|_| {
-            let kept = keep[position];
+            let kept = keep.get(position).copied().unwrap_or(false);
             position += 1;
             kept
         });
@@ -2427,7 +2672,9 @@ pub(super) fn insert_arc_t_junctions_with(
             if hit.points.len() < 2 || is_spike_arc(hit) {
                 continue;
             }
-            let hbb = arc_boxes[hit_index];
+            let Some(&hbb) = arc_boxes.get(hit_index) else {
+                continue;
+            };
             for (other_index, other) in arcs.iter().enumerate() {
                 if other_index == hit_index {
                     continue;
@@ -2455,7 +2702,11 @@ pub(super) fn insert_arc_t_junctions_with(
                         continue;
                     }
                     for segment in 0..hit.points.len().saturating_sub(1) {
-                        let (a, b) = (hit.points[segment], hit.points[segment + 1]);
+                        let (Some(&a), Some(&b)) =
+                            (hit.points.get(segment), hit.points.get(segment + 1))
+                        else {
+                            continue;
+                        };
                         if !coplanar_pair
                             && (uv[0] < a[0].min(b[0]) - uv_gap
                                 || uv[0] > a[0].max(b[0]) + uv_gap
@@ -2503,20 +2754,28 @@ pub(super) fn insert_arc_t_junctions_with(
                             continue;
                         }
                         let gap = gap2.sqrt();
-                        let key = (hit.ids[segment], hit.ids[segment + 1]);
+                        let (Some(&id0), Some(&id1)) =
+                            (hit.ids.get(segment), hit.ids.get(segment + 1))
+                        else {
+                            continue;
+                        };
+                        let key = (id0, id1);
                         let tagged = gap > uv_gap
                             && coplanar_pair
-                            && {
-                                let (ca, cb) = (hit.canonical[segment], hit.canonical[segment + 1]);
-                                let q = [
-                                    ca[0] + t * (cb[0] - ca[0]),
-                                    ca[1] + t * (cb[1] - ca[1]),
-                                    ca[2] + t * (cb[2] - ca[2]),
-                                ];
-                                let model_gap = ((q[0] - model[0]).powi(2)
-                                    + (q[1] - model[1]).powi(2)
-                                    + (q[2] - model[2]).powi(2))
-                                .sqrt();
+                            && hit
+                                .canonical
+                                .get(segment)
+                                .zip(hit.canonical.get(segment + 1))
+                                .is_some_and(|(&ca, &cb)| {
+                                    let q = [
+                                        ca[0] + t * (cb[0] - ca[0]),
+                                        ca[1] + t * (cb[1] - ca[1]),
+                                        ca[2] + t * (cb[2] - ca[2]),
+                                    ];
+                                    let model_gap = ((q[0] - model[0]).powi(2)
+                                        + (q[1] - model[1]).powi(2)
+                                        + (q[2] - model[2]).powi(2))
+                                    .sqrt();
                                 if tagged_trace {
                                     eprintln!(
                                         "COPLANARTJ hit={:?} other={:?} id={id:#x} uv_gap={gap:e} model_gap={model_gap:e} segment={:e}",
@@ -2529,7 +2788,7 @@ pub(super) fn insert_arc_t_junctions_with(
                                     + (cb[2] - ca[2]).powi(2))
                                 .sqrt();
                                 model_gap <= COPLANAR_JOIN_RATIO * segment_length
-                            };
+                            });
                         let curve = hit.origin.map(|o| o.0);
                         if (gap <= uv_gap || tagged) && insert_keys.insert((curve, key, id)) {
                             if tagged {
@@ -2696,11 +2955,13 @@ pub(in crate::boolean) fn affine_chart_uv(
         return None;
     }
     // The widest corner triangle at corner 0.
-    let o = corners[0];
+    let Some(&o) = corners.first() else {
+        return None;
+    };
     let mut best = (1usize, 2usize, 0.0f64);
-    for i in 1..corners.len() {
-        for j in i + 1..corners.len() {
-            let c = cross(sub(corners[i], o), sub(corners[j], o));
+    for (i, &ci) in corners.iter().enumerate().skip(1) {
+        for (j, &cj) in corners.iter().enumerate().skip(i + 1) {
+            let c = cross(sub(ci, o), sub(cj, o));
             if dot(c, c) > best.2 {
                 best = (i, j, dot(c, c));
             }
@@ -2709,7 +2970,16 @@ pub(in crate::boolean) fn affine_chart_uv(
     if best.2.is_nan() || best.2 <= 0.0 {
         return None;
     }
-    let (e1, e2) = (sub(corners[best.0], o), sub(corners[best.1], o));
+    let (Some(&c1), Some(&c2), Some(&u0), Some(&u1), Some(&u2)) = (
+        corners.get(best.0),
+        corners.get(best.1),
+        uvs.first(),
+        uvs.get(best.0),
+        uvs.get(best.1),
+    ) else {
+        return None;
+    };
+    let (e1, e2) = (sub(c1, o), sub(c2, o));
     let normal = cross(e1, e2);
     let n2 = dot(normal, normal);
     // Barycentric-style coordinates of x in the (e1, e2) frame.
@@ -2720,7 +2990,6 @@ pub(in crate::boolean) fn affine_chart_uv(
         let off = dot(r, normal) / n2.sqrt();
         (a, b, off)
     };
-    let (u0, u1, u2) = (uvs[0], uvs[best.0], uvs[best.1]);
     let map = |a: f64, b: f64| {
         [
             u0[0] + a * (u1[0] - u0[0]) + b * (u2[0] - u0[0]),
@@ -2843,10 +3112,13 @@ fn segment_inside_polygon(
     if u_len.is_nan() || u_len <= 0.0 || h.len() < 3 {
         return Vec::new();
     }
+    let Some(&h0) = h.first() else {
+        return Vec::new();
+    };
     let u = [u[0] / u_len, u[1] / u_len, u[2] / u_len];
     let v = cross(n, u);
     let flat = |x: P| {
-        let r = sub(x, h[0]);
+        let r = sub(x, h0);
         [dot(r, u), dot(r, v)]
     };
     let poly: Vec<[f64; 2]> = h.iter().map(|&x| flat(x)).collect();
@@ -2858,10 +3130,8 @@ fn segment_inside_polygon(
         return Vec::new();
     }
     let cross2 = |p: [f64; 2], q: [f64; 2]| p[0] * q[1] - p[1] * q[0];
-    let m = poly.len();
     let mut cuts = vec![0.0, 1.0];
-    for j in 0..m {
-        let (p, q) = (poly[j], poly[(j + 1) % m]);
+    for (p, q) in adj_pairs(&poly).chain(poly.last().copied().zip(poly.first().copied())) {
         let e = [q[0] - p[0], q[1] - p[1]];
         let ap = [p[0] - a[0], p[1] - a[1]];
         let denom = cross2(d, e);
@@ -2885,23 +3155,23 @@ fn segment_inside_polygon(
     cuts.sort_by(f64::total_cmp);
     cuts.dedup_by(|x, y| (*x - *y).abs() * len <= 0.1 * on);
     let off_border = |x: [f64; 2]| {
-        (0..m).all(|j| {
-            let (p, q) = (poly[j], poly[(j + 1) % m]);
-            let e = [q[0] - p[0], q[1] - p[1]];
-            let e2 = e[0] * e[0] + e[1] * e[1];
-            let t = if e2 > 0.0 {
-                (((x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1]) / e2).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            let c = [p[0] + t * e[0] - x[0], p[1] + t * e[1] - x[1]];
-            (c[0] * c[0] + c[1] * c[1]).sqrt() > on
-        })
+        adj_pairs(&poly)
+            .chain(poly.last().copied().zip(poly.first().copied()))
+            .all(|(p, q)| {
+                let e = [q[0] - p[0], q[1] - p[1]];
+                let e2 = e[0] * e[0] + e[1] * e[1];
+                let t = if e2 > 0.0 {
+                    (((x[0] - p[0]) * e[0] + (x[1] - p[1]) * e[1]) / e2).clamp(0.0, 1.0)
+                } else {
+                    0.0
+                };
+                let c = [p[0] + t * e[0] - x[0], p[1] + t * e[1] - x[1]];
+                (c[0] * c[0] + c[1] * c[1]).sqrt() > on
+            })
     };
     let inside = |x: [f64; 2]| {
         let mut odd = false;
-        for j in 0..m {
-            let (p, q) = (poly[j], poly[(j + 1) % m]);
+        for (p, q) in adj_pairs(&poly).chain(poly.last().copied().zip(poly.first().copied())) {
             if (p[1] > x[1]) != (q[1] > x[1]) {
                 let at = p[0] + (x[1] - p[1]) / (q[1] - p[1]) * (q[0] - p[0]);
                 if x[0] < at {
@@ -2912,8 +3182,7 @@ fn segment_inside_polygon(
         odd
     };
     let mut out: Vec<(f64, f64)> = Vec::new();
-    for w in cuts.windows(2) {
-        let (t0, t1) = (w[0], w[1]);
+    for (t0, t1) in adj_pairs(&cuts) {
         if (t1 - t0) * len <= 0.1 * on {
             continue;
         }
@@ -2975,7 +3244,7 @@ pub(super) fn coplanar_imprint(
             .get(&host)?
             .iter()
             .find_map(|&index| {
-                let seed = &seeds[index];
+                let seed = seeds.get(index)?;
                 let model = seed_models.get(&seed.id).copied().unwrap_or(seed.model);
                 if dist(model, point) > on {
                     return None;
@@ -3036,27 +3305,40 @@ pub(super) fn coplanar_imprint(
             // The clip below keeps one interval inside H's outer polygon; a
             // hole in H would leave a chord across it, where H has no face.
             // Such a host is left to the marched trace, as a non-convex one is.
-            if leaves[host.0].boundary().faces()[host.1 as usize].has_holes() {
+            if leaves
+                .get(host.0)
+                .and_then(|leaf| leaf.boundary().faces().get(host.1 as usize))
+                .is_some_and(|face| face.has_holes())
+            {
                 witness::event("cover", "imprint_holed_host_left_to_trace"); // @witness(cover.imprint_holed_host_left_to_trace)
                 continue;
             }
             if h.len() < 3 || g.len() < 2 {
                 continue;
             }
+            let Some(&h0) = h.first() else {
+                continue;
+            };
             let Some(n) = newell_unit(&h) else {
                 continue;
             };
+            let Some(guest_face) = leaves
+                .get(guest.0)
+                .and_then(|leaf| leaf.boundary().faces().get(guest.1 as usize))
+            else {
+                continue;
+            };
+            let ring = guest_face.loop_();
             // All or nothing per footprint: a partly imprinted footprint
             // leaves a chord dangling inside H (a slit; suspension_rear m000
             // face 7:9).
             let mut pieces: Vec<(ImprintVertex, ImprintVertex, (usize, usize, usize))> = Vec::new();
             let mut unresolved = false;
-            for i in 0..g.len() {
+            let ring_edges = adj_pairs(ring).chain(ring.last().copied().zip(ring.first().copied()));
+            let g_edges = adj_pairs(&g).chain(g.last().copied().zip(g.first().copied()));
+            for ((a, b), (s0, s1)) in ring_edges.zip(g_edges) {
                 if let Some((plan, _)) = overlay {
-                    let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
-                    if plan.faces.contains(&host)
-                        && !plan.boundary_side(guest, ring[i], ring[(i + 1) % ring.len()])
-                    {
+                    if plan.faces.contains(&host) && !plan.boundary_side(guest, a, b) {
                         continue;
                     }
                 }
@@ -3065,21 +3347,20 @@ pub(super) fn coplanar_imprint(
                 // shared ids (audit 2026-11-22 #1: the chord replaced the
                 // cap's copy of the inner rim, hypercar body/glazing R6).
                 // `LOOK_IMPRINT_CURVED_CHORD=1` = old.
+                if !diag::on("LOOK_IMPRINT_CURVED_CHORD")
+                    && plane_overlay::side_is_straight(
+                        leaves,
+                        guest,
+                        guest_face,
+                        a.min(b),
+                        a.max(b),
+                    ) != Some(true)
                 {
-                    let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
-                    let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
-                    let face = &leaves[guest.0].boundary().faces()[guest.1 as usize];
-                    if !diag::on("LOOK_IMPRINT_CURVED_CHORD")
-                        && plane_overlay::side_is_straight(leaves, guest, face, a.min(b), a.max(b))
-                            != Some(true)
-                    {
-                        witness::event("cover", "imprint_curved_side_left_to_trace"); // @witness(cover.imprint_curved_side_left_to_trace)
-                        unresolved = true;
-                        break;
-                    }
+                    witness::event("cover", "imprint_curved_side_left_to_trace"); // @witness(cover.imprint_curved_side_left_to_trace)
+                    unresolved = true;
+                    break;
                 }
-                let (s0, s1) = (g[i], g[(i + 1) % g.len()]);
-                if dot(n, sub(s0, h[0])).abs() > on || dot(n, sub(s1, h[0])).abs() > on {
+                if dot(n, sub(s0, h0)).abs() > on || dot(n, sub(s1, h0)).abs() > on {
                     continue;
                 }
                 let d = sub(s1, s0);
@@ -3116,8 +3397,6 @@ pub(super) fn coplanar_imprint(
                         continue;
                     };
                     if start.0 != end.0 {
-                        let ring = leaves[guest.0].boundary().faces()[guest.1 as usize].loop_();
-                        let (a, b) = (ring[i], ring[(i + 1) % ring.len()]);
                         pieces.push((start, end, (guest.0, a.min(b), a.max(b))));
                     }
                 }
@@ -3132,8 +3411,10 @@ pub(super) fn coplanar_imprint(
             // at them through `bow.edges`.
             if let (Some(surfaces), Some((incidence, lists))) = (surfaces.as_deref_mut(), lists) {
                 if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(host) {
-                    if let Ok(face) = face_surface(&leaves[host.0], FaceRef::new(host.0, host.1)) {
-                        slot.insert(face.surface);
+                    if let Some(host_leaf) = leaves.get(host.0) {
+                        if let Ok(face) = face_surface(host_leaf, FaceRef::new(host.0, host.1)) {
+                            slot.insert(face.surface);
+                        }
                     }
                 }
                 if let Some(surface) = surfaces.get(&host) {
@@ -3213,8 +3494,10 @@ pub(super) fn coplanar_imprint(
                 (surfaces.as_deref_mut(), diag::on("LOOK_IMPRINT_BOW"))
             {
                 if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(host) {
-                    if let Ok(face) = face_surface(&leaves[host.0], FaceRef::new(host.0, host.1)) {
-                        slot.insert(face.surface);
+                    if let Some(host_leaf) = leaves.get(host.0) {
+                        if let Ok(face) = face_surface(host_leaf, FaceRef::new(host.0, host.1)) {
+                            slot.insert(face.surface);
+                        }
                     }
                 }
                 if let Some(surface) = surfaces.get(&host) {
@@ -3239,8 +3522,11 @@ pub(super) fn coplanar_imprint(
                         // strictly between the ends.
                         let planned = overlay.map(|(plan, owned)| {
                             let arc = plan.subdivide(owned, leaves, host, *start, *end);
-                            (0..arc.ids.len())
-                                .map(|k| (arc.ids[k], arc.points[k], arc.canonical[k]))
+                            arc.ids
+                                .iter()
+                                .zip(arc.points.iter())
+                                .zip(arc.canonical.iter())
+                                .map(|((&id, &pt), &can)| (id, pt, can))
                                 .collect::<Vec<_>>()
                         });
                         let d = sub(pb, pa);
@@ -3324,15 +3610,15 @@ pub(super) fn coplanar_imprint(
                         let mut interior: Vec<(u64, [f64; 2], P)> = Vec::new();
                         let mut fresh: Vec<(u64, P)> = Vec::new();
                         let mut ok = true;
-                        for (k, pair) in chain.windows(2).enumerate() {
+                        for (k, (p0, p1)) in adj_pairs(&chain).enumerate() {
                             if k > 0 {
-                                interior.push(pair[0]);
+                                interior.push(p0);
                             }
                             let before = interior.len();
                             if !imprint_bow_split(
                                 surface,
-                                pair[0],
-                                pair[1],
+                                p0,
+                                p1,
                                 same_point(&[pa, pb]),
                                 10,
                                 &mut next_id,
@@ -3341,7 +3627,13 @@ pub(super) fn coplanar_imprint(
                                 ok = false;
                                 break;
                             }
-                            fresh.extend(interior[before..].iter().map(|p| (p.0, p.2)));
+                            fresh.extend(
+                                interior
+                                    .get(before..)
+                                    .unwrap_or(&[])
+                                    .iter()
+                                    .map(|p| (p.0, p.2)),
+                            );
                         }
                         if !ok {
                             witness::event("cover", "imprint_chart_bow_unplaced"); // @witness(cover.imprint_chart_bow_unplaced)
@@ -3421,9 +3713,8 @@ pub(super) fn coplanar_imprint(
                 let carried = out.get(&host).is_some_and(|arcs| {
                     arcs.iter().any(|arc| {
                         same_ends(arc)
-                            || arc.ids.windows(2).any(|pair| {
-                                (pair[0] == start.0 && pair[1] == end.0)
-                                    || (pair[0] == end.0 && pair[1] == start.0)
+                            || adj_pairs(&arc.ids).any(|(id0, id1)| {
+                                (id0 == start.0 && id1 == end.0) || (id0 == end.0 && id1 == start.0)
                             })
                     })
                 });
@@ -3438,13 +3729,19 @@ pub(super) fn coplanar_imprint(
                         let mut spliced = 0u64;
                         for arc in arcs.iter_mut() {
                             let n = arc.ids.len().min(arc.points.len()).min(arc.canonical.len());
-                            let Some(k) = (1..n).find(|&k| {
-                                (arc.ids[k - 1] == start.0 && arc.ids[k] == end.0)
-                                    || (arc.ids[k - 1] == end.0 && arc.ids[k] == start.0)
+                            let Some((k, forward)) = (1..n).find_map(|k| {
+                                let (prev, cur) =
+                                    (arc.ids.get(k - 1).copied()?, arc.ids.get(k).copied()?);
+                                if prev == start.0 && cur == end.0 {
+                                    Some((k, true))
+                                } else if prev == end.0 && cur == start.0 {
+                                    Some((k, false))
+                                } else {
+                                    None
+                                }
                             }) else {
                                 continue;
                             };
-                            let forward = arc.ids[k - 1] == start.0;
                             let mut chain: Vec<(u64, [f64; 2], P)> = interior.clone();
                             if !forward {
                                 chain.reverse();
@@ -3531,12 +3828,13 @@ pub(super) fn identity_table_audit(
         let leaf = leaves.get(edge.0)?;
         let straight = leaf.boundary().faces().iter().any(|face| {
             let loop_ = face.loop_();
-            let count = loop_.len();
-            (0..count).any(|i| {
-                let (x, y) = (loop_[i], loop_[(i + 1) % count]);
-                ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
-                    && matches!(face.carriers().get(i), Some(nary::CarrierClass::Line))
-            })
+            adj_pairs(loop_)
+                .chain(loop_.last().copied().zip(loop_.first().copied()))
+                .enumerate()
+                .any(|(i, (x, y))| {
+                    ((x == edge.1 && y == edge.2) || (x == edge.2 && y == edge.1))
+                        && matches!(face.carriers().get(i), Some(nary::CarrierClass::Line))
+                })
         });
         if !straight {
             return None;
@@ -3561,33 +3859,48 @@ pub(super) fn identity_table_audit(
         multi += 1;
         let mut spread = 0.0f64;
         for (i, &a) in members.iter().enumerate() {
-            for &b in &members[i + 1..] {
-                spread = spread.max(dist(seeds[a].model, seeds[b].model));
+            if let Some(sa) = seeds.get(a) {
+                for &b in members.get(i + 1..).unwrap_or_default() {
+                    if let Some(sb) = seeds.get(b) {
+                        spread = spread.max(dist(sa.model, sb.model));
+                    }
+                }
             }
         }
         let bin = [1.0e-9, 1.0e-6, 1.0e-4, 1.0e-2, 1.0e-1]
             .iter()
             .position(|limit| spread <= *limit)
             .unwrap_or(5);
-        spread_bins[bin] += 1;
+        if let Some(slot) = spread_bins.get_mut(bin) {
+            *slot += 1;
+        }
         // (2) a member off another member's straight edge (beyond rounding)
         let mut worst = 0.0f64;
         for &a in members {
+            let Some(sa) = seeds.get(a) else {
+                continue;
+            };
             for &b in members {
-                if a == b || seeds[a].id.edge_leaf == seeds[b].id.edge_leaf {
+                if a == b {
                     continue;
                 }
-                let edge = (
-                    seeds[b].id.edge_leaf,
-                    seeds[b].id.edge_lo,
-                    seeds[b].id.edge_hi,
-                );
+                let Some(sb) = seeds.get(b) else {
+                    continue;
+                };
+                if sa.id.edge_leaf == sb.id.edge_leaf {
+                    continue;
+                }
+                let edge = (sb.id.edge_leaf, sb.id.edge_lo, sb.id.edge_hi);
                 if let Some(segment) = straight_segment(edge) {
-                    worst = worst.max(off_segment(seeds[a].model, segment));
+                    worst = worst.max(off_segment(sa.model, segment));
                 }
             }
         }
-        if worst > same_point(&[seeds[members[0]].model]) {
+        if members
+            .first()
+            .and_then(|&idx| seeds.get(idx))
+            .is_some_and(|s0| worst > same_point(&[s0.model]))
+        {
             off_edge_classes += 1;
             if off_edge_examples.len() < 6 {
                 off_edge_examples.push(format!("{id:#x}:off={worst:.3e}:spread={spread:.3e}"));
@@ -3659,20 +3972,14 @@ pub(super) fn identity_table_audit(
                         return None;
                     }
                     // Three vertices spanning the largest triangle from the first.
-                    let (a, mut best) = (points[0], (0usize, 0usize, 0.0f64));
-                    for i in 1..points.len() {
-                        for j in i + 1..points.len() {
+                    let (Some(&a), mut best) = (points.first(), (0usize, 0usize, 0.0f64)) else {
+                        return None;
+                    };
+                    for (i, &pi) in points.iter().enumerate().skip(1) {
+                        for (j, &pj) in points.iter().enumerate().skip(i + 1) {
                             let (u, w) = (
-                                [
-                                    points[i][0] - a[0],
-                                    points[i][1] - a[1],
-                                    points[i][2] - a[2],
-                                ],
-                                [
-                                    points[j][0] - a[0],
-                                    points[j][1] - a[1],
-                                    points[j][2] - a[2],
-                                ],
+                                [pi[0] - a[0], pi[1] - a[1], pi[2] - a[2]],
+                                [pj[0] - a[0], pj[1] - a[1], pj[2] - a[2]],
                             );
                             let c = [
                                 u[1] * w[2] - u[2] * w[1],
@@ -3688,7 +3995,10 @@ pub(super) fn identity_table_audit(
                     if best.2 == 0.0 {
                         return None;
                     }
-                    let plane = Plane::through(a, points[best.0], points[best.1]);
+                    let (Some(&pb), Some(&pc)) = (points.get(best.0), points.get(best.1)) else {
+                        return None;
+                    };
+                    let plane = Plane::through(a, pb, pc);
                     // Exactly planar: every vertex on the plane.
                     let planar = points.iter().all(|&p| {
                         plane.side(&ImplicitPoint::Explicit(p))
@@ -3729,7 +4039,11 @@ pub(super) fn identity_table_audit(
         let (mut exact_pairs, mut wrong_merges, mut missed_merges) = (0usize, 0usize, 0usize);
         let mut wrong_rounding = 0usize;
         let mut wrong_examples: Vec<String> = Vec::new();
-        let id_of = |index: usize| seed_ids.get(&seeds[index].id).copied();
+        let id_of = |index: usize| {
+            seeds
+                .get(index)
+                .and_then(|seed| seed_ids.get(&seed.id).copied())
+        };
         // Pairs equal exactly but in different classes (missed merges).
         for (slot, (index, lpi, approx)) in lpis.iter().enumerate() {
             let k = key(*approx);
@@ -3743,7 +4057,9 @@ pub(super) fn identity_table_audit(
                             if other <= slot {
                                 continue;
                             }
-                            let (other_index, other_lpi, _) = &lpis[other];
+                            let Some((other_index, other_lpi, _)) = lpis.get(other) else {
+                                continue;
+                            };
                             if same_point(lpi, other_lpi) == Some(true) {
                                 exact_pairs += 1;
                                 if id_of(*index) != id_of(*other_index) {
@@ -3764,15 +4080,21 @@ pub(super) fn identity_table_audit(
         }
         for (id, slots) in &by_id {
             for (i, &a) in slots.iter().enumerate() {
-                for &b in &slots[i + 1..] {
-                    if same_point(&lpis[a].1, &lpis[b].1) == Some(false) {
+                let Some(la) = lpis.get(a) else {
+                    continue;
+                };
+                for &b in slots.get(i + 1..).unwrap_or(&[]) {
+                    let Some(lb) = lpis.get(b) else {
+                        continue;
+                    };
+                    if same_point(&la.1, &lb.1) == Some(false) {
                         wrong_merges += 1;
-                        if dist(lpis[a].2, lpis[b].2) <= 1.0e-9 {
+                        const ROUNDING_LEVEL_GAP: f64 = 1.0e-9; // H-3: census diagnostic rounding-level threshold
+                        if dist(la.2, lb.2) <= ROUNDING_LEVEL_GAP {
                             wrong_rounding += 1;
                         }
                         if wrong_examples.len() < 6 {
-                            wrong_examples
-                                .push(format!("{id:#x}:{:.3e}", dist(lpis[a].2, lpis[b].2)));
+                            wrong_examples.push(format!("{id:#x}:{:.3e}", dist(la.2, lb.2)));
                         }
                     }
                 }
@@ -3838,10 +4160,13 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             while arc.ids.len() > 2
                 && arc.canonical.len() == arc.ids.len()
                 && arc.points.len() == arc.ids.len()
-                && is_arc_point(arc.ids[arc.ids.len() - 2])
-                && near(
-                    arc.canonical[arc.ids.len() - 1],
-                    arc.canonical[arc.ids.len() - 2],
+                && arc
+                    .ids
+                    .get(arc.ids.len() - 2)
+                    .is_some_and(|&id| is_arc_point(id))
+                && matches!(
+                    (arc.canonical.last(), arc.canonical.get(arc.ids.len() - 2)),
+                    (Some(&c_last), Some(&c_prev)) if near(c_last, c_prev)
                 )
             {
                 let index = arc.ids.len() - 2;
@@ -3894,15 +4219,18 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
         .collect();
     swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0));
     let mut pairs: Vec<(usize, usize)> = Vec::new();
-    for i in 0..swept.len() {
-        let (ti, idx_i) = swept[i];
-        let (id_i, pi) = points[idx_i];
+    for (i, &(ti, idx_i)) in swept.iter().enumerate() {
+        let Some(&(id_i, pi)) = points.get(idx_i) else {
+            continue;
+        };
         let limit = ti + sweep_tol;
-        for &(tj, idx_j) in &swept[i + 1..] {
+        for &(tj, idx_j) in swept.get(i + 1..).unwrap_or(&[]) {
             if tj > limit {
                 break;
             }
-            let (id_j, pj) = points[idx_j];
+            let Some(&(id_j, pj)) = points.get(idx_j) else {
+                continue;
+            };
             if id_i == id_j {
                 continue;
             }
@@ -3932,43 +4260,63 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             coincidence::find(&mut parent, index),
         );
         if a != b {
-            parent[b] = a;
-            cluster_box[a] = merge_point_boxes(cluster_box[a], cluster_box[b]);
+            if let Some(slot) = parent.get_mut(b) {
+                *slot = a;
+            }
+            if let (Some(&ba), Some(&bb)) = (cluster_box.get(a), cluster_box.get(b)) {
+                if let Some(slot) = cluster_box.get_mut(a) {
+                    *slot = merge_point_boxes(ba, bb);
+                }
+            }
         }
     }
     for (index, other_index) in pairs {
-        let ((id, model), (other, other_model)) = (&points[index], &points[other_index]);
+        let (Some(&(id, model)), Some(&(other, other_model))) =
+            (points.get(index), points.get(other_index))
+        else {
+            continue;
+        };
         if other == id {
             continue;
         }
-        let gap = dist3(*model, *other_model);
-        let pair_limit = incidence::exact_at(&[*model, *other_model]);
+        let gap = dist3(model, other_model);
+        let pair_limit = incidence::exact_at(&[model, other_model]);
         if gap <= pair_limit {
             let (a, b) = (
                 coincidence::find(&mut parent, index),
                 coincidence::find(&mut parent, other_index),
             );
             if a != b {
-                let merged = merge_point_boxes(cluster_box[a], cluster_box[b]);
+                let (Some(&ba), Some(&bb), Some(&(id_a, _)), Some(&(id_b, _))) = (
+                    cluster_box.get(a),
+                    cluster_box.get(b),
+                    points.get(a),
+                    points.get(b),
+                ) else {
+                    continue;
+                };
+                let merged = merge_point_boxes(ba, bb);
                 let max_diag = 2.0 * incidence::exact_at(&[merged.0, merged.1]);
                 if point_box_diag(merged) > max_diag {
                     witness::event("cover", "arc_point_weld_chain_refused"); // @witness(cover.arc_point_weld_chain_refused)
                     continue;
                 }
-                let (keep, drop) = if points[a].0 <= points[b].0 {
-                    (a, b)
-                } else {
-                    (b, a)
-                };
-                parent[drop] = keep;
-                cluster_box[keep] = merged;
+                let (keep, drop) = if id_a <= id_b { (a, b) } else { (b, a) };
+                if let Some(slot) = parent.get_mut(drop) {
+                    *slot = keep;
+                }
+                if let Some(slot) = cluster_box.get_mut(keep) {
+                    *slot = merged;
+                }
             }
         }
     }
     let mut target: rustc_hash::FxHashMap<u64, (u64, [f64; 3])> = rustc_hash::FxHashMap::default();
-    for index in 0..points.len() {
+    for (index, &(id, _)) in points.iter().enumerate() {
         let keep = coincidence::find(&mut parent, index);
-        let (id, keep_point) = (points[index].0, points[keep]);
+        let Some(&keep_point) = points.get(keep) else {
+            continue;
+        };
         if keep_point.0 != id {
             target.insert(id, keep_point);
         }
@@ -4003,7 +4351,7 @@ pub(super) fn weld_coincident_arc_points(out: &mut BTreeMap<(usize, u32), Vec<Fa
             // Welding can collapse two adjacent stations into one identity.
             let mut k = 1;
             while k < arc.ids.len() {
-                if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
+                if arc.ids.len() > 2 && arc.ids.get(k) == arc.ids.get(k - 1) {
                     arc.ids.remove(k);
                     if k < arc.points.len() {
                         arc.points.remove(k);
@@ -4979,7 +5327,7 @@ fn collect_same_pair_crossings(
                     let best = hits1
                         .iter()
                         .enumerate()
-                        .filter(|&(idx, _)| !used1[idx])
+                        .filter(|&(idx, _)| used1.get(idx).is_some_and(|&used| !used))
                         .filter_map(|(idx, h1)| {
                             let pi1_raw = h1.sa as f64 + h1.ta;
                             let pj1_raw = h1.sb as f64 + h1.tb;
@@ -5011,7 +5359,9 @@ fn collect_same_pair_crossings(
                     let Some((idx1, _, pi1, pj1, h1)) = best else {
                         continue;
                     };
-                    used1[idx1] = true;
+                    if let Some(slot) = used1.get_mut(idx1) {
+                        *slot = true;
+                    }
                     let mut uv0 = h0.uv;
                     let mut uv1 = h1.uv;
                     let mut model = [
@@ -5202,22 +5552,27 @@ fn collect_arc_crossings(
                     if use_sweep {
                         let hi = b_sweep.partition_point(|e| e.0 <= px1);
                         b_hits.clear();
-                        for j in (0..hi).rev() {
-                            let (_, qx1, pmax, idx) = b_sweep[j];
+                        for &(_, qx1, pmax, idx) in
+                            b_sweep.get(..hi).unwrap_or_default().iter().rev()
+                        {
                             if pmax < px0 {
                                 break;
                             }
                             if qx1 < px0 {
                                 continue;
                             }
-                            let (_, qy0, _, qy1, _, _, _) = b_segs[idx];
+                            let Some(&(_, qy0, _, qy1, _, _, _)) = b_segs.get(idx) else {
+                                continue;
+                            };
                             if py0 <= qy1 && qy0 <= py1 {
                                 b_hits.push(idx);
                             }
                         }
                         b_hits.sort_unstable();
                         for &idx in &b_hits {
-                            let (_, _, _, _, b, q0, q1) = b_segs[idx];
+                            let Some(&(_, _, _, _, b, q0, q1)) = b_segs.get(idx) else {
+                                continue;
+                            };
                             let Some((t, u)) = segment_crossing(p0, p1, q0, q1) else {
                                 continue;
                             };
@@ -5316,8 +5671,7 @@ pub(super) fn dedup_face_arc(arc: FaceArc) -> FaceArc {
     let mut ids: Vec<u64> = Vec::with_capacity(arc.ids.len());
     let mut canonical: Vec<[f64; 3]> = Vec::with_capacity(arc.canonical.len());
     let ordered = arc.ids.len() == arc.points.len() && arc.canonical.len() == arc.points.len();
-    for index in 0..arc.points.len() {
-        let point = arc.points[index];
+    for (index, &point) in arc.points.iter().enumerate() {
         let duplicate = points.last().is_some_and(|last| {
             (last[0] - point[0]).abs() <= POINT_TOL && (last[1] - point[1]).abs() <= POINT_TOL
         });
@@ -5347,7 +5701,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn drop_coincident_runs_keeps_partner_copies_consistent_and_symmetric() {
+    fn drop_coincident_runs_keeps_partner_copies_consistent_and_symmetric() -> Result<(), String> {
         let (f0, f1, f2) = ((0usize, 3u32), (1usize, 3u32), (2usize, 2u32));
         let (s0, s1) = (shared_seed_identity(8), shared_seed_identity(20));
         let a_mid = shared_arc_identity(62, 1);
@@ -5386,24 +5740,26 @@ mod tests {
         out.insert(f2, vec![arc_20]);
         drop_coincident_runs_with(&mut out, &BTreeSet::new());
 
+        let f0_arcs = out.get(&f0).ok_or("missing f0 arcs")?;
+        let f1_arcs = out.get(&f1).ok_or("missing f1 arcs")?;
+        let f2_arcs = out.get(&f2).ok_or("missing f2 arcs")?;
         assert_eq!(
-            out[&f0].len(),
+            f0_arcs.len(),
             1,
             "coincident partner runs synchronize and collapse to one arc on f0"
         );
-        assert_eq!(out[&f0][0].ids, out[&f1][0].ids);
-        assert_eq!(out[&f0][0].ids, out[&f2][0].ids);
-        let mid_id = out[&f0][0].ids[1];
+        let a0 = f0_arcs.first().ok_or("missing f0[0]")?;
+        let a1 = f1_arcs.first().ok_or("missing f1[0]")?;
+        let a2 = f2_arcs.first().ok_or("missing f2[0]")?;
+        assert_eq!(a0.ids, a1.ids);
+        assert_eq!(a0.ids, a2.ids);
+        let mid_id = *a0.ids.get(1).ok_or("missing a0.ids[1]")?;
         assert!(
-            out[&f0][0]
-                .also
-                .contains(&((s0.min(mid_id), s0.max(mid_id)), 2)),
+            a0.also.contains(&((s0.min(mid_id), s0.max(mid_id)), 2)),
             "kept arc on f0 carries partner leaf 2"
         );
         assert!(
-            out[&f0][0]
-                .also
-                .contains(&((mid_id.min(s1), mid_id.max(s1)), 2)),
+            a0.also.contains(&((mid_id.min(s1), mid_id.max(s1)), 2)),
             "kept arc on f0 carries partner leaf 2 on second segment"
         );
 
@@ -5439,16 +5795,19 @@ mod tests {
         reversed.insert((9usize, 0u32), vec![rev_b, rev_a]);
         drop_coincident_runs_with(&mut reversed, &BTreeSet::new());
 
-        assert_eq!(forward[&(9, 0)].len(), 1);
-        assert_eq!(reversed[&(9, 0)].len(), 1);
+        let fwd_arcs = forward.get(&(9, 0)).ok_or("missing forward (9,0)")?;
+        let rev_arcs = reversed.get(&(9, 0)).ok_or("missing reversed (9,0)")?;
+        assert_eq!(fwd_arcs.len(), 1);
+        assert_eq!(rev_arcs.len(), 1);
         assert_eq!(
-            forward[&(9, 0)][0].canonical.len(),
-            reversed[&(9, 0)][0].canonical.len()
+            fwd_arcs.first().ok_or("fwd[0]")?.canonical.len(),
+            rev_arcs.first().ok_or("rev[0]")?.canonical.len()
         );
+        Ok(())
     }
 
     #[test]
-    fn weld_coincident_arc_points_preserves_thin_wall_and_welds_exact() {
+    fn weld_coincident_arc_points_preserves_thin_wall_and_welds_exact() -> Result<(), String> {
         let a = shared_arc_identity(1, 1);
         let b_far = shared_arc_identity(2, 1);
         let b_exact = shared_arc_identity(3, 1);
@@ -5470,13 +5829,22 @@ mod tests {
             ],
         );
         weld_coincident_arc_points(&mut out);
-        assert_eq!(out[&(0, 1)][0].ids[1], a);
-        assert_eq!(out[&(0, 1)][1].ids[1], b_far);
-        assert_eq!(out[&(0, 1)][2].ids[1], a);
+        let arcs = out.get(&(0, 1)).ok_or("missing (0, 1) arcs")?;
+        assert_eq!(
+            arcs.first().and_then(|arc| arc.ids.get(1)).copied(),
+            Some(a)
+        );
+        assert_eq!(
+            arcs.get(1).and_then(|arc| arc.ids.get(1)).copied(),
+            Some(b_far)
+        );
+        assert_eq!(arcs.get(2).and_then(|arc| arc.ids.get(1)).copied(), Some(a));
+        Ok(())
     }
 
     #[test]
-    fn drop_coincident_runs_k_way_junction_synchronizes_all_partners_and_is_rev_invariant() {
+    fn drop_coincident_runs_k_way_junction_synchronizes_all_partners_and_is_rev_invariant(
+    ) -> Result<(), String> {
         let (s0, s1) = (shared_seed_identity(1), shared_seed_identity(2));
         let build = |rev: bool| -> BTreeMap<(usize, u32), Vec<FaceArc>> {
             let mut out: BTreeMap<(usize, u32), Vec<FaceArc>> = BTreeMap::new();
@@ -5486,11 +5854,10 @@ mod tests {
                 [(0, 0), (1, 0), (2, 0), (3, 0)]
             };
             let mut ord = 10usize;
-            for i in 0..4usize {
-                for j in i + 1..4usize {
+            for (i, &fi) in faces.iter().enumerate() {
+                for (offset, &fj) in faces.iter().skip(i + 1).enumerate() {
+                    let j = i + 1 + offset;
                     ord += 1;
-                    let fi = faces[i];
-                    let fj = faces[j];
                     let mut ids = vec![s0];
                     let mut canon = vec![[0.0, 0.0, 0.0]];
                     let mut pts = vec![[0.2, 0.0]];
@@ -5549,28 +5916,34 @@ mod tests {
             leaves.len()
         };
 
-        let expected_ids = fwd[&(0, 0)][0].ids.clone();
+        let expected_ids = fwd
+            .get(&(0, 0))
+            .and_then(|v| v.first())
+            .ok_or("missing fwd (0,0)[0]")?
+            .ids
+            .clone();
         assert!(expected_ids.len() >= 3);
         for leaf in 0..4usize {
-            assert_eq!(fwd[&(leaf, 0)].len(), 1);
-            assert_eq!(rev[&(leaf, 0)].len(), 1);
-            assert_eq!(fwd[&(leaf, 0)][0].ids, expected_ids);
-            assert_eq!(
-                fwd[&(leaf, 0)][0].canonical.len(),
-                rev[&(leaf, 0)][0].canonical.len()
-            );
-            for w in expected_ids.windows(2) {
-                assert_eq!(pair_crossing_count(&fwd[&(leaf, 0)][0], (w[0], w[1])), 3);
-                let rev_ids = &rev[&(leaf, 0)][0].ids;
-                for rw in rev_ids.windows(2) {
-                    assert_eq!(pair_crossing_count(&rev[&(leaf, 0)][0], (rw[0], rw[1])), 3);
+            let fwd_leaf = fwd.get(&(leaf, 0)).ok_or("missing fwd leaf")?;
+            let rev_leaf = rev.get(&(leaf, 0)).ok_or("missing rev leaf")?;
+            assert_eq!(fwd_leaf.len(), 1);
+            assert_eq!(rev_leaf.len(), 1);
+            let fwd_arc = fwd_leaf.first().ok_or("missing fwd_leaf[0]")?;
+            let rev_arc = rev_leaf.first().ok_or("missing rev_leaf[0]")?;
+            assert_eq!(fwd_arc.ids, expected_ids);
+            assert_eq!(fwd_arc.canonical.len(), rev_arc.canonical.len());
+            for (w0, w1) in adj_pairs(&expected_ids) {
+                assert_eq!(pair_crossing_count(fwd_arc, (w0, w1)), 3);
+                for (rw0, rw1) in adj_pairs(&rev_arc.ids) {
+                    assert_eq!(pair_crossing_count(rev_arc, (rw0, rw1)), 3);
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn unify_coincident_shared_points_bounds_transitive_chain_diameter() {
+    fn unify_coincident_shared_points_bounds_transitive_chain_diameter() -> Result<(), String> {
         let base = [10.0_f64, 0.0, 0.0];
         let step = 0.75 * incidence::exact_at(&[base]);
         let pts = [
@@ -5592,16 +5965,19 @@ mod tests {
         unify_coincident_shared_points(&rustc_hash::FxHashSet::default(), &mut out);
         // s0..s2 spans 1.5*exact_at (<= 2.0*exact_at) and unifies; s3 pushes span
         // to 2.25*exact_at (> 2.0*exact_at) and must stay distinct from s0.
-        assert_eq!(out[&(0, 0)][1].ids[0], ids[0]);
+        let arcs = out.get(&(0, 0)).ok_or("missing (0,0) arcs")?;
+        let id0 = ids.first().copied();
+        assert_eq!(arcs.get(1).and_then(|a| a.ids.first()).copied(), id0);
         assert_ne!(
-            out[&(0, 0)][3].ids[0],
-            ids[0],
+            arcs.get(3).and_then(|a| a.ids.first()).copied(),
+            id0,
             "transitive chain must not weld endpoints separated by > 2 * exact_at"
         );
+        Ok(())
     }
 
     #[test]
-    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct() {
+    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct() -> Result<(), String> {
         let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
         let (s0, s1) = (shared_seed_identity(1), shared_seed_identity(2));
         let a_mid = shared_arc_identity(11, 1);
@@ -5642,19 +6018,32 @@ mod tests {
         out.insert(f2, vec![arc_20]);
         drop_coincident_runs_with(&mut out, &BTreeSet::new());
 
+        let f0_arcs = out.get(&f0).ok_or("missing f0")?;
+        let f2_arcs = out.get(&f2).ok_or("missing f2")?;
         assert_eq!(
-            out[&f0].len(),
+            f0_arcs.len(),
             2,
             "micrometre-separated split2 arcs exceed exact_at and must remain distinct"
         );
-        assert_eq!(out[&f0][0].ids, vec![s0, a_mid, s1]);
-        assert_eq!(out[&f0][1].ids, vec![s0, b_mid, s1]);
-        assert_eq!(out[&f2][0].ids, vec![s0, b_mid, s1]);
+        assert_eq!(
+            f0_arcs.first().map(|a| a.ids.as_slice()),
+            Some([s0, a_mid, s1].as_slice())
+        );
+        assert_eq!(
+            f0_arcs.get(1).map(|a| a.ids.as_slice()),
+            Some([s0, b_mid, s1].as_slice())
+        );
+        assert_eq!(
+            f2_arcs.first().map(|a| a.ids.as_slice()),
+            Some([s0, b_mid, s1].as_slice())
+        );
+        Ok(())
     }
 
     #[test]
-    fn drop_coincident_runs_syncs_staggered_concurrent_arcs_within_exact_at() {
-        incidence::with_optional_model_extent(Some(7.2), || {
+    fn drop_coincident_runs_syncs_staggered_concurrent_arcs_within_exact_at() -> Result<(), String>
+    {
+        incidence::with_optional_model_extent(Some(7.2), || -> Result<(), String> {
             let (s_bot, s_top) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
             let lat_gap = 1.0e-15_f64; // H-3: exact coincident junction lateral residual
             let exact = incidence::exact_at(&[[0.0, 0.0, 0.0], [0.0, 0.0, 20.0]]);
@@ -5771,30 +6160,39 @@ mod tests {
             drop_coincident_runs_with(&mut fwd, &BTreeSet::new());
             drop_coincident_runs_with(&mut rev, &BTreeSet::new());
 
-            let expected_fwd = fwd[&(0, 0)][0].ids.clone();
+            let fwd0 = fwd.get(&(0, 0)).ok_or("missing fwd (0,0)")?;
+            let fwd1 = fwd.get(&(1, 0)).ok_or("missing fwd (1,0)")?;
+            let fwd2 = fwd.get(&(2, 0)).ok_or("missing fwd (2,0)")?;
+            let fwd0_0 = fwd0.first().ok_or("missing fwd0[0]")?;
+            let expected_fwd = fwd0_0.ids.clone();
             assert_eq!(expected_fwd.len(), 4);
-            assert_eq!(fwd[&(0, 0)].len(), 1);
-            assert_eq!(fwd[&(1, 0)].len(), 1);
-            assert_eq!(fwd[&(2, 0)].len(), 1);
-            assert_eq!(fwd[&(1, 0)][0].ids, expected_fwd);
-            assert_eq!(fwd[&(2, 0)][0].ids, expected_fwd);
-            for w in expected_fwd.windows(2) {
-                let crossing = pair_crossing_leaves(&fwd[&(0, 0)][0], (w[0], w[1]));
+            assert_eq!(fwd0.len(), 1);
+            assert_eq!(fwd1.len(), 1);
+            assert_eq!(fwd2.len(), 1);
+            assert_eq!(fwd1.first().map(|a| &a.ids), Some(&expected_fwd));
+            assert_eq!(fwd2.first().map(|a| &a.ids), Some(&expected_fwd));
+            for (w0, w1) in adj_pairs(&expected_fwd) {
+                let crossing = pair_crossing_leaves(fwd0_0, (w0, w1));
                 assert!(crossing.contains(&1));
                 assert!(crossing.contains(&2));
             }
-            assert_eq!(rev[&(2, 0)].len(), 1);
-            assert_eq!(rev[&(1, 0)].len(), 1);
-            assert_eq!(rev[&(0, 0)].len(), 1);
-            assert_eq!(rev[&(0, 0)][0].ids.len(), 4);
-            assert_eq!(rev[&(1, 0)][0].ids, rev[&(2, 0)][0].ids);
-            assert_eq!(rev[&(0, 0)][0].ids, rev[&(2, 0)][0].ids);
-        });
+            let rev2 = rev.get(&(2, 0)).ok_or("missing rev (2,0)")?;
+            let rev1 = rev.get(&(1, 0)).ok_or("missing rev (1,0)")?;
+            let rev0 = rev.get(&(0, 0)).ok_or("missing rev (0,0)")?;
+            assert_eq!(rev2.len(), 1);
+            assert_eq!(rev1.len(), 1);
+            assert_eq!(rev0.len(), 1);
+            assert_eq!(rev0.first().map(|a| a.ids.len()), Some(4));
+            assert_eq!(rev1.first().map(|a| &a.ids), rev2.first().map(|a| &a.ids));
+            assert_eq!(rev0.first().map(|a| &a.ids), rev2.first().map(|a| &a.ids));
+            Ok(())
+        })
     }
 
     #[test]
-    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct_under_model_extent() {
-        incidence::with_optional_model_extent(Some(7.2), || {
+    fn drop_coincident_runs_keeps_micrometre_split2_arcs_distinct_under_model_extent(
+    ) -> Result<(), String> {
+        incidence::with_optional_model_extent(Some(7.2), || -> Result<(), String> {
             let (f0, f1, f2) = ((0usize, 0u32), (1usize, 0u32), (2usize, 0u32));
             let (s0, s1) = (shared_seed_identity(0xde), shared_seed_identity(0xdf));
             let (a1, a2) = (shared_arc_identity(11, 1), shared_arc_identity(11, 2));
@@ -5850,20 +6248,34 @@ mod tests {
             out.insert(f2, vec![arc_20]);
             drop_coincident_runs_with(&mut out, &BTreeSet::new());
 
-            assert_eq!(out[&f0].len(), 2);
-            assert_eq!(out[&f0][0].ids, vec![s0, a1, a2, s1]);
-            assert_eq!(out[&f0][1].ids, vec![s0, b1, b2, s1]);
-            assert_eq!(out[&f2][0].ids, vec![s0, b1, b2, s1]);
-        });
+            let f0_arcs = out.get(&f0).ok_or("missing f0")?;
+            let f2_arcs = out.get(&f2).ok_or("missing f2")?;
+            assert_eq!(f0_arcs.len(), 2);
+            assert_eq!(
+                f0_arcs.first().map(|a| a.ids.as_slice()),
+                Some([s0, a1, a2, s1].as_slice())
+            );
+            assert_eq!(
+                f0_arcs.get(1).map(|a| a.ids.as_slice()),
+                Some([s0, b1, b2, s1].as_slice())
+            );
+            assert_eq!(
+                f2_arcs.first().map(|a| a.ids.as_slice()),
+                Some([s0, b1, b2, s1].as_slice())
+            );
+            Ok(())
+        })
     }
 
-    fn thin_wall_cut_fixture() -> (
+    type ThinWallCutFixture = (
         BTreeMap<(usize, u32), Vec<FaceArc>>,
         BTreeMap<(usize, u32), SharedSurface>,
         [f64; 2],
         [f64; 2],
         [f64; 3],
-    ) {
+    );
+
+    fn thin_wall_cut_fixture() -> Result<ThinWallCutFixture, String> {
         use truck_base::cgmath64::Vector4;
         use truck_geometry::prelude::{
             BSplineSurface, KnotVec, NurbsSurface, SearchNearestParameter,
@@ -5915,16 +6327,18 @@ mod tests {
             ],
         )));
 
-        let sample_pair = |u_cut: f64, radius: f64, s_wall: &SharedSurface| {
+        let sample_pair = |u_cut: f64,
+                           radius: f64,
+                           s_wall: &SharedSurface|
+         -> Result<([f64; 2], [f64; 2], [f64; 3]), String> {
             let p_edge = s_cut.subs(u_cut, 0.0);
             let x = (radius * radius - p_edge.y * p_edge.y).sqrt();
             let v_cut = x / 40.0;
             let p_cut = s_cut.subs(u_cut, v_cut);
-            let Some((u_w, v_w)) = s_wall.search_nearest_parameter(p_cut, Some((0.5, 0.5)), 30)
-            else {
-                panic!("expected projection onto concentric wall");
-            };
-            ([u_cut, v_cut], [u_w, v_w], [p_cut.x, p_cut.y, p_cut.z])
+            let (u_w, v_w) = s_wall
+                .search_nearest_parameter(p_cut, Some((0.5, 0.5)), 30)
+                .ok_or_else(|| "expected projection onto concentric wall".to_string())?;
+            Ok(([u_cut, v_cut], [u_w, v_w], [p_cut.x, p_cut.y, p_cut.z]))
         };
 
         let (f_in, f_out, f_cut) = ((0usize, 0u32), (0usize, 1u32), (1usize, 0u32));
@@ -5934,7 +6348,7 @@ mod tests {
         let mut cut_in_can = Vec::new();
         let mut wall_in_pts = Vec::new();
         for &u in &in_u {
-            let (uc, uw, m) = sample_pair(u, r_in, &s_in);
+            let (uc, uw, m) = sample_pair(u, r_in, &s_in)?;
             cut_in_pts.push(uc);
             cut_in_can.push(m);
             wall_in_pts.push(uw);
@@ -5943,13 +6357,13 @@ mod tests {
         let mut cut_out_can = Vec::new();
         let mut wall_out_pts = Vec::new();
         for &u in &out_u {
-            let (uc, uw, m) = sample_pair(u, r_out, &s_out);
+            let (uc, uw, m) = sample_pair(u, r_out, &s_out)?;
             cut_out_pts.push(uc);
             cut_out_can.push(m);
             wall_out_pts.push(uw);
         }
-        let (sib_end_uv, _, sib_end_model) = sample_pair(0.1_f64, r_out, &s_out);
-        let out_seed_uv = cut_out_pts[0];
+        let (sib_end_uv, _, sib_end_model) = sample_pair(0.1_f64, r_out, &s_out)?;
+        let out_seed_uv = *cut_out_pts.first().ok_or("missing cut_out_pts[0]")?;
 
         let in_ids = vec![
             shared_seed_identity(1),
@@ -6007,14 +6421,14 @@ mod tests {
         surfaces.insert(f_in, s_in);
         surfaces.insert(f_out, s_out);
         surfaces.insert(f_cut, s_cut);
-        (out, surfaces, out_seed_uv, sib_end_uv, sib_end_model)
+        Ok((out, surfaces, out_seed_uv, sib_end_uv, sib_end_model))
     }
 
     #[test]
-    fn weld_triple_points_resolves_parallel_thin_wall_chord_crossings() {
-        incidence::with_optional_model_extent(Some(70.0), || {
+    fn weld_triple_points_resolves_parallel_thin_wall_chord_crossings() -> Result<(), String> {
+        incidence::with_optional_model_extent(Some(70.0), || -> Result<(), String> {
             let f_cut = (1usize, 0u32);
-            let (mut out, surfaces, _, _, _) = thin_wall_cut_fixture();
+            let (mut out, surfaces, _, _, _) = thin_wall_cut_fixture()?;
 
             assert_eq!(
                 arc_crossings(&out).len(),
@@ -6024,35 +6438,54 @@ mod tests {
 
             weld_triple_points_with(&mut out, Some(&surfaces));
 
+            let cut_arcs = out.get(&f_cut).ok_or("missing f_cut arcs")?;
             assert!(
                 arc_crossings(&out).is_empty(),
                 "synchronized stations must eliminate spurious UV chord crossings: {:?}",
-                out[&f_cut]
+                cut_arcs
             );
             assert_eq!(subdivision::arc_copies_disagree(&out, 0).1, 0);
-            assert!(out[&f_cut][1].ids.iter().all(|&id| id < TRIPLE_POINT_BASE));
+            assert!(cut_arcs
+                .get(1)
+                .ok_or("missing f_cut[1]")?
+                .ids
+                .iter()
+                .all(|&id| id < TRIPLE_POINT_BASE));
             assert!(
-                out[&f_cut]
+                cut_arcs
                     .iter()
                     .flat_map(|arc| arc.ids.iter())
                     .all(|&id| identity_census::id_kind(id) != 2),
                 "parallel crossing stations must keep interior arc kind, not spike tip kind 2"
             );
-        });
+            Ok(())
+        })
     }
 
     #[test]
-    fn unify_face_placements_includes_parallel_crossing_synchronized_arcs() {
-        incidence::with_optional_model_extent(Some(70.0), || {
+    fn unify_face_placements_includes_parallel_crossing_synchronized_arcs() -> Result<(), String> {
+        incidence::with_optional_model_extent(Some(70.0), || -> Result<(), String> {
             let (f_out, f_cut) = ((0usize, 1u32), (1usize, 0u32));
             let (mut out, surfaces, exact_seed_uv, sib_end_uv, sib_end_model) =
-                thin_wall_cut_fixture();
-            let exact_seed_model = out[&f_cut][1].canonical[0];
-            let seed_shared = out[&f_cut][1].ids[0];
+                thin_wall_cut_fixture()?;
+            let exact_seed_model = out
+                .get(&f_cut)
+                .and_then(|v| v.get(1))
+                .and_then(|a| a.canonical.first())
+                .copied()
+                .ok_or("missing f_cut[1].canonical[0]")?;
+            let seed_shared = out
+                .get(&f_cut)
+                .and_then(|v| v.get(1))
+                .and_then(|a| a.ids.first())
+                .copied()
+                .ok_or("missing f_cut[1].ids[0]")?;
             const SEED_UV_JITTER: f64 = 1.0e-13; // H-3: dimensionless sub-same_point UV placement difference
             assert!(out.get(&f_cut).is_some_and(|v| v.len() > 1));
             if let Some(arcs) = out.get_mut(&f_cut) {
-                arcs[1].points[0][0] += SEED_UV_JITTER;
+                if let Some(pt0) = arcs.get_mut(1).and_then(|a| a.points.first_mut()) {
+                    pt0[0] += SEED_UV_JITTER;
+                }
                 arcs.push(FaceArc {
                     points: vec![exact_seed_uv, sib_end_uv],
                     ids: vec![seed_shared, shared_seed_identity(5)],
@@ -6065,15 +6498,20 @@ mod tests {
 
             weld_triple_points_with(&mut out, Some(&surfaces));
             assert!(
-                out[&f_cut][1].ids.len() > 2,
+                out.get(&f_cut)
+                    .and_then(|v| v.get(1))
+                    .is_some_and(|a| a.ids.len() > 2),
                 "expected synchronized parallel-crossing stations on cut_out arc"
             );
 
             unify_face_placements(&surfaces, &mut out);
+            let cut_arcs = out.get(&f_cut).ok_or("missing f_cut arcs")?;
             assert_eq!(
-                out[&f_cut][1].points[0], out[&f_cut][2].points[0],
+                cut_arcs.get(1).and_then(|a| a.points.first()),
+                cut_arcs.get(2).and_then(|a| a.points.first()),
                 "synchronized arc must not be skipped by unify_face_placements"
             );
-        });
+            Ok(())
+        })
     }
 }
