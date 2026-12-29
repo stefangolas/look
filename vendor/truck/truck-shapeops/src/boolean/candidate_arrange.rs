@@ -42,6 +42,10 @@ fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
         .zip(slice.iter().copied().cycle().skip(1))
 }
 
+fn adj_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice.iter().copied().zip(slice.iter().copied().skip(1))
+}
+
 fn closed_triples_prev<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T, T)> + '_ {
     let prev = slice
         .last()
@@ -748,14 +752,11 @@ pub fn global_shell_solid_with_join(
     }
 
     // Compute source bounding box for conservative sheet extension.
-    let mut b_lo = [f64::INFINITY; 3];
-    let mut b_hi = [f64::NEG_INFINITY; 3];
+    let mut bbox = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
     for v in src_verts {
-        for k in 0..3 {
-            b_lo[k] = b_lo[k].min(v.point[k]);
-            b_hi[k] = b_hi[k].max(v.point[k]);
-        }
+        extend_aabb(&mut bbox, (v.point, v.point));
     }
+    let (b_lo, b_hi) = bbox;
     let diag = norm(sub(b_hi, b_lo)).max(1.0);
     let pad = thickness.abs() * 2.5 + 0.5 * diag;
 
@@ -1211,11 +1212,11 @@ fn clip_line_to_sheet(
         }
     }
     let mut out = Vec::new();
-    for w in uniq.windows(2) {
-        let tm = 0.5 * (w[0] + w[1]);
+    for (t0, t1) in adj_pairs(&uniq) {
+        let tm = 0.5 * (t0 + t1);
         let mid = [p0[0] + tm * d2[0], p0[1] + tm * d2[1]];
         if point_in_poly_2d_inclusive(mid, &poly, tol) {
-            out.push((w[0], w[1]));
+            out.push((t0, t1));
         }
     }
     out
@@ -1839,8 +1840,8 @@ pub mod curved {
 
         /// Adds an explicit UV curve polyline (e.g. an internal seam or spring rail).
         pub fn imprint_uv_polyline(&mut self, pts: &[[f64; 2]]) {
-            for seg in pts.windows(2) {
-                self.uv_imprints.push((seg[0], seg[1]));
+            for (a, b) in super::adj_pairs(pts) {
+                self.uv_imprints.push((a, b));
             }
         }
     }
@@ -2254,7 +2255,17 @@ mod tests {
                 let FaceCarrier::Plane { normal, .. } = f.carrier else {
                     continue;
                 };
-                let poly = f.outer.iter().map(|&vi| tbl.vertices()[vi].point).collect();
+                let poly = f
+                    .outer
+                    .iter()
+                    .map(|&vi| {
+                        tbl.vertices()
+                            .get(vi)
+                            .map(|v| v.point)
+                            .ok_or_else(|| format!("vertex {vi} out of range"))
+                    })
+                    .collect::<Result<Vec<_>, _>>()
+                    .must("face outer vertices");
                 sheets.push(
                     CandidateSheet::from_polygon(
                         SheetId(id),
