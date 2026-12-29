@@ -301,13 +301,15 @@ fn decide_one(
 type P3 = [f64; 3];
 
 /// The membership vote of a face sample lying on leaf `other`'s boundary:
+///
 /// - back to back with it: one step off the face to the outside of its own
-///     leaf (`seed_float::on_boundary_inside`) lands inside `other` (`Some(true)`);
+///   leaf (`seed_float::on_boundary_inside`) lands inside `other` (`Some(true)`);
 /// - same-facing coplanar whole face strictly contained in `other`'s boundary:
-///     outside probe is outside `other`, opposite (inward) probe is inside
-///     `other`, every corner of the planar convex face lies on `other`'s
-///     boundary, and no non-coplanar face of `other` cuts its interior; R4's
-///     coincident-face rule then selects the single lowest-index copy.
+///   outside probe is outside `other`, opposite (inward) probe is inside
+///   `other`, every corner of the planar convex face lies on `other`'s
+///   boundary, and no non-coplanar face of `other` cuts its interior; R4's
+///   coincident-face rule then selects the single lowest-index copy.
+///
 /// `None` when the sample is not on the boundary, the face is degenerate, or a
 /// probe is undecided.
 fn on_boundary_vote(

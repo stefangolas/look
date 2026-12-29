@@ -107,10 +107,10 @@ impl Carrier {
 
 /// The canonical sign of an axis direction.
 fn canonical_axis(d: P) -> P {
-    let k = (0..3)
-        .max_by(|a, b| d[*a].abs().total_cmp(&d[*b].abs()))
-        .unwrap_or(0);
-    if d[k] < 0.0 {
+    if d.into_iter()
+        .max_by(|a, b| a.abs().total_cmp(&b.abs()))
+        .is_some_and(|v| v < 0.0)
+    {
         scale(d, -1.0)
     } else {
         d
@@ -122,7 +122,7 @@ fn circle3(a: P, b: P, c: P) -> Option<(P, f64, P)> {
     let (ab, ac) = (sub(b, a), sub(c, a));
     let n = cross(ab, ac);
     let n2 = dot(n, n);
-    if !(n2 > 0.0) {
+    if n2.is_nan() || n2 <= 0.0 {
         return None;
     }
     // circumcentre: a + ((|ac|^2 (n x ab)) + (|ab|^2 (ac x n))) / (2 |n|^2)
@@ -152,17 +152,25 @@ pub(super) fn face_carrier(leaf: &LeafSolid, face: u32, extent: f64) -> Option<C
     }
     let band = SAME * extent;
     // every v-row is a collinear translate of row 0, weight for weight
-    let shift = sub(points[(cv - 1) * cu], points[0]);
+    let mut pt_rows = points.chunks_exact(cu);
+    let row0 = pt_rows.next()?;
+    let last_row = points.chunks_exact(cu).next_back()?;
+    let shift = sub(*last_row.first()?, *row0.first()?);
     let axis_unit = unit(shift)?;
     let wmax = weights.iter().fold(0.0f64, |m, w| m.max(w.abs()));
-    for j in 1..cv {
-        let row_shift = sub(points[j * cu], points[0]);
+    let mut wt_rows = weights.chunks_exact(cu);
+    let w_row0 = wt_rows.next()?;
+    const WEIGHT_REL_TOL: f64 = 1.0e-12; // H-3: dimensionless rational weight tolerance
+    for (row_pts, row_wts) in pt_rows.zip(wt_rows) {
+        let row_shift = sub(*row_pts.first()?, *row0.first()?);
         if norm(cross(row_shift, axis_unit)) > band {
             return None;
         }
-        for i in 0..cu {
-            if norm(sub(sub(points[j * cu + i], points[i]), row_shift)) > band
-                || (weights[j * cu + i] - weights[i]).abs() > 1.0e-12 * wmax
+        for ((&p_ij, &p_0i), (&w_ij, &w_0i)) in
+            row_pts.iter().zip(row0).zip(row_wts.iter().zip(w_row0))
+        {
+            if norm(sub(sub(p_ij, p_0i), row_shift)) > band
+                || (w_ij - w_0i).abs() > WEIGHT_REL_TOL * wmax
             {
                 return None;
             }
@@ -180,20 +188,22 @@ pub(super) fn face_carrier(leaf: &LeafSolid, face: u32, extent: f64) -> Option<C
         })
         .collect();
     let translational = || {
-        let profile: Vec<(P, f64)> = (0..cu)
-            .map(|i| {
-                (
-                    sub(points[i], scale(axis, dot(points[i], axis))),
-                    weights[i],
-                )
-            })
+        let profile: Vec<(P, f64)> = row0
+            .iter()
+            .zip(w_row0)
+            .map(|(&p, &w)| (sub(p, scale(axis, dot(p, axis))), w))
             .collect();
         Some(Carrier::Translational { axis, profile })
     };
-    let Some((centre, radius, normal)) = circle3(samples[0], samples[4], samples[8]) else {
+    let (Some(&s0), Some(&s4), Some(&s8)) = (samples.first(), samples.get(4), samples.get(8))
+    else {
         return translational();
     };
-    if !(radius > band)
+    let Some((centre, radius, normal)) = circle3(s0, s4, s8) else {
+        return translational();
+    };
+    if radius.is_nan()
+        || radius <= band
         || norm(cross(normal, axis)) > SAME
         || samples.iter().any(|q| {
             (norm(sub(*q, centre)) - radius).abs() > band || dot(sub(*q, centre), axis).abs() > band
@@ -488,8 +498,8 @@ pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, Fac
         let r = |x: f64| (x * 1.0e4).round() as i64;
         (r(axis[0]), r(axis[1]), r(axis[2]), kind, n)
     };
-    let mut buckets: BTreeMap<(i64, i64, i64, u8, usize), Vec<(Carrier, Vec<FaceKey>)>> =
-        BTreeMap::new();
+    type CarrierBucketMap = BTreeMap<(i64, i64, i64, u8, usize), Vec<(Carrier, Vec<FaceKey>)>>;
+    let mut buckets: CarrierBucketMap = BTreeMap::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face in 0..leaf.boundary().faces().len() as u32 {
             let Some(carrier) = face_carrier(leaf, face, extent) else {
@@ -506,7 +516,7 @@ pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, Fac
     let mut out = BTreeSet::new();
     for (_, faces) in &classes {
         for (i, a) in faces.iter().enumerate() {
-            for b in &faces[i + 1..] {
+            for b in faces.iter().skip(i + 1) {
                 if a.0 != b.0 {
                     out.insert(if a < b { (*a, *b) } else { (*b, *a) });
                 }
@@ -713,7 +723,8 @@ pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(
             s_min = s_min.min(s);
             s_max = s_max.max(s);
         }
-        if !all_on_rim || !(s_max - s_min > tol * 10.0) {
+        let span_s = s_max - s_min;
+        if !all_on_rim || span_s.is_nan() || span_s <= tol * 10.0 {
             continue;
         }
         let all_on_caps = verts.iter().all(|&v| {
@@ -748,8 +759,7 @@ pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(
         if min1 <= -0.9 * rc && max1 >= 0.9 * rc && min2 <= -0.9 * rc && max2 >= 0.9 * rc {
             // Confirm every face of this leaf is either a planar cap at
             // `s_min` / `s_max` or a cylindrical patch of the same cylinder.
-            let consistent = (0..faces.len() as u32).all(|fi| {
-                let lf = &faces[fi as usize];
+            let consistent = (0..faces.len() as u32).zip(faces).all(|(fi, lf)| {
                 let on_min_cap = lf.loop_().iter().all(|&vid| {
                     verts
                         .get(vid)
