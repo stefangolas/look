@@ -13,14 +13,7 @@ use truck_certified::formal::implicit::{orient3d, ImplicitPoint};
 
 type Edge = (usize, usize);
 type Uses = Vec<(usize, bool)>;
-
-fn root(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
-    }
-    i
-}
+pub(super) type SeparatedShells = (Vec<[f64; 3]>, Vec<Vec<Vec<usize>>>);
 
 /// Separates the shells of faces given as rings, the outer ring first, then
 /// its holes, at a proven line contact. A hole's edges are its face's edges
@@ -29,7 +22,7 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 pub(super) fn separate_faces(
     vertices: &[[f64; 3]],
     faces: &[Vec<&[usize]>],
-) -> Option<(Vec<[f64; 3]>, Vec<Vec<Vec<usize>>>)> {
+) -> Option<SeparatedShells> {
     if faces.is_empty()
         || faces.iter().any(|rings| {
             rings.is_empty()
@@ -64,17 +57,24 @@ pub(super) fn separate_faces(
     }
     let mut parent: Vec<_> = (0..faces.len()).collect();
     for list in uses.values().filter(|list| list.len() == 2) {
-        if list[0].0 == list[1].0 {
+        let [(f0, _), (f1, _)] = list.as_slice() else {
+            continue;
+        };
+        if f0 == f1 {
             return None;
         }
-        let (a, b) = (root(&mut parent, list[0].0), root(&mut parent, list[1].0));
-        parent[a.max(b)] = a.min(b);
+        super::coincidence::union(&mut parent, *f0, *f1);
     }
-    let owners: Vec<_> = (0..faces.len()).map(|i| root(&mut parent, i)).collect();
+    let owners: Vec<_> = (0..faces.len())
+        .map(|i| super::coincidence::find(&mut parent, i))
+        .collect();
     let mut component_vertices: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (face, rings) in faces.iter().enumerate() {
+        let Some(&owner) = owners.get(face) else {
+            return None;
+        };
         component_vertices
-            .entry(owners[face])
+            .entry(owner)
             .or_default()
             .extend(rings.iter().flat_map(|ring| ring.iter().copied()));
     }
@@ -85,26 +85,35 @@ pub(super) fn separate_faces(
     for (&edge, list) in uses.iter().filter(|(_, list)| list.len() > 2) {
         let mut pieces: BTreeMap<usize, Uses> = BTreeMap::new();
         for &(face, forward) in list {
-            pieces
-                .entry(owners[face])
-                .or_default()
-                .push((face, forward));
+            let Some(&owner) = owners.get(face) else {
+                return None;
+            };
+            pieces.entry(owner).or_default().push((face, forward));
         }
-        if pieces
-            .values()
-            .any(|list| list.len() != 2 || list[0].1 == list[1].1 || list[0].0 == list[1].0)
-        {
+        if pieces.values().any(|list| {
+            let [a, b] = list.as_slice() else {
+                return true;
+            };
+            a.1 == b.1 || a.0 == b.0
+        }) {
             return None;
         }
         let keys: Vec<_> = pieces.keys().copied().collect();
         for (i, &a) in keys.iter().enumerate() {
-            for &b in &keys[i + 1..] {
+            let Some(rest) = keys.get(i + 1..) else {
+                continue;
+            };
+            for &b in rest {
                 pairs.entry((a, b)).or_insert_with(|| {
-                    let candidates = pieces[&a]
-                        .iter()
-                        .chain(&pieces[&b])
+                    let candidates = pieces
+                        .get(&a)
+                        .into_iter()
+                        .flatten()
+                        .chain(pieces.get(&b).into_iter().flatten())
                         .flat_map(|(face, _)| {
-                            faces[*face].iter().flat_map(|ring| ring.iter().copied())
+                            faces.get(*face).into_iter().flat_map(|rings| {
+                                rings.iter().flat_map(|ring| ring.iter().copied())
+                            })
                         })
                         .filter(|v| *v != edge.0 && *v != edge.1)
                         .collect();
@@ -114,13 +123,10 @@ pub(super) fn separate_faces(
         }
     }
     for ((a, b), (edge, candidates)) in &pairs {
-        if !line_separated(
-            vertices,
-            *edge,
-            candidates,
-            &component_vertices[a],
-            &component_vertices[b],
-        ) {
+        let (Some(va), Some(vb)) = (component_vertices.get(a), component_vertices.get(b)) else {
+            return None;
+        };
+        if !line_separated(vertices, *edge, candidates, va, vb) {
             return None;
         }
     }
@@ -128,13 +134,19 @@ pub(super) fn separate_faces(
     let mut points = Vec::new();
     let mut out = Vec::with_capacity(faces.len());
     for (face, rings) in faces.iter().enumerate() {
+        let Some(&owner) = owners.get(face) else {
+            return None;
+        };
         let mut new_rings = Vec::with_capacity(rings.len());
         for old in rings {
             let mut new = Vec::with_capacity(old.len());
             for &vertex in *old {
-                let index = *indices.entry((owners[face], vertex)).or_insert_with(|| {
+                let Some(&pt) = vertices.get(vertex) else {
+                    return None;
+                };
+                let index = *indices.entry((owner, vertex)).or_insert_with(|| {
                     let index = points.len();
-                    points.push(vertices[vertex]);
+                    points.push(pt);
                     index
                 });
                 new.push(index);
