@@ -710,7 +710,8 @@ pub fn global_shell_solid_with_join(
     let pad = thickness.abs() * 2.5 + 0.5 * diag;
 
     // 1. Check for exact critical opposing-plane collision (2|t| == gap):
-    let mut off_planes: Vec<([f64; 3], [f64; 3], ([f64; 3], [f64; 3]))> = Vec::new();
+    type PlaneBounds = ([f64; 3], [f64; 3], ([f64; 3], [f64; 3]));
+    let mut off_planes: Vec<PlaneBounds> = Vec::new();
     for f in src_faces {
         let FaceCarrier::Plane { origin, normal, .. } = f.carrier else {
             return Err(ArrangementError::InvalidInput(format!(
@@ -829,9 +830,10 @@ pub fn global_shell_solid_with_join(
                     .iter()
                     .filter_map(|&vi| src_verts.get(vi).map(|v| v.point))
                     .collect();
-                let n = match f.carrier {
-                    FaceCarrier::Plane { normal, .. } => normal,
-                    _ => newell_normal(&pts),
+                let n = if let FaceCarrier::Plane { normal, .. } = f.carrier {
+                    normal
+                } else {
+                    newell_normal(&pts)
                 };
                 tris.extend(ear_clip_polygon_3d(&pts, n));
             }
@@ -1062,9 +1064,10 @@ pub fn point_in_polyhedral_table(table: &ResultTable, p: [f64; 3]) -> CellMember
         if pts.len() < 3 {
             continue;
         }
-        let n = match f.carrier {
-            FaceCarrier::Plane { normal, .. } => normal,
-            _ => newell_normal(&pts),
+        let n = if let FaceCarrier::Plane { normal, .. } = f.carrier {
+            normal
+        } else {
+            newell_normal(&pts)
         };
         for [a, b, c] in ear_clip_polygon_3d(&pts, n) {
             if super::distance_oracle::point_triangle_distance(p, a, b, c) <= eps {
