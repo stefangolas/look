@@ -690,6 +690,10 @@ impl EdgeCurve {
             .is_none_or(|(lo, hi)| aabb_contains(p, lo, hi))
     }
 
+    fn primary_side(&self) -> Option<Side> {
+        self.sides.get(self.primary).copied()
+    }
+
     fn enclose_whole(&self) -> Option<([f64; 3], [f64; 3])> {
         if self.straight && self.surface.is_planar() {
             let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
