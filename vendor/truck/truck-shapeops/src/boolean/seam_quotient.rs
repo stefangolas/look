@@ -41,6 +41,22 @@ use super::nary::{
 };
 use super::nassemble::homology_passes;
 
+type UvSample = ([f64; 3], [f64; 2]);
+type UvSampleMap = FxHashMap<(usize, u32), Vec<UvSample>>;
+type MergedFace = (LeafFaceInput, FaceProvenance);
+
+struct AttachedUv {
+    outer: Vec<[f64; 2]>,
+    holes: Vec<Vec<[f64; 2]>>,
+}
+
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
 /// Runs the Certified Seam Quotient transaction over an assembled boundary.
 ///
 /// Returns `Some((new_boundary, new_provenance))` when one or more smooth
@@ -71,15 +87,18 @@ pub(crate) fn apply_seam_quotient(
         let Some(src_face) = src_leaf.boundary().faces().get(prov.source_face() as usize) else {
             continue;
         };
-        if let (Some(cid), Some(dom)) = (src_face.carrier_id(), src_face.span_uv_domain()) {
+        if let (Some(cid), Some(dom), Some(face)) = (
+            src_face.carrier_id(),
+            src_face.span_uv_domain(),
+            boundary.faces().get(fi),
+        ) {
             groups
                 .entry((prov.source_leaf(), cid, flip))
                 .or_default()
                 .push(fi);
             if matches!(dom, CarrierProjection::SpanUv { .. })
-                && boundary.faces()[fi].outer_uv().is_empty()
-                && (boundary.faces()[fi].outer_loop().len() > 4
-                    || !boundary.faces()[fi].holes().is_empty())
+                && face.outer_uv().is_empty()
+                && (face.outer_loop().len() > 4 || !face.holes().is_empty())
             {
                 needs_uv_attach.push(fi);
             }
@@ -90,7 +109,7 @@ pub(crate) fn apply_seam_quotient(
     }
 
     // Index recorded R3 fragment UVs per `(source_leaf, source_face)` when available.
-    let mut uv_samples: FxHashMap<(usize, u32), Vec<([f64; 3], [f64; 2])>> = FxHashMap::default();
+    let mut uv_samples: UvSampleMap = FxHashMap::default();
     if let Some((frags, sel)) = fragments {
         for (frag_idx, _) in sel.kept() {
             let Some(geom) = frags.get(frag_idx).and_then(|f| f.geometry()) else {
@@ -115,10 +134,11 @@ pub(crate) fn apply_seam_quotient(
         let mut seen: FxHashSet<usize> = FxHashSet::default();
         for lp in face.all_loops() {
             for &v in lp {
-                if seen.insert(v) {
-                    if let Some(slot) = global_vertex_face_count.get_mut(v) {
-                        *slot += 1;
-                    }
+                if !seen.insert(v) {
+                    continue;
+                }
+                if let Some(slot) = global_vertex_face_count.get_mut(v) {
+                    *slot += 1;
                 }
             }
         }
@@ -151,10 +171,12 @@ pub(crate) fn apply_seam_quotient(
         // Map directed half-edge `(a, b)` -> owning assembled face index `fi`.
         let mut dir_owner: FxHashMap<(usize, usize), usize> = FxHashMap::default();
         for &fi in &group_faces {
-            for lp in faces[fi].all_loops() {
-                let n = lp.len();
-                for k in 0..n {
-                    dir_owner.insert((lp[k], lp[(k + 1) % n]), fi);
+            let Some(face) = faces.get(fi) else {
+                continue;
+            };
+            for lp in face.all_loops() {
+                for (a, b) in closed_pairs(lp) {
+                    dir_owner.insert((a, b), fi);
                 }
             }
         }
@@ -176,10 +198,10 @@ pub(crate) fn apply_seam_quotient(
             }
             // Precondition 2: distinct computational spans OR a DCEL hole-cut bridge
             // (`CellSegmentSource::Cut`) inside one carrier face, never a Trace edge.
-            if provenance[fi].source_face() == provenance[fj].source_face()
-                && !cut_edges.contains(&(a, b))
-            {
-                continue;
+            if let (Some(pi), Some(pj)) = (provenance.get(fi), provenance.get(fj)) {
+                if pi.source_face() == pj.source_face() && !cut_edges.contains(&(a, b)) {
+                    continue;
+                }
             }
             if trace_edges.contains(&(a, b)) {
                 continue;
@@ -248,9 +270,13 @@ pub(crate) fn apply_seam_quotient(
                 },
             ) {
                 for &fi in &cluster {
-                    replaced[fi] = true;
+                    if let Some(slot) = replaced.get_mut(fi) {
+                        *slot = true;
+                    }
                 }
-                let anchor = cluster[0];
+                let Some(&anchor) = cluster.first() else {
+                    continue;
+                };
                 for (input, prov) in emitted {
                     merged_outputs.push((anchor, input, prov));
                 }
@@ -262,13 +288,14 @@ pub(crate) fn apply_seam_quotient(
     // Attach flat 2D carrier UV polygons to unmerged native multi-span curved
     // faces (`SpanUv`) so `triangulate_leaf_face` runs certified 2D `spade` CDT
     // instead of 3D Newell-plane projection (which folds curved C-shaped strips).
-    let mut attached_uvs: FxHashMap<usize, (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>)> =
-        FxHashMap::default();
+    let mut attached_uvs: BTreeMap<usize, AttachedUv> = BTreeMap::new();
     for fi in needs_uv_attach {
-        if replaced[fi] {
+        if replaced.get(fi).copied() == Some(true) {
             continue;
         }
-        let prov = provenance[fi];
+        let (Some(&prov), Some(face)) = (provenance.get(fi), faces.get(fi)) else {
+            continue;
+        };
         let Some(src_leaf) = leaves.get(prov.source_leaf()) else {
             continue;
         };
@@ -283,7 +310,7 @@ pub(crate) fn apply_seam_quotient(
         ) else {
             continue;
         };
-        let Some(outer_uv): Option<Vec<[f64; 2]>> = faces[fi]
+        let Some(outer_uv): Option<Vec<[f64; 2]>> = face
             .outer_loop()
             .iter()
             .map(|&v| face_uvs.get(&(fi, v)).copied())
@@ -291,7 +318,7 @@ pub(crate) fn apply_seam_quotient(
         else {
             continue;
         };
-        let Some(hole_uvs): Option<Vec<Vec<[f64; 2]>>> = faces[fi]
+        let Some(hole_uvs): Option<Vec<Vec<[f64; 2]>>> = face
             .holes()
             .iter()
             .map(|h| h.iter().map(|&v| face_uvs.get(&(fi, v)).copied()).collect())
@@ -304,7 +331,13 @@ pub(crate) fn apply_seam_quotient(
             h.len() >= 3 && signed_area_2d(h).is_finite() && signed_area_2d(h).abs() > 1.0e-12
         });
         if outer_uv.len() >= 3 && area.is_finite() && area.abs() > 1.0e-12 && holes_valid {
-            attached_uvs.insert(fi, (outer_uv, hole_uvs));
+            attached_uvs.insert(
+                fi,
+                AttachedUv {
+                    outer: outer_uv,
+                    holes: hole_uvs,
+                },
+            );
         }
     }
 
@@ -313,7 +346,7 @@ pub(crate) fn apply_seam_quotient(
     }
 
     // Assemble replacement face list in deterministic anchor order.
-    let mut by_anchor: BTreeMap<usize, Vec<(LeafFaceInput, FaceProvenance)>> = BTreeMap::new();
+    let mut by_anchor: BTreeMap<usize, Vec<MergedFace>> = BTreeMap::new();
     for (anchor, input, prov) in merged_outputs {
         by_anchor.entry(anchor).or_default().push((input, prov));
     }
@@ -321,7 +354,7 @@ pub(crate) fn apply_seam_quotient(
     let mut raw_faces: Vec<LeafFaceInput> = Vec::with_capacity(faces.len());
     let mut raw_prov: Vec<FaceProvenance> = Vec::with_capacity(faces.len());
     for (fi, face) in faces.iter().enumerate() {
-        if replaced[fi] {
+        if replaced.get(fi).copied() == Some(true) {
             if let Some(list) = by_anchor.remove(&fi) {
                 for (input, prov) in list {
                     let result_face = u32::try_from(raw_faces.len()).ok()?;
@@ -335,9 +368,14 @@ pub(crate) fn apply_seam_quotient(
             }
         } else {
             let result_face = u32::try_from(raw_faces.len()).ok()?;
-            let (outer_uv, hole_uvs) = attached_uvs
-                .remove(&fi)
-                .unwrap_or_else(|| (face.outer_uv().to_vec(), face.hole_uvs().to_vec()));
+            let AttachedUv {
+                outer: outer_uv,
+                holes: hole_uvs,
+            } = attached_uvs.remove(&fi).unwrap_or_else(|| AttachedUv {
+                outer: face.outer_uv().to_vec(),
+                holes: face.hole_uvs().to_vec(),
+            });
+            let prov = provenance.get(fi)?;
             raw_faces.push(LeafFaceInput {
                 loop_: face.outer_loop().to_vec(),
                 carriers: face.carriers().to_vec(),
@@ -351,8 +389,8 @@ pub(crate) fn apply_seam_quotient(
             });
             raw_prov.push(FaceProvenance::new(
                 result_face,
-                provenance[fi].source_leaf(),
-                provenance[fi].source_face(),
+                prov.source_leaf(),
+                prov.source_face(),
             ));
         }
     }
@@ -361,31 +399,18 @@ pub(crate) fn apply_seam_quotient(
     let mut remap: Vec<usize> = vec![usize::MAX; vertices.len()];
     let mut new_vertices: Vec<[f64; 3]> = Vec::with_capacity(vertices.len());
     for face in &mut raw_faces {
-        for v in face.loop_.iter_mut() {
+        for v in face.loop_.iter_mut().chain(face.holes.iter_mut().flatten()) {
             let idx = *v;
-            let mapped = if remap[idx] != usize::MAX {
-                remap[idx]
+            let slot = remap.get_mut(idx)?;
+            let mapped = if *slot != usize::MAX {
+                *slot
             } else {
                 let next = new_vertices.len();
-                remap[idx] = next;
+                *slot = next;
                 new_vertices.push(*vertices.get(idx)?);
                 next
             };
             *v = mapped;
-        }
-        for hole in &mut face.holes {
-            for v in hole.iter_mut() {
-                let idx = *v;
-                let mapped = if remap[idx] != usize::MAX {
-                    remap[idx]
-                } else {
-                    let next = new_vertices.len();
-                    remap[idx] = next;
-                    new_vertices.push(*vertices.get(idx)?);
-                    next
-                };
-                *v = mapped;
-            }
         }
     }
 
@@ -416,7 +441,7 @@ fn run_cluster_transaction(
     carrier_id: CarrierId,
     cluster: &[usize],
     inputs: &ClusterInputs<'_>,
-) -> Option<(Vec<(LeafFaceInput, FaceProvenance)>, usize)> {
+) -> Option<(Vec<MergedFace>, usize)> {
     let ClusterInputs {
         faces,
         provenance,
@@ -433,7 +458,7 @@ fn run_cluster_transaction(
     let mut input_holes = 0usize;
 
     for &fi in cluster {
-        let face = &faces[fi];
+        let face = faces.get(fi)?;
         input_holes += face.holes().len();
         let mut seen: FxHashSet<usize> = FxHashSet::default();
         for lp in face.all_loops() {
@@ -458,10 +483,8 @@ fn run_cluster_transaction(
     let mut dir_owner: FxHashMap<(usize, usize), usize> = FxHashMap::default();
     let mut all_dir_edges: Vec<(usize, usize)> = Vec::new();
     for &fi in cluster {
-        for lp in faces[fi].all_loops() {
-            let n = lp.len();
-            for k in 0..n {
-                let e = (lp[k], lp[(k + 1) % n]);
+        for lp in faces.get(fi)?.all_loops() {
+            for e in closed_pairs(lp) {
                 dir_owner.insert(e, fi);
                 all_dir_edges.push(e);
             }
@@ -476,11 +499,13 @@ fn run_cluster_transaction(
             continue;
         }
         if let (Some(&fi), Some(&fj)) = (dir_owner.get(&(a, b)), dir_owner.get(&(b, a))) {
-            if cluster_set.contains(&fi) && cluster_set.contains(&fj) && fi != fj {
-                if canceled.insert((a, b)) {
-                    canceled.insert((b, a));
-                    seams_removed += 1;
-                }
+            if cluster_set.contains(&fi)
+                && cluster_set.contains(&fj)
+                && fi != fj
+                && canceled.insert((a, b))
+            {
+                canceled.insert((b, a));
+                seams_removed += 1;
             }
         }
     }
@@ -564,26 +589,27 @@ fn run_cluster_transaction(
         .map(|o| o.uvs.iter().map(|&[x, y]| Point2::new(x, y)).collect())
         .collect();
     for (hi, hole) in inners.iter().enumerate() {
-        let rep = Point2::new(hole.uvs[0][0], hole.uvs[0][1]);
+        let first_uv = hole.uvs.first()?;
+        let rep = Point2::new(first_uv[0], first_uv[1]);
         let mut best_outer: Option<(f64, usize)> = None;
-        for (oi, o_pts) in outer_pt2s.iter().enumerate() {
+        for ((oi, outer), o_pts) in outers.iter().enumerate().zip(outer_pt2s.iter()) {
             if point_strictly_inside(rep, o_pts) == Some(true) {
-                let o_area = outers[oi].signed_area.abs();
+                let o_area = outer.signed_area.abs();
                 if best_outer.is_none_or(|(best_a, _)| o_area < best_a) {
                     best_outer = Some((o_area, oi));
                 }
             }
         }
         let (_, oi) = best_outer?;
-        assigned_holes[oi].push(hi);
+        assigned_holes.get_mut(oi)?.push(hi);
     }
 
     // Transaction Invariant 1: retained UV signed area invariance.
     let mut merged_signed_area = 0.0_f64;
-    for (oi, outer) in outers.iter().enumerate() {
+    for (outer, hole_ids) in outers.iter().zip(assigned_holes.iter()) {
         merged_signed_area += outer.signed_area;
-        for &hi in &assigned_holes[oi] {
-            merged_signed_area += inners[hi].signed_area;
+        for &hi in hole_ids {
+            merged_signed_area += inners.get(hi)?.signed_area;
         }
     }
     let area_tol = 1.0e-5 * input_signed_area.abs().max(1.0);
@@ -628,15 +654,17 @@ fn run_cluster_transaction(
     // via certified `spade` CDT + `chi_face = 1 - h_face` + containment + boundary equality.
     let canonical_src_face = cluster
         .iter()
-        .map(|&fi| provenance[fi].source_face())
+        .filter_map(|&fi| provenance.get(fi).map(FaceProvenance::source_face))
         .min()
         .unwrap_or(0);
-    let mut emitted: Vec<(LeafFaceInput, FaceProvenance)> = Vec::with_capacity(outers.len());
-    for (oi, outer) in outers.iter().enumerate() {
-        let hole_uv_slices: Vec<&[[f64; 2]]> = assigned_holes[oi]
+    let mut emitted: Vec<MergedFace> = Vec::with_capacity(outers.len());
+    for (outer, hole_ids) in outers.iter().zip(assigned_holes.iter()) {
+        let hole_cycles: Vec<&WalkedCycle> = hole_ids
             .iter()
-            .map(|&hi| inners[hi].uvs.as_slice())
-            .collect();
+            .map(|&hi| inners.get(hi))
+            .collect::<Option<Vec<_>>>()?;
+        let hole_uv_slices: Vec<&[[f64; 2]]> =
+            hole_cycles.iter().map(|c| c.uvs.as_slice()).collect();
         if let Err(exit) = triangulate_polygon_with_holes_2d(&outer.uvs, &hole_uv_slices) {
             if std::env::var_os("LOOK_SEAM_QUOTIENT_TRACE").is_some() {
                 eprintln!(
@@ -647,14 +675,8 @@ fn run_cluster_transaction(
             }
             return None;
         }
-        let holes: Vec<Vec<usize>> = assigned_holes[oi]
-            .iter()
-            .map(|&hi| inners[hi].verts.clone())
-            .collect();
-        let hole_uvs: Vec<Vec<[f64; 2]>> = assigned_holes[oi]
-            .iter()
-            .map(|&hi| inners[hi].uvs.clone())
-            .collect();
+        let holes: Vec<Vec<usize>> = hole_cycles.iter().map(|c| c.verts.clone()).collect();
+        let hole_uvs: Vec<Vec<[f64; 2]>> = hole_cycles.iter().map(|c| c.uvs.clone()).collect();
         let hole_carriers = holes.iter().map(|h| assembled_carriers(h.len())).collect();
         emitted.push((
             LeafFaceInput {
@@ -684,19 +706,20 @@ fn recover_group_uvs(
     faces: &[super::nary::LeafFace],
     provenance: &[FaceProvenance],
     group_faces: &[usize],
-    uv_samples: &FxHashMap<(usize, u32), Vec<([f64; 3], [f64; 2])>>,
+    uv_samples: &UvSampleMap,
 ) -> Option<FxHashMap<(usize, usize), [f64; 2]>> {
     let src_boundary = src_leaf.boundary();
     let src_verts = src_boundary.vertices();
     let mut out: FxHashMap<(usize, usize), [f64; 2]> = FxHashMap::default();
 
     for &fi in group_faces {
-        let src_face_idx = provenance[fi].source_face();
+        let face = faces.get(fi)?;
+        let src_face_idx = provenance.get(fi)?.source_face();
         let src_face = src_boundary.faces().get(src_face_idx as usize)?;
         let projection = src_face.span_uv_domain()?;
         match projection {
             CarrierProjection::PlanarFrame { origin, e1, e2 } => {
-                for lp in faces[fi].all_loops() {
+                for lp in face.all_loops() {
                     for &vi in lp {
                         if out.contains_key(&(fi, vi)) {
                             continue;
@@ -739,7 +762,7 @@ fn recover_group_uvs(
                     }
                 }
 
-                for lp in faces[fi].all_loops() {
+                for lp in face.all_loops() {
                     for &vi in lp {
                         if out.contains_key(&(fi, vi)) {
                             continue;
@@ -797,11 +820,8 @@ fn recover_group_uvs(
 }
 
 fn signed_area_2d(poly: &[[f64; 2]]) -> f64 {
-    let n = poly.len();
     let mut sum = 0.0_f64;
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
+    for (a, b) in closed_pairs(poly) {
         sum += a[0] * b[1] - b[0] * a[1];
     }
     0.5 * sum
