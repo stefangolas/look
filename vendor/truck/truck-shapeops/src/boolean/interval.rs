@@ -453,7 +453,7 @@ pub fn krawczyk_param<const N: usize>(
         || tau_x.iter().any(|v| !v.is_finite())
         || delta_half_widths
             .iter()
-            .any(|r| !r.is_finite() || !(*r > 0.0))
+            .any(|r| !r.is_finite() || *r <= 0.0)
     {
         return Err(Refusal::Empty);
     }
@@ -552,9 +552,9 @@ pub fn krawczyk_param<const N: usize>(
                 return Err(unresolved());
             }
             let mag = m_rc.inf().abs().max(m_rc.sup().abs());
-            row_abs_sum = row_abs_sum + Interval::try_from((0.0, mag)).unwrap_or(Interval::EMPTY);
+            row_abs_sum += Interval::try_from((0.0, mag)).unwrap_or(Interval::EMPTY);
             let dc = delta.get(c).copied().unwrap_or(Interval::EMPTY);
-            m_delta = m_delta + m_rc * dc;
+            m_delta += m_rc * dc;
         }
         if row_abs_sum.is_empty() || !row_abs_sum.sup().is_finite() {
             return Err(unresolved());

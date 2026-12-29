@@ -50,13 +50,17 @@ fn events() -> std::sync::MutexGuard<'static, BTreeMap<(&'static str, &'static s
     }
 }
 
+type ShardMap = std::collections::HashMap<
+    (usize, usize, usize, usize),
+    std::sync::Arc<std::sync::atomic::AtomicU64>,
+>;
+
 thread_local! {
     /// This thread's shard per (site, what), keyed by the strings' addresses
     /// and lengths (one literal per call site; equal text from two call
     /// sites shares the key's registry entry through its own shard).
-    static SHARDS: std::cell::RefCell<
-        std::collections::HashMap<(usize, usize, usize, usize), std::sync::Arc<std::sync::atomic::AtomicU64>>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
+    static SHARDS: std::cell::RefCell<ShardMap> =
+        std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
 fn registry() -> std::sync::MutexGuard<'static, BTreeMap<&'static str, SiteWitness>> {

@@ -656,14 +656,11 @@ pub fn check_contacts(contacts: &Contacts, leaves: &[LeafSolid]) -> Result<(), C
                     return Err(ContactError::EmptyCertifiedSet { pair });
                 }
                 for (chart, certificate) in charts.iter().enumerate() {
-                    let (lo, hi) = certificate.jacobian_interval();
-                    let nonsingular = lo.is_finite()
-                        && hi.is_finite()
-                        && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0));
-                    if !nonsingular {
+                    if !interval_strictly_one_signed(certificate.jacobian_interval()) {
                         return Err(ContactError::SingularChart { pair, chart });
                     }
-                    if !(certificate.existence().contraction() < 1.0) {
+                    let contraction = certificate.existence().contraction();
+                    if contraction.is_nan() || contraction >= 1.0 {
                         return Err(ContactError::NonContractingChart { pair, chart });
                     }
                 }
@@ -674,6 +671,10 @@ pub fn check_contacts(contacts: &Contacts, leaves: &[LeafSolid]) -> Result<(), C
     }
     check_cover(contacts.cover(), leaves)?;
     Ok(())
+}
+
+fn interval_strictly_one_signed((lo, hi): (f64, f64)) -> bool {
+    lo.is_finite() && hi.is_finite() && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0))
 }
 
 /// The cover postcondition (P4.1): every regular leaf is a certified cell
@@ -689,10 +690,11 @@ fn check_cover(cover: &IntersectionCover, leaves: &[LeafSolid]) -> Result<(), Co
             return Err(ContactError::CellBoundaryNotIncident { cell });
         }
         let chart = regular.chart();
-        let (lo, hi) = chart.jacobian_interval();
-        let nonsingular =
-            lo.is_finite() && hi.is_finite() && ((lo > 0.0 && hi > 0.0) || (lo < 0.0 && hi < 0.0));
-        if !nonsingular || !(chart.existence().contraction() < 1.0) {
+        let contraction = chart.existence().contraction();
+        if !interval_strictly_one_signed(chart.jacobian_interval())
+            || contraction.is_nan()
+            || contraction >= 1.0
+        {
             return Err(ContactError::CellNotCertified { cell });
         }
         *seen.entry((regular.leaf(), regular.face())).or_default() += 1;
