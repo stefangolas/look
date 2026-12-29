@@ -124,6 +124,7 @@ impl CandidateSheet {
         if polygon.len() < 3 {
             return None;
         }
+        let &origin = polygon.first()?;
         let n_hat = normalize(normal)?;
         let ref_ax = if n_hat[0].abs() < 0.9 {
             [1.0, 0.0, 0.0]
@@ -134,7 +135,7 @@ impl CandidateSheet {
         let v_axis = cross(n_hat, u_axis);
         Some(Self {
             id,
-            origin: polygon[0],
+            origin,
             normal: n_hat,
             u_axis,
             v_axis,
