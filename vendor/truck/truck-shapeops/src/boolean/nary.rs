@@ -277,12 +277,10 @@ impl RationalNet {
     pub fn reversed_loop(&self, keep_first: bool) -> Option<Self> {
         let n = self.loop_uv.len();
         let position = |k: usize| {
-            if keep_first {
-                if k == 0 {
-                    0
-                } else {
-                    n - k
-                }
+            if keep_first && k == 0 {
+                0
+            } else if keep_first {
+                n - k
             } else {
                 n - 1 - k
             }
@@ -1288,9 +1286,7 @@ impl LeafBoundary {
                     return None;
                 }
                 if !hole_uvs.is_empty()
-                    && hole_uvs
-                        .get(h_idx)
-                        .map_or(true, |uv| uv.len() != hole.len())
+                    && hole_uvs.get(h_idx).is_none_or(|uv| uv.len() != hole.len())
                 {
                     return None;
                 }
@@ -1890,11 +1886,11 @@ impl RestrictedRootCertificate {
         let fixed = edge.boundary_value();
         let edge_axis = edge.axis() as usize;
         let edge_interval = chain_parameters.get(edge_axis)?;
-        if fixed < edge_interval[0] || fixed > edge_interval[1] {
+        if !(edge_interval[0]..=edge_interval[1]).contains(&fixed) {
             return None;
         }
         let centre = 0.5 * footprint_projection[0] + 0.5 * footprint_projection[1];
-        if centre < edge_parameter[0] || centre > edge_parameter[1] {
+        if !(edge_parameter[0]..=edge_parameter[1]).contains(&centre) {
             return None;
         }
         if edge_parameter[1] < footprint_projection[0]
@@ -2214,7 +2210,7 @@ impl ParameterizedRootWitness {
                 .center
                 .iter()
                 .zip(data.variables.iter())
-                .all(|(&value, box_)| value.is_finite() && box_[0] <= value && value <= box_[1])
+                .all(|(&value, box_)| value.is_finite() && (box_[0]..=box_[1]).contains(&value))
             || !data.inverse.iter().flatten().copied().all(f64::is_finite)
             || !data.jacobian.iter().flatten().copied().all(interval_finite)
             || !data.residual.iter().copied().all(interval_finite)
@@ -2546,11 +2542,7 @@ impl CertifiedTraceChain {
                 _ => std::cmp::Ordering::Equal,
             }
         });
-        for pair in order.windows(2) {
-            let Some((&left, &right)) = pair.first().zip(pair.get(1)) else {
-                // @allow(R2-silent-loss): windows(2) always yields two elements; the None branch is unreachable
-                continue;
-            };
+        for (&left, &right) in order.iter().zip(order.iter().skip(1)) {
             let left_box = links.get(left).and_then(TraceLink::enclosure);
             let right_box = links.get(right).and_then(TraceLink::enclosure);
             if let (Some(left_box), Some(right_box)) = (left_box, right_box) {
