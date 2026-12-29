@@ -341,10 +341,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 chosen,
                 component,
                 fragments,
-                leaves.get(other),
+                leaves,
                 owner,
                 component_no,
-                leaves.get(owner),
                 other,
             ) else {
                 return Err(seed_uncertified(

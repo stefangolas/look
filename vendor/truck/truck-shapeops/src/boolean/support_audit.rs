@@ -21,6 +21,15 @@ use super::nary::LeafSolid;
 
 /// An authored edge: the owning leaf and its sorted vertex pair.
 type Edge = (usize, usize, usize);
+type EdgeConsumers = BTreeMap<(usize, u32), Vec<(f64, u64, [f64; 3])>>;
+type ConsumerSplitList = ((usize, u32), Vec<(f64, u64)>, bool);
+
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
 
 /// Counts for one evaluation.
 #[derive(Debug, Default)]
@@ -92,14 +101,13 @@ pub(super) fn face_plane(
         return None;
     }
     let mut normal = [0.0f64; 3];
-    for index in 0..points.len() {
-        let (a, b) = (points[index], points[(index + 1) % points.len()]);
+    for (a, b) in closed_pairs(&points) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let length = (normal[0] * normal[0] + normal[1] * normal[1] + normal[2] * normal[2]).sqrt();
-    if !(length > 0.0) {
+    if length.is_nan() || length <= 0.0 {
         return None;
     }
     let mut normal = [normal[0] / length, normal[1] / length, normal[2] / length];
@@ -110,7 +118,8 @@ pub(super) fn face_plane(
     if flip {
         normal = [-normal[0], -normal[1], -normal[2]];
     }
-    let offset = normal[0] * points[0][0] + normal[1] * points[0][1] + normal[2] * points[0][2];
+    let p0 = points.first()?;
+    let offset = normal[0] * p0[0] + normal[1] * p0[1] + normal[2] * p0[2];
     if !points.iter().all(|point| {
         (normal[0] * point[0] + normal[1] * point[1] + normal[2] * point[2] - offset).abs()
             <= 1.0e-9 * extent
@@ -170,12 +179,7 @@ fn faces_coplanar(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32), extent
 
 /// Whether a support is interior to one leaf's planar region: exactly two
 /// consumers, both faces of the same leaf, and coplanar.
-fn interior(
-    leaves: &[LeafSolid],
-    edge: Edge,
-    consumers: &BTreeMap<(usize, u32), Vec<(f64, u64, [f64; 3])>>,
-    extent: f64,
-) -> bool {
+fn interior(leaves: &[LeafSolid], edge: Edge, consumers: &EdgeConsumers, extent: f64) -> bool {
     if consumers.len() != 2 {
         return false;
     }
@@ -212,17 +216,14 @@ pub(super) fn census(
     let mut report = Report::default();
     let extent = model_extent(leaves);
     let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
-    type NativeEdgeConsumers = BTreeMap<Edge, BTreeMap<(usize, u32), Vec<(f64, u64, [f64; 3])>>>;
+    type NativeEdgeConsumers = BTreeMap<Edge, EdgeConsumers>;
     // support -> consumer face -> [(parameter from lo toward hi, id, model)]
     let mut native: NativeEdgeConsumers = BTreeMap::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
             let key = (leaf_index, face_index as u32);
             let loop_ = face.loop_();
-            let count = loop_.len();
-            for index in 0..count {
-                let a = loop_[index];
-                let b = loop_[(index + 1) % count];
+            for (a, b) in closed_pairs(loop_) {
                 let (lo, hi) = (a.min(b), a.max(b));
                 let consumers = native.entry((leaf_index, lo, hi)).or_default();
                 let Some((c0, c1)) = chart_edge_corners(leaves, key, lo, hi, &mut cache) else {
@@ -236,7 +237,7 @@ pub(super) fn census(
                 };
                 let direction = [c1[0] - c0[0], c1[1] - c0[1]];
                 let length2 = direction[0] * direction[0] + direction[1] * direction[1];
-                if !(length2 > 0.0) {
+                if length2.is_nan() || length2 <= 0.0 {
                     continue;
                 }
                 // The loop walks the side either lo -> hi or hi -> lo; the
@@ -281,7 +282,7 @@ pub(super) fn census(
         // separately and kept out of the order comparison (its position is not
         // a subdivision fact); an identity recorded twice at one place is one
         // point.
-        let lists: Vec<((usize, u32), Vec<(f64, u64)>, bool)> = consumers
+        let lists: Vec<ConsumerSplitList> = consumers
             .iter()
             .map(|(face, points)| {
                 let mut list: Vec<(f64, u64)> = points.iter().map(|(t, id, _)| (*t, *id)).collect();
@@ -306,12 +307,9 @@ pub(super) fn census(
             .iter()
             .map(|(_, list, _)| list.iter().map(|(_, id)| *id).collect())
             .collect();
-        let mut differs = false;
-        for i in 1..sets.len() {
-            if sets[i] != sets[0] {
-                differs = true;
-            }
-        }
+        let differs = sets
+            .first()
+            .is_some_and(|first| sets.iter().skip(1).any(|set| set != first));
         if differs {
             report.split_differ += 1;
             if examples {
@@ -324,31 +322,33 @@ pub(super) fn census(
                     .iter()
                     .map(|(face, _, _)| format!("{face:?}"))
                     .collect();
-                let detail: Vec<String> = (1..sets.len())
-                    .map(|i| {
-                        format!(
-                            "{}-only={:?} {}-only={:?}",
-                            names[0],
-                            only(&sets[0], &sets[i]),
-                            names[i],
-                            only(&sets[i], &sets[0])
-                        )
-                    })
-                    .collect();
-                eprintln!("SUPPORTDIFF edge={edge:?} interior={is_interior} {detail:?}");
+                if let (Some(first_name), Some(first_set)) = (names.first(), sets.first()) {
+                    let detail: Vec<String> = names
+                        .iter()
+                        .zip(sets.iter())
+                        .skip(1)
+                        .map(|(name, set)| {
+                            format!(
+                                "{first_name}-only={:?} {name}-only={:?}",
+                                only(first_set, set),
+                                only(set, first_set)
+                            )
+                        })
+                        .collect();
+                    eprintln!("SUPPORTDIFF edge={edge:?} interior={is_interior} {detail:?}");
+                }
             }
         } else if lists.iter().any(|(_, _, repeat)| *repeat) {
             report.order_repeat += 1;
-        } else {
-            let sequence: Vec<u64> = lists[0].1.iter().map(|(_, id)| *id).collect();
+        } else if let Some((first_face, first_list, _)) = lists.first() {
+            let sequence: Vec<u64> = first_list.iter().map(|(_, id)| *id).collect();
             for (face, list, _) in lists.iter().skip(1) {
                 let other: Vec<u64> = list.iter().map(|(_, id)| *id).collect();
                 if other != sequence {
                     report.order_differ += 1;
                     if examples {
                         eprintln!(
-                            "SUPPORTORDER edge={edge:?} interior={is_interior} {first:?}={sequence:x?} {face:?}={other:x?}",
-                            first = lists[0].0
+                            "SUPPORTORDER edge={edge:?} interior={is_interior} {first_face:?}={sequence:x?} {face:?}={other:x?}",
                         );
                     }
                     break;
@@ -381,7 +381,9 @@ pub(super) fn census(
                 continue;
             }
             let last = arc.canonical.len() - 1;
-            let (p0, p1) = (arc.canonical[0], arc.canonical[last]);
+            let (Some(&p0), Some(&p1)) = (arc.canonical.first(), arc.canonical.last()) else {
+                continue;
+            };
             let Some(leaf) = leaves.get(partner) else {
                 continue;
             };
@@ -389,16 +391,13 @@ pub(super) fn census(
             let mut along: Option<Edge> = None;
             'faces: for face in leaf.boundary().faces() {
                 let loop_ = face.loop_();
-                let count = loop_.len();
-                for index in 0..count {
-                    let a = loop_[index];
-                    let b = loop_[(index + 1) % count];
+                for (a, b) in closed_pairs(loop_) {
                     let (Some(&va), Some(&vb)) = (vertices.get(a), vertices.get(b)) else {
                         continue;
                     };
                     let e = sub(vb, va);
                     let e2 = dot(e, e);
-                    if !(e2 > 0.0) {
+                    if e2.is_nan() || e2 <= 0.0 {
                         continue;
                     }
                     let on = |x: &[f64; 3]| {
@@ -425,7 +424,7 @@ pub(super) fn census(
             }
             let chord = sub(p1, p0);
             let chord2 = dot(chord, chord);
-            if !(chord2 > 0.0) {
+            if chord2.is_nan() || chord2 <= 0.0 {
                 continue;
             }
             let expected: BTreeSet<u64> = points
@@ -437,7 +436,13 @@ pub(super) fn census(
                     (s > 1.0e-9 && s < 1.0 - 1.0e-9).then_some(*id)
                 })
                 .collect();
-            let carried: BTreeSet<u64> = arc.ids[1..last].iter().copied().collect();
+            let carried: BTreeSet<u64> = arc
+                .ids
+                .get(1..last)
+                .into_iter()
+                .flatten()
+                .copied()
+                .collect();
             let missing: Vec<u64> = expected.difference(&carried).copied().collect();
             if !missing.is_empty() {
                 report.cross_missing += 1;
@@ -457,7 +462,7 @@ pub(super) fn census(
             };
             let e = sub(vb, va);
             let e2 = dot(e, e);
-            if !(e2 > 0.0) {
+            if e2.is_nan() || e2 <= 0.0 {
                 continue;
             }
             let native_ids: BTreeSet<u64> = points
@@ -468,8 +473,10 @@ pub(super) fn census(
                 .collect();
             let mut unnamed = 0usize;
             for end in [0usize, last] {
-                let id = arc.ids[end];
-                let s = dot(sub(arc.canonical[end], va), e) / e2;
+                let (Some(&id), Some(&canon)) = (arc.ids.get(end), arc.canonical.get(end)) else {
+                    continue;
+                };
+                let s = dot(sub(canon, va), e) / e2;
                 if s > 1.0e-9
                     && s < 1.0 - 1.0e-9
                     && id != edge.1 as u64
