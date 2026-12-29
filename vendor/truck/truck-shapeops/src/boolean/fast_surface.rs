@@ -356,7 +356,7 @@ impl FastSurface {
         let mut any = false;
         for row in self.nurbs.control_points() {
             for h in row {
-                if !(h.w > 0.0 && h.w.is_finite()) {
+                if !h.w.is_finite() || h.w <= 0.0 {
                     return false;
                 }
                 any = true;
@@ -639,29 +639,44 @@ impl ParametricSurface for SharedSurface {
     #[inline(always)]
     fn ders(&self, max_order: usize, u: f64, v: f64) -> SurfaceDers<Vector3> {
         let mut ders = SurfaceDers::new(max_order);
-        match max_order {
-            0 => {
-                ders[0][0] = self.0.eval_subs(u, v).to_vec();
-            }
-            1 => {
-                let (p, su, sv) = self.0.eval_ders1(u, v);
-                ders[0][0] = p.to_vec();
-                ders[1][0] = su;
-                ders[0][1] = sv;
-            }
-            2 => {
-                let (p, su, sv, suu, suv, svv) = self.0.eval_ders2(u, v);
-                ders[0][0] = p.to_vec();
-                ders[1][0] = su;
-                ders[0][1] = sv;
-                ders[2][0] = suu;
-                ders[1][1] = suv;
-                ders[0][2] = svv;
-            }
-            _ => {
-                for m in 0..=max_order {
-                    for n in 0..=max_order - m {
-                        ders[m][n] = self.der_mn(m, n, u, v);
+        {
+            let mut rows = ders.slice_iter_mut();
+            match max_order {
+                0 => {
+                    if let Some([s00, ..]) = rows.next() {
+                        *s00 = self.0.eval_subs(u, v).to_vec();
+                    }
+                }
+                1 => {
+                    let (p, su, sv) = self.0.eval_ders1(u, v);
+                    if let Some([s00, s01, ..]) = rows.next() {
+                        *s00 = p.to_vec();
+                        *s01 = sv;
+                    }
+                    if let Some([s10, ..]) = rows.next() {
+                        *s10 = su;
+                    }
+                }
+                2 => {
+                    let (p, su, sv, suu, suv, svv) = self.0.eval_ders2(u, v);
+                    if let Some([s00, s01, s02, ..]) = rows.next() {
+                        *s00 = p.to_vec();
+                        *s01 = sv;
+                        *s02 = svv;
+                    }
+                    if let Some([s10, s11, ..]) = rows.next() {
+                        *s10 = su;
+                        *s11 = suv;
+                    }
+                    if let Some([s20, ..]) = rows.next() {
+                        *s20 = suu;
+                    }
+                }
+                _ => {
+                    for (m, row) in rows.enumerate() {
+                        for (n, slot) in row.iter_mut().enumerate() {
+                            *slot = self.der_mn(m, n, u, v);
+                        }
                     }
                 }
             }
@@ -797,9 +812,9 @@ fn control_bbox(surface: &NurbsSurface<Vector4>) -> [[f64; 3]; 2] {
                 continue;
             }
             let p = [h.x / h.w, h.y / h.w, h.z / h.w];
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+            for ((lo_k, hi_k), &pk) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+                *lo_k = lo_k.min(pk);
+                *hi_k = hi_k.max(pk);
             }
         }
     }
@@ -844,6 +859,8 @@ fn detect_plane(surface: &NurbsSurface<Vector4>) -> Option<([f64; 3], [f64; 3], 
     all_on.then_some((origin, n, scale))
 }
 
+const PARA_FLATNESS_REL: f64 = 1.0e-12; // H-3: dimensionless affine parallelogram flatness ratio
+
 fn detect_affine_planar(surface: &NurbsSurface<Vector4>, is_planar: bool) -> bool {
     if !is_planar {
         return false;
@@ -871,7 +888,12 @@ fn detect_affine_planar(surface: &NurbsSurface<Vector4>, is_planar: bool) -> boo
     // arbitrary-precision `orient3d == Zero` rejected every rotated planar
     // face whose corners carry ~1 ULP rotation rounding, kicking rotated
     // box-box intersections out of `planar_exact_chord` into curved marching.
-    (0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale)
+    p00.iter()
+        .zip(p11.iter())
+        .zip(p10.iter().zip(p01.iter()))
+        .all(|((&a00, &a11), (&a10, &a01))| {
+            (a00 + a11 - a10 - a01).abs() <= PARA_FLATNESS_REL * scale
+        })
 }
 
 fn is_single_span_unit_knots(knots: &KnotVec, deg: usize) -> bool {
@@ -879,7 +901,8 @@ fn is_single_span_unit_knots(knots: &KnotVec, deg: usize) -> bool {
     if slice.len() != 2 * (deg + 1) {
         return false;
     }
-    slice[..=deg].iter().all(|&t| t == 0.0) && slice[(deg + 1)..].iter().all(|&t| t == 1.0)
+    let (head, tail) = slice.split_at(deg + 1);
+    head.iter().all(|&t| t == 0.0) && tail.iter().all(|&t| t == 1.0)
 }
 
 fn classify_kind(surface: &NurbsSurface<Vector4>) -> SurfaceKind {
@@ -907,16 +930,27 @@ fn classify_kind(surface: &NurbsSurface<Vector4>) -> SurfaceKind {
     if deg_u == 1 && deg_v == 1 {
         let unit_weights = rows.iter().flatten().all(|h| (h.w - 1.0).abs() <= 1.0e-12);
         if unit_weights {
-            let p00 = [rows[0][0].x, rows[0][0].y, rows[0][0].z];
-            let p01 = [rows[0][1].x, rows[0][1].y, rows[0][1].z];
-            let p10 = [rows[1][0].x, rows[1][0].y, rows[1][0].z];
-            let p11 = [rows[1][1].x, rows[1][1].y, rows[1][1].z];
+            let [row0, row1] = rows.as_slice() else {
+                return SurfaceKind::General;
+            };
+            let ([h00, h01], [h10, h11]) = (row0.as_slice(), row1.as_slice()) else {
+                return SurfaceKind::General;
+            };
+            let p00 = [h00.x, h00.y, h00.z];
+            let p01 = [h01.x, h01.y, h01.z];
+            let p10 = [h10.x, h10.y, h10.z];
+            let p11 = [h11.x, h11.y, h11.z];
             let scale = [p00, p01, p10, p11]
                 .iter()
                 .flat_map(|p| p.iter())
                 .fold(1.0_f64, |acc, v| acc.max(v.abs()));
-            let is_parallelogram =
-                (0..3).all(|k| (p00[k] + p11[k] - p10[k] - p01[k]).abs() <= 1.0e-12 * scale);
+            let is_parallelogram = p00
+                .iter()
+                .zip(p11.iter())
+                .zip(p10.iter().zip(p01.iter()))
+                .all(|((&a00, &a11), (&a10, &a01))| {
+                    (a00 + a11 - a10 - a01).abs() <= PARA_FLATNESS_REL * scale
+                });
             if is_parallelogram {
                 let du = [p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]];
                 let dv = [p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2]];
@@ -947,17 +981,18 @@ fn classify_kind(surface: &NurbsSurface<Vector4>) -> SurfaceKind {
             return SurfaceKind::Bilinear { p00, p10, p01, p11 };
         }
     }
-    let h00 = rows[0][0];
+    let Some(h00) = rows.first().and_then(|r| r.first()).copied() else {
+        return SurfaceKind::General;
+    };
     let origin = if h00.w != 0.0 && h00.w.is_finite() {
         [h00.x / h00.w, h00.y / h00.w, h00.z / h00.w]
     } else {
         [0.0, 0.0, 0.0]
     };
     let mut cp = [[0.0_f64; 4]; 16];
-    for i in 0..=deg_u {
-        for j in 0..=deg_v {
-            let h = rows[i][j];
-            cp[i * 4 + j] = [
+    for (row, cp_row) in rows.iter().zip(cp.chunks_exact_mut(4)) {
+        for (h, cp_slot) in row.iter().zip(cp_row.iter_mut()) {
+            *cp_slot = [
                 h.x - h.w * origin[0],
                 h.y - h.w * origin[1],
                 h.z - h.w * origin[2],
@@ -1084,10 +1119,10 @@ fn eval_bezier_subs(
 ) -> Point3 {
     let nu = (du as usize) + 1;
     let mut rows = [[0.0_f64; 4]; 4];
-    for i in 0..nu {
-        let base = i * 4;
-        let slice = [cp[base], cp[base + 1], cp[base + 2], cp[base + 3]];
-        rows[i] = dc0(dv, &slice, v);
+    for (row_slot, cp_row) in rows.iter_mut().take(nu).zip(cp.chunks_exact(4)) {
+        if let [c0, c1, c2, c3] = *cp_row {
+            *row_slot = dc0(dv, &[c0, c1, c2, c3], v);
+        }
     }
     let h = dc0(du, &rows, u);
     let inv_w = 1.0 / h[3];
@@ -1110,12 +1145,17 @@ fn eval_bezier_ders1(
     let nu = (du as usize) + 1;
     let mut r0 = [[0.0_f64; 4]; 4];
     let mut r1 = [[0.0_f64; 4]; 4];
-    for i in 0..nu {
-        let base = i * 4;
-        let slice = [cp[base], cp[base + 1], cp[base + 2], cp[base + 3]];
-        let (p, pv) = dc1(dv, &slice, v);
-        r0[i] = p;
-        r1[i] = pv;
+    for ((r0_slot, r1_slot), cp_row) in r0
+        .iter_mut()
+        .zip(r1.iter_mut())
+        .take(nu)
+        .zip(cp.chunks_exact(4))
+    {
+        if let [c0, c1, c2, c3] = *cp_row {
+            let (p, pv) = dc1(dv, &[c0, c1, c2, c3], v);
+            *r0_slot = p;
+            *r1_slot = pv;
+        }
     }
     let (h, hu) = dc1(du, &r0, u);
     let hv = dc0(du, &r1, u);
@@ -1153,13 +1193,19 @@ fn eval_bezier_ders2(
     let mut r0 = [[0.0_f64; 4]; 4];
     let mut r1 = [[0.0_f64; 4]; 4];
     let mut r2 = [[0.0_f64; 4]; 4];
-    for i in 0..nu {
-        let base = i * 4;
-        let slice = [cp[base], cp[base + 1], cp[base + 2], cp[base + 3]];
-        let (p, pv, pvv) = dc2(dv, &slice, v);
-        r0[i] = p;
-        r1[i] = pv;
-        r2[i] = pvv;
+    for (((r0_slot, r1_slot), r2_slot), cp_row) in r0
+        .iter_mut()
+        .zip(r1.iter_mut())
+        .zip(r2.iter_mut())
+        .take(nu)
+        .zip(cp.chunks_exact(4))
+    {
+        if let [c0, c1, c2, c3] = *cp_row {
+            let (p, pv, pvv) = dc2(dv, &[c0, c1, c2, c3], v);
+            *r0_slot = p;
+            *r1_slot = pv;
+            *r2_slot = pvv;
+        }
     }
     let (h, hu, huu) = dc2(du, &r0, u);
     let (hv, huv) = dc1(du, &r1, u);
@@ -1198,31 +1244,10 @@ mod tests {
     use super::*;
     use truck_geometry::prelude::BSplineSurface;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn assert_matches_nurbs(nurbs: NurbsSurface<Vector4>) {
+    fn assert_matches_nurbs(nurbs: NurbsSurface<Vector4>) -> Result<(), String> {
+        const D0_TOL: f64 = 1.0e-12; // H-3: unit test D0 residual tolerance
+        const D1_TOL: f64 = 1.0e-11; // H-3: unit test D1 residual tolerance
+        const D2_TOL: f64 = 1.0e-10; // H-3: unit test D2 residual tolerance
         let fast = SharedSurface::from_nurbs(nurbs.clone());
         for &(u, v) in &[
             (0.0, 0.0),
@@ -1242,54 +1267,73 @@ mod tests {
             let d1_scale = 1.0 + su0.magnitude().max(sv0.magnitude());
             let d2_scale = 1.0 + suu0.magnitude().max(suv0.magnitude()).max(svv0.magnitude());
             assert!(
-                (p0 - p1).magnitude() < 1.0e-12 * p_scale,
+                (p0 - p1).magnitude() < D0_TOL * p_scale,
                 "subs mismatch at ({u},{v})"
             );
             assert!(
-                (su0 - fast.uder(u, v)).magnitude() < 1.0e-11 * d1_scale,
+                (su0 - fast.uder(u, v)).magnitude() < D1_TOL * d1_scale,
                 "uder mismatch at ({u},{v})"
             );
             assert!(
-                (sv0 - fast.vder(u, v)).magnitude() < 1.0e-11 * d1_scale,
+                (sv0 - fast.vder(u, v)).magnitude() < D1_TOL * d1_scale,
                 "vder mismatch at ({u},{v})"
             );
             assert!(
-                (suu0 - fast.uuder(u, v)).magnitude() < 1.0e-10 * d2_scale,
+                (suu0 - fast.uuder(u, v)).magnitude() < D2_TOL * d2_scale,
                 "uuder mismatch at ({u},{v})"
             );
             assert!(
-                (suv0 - fast.uvder(u, v)).magnitude() < 1.0e-10 * d2_scale,
+                (suv0 - fast.uvder(u, v)).magnitude() < D2_TOL * d2_scale,
                 "uvder mismatch at ({u},{v})"
             );
             assert!(
-                (svv0 - fast.vvder(u, v)).magnitude() < 1.0e-10 * d2_scale,
+                (svv0 - fast.vvder(u, v)).magnitude() < D2_TOL * d2_scale,
                 "vvder mismatch at ({u},{v})"
             );
             let d1 = fast.ders(1, u, v);
-            assert!((d1[0][0] - p0.to_vec()).magnitude() < 1.0e-12 * p_scale);
-            assert!((d1[1][0] - su0).magnitude() < 1.0e-11 * d1_scale);
-            assert!((d1[0][1] - sv0).magnitude() < 1.0e-11 * d1_scale);
+            let mut d1_rows = d1.slice_iter();
+            let Some([d1_00, d1_01, ..]) = d1_rows.next() else {
+                return Err("missing d1 row 0".to_string());
+            };
+            let Some([d1_10, ..]) = d1_rows.next() else {
+                return Err("missing d1 row 1".to_string());
+            };
+            assert!((*d1_00 - p0.to_vec()).magnitude() < D0_TOL * p_scale);
+            assert!((*d1_10 - su0).magnitude() < D1_TOL * d1_scale);
+            assert!((*d1_01 - sv0).magnitude() < D1_TOL * d1_scale);
             let d2 = fast.ders(2, u, v);
-            assert!((d2[2][0] - suu0).magnitude() < 1.0e-10 * d2_scale);
-            assert!((d2[1][1] - suv0).magnitude() < 1.0e-10 * d2_scale);
-            assert!((d2[0][2] - svv0).magnitude() < 1.0e-10 * d2_scale);
+            let mut d2_rows = d2.slice_iter();
+            let Some([_, _, d2_02, ..]) = d2_rows.next() else {
+                return Err("missing d2 row 0".to_string());
+            };
+            let Some([_, d2_11, ..]) = d2_rows.next() else {
+                return Err("missing d2 row 1".to_string());
+            };
+            let Some([d2_20, ..]) = d2_rows.next() else {
+                return Err("missing d2 row 2".to_string());
+            };
+            assert!((*d2_20 - suu0).magnitude() < D2_TOL * d2_scale);
+            assert!((*d2_11 - suv0).magnitude() < D2_TOL * d2_scale);
+            assert!((*d2_02 - svv0).magnitude() < D2_TOL * d2_scale);
             assert!(
-                (nurbs.normal(u, v) - fast.normal(u, v)).magnitude() < 1.0e-11,
+                (nurbs.normal(u, v) - fast.normal(u, v)).magnitude() < D1_TOL,
                 "normal mismatch at ({u},{v})"
             );
             let query = p0 + nurbs.normal(u, v) * 0.05;
             let found = fast
                 .search_nearest_parameter(query, Some((u, v)), 30)
-                .must("nearest parameter converges");
+                .ok_or_else(|| "nearest parameter converges".to_string())?;
+            const NEAR_UV_TOL: f64 = 1.0e-8; // H-3: unit test nearest UV tolerance
             assert!(
-                (found.0 - u).abs() < 1.0e-8 && (found.1 - v).abs() < 1.0e-8,
+                (found.0 - u).abs() < NEAR_UV_TOL && (found.1 - v).abs() < NEAR_UV_TOL,
                 "nearest mismatch: got {found:?}, expected ({u},{v})"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn fast_surface_matches_nurbs_for_planar_bilinear_and_rational_beziers() {
+    fn fast_surface_matches_nurbs_for_planar_bilinear_and_rational_beziers() -> Result<(), String> {
         // Planar parallelogram
         let planar = NurbsSurface::new(BSplineSurface::new(
             (KnotVec::bezier_knot(1), KnotVec::bezier_knot(1)),
@@ -1308,7 +1352,7 @@ mod tests {
             SharedSurface::from_nurbs(planar.clone()).kind,
             SurfaceKind::Planar { .. }
         ));
-        assert_matches_nurbs(planar);
+        assert_matches_nurbs(planar)?;
 
         // Twisted bilinear quad
         let bilinear = NurbsSurface::new(BSplineSurface::new(
@@ -1328,7 +1372,7 @@ mod tests {
             SharedSurface::from_nurbs(bilinear.clone()).kind,
             SurfaceKind::Bilinear { .. }
         ));
-        assert_matches_nurbs(bilinear);
+        assert_matches_nurbs(bilinear)?;
 
         // Rational (2, 1) quarter cylinder
         let w = std::f64::consts::FRAC_1_SQRT_2;
@@ -1350,7 +1394,7 @@ mod tests {
             SharedSurface::from_nurbs(cyl.clone()).kind,
             SurfaceKind::Bezier { du: 2, dv: 1, .. }
         ));
-        assert_matches_nurbs(cyl);
+        assert_matches_nurbs(cyl)?;
 
         // Rational (3, 1) loft band
         let ruled = NurbsSurface::new(BSplineSurface::new(
@@ -1378,7 +1422,7 @@ mod tests {
             SharedSurface::from_nurbs(ruled.clone()).kind,
             SurfaceKind::Bezier { du: 3, dv: 1, .. }
         ));
-        assert_matches_nurbs(ruled);
+        assert_matches_nurbs(ruled)?;
 
         // Rational (3, 3) bicubic patch at large world offset (tests cancellation conditioning)
         let mut grid = Vec::new();
@@ -1401,7 +1445,7 @@ mod tests {
             SharedSurface::from_nurbs(bicubic.clone()).kind,
             SurfaceKind::Bezier { du: 3, dv: 3, .. }
         ));
-        assert_matches_nurbs(bicubic);
+        assert_matches_nurbs(bicubic)?;
 
         // Multi-span rational (3, 3) surface with skewed knots -> MultiSpanBezier
         let ku = KnotVec::from(vec![0.0, 0.0, 0.0, 0.0, 0.01, 0.4, 1.0, 1.0, 1.0, 1.0]);
@@ -1425,7 +1469,7 @@ mod tests {
             SharedSurface::from_nurbs(multispan.clone()).kind,
             SurfaceKind::MultiSpanBezier { .. }
         ));
-        assert_matches_nurbs(multispan);
+        assert_matches_nurbs(multispan)
     }
 
     #[test]

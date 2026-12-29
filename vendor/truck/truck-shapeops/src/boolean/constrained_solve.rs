@@ -146,61 +146,81 @@ pub fn solve_linear_n<const N: usize>(
     mut a: [[f64; N]; N],
     mut b: [f64; N],
 ) -> Result<[f64; N], SolveError> {
-    // Row equilibration for numerical stability across mixed parameter/spatial scales.
-    for r in 0..N {
-        let mut row_max = 0.0_f64;
-        for c in 0..N {
-            row_max = row_max.max(a[r][c].abs());
-        }
-        if !(row_max > 1.0e-30 && row_max.is_finite()) {
+    const ROW_SCALE_MIN: f64 = 1.0e-30; // H-3: row equilibration minimum norm
+    const PIVOT_MIN: f64 = 1.0e-12; // H-3: equilibrated pivot magnitude guard
+                                    // Row equilibration for numerical stability across mixed parameter/spatial scales.
+    for (row, b_row) in a.iter_mut().zip(b.iter_mut()) {
+        let row_max = row.iter().fold(0.0_f64, |acc, &v| acc.max(v.abs()));
+        if !row_max.is_finite() || row_max <= ROW_SCALE_MIN {
             return Err(SolveError::SingularJacobian);
         }
         let inv = 1.0 / row_max;
-        for c in 0..N {
-            a[r][c] *= inv;
+        for v in row.iter_mut() {
+            *v *= inv;
         }
-        b[r] *= inv;
+        *b_row *= inv;
     }
 
     for k in 0..N {
         let mut piv_row = k;
-        let mut piv_val = a[k][k].abs();
+        let mut piv_val = a
+            .get(k)
+            .and_then(|row| row.get(k))
+            .ok_or(SolveError::SingularJacobian)?
+            .abs();
         for (r, row) in a.iter().enumerate().skip(k + 1) {
-            let v = row[k].abs();
+            let v = row.get(k).ok_or(SolveError::SingularJacobian)?.abs();
             if v > piv_val {
                 piv_val = v;
                 piv_row = r;
             }
         }
-        if !(piv_val > 1.0e-12 && piv_val.is_finite()) {
+        if !piv_val.is_finite() || piv_val <= PIVOT_MIN {
             return Err(SolveError::SingularJacobian);
         }
         if piv_row != k {
             a.swap(k, piv_row);
             b.swap(k, piv_row);
         }
-        let diag = a[k][k];
-        for r in (k + 1)..N {
-            let mult = a[r][k] / diag;
-            a[r][k] = 0.0;
-            for c in (k + 1)..N {
-                a[r][c] -= mult * a[k][c];
+        let (_, tail_a) = a.split_at_mut(k);
+        let (pivot_row_a, elim_rows_a) = tail_a
+            .split_first_mut()
+            .ok_or(SolveError::SingularJacobian)?;
+        let (_, tail_b) = b.split_at_mut(k);
+        let (pivot_b, elim_b) = tail_b
+            .split_first_mut()
+            .ok_or(SolveError::SingularJacobian)?;
+        let diag = *pivot_row_a.get(k).ok_or(SolveError::SingularJacobian)?;
+        let pivot_tail = pivot_row_a
+            .get((k + 1)..)
+            .ok_or(SolveError::SingularJacobian)?;
+        for (row_a, row_b) in elim_rows_a.iter_mut().zip(elim_b.iter_mut()) {
+            let mult = *row_a.get(k).ok_or(SolveError::SingularJacobian)? / diag;
+            *row_a.get_mut(k).ok_or(SolveError::SingularJacobian)? = 0.0;
+            let row_tail = row_a
+                .get_mut((k + 1)..)
+                .ok_or(SolveError::SingularJacobian)?;
+            for (dst, &src) in row_tail.iter_mut().zip(pivot_tail.iter()) {
+                *dst -= mult * src;
             }
-            b[r] -= mult * b[k];
+            *row_b -= mult * *pivot_b;
         }
     }
 
     let mut x = [0.0_f64; N];
-    for r in (0..N).rev() {
-        let mut acc = b[r];
-        for c in (r + 1)..N {
-            acc -= a[r][c] * x[c];
+    for (r, (row_a, &b_r)) in a.iter().zip(b.iter()).enumerate().rev() {
+        let mut acc = b_r;
+        let row_tail = row_a.get((r + 1)..).ok_or(SolveError::SingularJacobian)?;
+        let x_tail = x.get((r + 1)..).ok_or(SolveError::SingularJacobian)?;
+        for (&a_rc, &x_c) in row_tail.iter().zip(x_tail.iter()) {
+            acc -= a_rc * x_c;
         }
-        let val = acc / a[r][r];
+        let diag = *row_a.get(r).ok_or(SolveError::SingularJacobian)?;
+        let val = acc / diag;
         if !val.is_finite() {
             return Err(SolveError::SingularJacobian);
         }
-        x[r] = val;
+        *x.get_mut(r).ok_or(SolveError::SingularJacobian)? = val;
     }
     Ok(x)
 }
@@ -210,10 +230,10 @@ pub fn invert_matrix_n<const N: usize>(a: [[f64; N]; N]) -> Result<[[f64; N]; N]
     let mut inv = [[0.0_f64; N]; N];
     for col in 0..N {
         let mut e = [0.0_f64; N];
-        e[col] = 1.0;
+        *e.get_mut(col).ok_or(SolveError::SingularJacobian)? = 1.0;
         let x = solve_linear_n(a, e)?;
-        for row in 0..N {
-            inv[row][col] = x[row];
+        for (inv_row, &x_val) in inv.iter_mut().zip(x.iter()) {
+            *inv_row.get_mut(col).ok_or(SolveError::SingularJacobian)? = x_val;
         }
     }
     Ok(inv)
@@ -242,38 +262,46 @@ pub fn krawczyk_certify_n<const N: usize>(
     let y = invert_matrix_n(j_mid)?;
     let mut m = [0.0_f64; N];
     let mut dx = [Interval::point(0.0); N];
-    for i in 0..N {
-        m[i] = box_x[i].mid();
-        dx[i] = box_x[i].sub(Interval::point(m[i]));
+    for ((m_i, dx_i), &bx_i) in m.iter_mut().zip(dx.iter_mut()).zip(box_x.iter()) {
+        let mid = bx_i.mid();
+        *m_i = mid;
+        *dx_i = bx_i.sub(Interval::point(mid));
     }
 
     let mut k_box = [Interval::point(0.0); N];
     let mut max_ratio = 0.0_f64;
-    for i in 0..N {
+    for (i, (((y_i, &m_i), &bx_i), k_slot)) in y
+        .iter()
+        .zip(m.iter())
+        .zip(box_x.iter())
+        .zip(k_box.iter_mut())
+        .enumerate()
+    {
         // Compute (Y F(m))_i
         let mut yf = 0.0_f64;
-        for c in 0..N {
-            yf += y[i][c] * f_mid[c];
+        for (&y_ic, &f_c) in y_i.iter().zip(f_mid.iter()) {
+            yf += y_ic * f_c;
         }
-        let mut acc = Interval::point(m[i] - yf);
+        let mut acc = Interval::point(m_i - yf);
         // Add Σ_j (I - Y J(X))_{i,j} (X_j - m_j)
-        for j in 0..N {
+        for (j, &dx_j) in dx.iter().enumerate() {
             let mut yj = Interval::point(0.0);
-            for c in 0..N {
-                yj = yj.add(Interval::point(y[i][c]).mul(j_box[c][j]));
+            for (&y_ic, j_row) in y_i.iter().zip(j_box.iter()) {
+                let entry = *j_row.get(j).ok_or(SolveError::UnverifiedBox)?;
+                yj = yj.add(Interval::point(y_ic).mul(entry));
             }
             let eye = if i == j { 1.0 } else { 0.0 };
             let m_ij = Interval::point(eye).sub(yj);
-            acc = acc.add(m_ij.mul(dx[j]));
+            acc = acc.add(m_ij.mul(dx_j));
         }
-        if !acc.strictly_inside(box_x[i]) {
+        if !acc.strictly_inside(bx_i) {
             return Err(SolveError::UnverifiedBox);
         }
-        let rx = box_x[i].radius();
+        let rx = bx_i.radius();
         if rx > 0.0 {
             max_ratio = max_ratio.max(acc.radius() / rx);
         }
-        k_box[i] = acc;
+        *k_slot = acc;
     }
     witness::event("c2", "krawczyk_certified");
     Ok(CertifiedBoxRoot {
@@ -390,8 +418,8 @@ where
             grad_phi,
         ];
         let dq = solve_linear_n(jac, [-f3[0], -f3[1], -f3[2], -phi])?;
-        for k in 0..4 {
-            q[k] += dq[k];
+        for (qk, &dqk) in q.iter_mut().zip(dq.iter()) {
+            *qk += dqk;
         }
     }
     Err(SolveError::NonConvergent { residual: last_res })
@@ -439,12 +467,8 @@ where
         return Err(SolveError::InvalidInput("fixed_idx must be in 0..5"));
     }
     let mut free_cols = [0usize; 4];
-    let mut ptr = 0usize;
-    for idx in 0..5 {
-        if idx != fixed_idx {
-            free_cols[ptr] = idx;
-            ptr += 1;
-        }
+    for (slot, idx) in free_cols.iter_mut().zip((0..5).filter(|&i| i != fixed_idx)) {
+        *slot = idx;
     }
 
     let mut x = state_init;
@@ -475,10 +499,18 @@ where
 
         let mut jac4 = [[0.0_f64; 4]; 4];
         let mut col_fixed = [0.0_f64; 4];
-        for row in 0..4 {
-            col_fixed[row] = full_jac[row][fixed_idx];
-            for c in 0..4 {
-                jac4[row][c] = full_jac[row][free_cols[c]];
+        for ((full_row, j4_row), fixed_slot) in full_jac
+            .iter()
+            .zip(jac4.iter_mut())
+            .zip(col_fixed.iter_mut())
+        {
+            *fixed_slot = *full_row
+                .get(fixed_idx)
+                .ok_or(SolveError::InvalidInput("fixed_idx must be in 0..5"))?;
+            for (dst, &fc) in j4_row.iter_mut().zip(free_cols.iter()) {
+                *dst = *full_row
+                    .get(fc)
+                    .ok_or(SolveError::InvalidInput("free_col out of bounds"))?;
             }
         }
 
@@ -488,9 +520,13 @@ where
                 [-col_fixed[0], -col_fixed[1], -col_fixed[2], -col_fixed[3]],
             )?;
             let mut deriv = [0.0_f64; 5];
-            deriv[fixed_idx] = 1.0;
-            for c in 0..4 {
-                deriv[free_cols[c]] = y_prime[c];
+            *deriv
+                .get_mut(fixed_idx)
+                .ok_or(SolveError::InvalidInput("fixed_idx must be in 0..5"))? = 1.0;
+            for (&fc, &yp) in free_cols.iter().zip(y_prime.iter()) {
+                *deriv
+                    .get_mut(fc)
+                    .ok_or(SolveError::InvalidInput("free_col out of bounds"))? = yp;
             }
             return Ok(VariableRadiusState {
                 state: x,
@@ -503,8 +539,9 @@ where
         }
 
         let dx = solve_linear_n(jac4, [-f3[0], -f3[1], -f3[2], -law_val])?;
-        for c in 0..4 {
-            x[free_cols[c]] += dx[c];
+        for (&fc, &dx_c) in free_cols.iter().zip(dx.iter()) {
+            *x.get_mut(fc)
+                .ok_or(SolveError::InvalidInput("free_col out of bounds"))? += dx_c;
         }
     }
     Err(SolveError::NonConvergent { residual: last_res })
@@ -540,7 +577,7 @@ pub fn solve_three_support_corner_6x6(
     uv_init: [[f64; 2]; 3],
     tol: f64,
 ) -> Result<ThreeSupportCorner, SolveError> {
-    if !(radius > 0.0 && radius.is_finite()) {
+    if !radius.is_finite() || radius <= 0.0 {
         return Err(SolveError::InvalidInput("corner radius must be positive"));
     }
     let mut x = [
@@ -586,21 +623,21 @@ pub fn solve_three_support_corner_6x6(
         let do2_v = add(j2.dv, scale(j2.normal_v, signs[2] * radius));
 
         let mut jac = [[0.0_f64; 6]; 6];
-        for row in 0..3 {
-            jac[row][0] = do0_u[row];
-            jac[row][1] = do0_v[row];
-            jac[row][2] = -do1_u[row];
-            jac[row][3] = -do1_v[row];
-
-            jac[row + 3][0] = do0_u[row];
-            jac[row + 3][1] = do0_v[row];
-            jac[row + 3][4] = -do2_u[row];
-            jac[row + 3][5] = -do2_v[row];
+        let (top_jac, bot_jac) = jac.split_at_mut(3);
+        for ((((top_row, bot_row), (&u0, &v0)), (&u1, &v1)), (&u2, &v2)) in top_jac
+            .iter_mut()
+            .zip(bot_jac.iter_mut())
+            .zip(do0_u.iter().zip(do0_v.iter()))
+            .zip(do1_u.iter().zip(do1_v.iter()))
+            .zip(do2_u.iter().zip(do2_v.iter()))
+        {
+            *top_row = [u0, v0, -u1, -v1, 0.0, 0.0];
+            *bot_row = [u0, v0, 0.0, 0.0, -u2, -v2];
         }
         let rhs = [-f01[0], -f01[1], -f01[2], -f02[0], -f02[1], -f02[2]];
         let dx = solve_linear_n(jac, rhs)?;
-        for k in 0..6 {
-            x[k] += dx[k];
+        for (xk, &dxk) in x.iter_mut().zip(dx.iter()) {
+            *xk += dxk;
         }
     }
     Err(SolveError::NonConvergent { residual: last_res })
@@ -637,32 +674,11 @@ impl DomainCoverage {
 
 #[cfg(test)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use super::*;
     use crate::boolean::proc_geom::AnalyticSurface;
 
     #[test]
-    fn krawczyk_certifies_unique_root_of_2d_system() {
+    fn krawczyk_certifies_unique_root_of_2d_system() -> Result<(), SolveError> {
         // f(x, y) = [x^2 + y^2 - 1, x - y] -> root at (1/sqrt(2), 1/sqrt(2)).
         let r = std::f64::consts::FRAC_1_SQRT_2;
         let box_x = [
@@ -679,14 +695,16 @@ mod tests {
             ],
             [Interval::point(1.0), Interval::point(-1.0)],
         ];
-        let cert = krawczyk_certify_n(box_x, f_mid, j_mid, j_box).must("krawczyk");
+        let cert = krawczyk_certify_n(box_x, f_mid, j_mid, j_box)?;
         assert!(cert.contraction_ratio < 0.2);
         assert!(r >= cert.enclosure[0].lo && r <= cert.enclosure[0].hi);
         assert!(r >= cert.enclosure[1].lo && r <= cert.enclosure[1].hi);
+        Ok(())
     }
 
     #[test]
-    fn csi_3x3_and_ssi_critical_4x4_converge_to_machine_precision() {
+    fn csi_3x3_and_ssi_critical_4x4_converge_to_machine_precision() -> Result<(), SolveError> {
+        const TOL: f64 = 1.0e-13; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         let sph = dag.add_analytic(AnalyticSurface::Sphere {
             center: [0.0, 0.0, 0.0],
@@ -704,7 +722,7 @@ mod tests {
                 [6.0, 6.0, 3.0],
             ],
         };
-        let root = solve_csi_3x3(&ray, &dag, sph, 0.5, [0.7, 0.3], 1.0e-13).must("csi"); // H-3: unit test tol
+        let root = solve_csi_3x3(&ray, &dag, sph, 0.5, [0.7, 0.3], TOL)?;
         assert!(root.residual < 1.0e-12);
         assert!((norm(root.point) - 5.0).abs() < 1.0e-12);
 
@@ -729,15 +747,16 @@ mod tests {
             cyl,
             [0.2, 2.8, 1.4, 2.0],
             |q| (q[0], [1.0, 0.0, 0.0, 0.0]), // phi(q) = u_plane = 0
-            1.0e-13,
-        )
-        .must("4x4 critical");
+            TOL,
+        )?;
         assert!(crit.residual < 1.0e-12);
         assert!(norm(sub(crit.point, [0.0, 3.0, 2.0])) < 1.0e-12);
+        Ok(())
     }
 
     #[test]
-    fn three_support_curved_corner_6x6_cylinder_cylinder_plane() {
+    fn three_support_curved_corner_6x6_cylinder_cylinder_plane() -> Result<(), SolveError> {
+        const TOL: f64 = 1.0e-13; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         // Plane z = 0 (outward -z => inward offset +z), Cylinder R = 10 along Z (boss, inward offset -r),
         // Plane x = 6 (outward +x => inward offset -x).
@@ -769,19 +788,20 @@ mod tests {
             [-1.0, -1.0, -1.0],
             2.0,
             [[4.0, 6.5], [1.0, 2.0], [6.5, 2.0]],
-            1.0e-13,
-        )
-        .must("6x6 corner");
+            TOL,
+        )?;
         let expected_y = 48.0_f64.sqrt();
         assert!(corner.residual < 1.0e-12);
         assert!(norm(sub(corner.center, [4.0, expected_y, 2.0])) < 1.0e-11);
         for c in &corner.contacts {
             assert!((norm(sub(corner.center, *c)) - 2.0).abs() < 1.0e-11);
         }
+        Ok(())
     }
 
     #[test]
-    fn variable_radius_5x4_step_solves_plane_cylinder_fillet() {
+    fn variable_radius_5x4_step_solves_plane_cylinder_fillet() -> Result<(), SolveError> {
+        const TOL: f64 = 1.0e-13; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         // Plane z = 0 (normal +z) and vertical Cylinder R = 10 (outward radial) with variable
         // radius law r(u_cyl) = 1.0 + 0.5 * u_cyl (convex fillet in z > 0, rho > 10).
@@ -808,12 +828,12 @@ mod tests {
             2,
             [7.5, 8.0, u_fixed, 1.2, 1.3],
             |s| (s[4] - (1.0 + 0.5 * s[2]), [0.0, 0.0, -0.5, 0.0, 1.0]),
-            1.0e-13,
-        )
-        .must("5x4 step");
+            TOL,
+        )?;
         assert!(st.residual < 1.0e-12);
         assert!((st.state[4] - 1.4).abs() < 1.0e-12);
         assert!((st.center[2] - 1.4).abs() < 1.0e-12);
         assert!((st.deriv[4] - 0.5).abs() < 1.0e-12, "dr/du = 0.5");
+        Ok(())
     }
 }
