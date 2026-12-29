@@ -332,8 +332,8 @@ fn nary_assemble_inner(
             if count < 3 {
                 break;
             }
-            let tip =
-                (0..count).find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
+            let tip = (0..count)
+                .find(|&i| mapped.get((i + count - 1) % count) == mapped.get((i + 1) % count));
             let Some(tip) = tip else { break };
             let after = (tip + 1) % count;
             let (first, second) = if tip < after {
@@ -717,9 +717,7 @@ fn nary_assemble_inner(
             let mut uses: BTreeMap<(usize, usize), (usize, usize)> = BTreeMap::new();
             for (outer, holes) in &faces {
                 for loop_ in std::iter::once(outer).chain(holes.iter()) {
-                    let count = loop_.len();
-                    for step in 0..count {
-                        let (a, b) = (loop_[step], loop_[(step + 1) % count]);
+                    for (a, b) in closed_pairs(loop_) {
                         let entry = uses.entry((a.min(b), a.max(b))).or_default();
                         entry.0 += 1;
                         if a < b {
@@ -877,10 +875,8 @@ fn nary_assemble_inner(
                 repair_max_eta,
             );
             let clean_remapped = |lp: &[usize]| -> Vec<usize> {
-                let count = lp.len();
-                let mut split_loop: Vec<usize> = Vec::with_capacity(count + 2);
-                for step in 0..count {
-                    let (a, b) = (lp[step], lp[(step + 1) % count]);
+                let mut split_loop: Vec<usize> = Vec::with_capacity(lp.len() + 2);
+                for (a, b) in closed_pairs(lp) {
                     split_loop.push(a);
                     if let Some(chain) = splits.get(&(a.min(b), a.max(b))) {
                         // The chain runs from the lower to the higher end.
@@ -908,8 +904,11 @@ fn nary_assemble_inner(
                     changed = false;
                     let n = cleaned.len();
                     for i in 0..n {
-                        let prev = cleaned[(i + n - 1) % n];
-                        let next = cleaned[(i + 1) % n];
+                        let (Some(&prev), Some(&next)) =
+                            (cleaned.get((i + n - 1) % n), cleaned.get((i + 1) % n))
+                        else {
+                            continue;
+                        };
                         if prev == next {
                             let mut reduced = Vec::with_capacity(n - 2);
                             let drop_next = (i + 1) % n;
@@ -1171,14 +1170,20 @@ fn is_planar_net(net: &super::nary::RationalNet) -> bool {
     if net.degrees() != (1, 1) {
         return false;
     }
-    let pts = net.points();
+    let [p0, p1, p2, p3] = *net.points() else {
+        return false;
+    };
     let wts = net.weights();
-    if pts.len() != 4 || wts.len() != 4 {
+    let [w0, ..] = *wts else {
+        return false;
+    };
+    if wts.len() != 4 {
         return false;
     }
+    const WEIGHT_UNIFORM_TOL: f64 = 1.0e-12; // H-3: dimensionless rational weight uniformity tolerance
     if wts
         .iter()
-        .any(|w| (*w - wts[0]).abs() > 1.0e-12 * (1.0 + wts[0].abs()))
+        .any(|w| (*w - w0).abs() > WEIGHT_UNIFORM_TOL * (1.0 + w0.abs()))
     {
         return false;
     }
@@ -1191,16 +1196,16 @@ fn is_planar_net(net: &super::nary::RationalNet) -> bool {
         ]
     };
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let n = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]));
+    let n = cross(sub(p1, p0), sub(p2, p0));
     let len = dot(n, n).sqrt();
     if len.is_nan() || len <= 0.0 {
         return false;
     }
-    let scale = pts
+    let scale = [p0, p1, p2, p3]
         .iter()
         .map(|p| p[0].abs().max(p[1].abs()).max(p[2].abs()))
         .fold(1.0_f64, f64::max);
-    let dist = dot(sub(pts[3], pts[0]), n).abs() / len;
+    let dist = dot(sub(p3, p0), n).abs() / len;
     dist <= 1.0e-9 * scale
 }
 
@@ -1222,8 +1227,7 @@ fn planar_polygon_net(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<super::n
         ]
     };
     let mut normal = [0.0; 3];
-    for (index, &a) in points.iter().enumerate() {
-        let b = points[(index + 1) % points.len()];
+    for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -1233,9 +1237,9 @@ fn planar_polygon_net(vertices: &[[f64; 3]], loop_: &[usize]) -> Option<super::n
         return None;
     }
     let normal = [normal[0] / length, normal[1] / length, normal[2] / length];
-    let origin = points[0];
+    let &origin = points.first()?;
     let mut e1 = None;
-    for &p in &points[1..] {
+    for &p in points.get(1..).unwrap_or(&[]) {
         let d = sub(p, origin);
         let l = dot(d, d).sqrt();
         if l > 1.0e-12 {
@@ -1326,11 +1330,13 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
             if !coord.iter().all(|c| c.is_finite()) {
                 return None;
             }
-            let global = if remap[v] != usize::MAX {
-                remap[v]
+            let global = if *remap.get(v)? != usize::MAX {
+                *remap.get(v)?
             } else {
                 let g = vertices.len();
-                remap[v] = g;
+                if let Some(slot) = remap.get_mut(v) {
+                    *slot = g;
+                }
                 vertices.push(coord);
                 g
             };
@@ -1345,8 +1351,8 @@ pub fn realize_single_leaf(leaf: &LeafSolid) -> Option<Realized> {
             if count < 3 {
                 break;
             }
-            let tip =
-                (0..count).find(|&i| mapped[(i + count - 1) % count] == mapped[(i + 1) % count]);
+            let tip = (0..count)
+                .find(|&i| mapped.get((i + count - 1) % count) == mapped.get((i + 1) % count));
             let Some(tip) = tip else { break };
             let after = (tip + 1) % count;
             let (first, second) = if tip < after {
@@ -1464,7 +1470,9 @@ pub(crate) fn homology_passes(boundary: &LeafBoundary) -> bool {
     for (fi, loops) in face_loops.iter().enumerate() {
         let mut wires: Vec<Wire<[f64; 3], ()>> = Vec::with_capacity(loops.len());
         for (li, loop_) in loops.iter().enumerate() {
-            let u_loop = &unpinched.corner_vertex[fi][li];
+            let Some(u_loop) = unpinched.corner_vertex.get(fi).and_then(|f| f.get(li)) else {
+                return false;
+            };
             let count = loop_.len();
             let mut wire_edges: Vec<Edge<[f64; 3], ()>> = Vec::with_capacity(count);
             let mut step = 0usize;
@@ -2176,12 +2184,8 @@ fn point_triangle_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 3]) -> f6
 
 fn subdivide_curved_edge_uv(
     net: &super::nary::RationalNet,
-    t0: f64,
-    uv0: [f64; 2],
-    p0: [f64; 3],
-    t1: f64,
-    uv1: [f64; 2],
-    p1: [f64; 3],
+    start: (f64, [f64; 2], [f64; 3]),
+    end: (f64, [f64; 2], [f64; 3]),
     tol: f64,
     depth: usize,
     out: &mut Vec<(f64, [f64; 3])>,
@@ -2189,6 +2193,8 @@ fn subdivide_curved_edge_uv(
     if depth == 0 {
         return;
     }
+    let (t0, uv0, p0) = start;
+    let (t1, uv1, p1) = end;
     let tm = 0.5 * (t0 + t1);
     let uvm = [0.5 * (uv0[0] + uv1[0]), 0.5 * (uv0[1] + uv1[1])];
     let Some(pm) = net.eval_uv(uvm) else {
@@ -2207,9 +2213,9 @@ fn subdivide_curved_edge_uv(
     if dev <= tol {
         return;
     }
-    subdivide_curved_edge_uv(net, t0, uv0, p0, tm, uvm, pm, tol, depth - 1, out);
+    subdivide_curved_edge_uv(net, start, (tm, uvm, pm), tol, depth - 1, out);
     out.push((tm, pm));
-    subdivide_curved_edge_uv(net, tm, uvm, pm, t1, uv1, p1, tol, depth - 1, out);
+    subdivide_curved_edge_uv(net, (tm, uvm, pm), end, tol, depth - 1, out);
 }
 
 /// Whether `face` lies on a curved surface: it carries a non-chord net, or
@@ -2221,21 +2227,27 @@ fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
         }
     }
     let rings = std::iter::once(face.outer_loop()).chain(face.holes().iter().map(|h| h.as_slice()));
-    let points: Vec<[f64; 3]> = rings.flatten().map(|&i| verts[i]).collect();
+    let points: Vec<[f64; 3]> = rings
+        .flatten()
+        .filter_map(|&i| verts.get(i).copied())
+        .collect();
     if points.len() < 4 {
         return false;
     }
     let outer = face.outer_loop();
     let mut normal = [0.0_f64; 3];
-    for k in 0..outer.len() {
-        let a = verts[outer[k]];
-        let b = verts[outer[(k + 1) % outer.len()]];
+    for (&vi, &vj) in outer.iter().zip(outer.iter().cycle().skip(1)) {
+        let (Some(&a), Some(&b)) = (verts.get(vi), verts.get(vj)) else {
+            return false;
+        };
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let length = vec_norm(normal);
-    let origin = points[0];
+    let Some(&origin) = points.first() else {
+        return false;
+    };
     let extent = points
         .iter()
         .map(|&p| vec_norm(vec_sub(p, origin)))
@@ -2309,13 +2321,15 @@ pub fn tessellate_boundary_adaptive(
         if outer.len() != luv.len() || outer.len() < 3 {
             continue;
         }
-        for k in 0..outer.len() {
-            let a = outer[k];
-            let b = outer[(k + 1) % outer.len()];
+        for ((&a, &b), (&uv_cur, &uv_next)) in outer
+            .iter()
+            .zip(outer.iter().cycle().skip(1))
+            .zip(luv.iter().zip(luv.iter().cycle().skip(1)))
+        {
             let (lo, hi, uv_lo, uv_hi) = if a < b {
-                (a, b, luv[k], luv[(k + 1) % outer.len()])
+                (a, b, uv_cur, uv_next)
             } else {
-                (b, a, luv[(k + 1) % outer.len()], luv[k])
+                (b, a, uv_next, uv_cur)
             };
             edge_carriers.entry((lo, hi)).or_insert((fi, uv_lo, uv_hi));
         }
@@ -2323,14 +2337,20 @@ pub fn tessellate_boundary_adaptive(
 
     let mut edge_samples: BTreeMap<(usize, usize), Vec<(f64, usize)>> = BTreeMap::new();
     for ((lo, hi), (fi, uv_lo, uv_hi)) in edge_carriers {
-        let Some(net) = boundary.faces()[fi].net() else {
+        let Some(net) = boundary.faces().get(fi).and_then(|f| f.net()) else {
             continue;
         };
-        let p_lo = base_verts[lo];
-        let p_hi = base_verts[hi];
+        let (Some(&p_lo), Some(&p_hi)) = (base_verts.get(lo), base_verts.get(hi)) else {
+            continue;
+        };
         let mut pts = Vec::new();
         subdivide_curved_edge_uv(
-            net, 0.0, uv_lo, p_lo, 1.0, uv_hi, p_hi, edge_tol, 7, &mut pts,
+            net,
+            (0.0, uv_lo, p_lo),
+            (1.0, uv_hi, p_hi),
+            edge_tol,
+            7,
+            &mut pts,
         );
         if !pts.is_empty() {
             let mut ids = Vec::with_capacity(pts.len());
@@ -2346,9 +2366,7 @@ pub fn tessellate_boundary_adaptive(
 
     let expand_loop = |lp: &[usize]| -> Vec<usize> {
         let mut expanded = Vec::with_capacity(lp.len());
-        for k in 0..lp.len() {
-            let a = lp[k];
-            let b = lp[(k + 1) % lp.len()];
+        for (a, b) in closed_pairs(lp) {
             expanded.push(a);
             let key = if a < b { (a, b) } else { (b, a) };
             if let Some(samples) = edge_samples.get(&key) {
@@ -2405,11 +2423,11 @@ pub fn tessellate_boundary_adaptive(
             );
             for (ring, luv) in loops {
                 let start = exp_ids.len();
-                for k in 0..ring.len() {
-                    let a = ring[k];
-                    let b = ring[(k + 1) % ring.len()];
-                    let uva = luv[k];
-                    let uvb = luv[(k + 1) % ring.len()];
+                for ((&a, &b), (&uva, &uvb)) in ring
+                    .iter()
+                    .zip(ring.iter().cycle().skip(1))
+                    .zip(luv.iter().zip(luv.iter().cycle().skip(1)))
+                {
                     exp_ids.push(a);
                     exp_uv.push(uva);
                     let key = if a < b { (a, b) } else { (b, a) };
@@ -2543,20 +2561,30 @@ pub fn tessellate_boundary_adaptive(
             const MAX_ROUNDS: usize = 12;
             const MAX_INTERIOR: usize = 8192;
 
+            let resolve_vid = |exp_ids: &[usize], interior_ids: &[usize], idx: usize| -> usize {
+                if idx < boundary_count {
+                    exp_ids.get(idx).copied().unwrap_or(0)
+                } else {
+                    interior_ids.get(idx - boundary_count).copied().unwrap_or(0)
+                }
+            };
             for round in 0..=MAX_ROUNDS {
                 let interior_uv_scaled: Vec<[f64; 2]> = interior_uv
                     .iter()
                     .map(|&[u, v]| sanitize_spade_uv([u * su, v * sv]))
                     .collect();
-                let (outer_end, hole_slices): (usize, Vec<&[[f64; 2]]>) = (
-                    loop_ranges[0].1,
-                    loop_ranges[1..]
-                        .iter()
-                        .map(|&(start, end)| &exp_uv_scaled[start..end])
-                        .collect(),
-                );
+                let outer_end = loop_ranges.first().map_or(0, |r| r.1);
+                let hole_slices: Vec<&[[f64; 2]]> = loop_ranges
+                    .get(1..)
+                    .unwrap_or(&[])
+                    .iter()
+                    .filter_map(|&(start, end)| exp_uv_scaled.get(start..end))
+                    .collect();
+                let Some(outer_uv_slice) = exp_uv_scaled.get(..outer_end) else {
+                    break;
+                };
                 let Ok(tris) = truck_certified::formal::planar_holes::triangulate_polygon_with_holes_and_points_2d(
-                    &exp_uv_scaled[..outer_end],
+                    outer_uv_slice,
                     &hole_slices,
                     &interior_uv_scaled,
                 ) else {
@@ -2567,18 +2595,15 @@ pub fn tessellate_boundary_adaptive(
 
                 let uv_of = |idx: usize| -> [f64; 2] {
                     if idx < boundary_count {
-                        exp_uv[idx]
+                        exp_uv.get(idx).copied().unwrap_or([0.0; 2])
                     } else {
-                        interior_uv[idx - boundary_count]
+                        interior_uv
+                            .get(idx - boundary_count)
+                            .copied()
+                            .unwrap_or([0.0; 2])
                     }
                 };
-                let vid_of = |idx: usize| -> usize {
-                    if idx < boundary_count {
-                        exp_ids[idx]
-                    } else {
-                        interior_ids[idx - boundary_count]
-                    }
-                };
+                let vid_of = |idx: usize| resolve_vid(&exp_ids, &interior_ids, idx);
                 let is_boundary_edge = |i: usize, j: usize| -> bool {
                     loop_ranges.iter().any(|&(start, end)| {
                         let len = end - start;
@@ -2592,11 +2617,13 @@ pub fn tessellate_boundary_adaptive(
 
                 for &[ia, ib, ic] in &tris {
                     let (ua, ub, uc) = (uv_of(ia), uv_of(ib), uv_of(ic));
-                    let (pa, pb, pc) = (
-                        out_verts[vid_of(ia)],
-                        out_verts[vid_of(ib)],
-                        out_verts[vid_of(ic)],
-                    );
+                    let (Some(&pa), Some(&pb), Some(&pc)) = (
+                        out_verts.get(vid_of(ia)),
+                        out_verts.get(vid_of(ib)),
+                        out_verts.get(vid_of(ic)),
+                    ) else {
+                        continue;
+                    };
                     let probes = [
                         (
                             [(ua[0] + ub[0] + uc[0]) / 3.0, (ua[1] + ub[1] + uc[1]) / 3.0],
@@ -2664,22 +2691,11 @@ pub fn tessellate_boundary_adaptive(
             }
             if let Some(tris) = best_tris {
                 for [ia, ib, ic] in tris {
-                    let ga = if ia < boundary_count {
-                        exp_ids[ia]
-                    } else {
-                        interior_ids[ia - boundary_count]
-                    };
-                    let gb = if ib < boundary_count {
-                        exp_ids[ib]
-                    } else {
-                        interior_ids[ib - boundary_count]
-                    };
-                    let gc = if ic < boundary_count {
-                        exp_ids[ic]
-                    } else {
-                        interior_ids[ic - boundary_count]
-                    };
-                    out_tris.push([ga, gb, gc]);
+                    out_tris.push([
+                        resolve_vid(&exp_ids, &interior_ids, ia),
+                        resolve_vid(&exp_ids, &interior_ids, ib),
+                        resolve_vid(&exp_ids, &interior_ids, ic),
+                    ]);
                 }
                 continue;
             }
@@ -2725,7 +2741,7 @@ pub fn triangulate_face(
         }
         return triangulate_loop(&pts)
             .into_iter()
-            .map(|[a, b, c]| [outer[a], outer[b], outer[c]])
+            .filter_map(|[a, b, c]| Some([*outer.get(a)?, *outer.get(b)?, *outer.get(c)?]))
             .collect();
     }
     let mut outer_pts = Vec::with_capacity(outer.len());
@@ -2831,12 +2847,8 @@ fn bridge_holes_and_triangulate(
 ) -> Vec<[usize; 3]> {
     let area2d = |loop_idx: &[usize]| -> f64 {
         let mut a = 0.0;
-        let n = loop_idx.len();
-        for i in 0..n {
-            let (Some(&p), Some(&q)) = (
-                vertices.get(loop_idx[i]),
-                vertices.get(loop_idx[(i + 1) % n]),
-            ) else {
+        for (&vi, &vj) in loop_idx.iter().zip(loop_idx.iter().cycle().skip(1)) {
+            let (Some(&p), Some(&q)) = (vertices.get(vi), vertices.get(vj)) else {
                 return 0.0;
             };
             let (u, v) = (proj(p), proj(q));
@@ -2893,13 +2905,14 @@ fn bridge_holes_and_triangulate(
     // `merged[mi]` or splitting `(merged[mi], merged[mi+1])`, so every outer
     // and hole half-edge stays paired 1:1 with adjacent faces.
     let splice_bridge = |merged: &mut Vec<usize>, mi: usize, hole: &[usize], hk: usize| {
+        let (Some(&hk_v), Some(&mi_v)) = (hole.get(hk), merged.get(mi)) else {
+            return;
+        };
         let hn = hole.len();
         let mut insert = Vec::with_capacity(hn + 2);
-        for step in 0..hn {
-            insert.push(hole[(hk + step) % hn]);
-        }
-        insert.push(hole[hk]);
-        insert.push(merged[mi]);
+        insert.extend(hole.iter().copied().cycle().skip(hk).take(hn));
+        insert.push(hk_v);
+        insert.push(mi_v);
         merged.splice((mi + 1)..(mi + 1), insert);
     };
 
@@ -2908,18 +2921,14 @@ fn bridge_holes_and_triangulate(
         let mn = merged.len();
         // 1a. Exact shared vertex index with outer loop.
         let mut spliced = false;
-        'shared_idx: for hk in 0..hn {
-            for mi in 0..mn {
-                if merged[mi] == hole[hk] {
-                    let mut insert = Vec::with_capacity(hn + 1);
-                    for step in 0..hn {
-                        insert.push(hole[(hk + step) % hn]);
-                    }
-                    insert.push(merged[mi]);
-                    merged.splice(mi..=mi, insert);
-                    spliced = true;
-                    break 'shared_idx;
-                }
+        for (hk, &hv) in hole.iter().enumerate() {
+            if let Some(mi) = merged.iter().position(|&mv| mv == hv) {
+                let mut insert = Vec::with_capacity(hn + 1);
+                insert.extend(hole.iter().copied().cycle().skip(hk).take(hn));
+                insert.push(hv);
+                merged.splice(mi..=mi, insert);
+                spliced = true;
+                break;
             }
         }
         if spliced {
@@ -2927,12 +2936,12 @@ fn bridge_holes_and_triangulate(
         }
 
         // 1b. Near-coincident distinct vertex (`merged[mi] != hole[hk]`).
-        'near_vertex: for hk in 0..hn {
-            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
+        'near_vertex: for (hk, &hv) in hole.iter().enumerate() {
+            let Some(hp) = vertices.get(hv).map(|&p| proj(p)) else {
                 continue;
             };
-            for mi in 0..mn {
-                let Some(mp) = vertices.get(merged[mi]).map(|&p| proj(p)) else {
+            for (mi, &mv) in merged.iter().enumerate() {
+                let Some(mp) = vertices.get(mv).map(|&p| proj(p)) else {
                     continue;
                 };
                 if (hp[0] - mp[0]).hypot(hp[1] - mp[1]) <= touch_tol {
@@ -2947,14 +2956,14 @@ fn bridge_holes_and_triangulate(
         }
 
         // 2. Hole vertex lying on the interior of an outer edge (T-junction touch).
-        'edge_touch: for hk in 0..hn {
-            let Some(hp) = vertices.get(hole[hk]).map(|&p| proj(p)) else {
+        'edge_touch: for (hk, &hv) in hole.iter().enumerate() {
+            let Some(hp) = vertices.get(hv).map(|&p| proj(p)) else {
                 continue;
             };
-            for mi in 0..mn {
+            for (mi, (&m0, &m1)) in merged.iter().zip(merged.iter().cycle().skip(1)).enumerate() {
                 let (Some(a), Some(b)) = (
-                    vertices.get(merged[mi]).map(|&p| proj(p)),
-                    vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+                    vertices.get(m0).map(|&p| proj(p)),
+                    vertices.get(m1).map(|&p| proj(p)),
                 ) else {
                     continue;
                 };
@@ -2991,15 +3000,19 @@ fn bridge_holes_and_triangulate(
                 }
             }
         }
-        let Some(m_pt) = vertices.get(hole[best_hk]).map(|&p| proj(p)) else {
+        let Some(m_pt) = hole
+            .get(best_hk)
+            .and_then(|&vi| vertices.get(vi))
+            .map(|&p| proj(p))
+        else {
             return Vec::new();
         };
         let mut best_ix = f64::INFINITY;
         let mut best_edge: Option<(usize, usize)> = None;
-        for mi in 0..mn {
+        for (mi, (&m0, &m1)) in merged.iter().zip(merged.iter().cycle().skip(1)).enumerate() {
             let (Some(a), Some(b)) = (
-                vertices.get(merged[mi]).map(|&p| proj(p)),
-                vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+                vertices.get(m0).map(|&p| proj(p)),
+                vertices.get(m1).map(|&p| proj(p)),
             ) else {
                 continue;
             };
@@ -3020,8 +3033,14 @@ fn bridge_holes_and_triangulate(
             return Vec::new();
         };
         let (Some(pa), Some(pb)) = (
-            vertices.get(merged[ea]).map(|&p| proj(p)),
-            vertices.get(merged[eb]).map(|&p| proj(p)),
+            merged
+                .get(ea)
+                .and_then(|&vi| vertices.get(vi))
+                .map(|&p| proj(p)),
+            merged
+                .get(eb)
+                .and_then(|&vi| vertices.get(vi))
+                .map(|&p| proj(p)),
         ) else {
             return Vec::new();
         };
@@ -3031,14 +3050,20 @@ fn bridge_holes_and_triangulate(
         // Check if any reflex vertex of `merged` lies inside triangle (m_pt, i_pt, bridge_pt).
         let tri_ccw = cross2(m_pt, i_pt, bridge_pt) >= 0.0;
         let mut best_cos = f64::NEG_INFINITY;
-        for mi in 0..mn {
+        for (mi, &mv_cur) in merged.iter().enumerate() {
             if mi == bridge_mi {
                 continue;
             }
             let (Some(prev), Some(curr), Some(next)) = (
-                vertices.get(merged[(mi + mn - 1) % mn]).map(|&p| proj(p)),
-                vertices.get(merged[mi]).map(|&p| proj(p)),
-                vertices.get(merged[(mi + 1) % mn]).map(|&p| proj(p)),
+                merged
+                    .get((mi + mn - 1) % mn)
+                    .and_then(|&vi| vertices.get(vi))
+                    .map(|&p| proj(p)),
+                vertices.get(mv_cur).map(|&p| proj(p)),
+                merged
+                    .get((mi + 1) % mn)
+                    .and_then(|&vi| vertices.get(vi))
+                    .map(|&p| proj(p)),
             ) else {
                 continue;
             };
@@ -3079,7 +3104,7 @@ fn bridge_holes_and_triangulate(
     }
     ear_clip_2d(&pts2d)
         .into_iter()
-        .map(|[a, b, c]| [merged[a], merged[b], merged[c]])
+        .filter_map(|[a, b, c]| Some([*merged.get(a)?, *merged.get(b)?, *merged.get(c)?]))
         .collect()
 }
 
@@ -3135,9 +3160,13 @@ fn ear_clip_2d(pts: &[[f64; 2]]) -> Vec<[usize; 3]> {
         let length = indices.len();
         let mut clipped = false;
         for position in 0..length {
-            let i0 = indices[(position + length - 1) % length];
-            let i1 = indices[position];
-            let i2 = indices[(position + 1) % length];
+            let (Some(&i0), Some(&i1), Some(&i2)) = (
+                indices.get((position + length - 1) % length),
+                indices.get(position),
+                indices.get((position + 1) % length),
+            ) else {
+                continue;
+            };
             let (Some(&a), Some(&b), Some(&c)) = (pts.get(i0), pts.get(i1), pts.get(i2)) else {
                 continue;
             };
@@ -3184,9 +3213,7 @@ fn ear_clip_2d(pts: &[[f64; 2]]) -> Vec<[usize; 3]> {
 
 fn signed_area_2d(points: &[[f64; 2]], indices: &[usize]) -> f64 {
     let mut area = 0.0;
-    for position in 0..indices.len() {
-        let current = indices[position];
-        let next = indices[(position + 1) % indices.len()];
+    for (&current, &next) in indices.iter().zip(indices.iter().cycle().skip(1)) {
         let (Some(&a), Some(&b)) = (points.get(current), points.get(next)) else {
             continue;
         };
@@ -3245,30 +3272,6 @@ mod tests {
     use super::super::FragmentDecision;
     use super::nary_assemble;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     fn selected(decisions: &[FragmentDecision]) -> super::super::nary::Selected {
         super::super::nary::Selected::new(decisions.to_vec())
     }
@@ -3279,7 +3282,7 @@ mod tests {
         coords: &[[f64; 3]],
         loop_: &[usize],
         ids: &[u64],
-    ) -> Fragment {
+    ) -> Result<Fragment, String> {
         let geometry = FragmentGeometry::from_parts(
             FaceRef::new(leaf, face),
             0,
@@ -3287,11 +3290,11 @@ mod tests {
             vec![loop_.to_vec()],
             ids.to_vec(),
         )
-        .must("an audited cell geometry");
-        Fragment::certified(Signature::from_bits(&[true]), geometry)
+        .ok_or_else(|| "an audited cell geometry".to_string())?;
+        Ok(Fragment::certified(Signature::from_bits(&[true]), geometry))
     }
 
-    fn two_boxes(offset: [f64; 3], shared: &[(usize, usize)]) -> Fragments {
+    fn two_boxes(offset: [f64; 3], shared: &[(usize, usize)]) -> Result<Fragments, String> {
         let corners = [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -3314,78 +3317,95 @@ mod tests {
         for leaf in 0..2 {
             let coords: Vec<_> = corners
                 .iter()
-                .map(|p| std::array::from_fn(|axis| p[axis] + leaf as f64 * offset[axis]))
+                .map(|p| {
+                    [
+                        p[0] + leaf as f64 * offset[0],
+                        p[1] + leaf as f64 * offset[1],
+                        p[2] + leaf as f64 * offset[2],
+                    ]
+                })
                 .collect();
             let mut ids: Vec<u64> = (0..8)
                 .map(|v| super::SHARED_ID_BASE + (leaf * 8 + v) as u64)
                 .collect();
             if leaf == 1 {
                 for &(a, b) in shared {
-                    ids[b] = super::SHARED_ID_BASE + a as u64;
+                    if let Some(slot) = ids.get_mut(b) {
+                        *slot = super::SHARED_ID_BASE + a as u64;
+                    }
                 }
             }
             for (face, loop_) in loops.iter().enumerate() {
-                fragments.push(certified_fragment(leaf, face as u32, &coords, loop_, &ids));
+                fragments.push(certified_fragment(leaf, face as u32, &coords, loop_, &ids)?);
             }
         }
-        Fragments::new(fragments)
+        Ok(Fragments::new(fragments))
     }
 
     #[test]
-    fn closed_boxes_may_share_a_vertex_without_sharing_a_shell() {
+    fn closed_boxes_may_share_a_vertex_without_sharing_a_shell() -> Result<(), String> {
         let kept = [FragmentDecision::Keep { flip: false }; 12];
         for (offset, shared) in [([1.0; 3], vec![(6, 0)]), ([2.0; 3], vec![])] {
-            let fragments = two_boxes(offset, &shared);
+            let fragments = two_boxes(offset, &shared)?;
             let result = nary_assemble(&fragments, &selected(&kept))
-                .must("each edge-connected shell is closed");
-            assert_eq!(result.assembled().must("assembled boxes").faces().len(), 12);
+                .map_err(|e| format!("each edge-connected shell is closed: {e:?}"))?;
+            let assembled = result
+                .assembled()
+                .ok_or_else(|| "assembled boxes".to_string())?;
+            assert_eq!(assembled.faces().len(), 12);
         }
+        Ok(())
     }
 
     #[test]
-    fn shell_decomposition_does_not_admit_open_or_overlapping_shells() {
+    fn shell_decomposition_does_not_admit_open_or_overlapping_shells() -> Result<(), String> {
         let kept = [FragmentDecision::Keep { flip: false }; 12];
-        let edge_touch = two_boxes([0.0; 3], &[(0, 0), (4, 4)]);
+        let edge_touch = two_boxes([0.0; 3], &[(0, 0), (4, 4)])?;
         assert!(
             nary_assemble(&edge_touch, &selected(&kept)).is_err(),
             "overlapping closed boxes cannot be separated to hide edge over-use"
         );
-        let point_touch = two_boxes([1.0; 3], &[(6, 0)]);
+        let point_touch = two_boxes([1.0; 3], &[(6, 0)])?;
         let mut open = kept;
         open[11] = FragmentDecision::Discard;
         assert!(
             nary_assemble(&point_touch, &selected(&open)).is_err(),
             "a closed neighbour cannot hide an open shell"
         );
+        Ok(())
     }
 
     #[test]
-    fn closed_boxes_touching_along_an_edge_keep_separate_shell_incidences() {
-        let fragments = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)]);
+    fn closed_boxes_touching_along_an_edge_keep_separate_shell_incidences() -> Result<(), String> {
+        let fragments = two_boxes([1.0, 1.0, 0.0], &[(2, 0), (6, 4)])?;
         let kept = [FragmentDecision::Keep { flip: false }; 12];
-        let result =
-            nary_assemble(&fragments, &selected(&kept)).must("line contact of closed shells");
-        let boundary = result.assembled().must("assembled boxes");
+        let result = nary_assemble(&fragments, &selected(&kept))
+            .map_err(|e| format!("line contact of closed shells: {e:?}"))?;
+        let boundary = result
+            .assembled()
+            .ok_or_else(|| "assembled boxes".to_string())?;
         assert_eq!(boundary.faces().len(), 12);
         assert_eq!(
             boundary.vertices().len(),
             16,
             "distinct incidences, unchanged coordinates"
         );
+        Ok(())
     }
 
     #[test]
-    fn face_contact_with_both_internal_faces_kept_still_refuses() {
-        let fragments = two_boxes([1.0, 0.0, 0.0], &[(1, 0), (2, 3), (5, 4), (6, 7)]);
+    fn face_contact_with_both_internal_faces_kept_still_refuses() -> Result<(), String> {
+        let fragments = two_boxes([1.0, 0.0, 0.0], &[(1, 0), (2, 3), (5, 4), (6, 7)])?;
         let kept = [FragmentDecision::Keep { flip: false }; 12];
         assert!(
             nary_assemble(&fragments, &selected(&kept)).is_err(),
             "a face overlap is not a line contact; selection must remove the internal faces"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_kept_closed_tetra_assembles_with_its_provenance() {
+    fn a_kept_closed_tetra_assembles_with_its_provenance() -> Result<(), String> {
         let coords = [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -3402,20 +3422,22 @@ mod tests {
             faces
                 .iter()
                 .map(|(loop_, face)| certified_fragment(0, *face, &coords, loop_, &[0, 1, 2, 3]))
-                .collect(),
+                .collect::<Result<Vec<_>, _>>()?,
         );
         let kept = [FragmentDecision::Keep { flip: false }; 4];
-        let realized = nary_assemble(&fragments, &selected(&kept)).must("a closed tetra");
+        let realized = nary_assemble(&fragments, &selected(&kept))
+            .map_err(|e| format!("a closed tetra: {e:?}"))?;
         assert!(realized.assembled().is_some());
         assert_eq!(realized.provenance().len(), 4);
         assert!(realized
             .provenance()
             .iter()
             .all(|row| row.source_leaf() == 0));
+        Ok(())
     }
 
     #[test]
-    fn dropping_a_face_refuses_as_non_manifold() {
+    fn dropping_a_face_refuses_as_non_manifold() -> Result<(), String> {
         let coords = [
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -3432,7 +3454,7 @@ mod tests {
             faces
                 .iter()
                 .map(|(loop_, face)| certified_fragment(0, *face, &coords, loop_, &[0, 1, 2, 3]))
-                .collect(),
+                .collect::<Result<Vec<_>, _>>()?,
         );
         let kept = [
             FragmentDecision::Keep { flip: false },
@@ -3440,7 +3462,9 @@ mod tests {
             FragmentDecision::Keep { flip: false },
             FragmentDecision::Discard,
         ];
-        let cause = nary_assemble(&fragments, &selected(&kept)).expect_err("an open shell");
+        let Err(cause) = nary_assemble(&fragments, &selected(&kept)) else {
+            return Err("an open shell must refuse".to_string());
+        };
         assert_eq!(
             cause.kind(),
             truck_epistemics::realize::RefusalKind::AssemblyNonManifold
@@ -3449,10 +3473,11 @@ mod tests {
             cause.backing(),
             truck_epistemics::realize::Backing::Inconclusive
         );
+        Ok(())
     }
 
     #[test]
-    fn a_holed_shell_touching_another_along_an_edge_separates() {
+    fn a_holed_shell_touching_another_along_an_edge_separates() -> Result<(), String> {
         // The tunnelled cube [0,10]^3 and the box [10,20]x[10,20]x[0,10]
         // share the vertical edge x = y = 10: four uses of one edge, two
         // shells, and two faces of the first carry holes.
@@ -3485,51 +3510,59 @@ mod tests {
         let ids: Vec<u64> = (0..coords.len())
             .map(|v| super::SHARED_ID_BASE + v as u64)
             .collect();
-        let make_frag = |leaf: usize, face: u32, loops: Vec<Vec<usize>>| {
-            let geom = FragmentGeometry::from_parts(
-                FaceRef::new(leaf, face),
-                0,
-                coords.clone(),
-                loops,
-                ids.clone(),
-            )
-            .must("valid fragment geometry");
-            Fragment::certified(Signature::from_bits(&[true]), geom)
-        };
+        let make_frag =
+            |leaf: usize, face: u32, loops: Vec<Vec<usize>>| -> Result<Fragment, String> {
+                let geom = FragmentGeometry::from_parts(
+                    FaceRef::new(leaf, face),
+                    0,
+                    coords.clone(),
+                    loops,
+                    ids.clone(),
+                )
+                .ok_or_else(|| "valid fragment geometry".to_string())?;
+                Ok(Fragment::certified(Signature::from_bits(&[true]), geom))
+            };
         let frags = vec![
-            make_frag(0, 0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]]),
-            make_frag(0, 1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]]),
-            make_frag(0, 2, vec![vec![0, 1, 5, 4]]),
-            make_frag(0, 3, vec![vec![1, 2, 6, 5]]),
-            make_frag(0, 4, vec![vec![2, 3, 7, 6]]),
-            make_frag(0, 5, vec![vec![3, 0, 4, 7]]),
-            make_frag(0, 6, vec![vec![8, 12, 13, 9]]),
-            make_frag(0, 7, vec![vec![9, 13, 14, 10]]),
-            make_frag(0, 8, vec![vec![10, 14, 15, 11]]),
-            make_frag(0, 9, vec![vec![11, 15, 12, 8]]),
-            make_frag(1, 0, vec![vec![2, 18, 17, 16]]),
-            make_frag(1, 1, vec![vec![6, 19, 20, 21]]),
-            make_frag(1, 2, vec![vec![2, 16, 19, 6]]),
-            make_frag(1, 3, vec![vec![16, 17, 20, 19]]),
-            make_frag(1, 4, vec![vec![17, 18, 21, 20]]),
-            make_frag(1, 5, vec![vec![18, 2, 6, 21]]),
+            make_frag(0, 0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]])?,
+            make_frag(0, 1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]])?,
+            make_frag(0, 2, vec![vec![0, 1, 5, 4]])?,
+            make_frag(0, 3, vec![vec![1, 2, 6, 5]])?,
+            make_frag(0, 4, vec![vec![2, 3, 7, 6]])?,
+            make_frag(0, 5, vec![vec![3, 0, 4, 7]])?,
+            make_frag(0, 6, vec![vec![8, 12, 13, 9]])?,
+            make_frag(0, 7, vec![vec![9, 13, 14, 10]])?,
+            make_frag(0, 8, vec![vec![10, 14, 15, 11]])?,
+            make_frag(0, 9, vec![vec![11, 15, 12, 8]])?,
+            make_frag(1, 0, vec![vec![2, 18, 17, 16]])?,
+            make_frag(1, 1, vec![vec![6, 19, 20, 21]])?,
+            make_frag(1, 2, vec![vec![2, 16, 19, 6]])?,
+            make_frag(1, 3, vec![vec![16, 17, 20, 19]])?,
+            make_frag(1, 4, vec![vec![17, 18, 21, 20]])?,
+            make_frag(1, 5, vec![vec![18, 2, 6, 21]])?,
         ];
         let fragments = Fragments::new(frags);
         let kept = [FragmentDecision::Keep { flip: false }; 16];
         let realized = nary_assemble(&fragments, &selected(&kept))
-            .must("the edge contact separates into two shells");
-        let boundary = realized.assembled().must("assembled boundary");
+            .map_err(|e| format!("the edge contact separates into two shells: {e:?}"))?;
+        let boundary = realized
+            .assembled()
+            .ok_or_else(|| "assembled boundary".to_string())?;
         assert_eq!(boundary.faces().len(), 16);
         assert_eq!(
             boundary.vertices().len(),
             24,
             "the shared edge's two vertices are copied"
         );
-        assert_eq!(boundary.faces()[0].holes().len(), 1);
+        let first_face = boundary
+            .faces()
+            .first()
+            .ok_or_else(|| "first face present".to_string())?;
+        assert_eq!(first_face.holes().len(), 1);
+        Ok(())
     }
 
     #[test]
-    fn cube_with_square_through_hole_assembles_and_triangulates_with_cdt() {
+    fn cube_with_square_through_hole_assembles_and_triangulates_with_cdt() -> Result<(), String> {
         // Outer 10x10x10 cube [0,10]^3 minus inner 4x4x10 square tunnel [3,7]x[3,7]x[0,10].
         // Top (z=10) and bottom (z=0) each have 1 outer loop + 1 hole loop;
         // 4 outer side walls + 4 inner tunnel walls = 10 faces total, V=16, E=24, H=2, chi=0.
@@ -3556,7 +3589,7 @@ mod tests {
             [3.0, 7.0, 10.0],
         ];
         let ids: Vec<u64> = (0..16).map(|v| super::SHARED_ID_BASE + v as u64).collect();
-        let make_frag = |face: u32, loops: Vec<Vec<usize>>| {
+        let make_frag = |face: u32, loops: Vec<Vec<usize>>| -> Result<Fragment, String> {
             let geom = FragmentGeometry::from_parts(
                 FaceRef::new(0, face),
                 0,
@@ -3564,37 +3597,47 @@ mod tests {
                 loops,
                 ids.clone(),
             )
-            .must("valid fragment geometry");
-            Fragment::certified(Signature::from_bits(&[true]), geom)
+            .ok_or_else(|| "valid fragment geometry".to_string())?;
+            Ok(Fragment::certified(Signature::from_bits(&[true]), geom))
         };
         let frags = vec![
             // Bottom face (outward -z): outer CW in XY [0,3,2,1], hole CCW in XY [8,9,10,11]
-            make_frag(0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]]),
+            make_frag(0, vec![vec![0, 3, 2, 1], vec![8, 9, 10, 11]])?,
             // Top face (outward +z): outer CCW in XY [4,5,6,7], hole CW in XY [12,15,14,13]
-            make_frag(1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]]),
+            make_frag(1, vec![vec![4, 5, 6, 7], vec![12, 15, 14, 13]])?,
             // 4 outer side walls (outward normals)
-            make_frag(2, vec![vec![0, 1, 5, 4]]),
-            make_frag(3, vec![vec![1, 2, 6, 5]]),
-            make_frag(4, vec![vec![2, 3, 7, 6]]),
-            make_frag(5, vec![vec![3, 0, 4, 7]]),
+            make_frag(2, vec![vec![0, 1, 5, 4]])?,
+            make_frag(3, vec![vec![1, 2, 6, 5]])?,
+            make_frag(4, vec![vec![2, 3, 7, 6]])?,
+            make_frag(5, vec![vec![3, 0, 4, 7]])?,
             // 4 inner tunnel walls (normals pointing INTO the tunnel, opposite to outer walls)
-            make_frag(6, vec![vec![8, 12, 13, 9]]),
-            make_frag(7, vec![vec![9, 13, 14, 10]]),
-            make_frag(8, vec![vec![10, 14, 15, 11]]),
-            make_frag(9, vec![vec![11, 15, 12, 8]]),
+            make_frag(6, vec![vec![8, 12, 13, 9]])?,
+            make_frag(7, vec![vec![9, 13, 14, 10]])?,
+            make_frag(8, vec![vec![10, 14, 15, 11]])?,
+            make_frag(9, vec![vec![11, 15, 12, 8]])?,
         ];
         let fragments = Fragments::new(frags);
         let kept = [FragmentDecision::Keep { flip: false }; 10];
         let realized = nary_assemble(&fragments, &selected(&kept))
-            .must("genus-1 cube with through-hole assembles and passes mod2_homology");
-        let boundary = realized.assembled().must("assembled boundary");
+            .map_err(|e| format!("genus-1 cube with through-hole assembles: {e:?}"))?;
+        let boundary = realized
+            .assembled()
+            .ok_or_else(|| "assembled boundary".to_string())?;
         assert_eq!(
             boundary.faces().len(),
             10,
             "holes must NOT be flattened into separate faces"
         );
-        assert_eq!(boundary.faces()[0].holes().len(), 1);
-        assert_eq!(boundary.faces()[1].holes().len(), 1);
+        let face0 = boundary
+            .faces()
+            .first()
+            .ok_or_else(|| "face 0 present".to_string())?;
+        let face1 = boundary
+            .faces()
+            .get(1)
+            .ok_or_else(|| "face 1 present".to_string())?;
+        assert_eq!(face0.holes().len(), 1);
+        assert_eq!(face1.holes().len(), 1);
 
         // Verify spade CDT triangulation and exact volume: 10*10*10 - 4*4*10 = 840.
         let survey = super::result_survey(boundary);
@@ -3608,10 +3651,11 @@ mod tests {
             "expected exact volume 840.0, got {}",
             survey.volume
         );
+        Ok(())
     }
 
     #[test]
-    fn adaptive_tessellation_refines_curved_face_interior_without_cracks() {
+    fn adaptive_tessellation_refines_curved_face_interior_without_cracks() -> Result<(), String> {
         use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
         // Closed 6-face B-rep box [0,10]x[0,10]x[0,2] whose top face carries a
         // bicubic Bezier dome bowing +0.8 mm in the interior while keeping flat
@@ -3643,7 +3687,7 @@ mod tests {
         let weights = vec![1.0; 16];
         let loop_uv = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]];
         let net = RationalNet::from_parts(3, 3, knots.clone(), knots, pts, weights, loop_uv)
-            .must("valid bicubic dome net");
+            .ok_or_else(|| "valid bicubic dome net".to_string())?;
         let face_in = |loop_: Vec<usize>, net: Option<RationalNet>| LeafFaceInput {
             carriers: vec![
                 if net.is_some() {
@@ -3673,7 +3717,7 @@ mod tests {
                 face_in(vec![3, 0, 4, 7], None),
             ],
         )
-        .must("closed curved-top box");
+        .ok_or_else(|| "closed curved-top box".to_string())?;
 
         let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 1);
@@ -3704,10 +3748,11 @@ mod tests {
             uses.values().all(|&(total, fwd)| total == 2 && fwd == 1),
             "adaptive mesh must remain closed, oriented, and crack-free"
         );
+        Ok(())
     }
 
     #[test]
-    fn adaptive_tessellation_refines_with_sub_spade_underflow_boundary_uv() {
+    fn adaptive_tessellation_refines_with_sub_spade_underflow_boundary_uv() -> Result<(), String> {
         use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput, RationalNet};
         // High-aspect curved-top box [0,10]x[0,40]x[0,2] (`su=0.25, sv=1.0`) with an
         // edge vertex whose boundary UV sits just above 2^-142 before metric scaling
@@ -3746,7 +3791,7 @@ mod tests {
             [3.0e-43, 0.5], // H-3: synthetic boundary UV residual scaled below 2^-142
         ];
         let net = RationalNet::from_parts(3, 3, knots.clone(), knots, pts, weights, loop_uv)
-            .must("valid bicubic dome net");
+            .ok_or_else(|| "valid bicubic dome net".to_string())?;
         let face_in = |loop_: Vec<usize>, net: Option<RationalNet>| LeafFaceInput {
             carriers: vec![
                 if net.is_some() {
@@ -3776,7 +3821,7 @@ mod tests {
                 face_in(vec![3, 0, 4, 8, 7], None),
             ],
         )
-        .must("closed curved-top box with split seam vertex");
+        .ok_or_else(|| "closed curved-top box with split seam vertex".to_string())?;
 
         let (_verts, tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 1);
@@ -3805,10 +3850,11 @@ mod tests {
             uses.values().all(|&(total, fwd)| total == 2 && fwd == 1),
             "adaptive mesh must remain closed, oriented, and crack-free"
         );
+        Ok(())
     }
 
     #[test]
-    fn a_warped_face_without_a_net_is_counted_as_unrefined() {
+    fn a_warped_face_without_a_net_is_counted_as_unrefined() -> Result<(), String> {
         use super::super::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
         // A box with one top corner raised: the side faces stay planar, the
         // top is a warped quad with no net, so it is emitted flat.
@@ -3844,14 +3890,15 @@ mod tests {
                 face_in(vec![3, 0, 4, 7]),
             ],
         )
-        .must("closed warped box");
+        .ok_or_else(|| "closed warped box".to_string())?;
         let (_verts, _tris, report) = super::tessellate_boundary_adaptive(&boundary, 0.01);
         assert_eq!(report.curved_faces, 0);
         assert_eq!(report.unrefined_curved_faces, 1);
+        Ok(())
     }
 
     #[test]
-    fn triangulate_face_recovers_hole_touching_outer_edge() {
+    fn triangulate_face_recovers_hole_touching_outer_edge() -> Result<(), String> {
         // Reproduces grid.py ef -1e-7: a 10x10 face on x=5 with a 3-vertex
         // triangular hole touching the interior of the top edge z=5 at y=1+1e-7.
         let vertices = vec![
@@ -3871,9 +3918,21 @@ mod tests {
             "touching-edge hole must triangulate instead of dropping the face"
         );
         let mut area = 0.0;
-        for [a, b, c] in &tris {
-            let u = super::vec_sub(vertices[*b], vertices[*a]);
-            let v = super::vec_sub(vertices[*c], vertices[*a]);
+        for &[a, b, c] in &tris {
+            let va = vertices
+                .get(a)
+                .copied()
+                .ok_or_else(|| "tri vertex a".to_string())?;
+            let vb = vertices
+                .get(b)
+                .copied()
+                .ok_or_else(|| "tri vertex b".to_string())?;
+            let vc = vertices
+                .get(c)
+                .copied()
+                .ok_or_else(|| "tri vertex c".to_string())?;
+            let u = super::vec_sub(vb, va);
+            let v = super::vec_sub(vc, va);
             let cr = super::cross(u, v);
             area += 0.5 * cr[0];
         }
@@ -3884,6 +3943,7 @@ mod tests {
             area,
             expected
         );
+        Ok(())
     }
 
     #[test]
