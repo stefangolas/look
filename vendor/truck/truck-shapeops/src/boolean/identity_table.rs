@@ -260,12 +260,14 @@ impl IdentityTable {
                     continue;
                 };
                 let ring = face.loop_();
-                for i in 0..ring.len() {
-                    let key = super::incidence::EdgeKey::new(
-                        guest.0,
-                        ring[i],
-                        ring[(i + 1) % ring.len()],
-                    );
+                if let (Some(&first), Some(&last)) = (ring.first(), ring.last()) {
+                    for pair in ring.windows(2) {
+                        if let &[a, b] = pair {
+                            let key = super::incidence::EdgeKey::new(guest.0, a, b);
+                            sampled.entry(key).or_default().insert(host);
+                        }
+                    }
+                    let key = super::incidence::EdgeKey::new(guest.0, last, first);
                     sampled.entry(key).or_default().insert(host);
                 }
             }
@@ -317,8 +319,9 @@ impl IdentityTable {
         let mut over = 0usize;
         for members in self.members.values() {
             let mut diameter = 0.0f64;
-            for (i, &a) in members.iter().enumerate() {
-                for &b in &members[i + 1..] {
+            let mut rest = members.iter();
+            while let Some(&a) = rest.next() {
+                for &b in rest.clone() {
                     let (Some(pa), Some(pb)) = (trace.seeds.get(a), trace.seeds.get(b)) else {
                         continue;
                     };
@@ -639,7 +642,8 @@ fn seed_vertex_renames_with_own_models(
             return false;
         }
         let t_opp = (t_seed + dt).clamp(0.0, 1.0);
-        if !((t_opp - t_seed) * dt > 0.0) {
+        let opp_dir = (t_opp - t_seed) * dt;
+        if opp_dir.is_nan() || opp_dir <= 0.0 {
             return false;
         }
         let surf = region.surface();
@@ -657,7 +661,7 @@ fn seed_vertex_renames_with_own_models(
         let (_, du, dv) = surf.eval_ders1(f_uv[0], f_uv[1]);
         let n_vec = du.cross(dv);
         let n_len = (n_vec.x * n_vec.x + n_vec.y * n_vec.y + n_vec.z * n_vec.z).sqrt();
-        if !(n_len > 0.0 && n_len.is_finite()) {
+        if !n_len.is_finite() || n_len <= 0.0 {
             return false;
         }
         let n_hat = [n_vec.x / n_len, n_vec.y / n_len, n_vec.z / n_len];
@@ -669,7 +673,8 @@ fn seed_vertex_renames_with_own_models(
         let h_seed = signed_offset(p_seed);
         let h_at = signed_offset(curve.eval(t_at));
         let mut h_opp = signed_offset(curve.eval(t_opp));
-        if !(h_at * h_opp < 0.0) {
+        let h_prod = h_at * h_opp;
+        if h_prod.is_nan() || h_prod >= 0.0 {
             return false;
         }
         let coord_mag = [at[0], at[1], at[2], seed_pt[0], seed_pt[1], seed_pt[2]]
@@ -687,7 +692,8 @@ fn seed_vertex_renames_with_own_models(
         {
             for mult in [4.0_f64, 16.0_f64] {
                 let t_wide = (t_seed + mult * dt).clamp(0.0, 1.0);
-                if !((t_wide - t_seed) * dt > 0.0) {
+                let step_dir = (t_wide - t_seed) * dt;
+                if step_dir.is_nan() || step_dir <= 0.0 {
                     continue;
                 }
                 let h_wide = signed_offset(curve.eval(t_wide));
@@ -786,9 +792,7 @@ fn seed_vertex_renames_with_own_models(
                 }
                 let mut best_d2 = f64::INFINITY;
                 let mut bdry_uv = best_uv;
-                for i in 0..n {
-                    let a = corners[i];
-                    let b = corners[(i + 1) % n];
+                let mut consider_seg = |a: [f64; 2], b: [f64; 2]| {
                     let ab = [b[0] - a[0], b[1] - a[1]];
                     let len2 = ab[0] * ab[0] + ab[1] * ab[1];
                     let t = if len2 > 0.0 {
@@ -803,6 +807,14 @@ fn seed_vertex_renames_with_own_models(
                         best_d2 = d2;
                         bdry_uv = cand;
                     }
+                };
+                for pair in corners.windows(2) {
+                    if let &[a, b] = pair {
+                        consider_seg(a, b);
+                    }
+                }
+                if let (Some(&last), Some(&first)) = (corners.last(), corners.first()) {
+                    consider_seg(last, first);
                 }
                 let b_pt = region.surface().subs(bdry_uv[0], bdry_uv[1]);
                 if point_gap([b_pt.x, b_pt.y, b_pt.z], at) > 2.0 * exact {
@@ -969,9 +981,15 @@ pub(super) fn authored_vertex_classes_with(
     let mut parent: Vec<usize> = (0..vertices.len()).collect();
     let mut members: Vec<Vec<usize>> = (0..vertices.len()).map(|i| vec![i]).collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
+        while let Some(&p) = parent.get(i) {
+            if p == i {
+                break;
+            }
+            let gp = parent.get(p).copied().unwrap_or(p);
+            if let Some(slot) = parent.get_mut(i) {
+                *slot = gp;
+            }
+            i = gp;
         }
         i
     }
@@ -999,13 +1017,15 @@ pub(super) fn authored_vertex_classes_with(
                         continue;
                     };
                     for &other in list {
+                        let Some(&(other_leaf, _, q)) = vertices.get(other) else {
+                            continue;
+                        };
                         if other <= index
-                            || vertices[other].0 == *leaf
-                            || !super::interact::leaves_interact(*leaf, vertices[other].0)
+                            || other_leaf == *leaf
+                            || !super::interact::leaves_interact(*leaf, other_leaf)
                         {
                             continue;
                         }
-                        let q = vertices[other].2;
                         let gap = ((point[0] - q[0]).powi(2)
                             + (point[1] - q[1]).powi(2)
                             + (point[2] - q[2]).powi(2))
@@ -1022,14 +1042,22 @@ pub(super) fn authored_vertex_classes_with(
                                 // accepted class must retain every authored
                                 // leaf's distinct vertices and its full
                                 // diameter must fit the rounding band.
-                                let compatible = members[left].iter().all(|&a| {
-                                    members[right].iter().all(|&b| {
-                                        vertices[a].0 != vertices[b].0
-                                            && point_gap(vertices[a].2, vertices[b].2)
-                                                <= super::incidence::exact_at(&[
-                                                    vertices[a].2,
-                                                    vertices[b].2,
-                                                ])
+                                let (Some(left_members), Some(right_members)) =
+                                    (members.get(left), members.get(right))
+                                else {
+                                    continue;
+                                };
+                                let compatible = left_members.iter().all(|&a| {
+                                    let Some(&(a_leaf, _, a_pt)) = vertices.get(a) else {
+                                        return false;
+                                    };
+                                    right_members.iter().all(|&b| {
+                                        let Some(&(b_leaf, _, b_pt)) = vertices.get(b) else {
+                                            return false;
+                                        };
+                                        a_leaf != b_leaf
+                                            && point_gap(a_pt, b_pt)
+                                                <= super::incidence::exact_at(&[a_pt, b_pt])
                                     })
                                 });
                                 if !compatible {
@@ -1041,9 +1069,16 @@ pub(super) fn authored_vertex_classes_with(
                                 if right < left {
                                     std::mem::swap(&mut left, &mut right);
                                 }
-                                parent[right] = left;
-                                let moved = std::mem::take(&mut members[right]);
-                                members[left].extend(moved);
+                                if let Some(slot) = parent.get_mut(right) {
+                                    *slot = left;
+                                }
+                                let moved = members
+                                    .get_mut(right)
+                                    .map(std::mem::take)
+                                    .unwrap_or_default();
+                                if let Some(slot) = members.get_mut(left) {
+                                    slot.extend(moved);
+                                }
                             }
                         }
                     }
@@ -1059,24 +1094,32 @@ pub(super) fn authored_vertex_classes_with(
     // Members are pushed in index order; sort classes by their first member
     // for a deterministic shared-id ordinal.
     let mut ordered: Vec<Vec<usize>> = classes.into_values().collect();
-    ordered.sort_by_key(|members| members[0]);
+    ordered.sort_by_key(|members| members.first().copied().unwrap_or(usize::MAX));
     let mut ids = BTreeMap::new();
     let mut points: BTreeMap<(usize, usize), [f64; 3]> = BTreeMap::new();
     let mut shared_ordinal = 0u64;
     for members in ordered {
-        let leaves: std::collections::BTreeSet<usize> =
-            members.iter().map(|&index| vertices[index].0).collect();
+        let Some(&first_idx) = members.first() else {
+            continue;
+        };
+        let Some(&(first_leaf, first_vertex, position)) = vertices.get(first_idx) else {
+            continue;
+        };
+        let leaves: std::collections::BTreeSet<usize> = members
+            .iter()
+            .filter_map(|&index| vertices.get(index).map(|v| v.0))
+            .collect();
         let id = if leaves.len() > 1 {
             let id = VERTEX_CLASS_BASE | shared_ordinal;
             shared_ordinal += 1;
             id
         } else {
-            let (leaf, vertex, _) = vertices[members[0]];
-            ((leaf as u64) << 32) | vertex as u64
+            ((first_leaf as u64) << 32) | first_vertex as u64
         };
-        let position = vertices[members[0]].2;
         for &index in &members {
-            let (leaf, vertex, _) = vertices[index];
+            let Some(&(leaf, vertex, _)) = vertices.get(index) else {
+                continue;
+            };
             ids.insert((leaf, vertex), id);
             points.insert((leaf, vertex), position);
         }
@@ -1097,14 +1140,18 @@ fn authored_vertex_grades(
     for (leaf, solid) in leaves.iter().enumerate() {
         for (vertex, &point) in solid.boundary().vertices().iter().enumerate() {
             let key = (leaf, vertex);
-            let representative = points[&key];
+            let Some(&representative) = points.get(&key) else {
+                continue;
+            };
             // hypot preserves tiny nonzero displacements: squaring first
             // could underflow to zero and incorrectly report exact equality.
             let gap = (point[0] - representative[0])
                 .hypot(point[1] - representative[1])
                 .hypot(point[2] - representative[2]);
-            let maximum = max_gap.entry(ids[&key]).or_default();
-            *maximum = maximum.max(gap);
+            if let Some(&id) = ids.get(&key) {
+                let maximum = max_gap.entry(id).or_default();
+                *maximum = maximum.max(gap);
+            }
         }
     }
     for &eta in max_gap.values().filter(|&&eta| eta > 0.0) {
@@ -1112,14 +1159,14 @@ fn authored_vertex_grades(
         // @margin(identity.authored_vertex_snap)
     }
     ids.iter()
-        .map(|(&key, id)| {
-            let eta = max_gap[id];
+        .filter_map(|(&key, id)| {
+            let &eta = max_gap.get(id)?;
             let grade = if eta == 0.0 {
                 P2Grade::Certified
             } else {
                 P2Grade::Snapped { eta }
             };
-            (key, grade)
+            Some((key, grade))
         })
         .collect()
 }
@@ -1176,7 +1223,9 @@ pub(super) fn check_invariants<'a>(
                     0x7 => 3,
                     _ => 4,
                 };
-                counts.minted[kind] += 1;
+                if let Some(slot) = counts.minted.get_mut(kind) {
+                    *slot += 1;
+                }
             }
             match places.get(&(arc.face, id)) {
                 None => {
@@ -1214,7 +1263,9 @@ pub(super) fn check_invariants<'a>(
         for (face, ids) in list {
             let set = per_face.entry(*face).or_default();
             for pair in ids.windows(2) {
-                set.insert((pair[0].min(pair[1]), pair[0].max(pair[1])));
+                if let &[a, b] = pair {
+                    set.insert((a.min(b), a.max(b)));
+                }
             }
         }
         if per_face.len() < 2 {
@@ -1250,31 +1301,7 @@ mod tests {
     use super::*;
     use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, &'static str> {
         let corners = [
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -1300,36 +1327,37 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the test box is closed and oriented");
-        LeafSolid::from_boundary(leaf, boundary)
+        .ok_or("the test box is closed and oriented")?;
+        Ok(LeafSolid::from_boundary(leaf, boundary))
     }
 
     /// Two boxes sharing one corner: that corner is one class in the shared
     /// namespace; every other vertex keeps its leaf-local id.
     #[test]
-    fn coincident_corners_of_two_leaves_share_one_class() {
+    fn coincident_corners_of_two_leaves_share_one_class() -> Result<(), &'static str> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0]),
-            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [1.0, 1.0, 1.0])?,
+            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0])?,
         ];
         let ids = authored_vertex_identities(&leaves);
-        let a = ids[&(0, 6)]; // (1, 1, 1)
-        let b = ids[&(1, 0)]; // (1, 1, 1)
+        let a = *ids.get(&(0, 6)).ok_or("missing (0, 6)")?; // (1, 1, 1)
+        let b = *ids.get(&(1, 0)).ok_or("missing (1, 0)")?; // (1, 1, 1)
         assert_eq!(a, b);
         assert!(
             a >= VERTEX_CLASS_BASE,
             "the shared corner takes a shared id"
         );
-        let c = ids[&(0, 0)]; // (0, 0, 0)
-        let d = ids[&(1, 7)]; // (1, 2, 2)
+        let c = *ids.get(&(0, 0)).ok_or("missing (0, 0)")?; // (0, 0, 0)
+        let d = *ids.get(&(1, 7)).ok_or("missing (1, 7)")?; // (1, 2, 2)
         assert!(c < VERTEX_CLASS_BASE);
         assert!(d < VERTEX_CLASS_BASE);
         assert_ne!(c, d);
         assert_ne!(c, a);
+        Ok(())
     }
 
     #[test]
-    fn vertex_classes_bound_the_whole_snap_not_only_neighbour_gaps() {
+    fn vertex_classes_bound_the_whole_snap_not_only_neighbour_gaps() -> Result<(), &'static str> {
         // Each neighbouring pair is within the rounding band; the ends of
         // the three-leaf chain are not. Transitive union must not move the
         // last vertex 1.5 * SAME_POINT to the first one's representative at
@@ -1338,70 +1366,89 @@ mod tests {
         // that, and the whole 1.5 * SAME_POINT chain is one point there, so a
         // vertex's movement is bounded by the band AT that vertex.
         let band = SAME_POINT;
-        let leaves: Vec<_> = (0..3)
+        let leaves = (0..3)
             .map(|i| {
                 let x = i as f64 * 0.75 * band;
                 box_leaf(i, [x, 0.0, 0.0], [1.0 + x, 1.0, 1.0])
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let (ids, points) = authored_vertex_classes_with(&leaves);
         for (leaf, solid) in leaves.iter().enumerate() {
             for (vertex, p) in solid.boundary().vertices().iter().enumerate() {
-                let q = points[&(leaf, vertex)];
+                let q = *points.get(&(leaf, vertex)).ok_or("missing point")?;
                 let gap =
                     ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt();
                 let local = SAME_POINT
                     * (1.0 + p.iter().chain(q.iter()).fold(0.0f64, |m, x| m.max(x.abs())));
-                assert!(gap <= local, "class {:x} moves {gap}", ids[&(leaf, vertex)]);
+                let vid = *ids.get(&(leaf, vertex)).ok_or("missing id")?;
+                assert!(gap <= local, "class {vid:x} moves {gap}");
             }
         }
-        assert_ne!(ids[&(0, 0)], ids[&(2, 0)]);
+        let id0 = *ids.get(&(0, 0)).ok_or("missing (0, 0)")?;
+        let id1 = *ids.get(&(1, 0)).ok_or("missing (1, 0)")?;
+        let id2 = *ids.get(&(2, 0)).ok_or("missing (2, 0)")?;
+        assert_ne!(id0, id2);
         let grades = authored_vertex_grades(&leaves, &ids, &points);
         // Vertices of different leaves are one vertex only when they coincide
         // exactly (1e-9 of scale). 0.75 * SAME_POINT apart is within the band
         // but not exact: two vertices, each Certified as itself.
-        assert_ne!(ids[&(0, 0)], ids[&(1, 0)]);
-        assert_eq!(grades[&(0, 0)], P2Grade::Certified);
-        assert_eq!(grades[&(1, 0)], P2Grade::Certified);
-        assert_eq!(grades[&(2, 0)], P2Grade::Certified);
+        assert_ne!(id0, id1);
+        assert_eq!(
+            *grades.get(&(0, 0)).ok_or("missing grade (0, 0)")?,
+            P2Grade::Certified
+        );
+        assert_eq!(
+            *grades.get(&(1, 0)).ok_or("missing grade (1, 0)")?,
+            P2Grade::Certified
+        );
+        assert_eq!(
+            *grades.get(&(2, 0)).ok_or("missing grade (2, 0)")?,
+            P2Grade::Certified
+        );
         assert_eq!(
             (ids, points),
             authored_vertex_classes_with(&leaves),
             "class partition and representative are deterministic"
         );
+        Ok(())
     }
 
     #[test]
-    fn cross_leaf_vertex_classes_never_collapse_an_authored_edge() {
+    fn cross_leaf_vertex_classes_never_collapse_an_authored_edge() -> Result<(), &'static str> {
         // The other leaf's corner is close to BOTH ends of a short edge.
         // Pairwise cross-leaf checks alone would collapse the first leaf.
         let leaves = vec![
-            box_leaf(0, [0.0; 3], [0.75 * SAME_POINT, 1.0, 1.0]),
-            box_leaf(1, [0.375 * SAME_POINT, 0.0, 0.0], [1.0; 3]),
+            box_leaf(0, [0.0; 3], [0.75 * SAME_POINT, 1.0, 1.0])?,
+            box_leaf(1, [0.375 * SAME_POINT, 0.0, 0.0], [1.0; 3])?,
         ];
         let ids = authored_vertex_identities(&leaves);
         for (leaf, solid) in leaves.iter().enumerate() {
             let unique: std::collections::BTreeSet<_> = (0..solid.boundary().vertices().len())
-                .map(|vertex| ids[&(leaf, vertex)])
-                .collect();
+                .map(|vertex| ids.get(&(leaf, vertex)).copied().ok_or("missing vertex id"))
+                .collect::<Result<_, _>>()?;
             assert_eq!(unique.len(), solid.boundary().vertices().len());
         }
+        Ok(())
     }
 
     #[test]
-    fn a_nonzero_vertex_snap_is_never_graded_as_exact() {
+    fn a_nonzero_vertex_snap_is_never_graded_as_exact() -> Result<(), &'static str> {
+        const TINY_SNAP: f64 = 1.0e-200; // H-3: test fixture subnormal vertex snap
         let leaves = vec![
-            box_leaf(0, [0.0; 3], [1.0; 3]),
-            box_leaf(1, [1.0e-200, 0.0, 0.0], [1.0; 3]),
+            box_leaf(0, [0.0; 3], [1.0; 3])?,
+            box_leaf(1, [TINY_SNAP, 0.0, 0.0], [1.0; 3])?,
         ];
         let (ids, points) = authored_vertex_classes_with(&leaves);
         let grades = authored_vertex_grades(&leaves, &ids, &points);
-        assert_eq!(grades[&(0, 0)], P2Grade::Snapped { eta: 1.0e-200 });
-        assert_eq!(grades[&(1, 0)], grades[&(0, 0)]);
+        let g00 = grades.get(&(0, 0)).ok_or("missing grade (0, 0)")?;
+        let g10 = grades.get(&(1, 0)).ok_or("missing grade (1, 0)")?;
+        assert_eq!(*g00, P2Grade::Snapped { eta: TINY_SNAP });
+        assert_eq!(g10, g00);
+        Ok(())
     }
 
     #[test]
-    fn a_seed_within_the_band_of_a_far_out_vertex_takes_its_name() {
+    fn a_seed_within_the_band_of_a_far_out_vertex_takes_its_name() -> Result<(), &'static str> {
         use super::super::float_trace::SeedId;
         let seed = SeedId {
             edge_leaf: 1,
@@ -1425,7 +1472,8 @@ mod tests {
         let models = BTreeMap::from([(seed, at)]);
         let renames = seed_vertex_renames(&[], &ids, &models, &vertex_ids, &vertex_points, None);
         assert_eq!(renames.len(), 1);
-        assert_eq!(renames[0].1 .0, 0x7600_0001_0000_00a6);
+        let first_rename = renames.first().ok_or("missing exact vertex rename")?;
+        assert_eq!(first_rename.1 .0, 0x7600_0001_0000_00a6);
         // within the band with a construction reason (the vertex ends the
         // seed's own edge): the seed IS the vertex
         let own = SeedId {
@@ -1444,6 +1492,7 @@ mod tests {
             1,
             "a root at its own edge's end is that vertex"
         );
+        Ok(())
     }
 
     #[test]
@@ -1471,25 +1520,25 @@ mod tests {
             let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let kv = vec![0.0, 0.0, 1.0, 1.0];
             let mut faces = Vec::with_capacity(6);
-            for k in 0..4 {
+            for (k, &[mid_x, mid_y]) in mid_xy.iter().enumerate() {
                 let a = k;
                 let b = (k + 1) % 4;
                 let c = b + 4;
                 let d = a + 4;
-                let mx = cx + mid_xy[k][0];
-                let my = mid_xy[k][1];
+                let mx = cx + mid_x;
+                let my = mid_y;
                 let net = RationalNet::from_parts(
                     2,
                     1,
                     ku.clone(),
                     kv.clone(),
                     vec![
-                        verts[a],
+                        *verts.get(a).ok_or("missing vertex a")?,
                         [mx, my, z0],
-                        verts[b],
-                        verts[d],
+                        *verts.get(b).ok_or("missing vertex b")?,
+                        *verts.get(d).ok_or("missing vertex d")?,
                         [mx, my, z1],
-                        verts[c],
+                        *verts.get(c).ok_or("missing vertex c")?,
                     ],
                     vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                     vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
@@ -1626,25 +1675,25 @@ mod tests {
             let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let kv = vec![0.0, 0.0, 1.0, 1.0];
             let mut faces = Vec::with_capacity(6);
-            for k in 0..4 {
+            for (k, &[mid_x, mid_y]) in mid_xy.iter().enumerate() {
                 let a = k;
                 let b = (k + 1) % 4;
                 let c = b + 4;
                 let d = a + 4;
-                let mx = cx + mid_xy[k][0];
-                let my = cy + mid_xy[k][1];
+                let mx = cx + mid_x;
+                let my = cy + mid_y;
                 let net = RationalNet::from_parts(
                     2,
                     1,
                     ku.clone(),
                     kv.clone(),
                     vec![
-                        verts[a],
+                        *verts.get(a).ok_or("missing vertex a")?,
                         [mx, my, z0],
-                        verts[b],
-                        verts[d],
+                        *verts.get(b).ok_or("missing vertex b")?,
+                        *verts.get(d).ok_or("missing vertex d")?,
                         [mx, my, z1],
-                        verts[c],
+                        *verts.get(c).ok_or("missing vertex c")?,
                     ],
                     vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                     vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
@@ -1939,24 +1988,23 @@ mod tests {
             let ku = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
             let kv = vec![0.0, 0.0, 1.0, 1.0];
             let mut faces = Vec::with_capacity(6);
-            for k in 0..4 {
+            for (k, &[mx, my]) in mid_xy.iter().enumerate() {
                 let a = k;
                 let b = (k + 1) % 4;
                 let c_idx = b + 4;
                 let d = a + 4;
-                let [mx, my] = mid_xy[k];
                 let net = RationalNet::from_parts(
                     2,
                     1,
                     ku.clone(),
                     kv.clone(),
                     vec![
-                        verts[a],
+                        *verts.get(a).ok_or("missing vertex a")?,
                         local(mx, my, s0),
-                        verts[b],
-                        verts[d],
+                        *verts.get(b).ok_or("missing vertex b")?,
+                        *verts.get(d).ok_or("missing vertex d")?,
                         local(mx, my, s1),
-                        verts[c_idx],
+                        *verts.get(c_idx).ok_or("missing vertex c")?,
                     ],
                     vec![1.0, w_mid, 1.0, 1.0, w_mid, 1.0],
                     vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
@@ -2047,8 +2095,9 @@ mod tests {
             Some(&incidence),
         );
         assert_eq!(renames.len(), 1);
-        assert_eq!(renames[0].0, seed_class);
-        assert_eq!(renames[0].1 .0, v_id);
+        let rename = renames.first().ok_or("missing rename")?;
+        assert_eq!(rename.0, seed_class);
+        assert_eq!(rename.1 .0, v_id);
         Ok(())
     }
 }
