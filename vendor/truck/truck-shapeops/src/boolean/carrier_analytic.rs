@@ -532,7 +532,7 @@ fn analyse_revolution(boundary: &LeafBoundary) -> Result<LeafModel, AnalyticErr>
         let t = dot(relative, axis);
         let perpendicular = sub(relative, scale(axis, t));
         if norm(perpendicular) <= ring_tolerance
-            && (t < min_ring_t - ring_tolerance || t > max_ring_t + ring_tolerance)
+            && !((min_ring_t - ring_tolerance)..=(max_ring_t + ring_tolerance)).contains(&t)
         {
             lateral.insert(index);
         }
@@ -1608,7 +1608,7 @@ fn planar_pair_chart(
         .zip(point.iter().zip(direction.iter()))
     {
         if dk.abs() <= DIR_MIN {
-            if pk < lo_k || pk > hi_k {
+            if !(lo_k..=hi_k).contains(&pk) {
                 return Ok(None);
             }
         } else {
@@ -1909,9 +1909,11 @@ mod tests {
         let leaf = LeafSolid::from_boundary(5, tetra_boundary()?);
         let carrier = AnalyticCarrier;
         let face = FaceRef::new(0, 0);
-        let cause = carrier
-            .eval(&leaf, face, [0.0, 0.0])
-            .expect_err("a non-RZ-22a polyhedron is not an analytic leaf");
+        let Err(cause) = carrier.eval(&leaf, face, [0.0, 0.0]) else {
+            return Err(unsupported(
+                "a non-RZ-22a polyhedron is not an analytic leaf",
+            ));
+        };
         assert_eq!(cause.backing(), Backing::NotBuilt);
         assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
 
