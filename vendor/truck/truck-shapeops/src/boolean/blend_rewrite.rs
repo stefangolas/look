@@ -133,9 +133,20 @@ pub fn rewrite_blend(
     let mut rim_handles: Vec<EdgeHandle> = Vec::new();
     let mut curved_handles: Vec<EdgeHandle> = Vec::new();
     for &idx in &selected_indices {
-        let edge = &table.all_edges()[idx];
-        let fl = &table.faces()[edge.face_left].carrier;
-        let fr = &table.faces()[edge.face_right].carrier;
+        let edge = table
+            .all_edges()
+            .get(idx)
+            .ok_or_else(|| blend_refusal("selected edge index out of range"))?;
+        let fl = &table
+            .faces()
+            .get(edge.face_left)
+            .ok_or_else(|| blend_refusal("edge left face index out of range"))?
+            .carrier;
+        let fr = &table
+            .faces()
+            .get(edge.face_right)
+            .ok_or_else(|| blend_refusal("edge right face index out of range"))?
+            .carrier;
         match (&edge.carrier, fl, fr) {
             (EdgeCarrier::Line { .. }, FaceCarrier::Plane { .. }, FaceCarrier::Plane { .. }) => {
                 if !matches!(
@@ -187,7 +198,11 @@ pub fn rewrite_blend(
         .iter()
         .map(|&h| {
             let idx = table.resolve_edge(h)?;
-            Ok((h, table.all_edges()[idx].carrier.center()))
+            let edge = table
+                .all_edges()
+                .get(idx)
+                .ok_or_else(|| blend_refusal("curved edge index out of range"))?;
+            Ok((h, edge.carrier.center()))
         })
         .collect::<Result<_, Cause>>()?;
     for (h, mid) in targets {
@@ -336,7 +351,10 @@ fn rewrite_planar_network(
     let mut specs: Vec<PlanarEdgeSpec> = Vec::with_capacity(handles.len());
     for &h in handles {
         let idx = table.resolve_edge(h)?;
-        let edge = &table.all_edges()[idx];
+        let edge = table
+            .all_edges()
+            .get(idx)
+            .ok_or_else(|| blend_refusal("selected edge index out of range"))?;
         if edge.periodic || edge.chain.len() < 2 {
             return Err(blend_refusal(
                 "planar blend requires non-periodic straight edge",
@@ -350,24 +368,36 @@ fn rewrite_planar_network(
                 "straight edge spans multiple split topological faces on one side",
             ));
         }
+        let (Some(fl_face), Some(fr_face)) = (faces.get(fl), faces.get(fr)) else {
+            return Err(blend_refusal("selected edge face index out of range"));
+        };
         let (
             FaceCarrier::Plane { normal: n_left, .. },
             FaceCarrier::Plane {
                 normal: n_right, ..
             },
-        ) = (&faces[fl].carrier, &faces[fr].carrier)
+        ) = (&fl_face.carrier, &fr_face.carrier)
         else {
             return Err(blend_refusal(
                 "selected edge does not have two planar supports",
             ));
         };
-        let v0 = edge.chain[0];
+        let v0 = *edge
+            .chain
+            .first()
+            .ok_or_else(|| blend_refusal("empty chain"))?;
         let v1 = *edge
             .chain
             .last()
             .ok_or_else(|| blend_refusal("empty chain"))?;
-        let p0 = verts[v0].point;
-        let p1 = verts[v1].point;
+        let p0 = verts
+            .get(v0)
+            .ok_or_else(|| blend_refusal("edge start vertex out of range"))?
+            .point;
+        let p1 = verts
+            .get(v1)
+            .ok_or_else(|| blend_refusal("edge end vertex out of range"))?
+            .point;
         let tangent = normalize(sub(p1, p0))
             .ok_or_else(|| blend_refusal("zero-length edge cannot be blended"))?;
         let u_left = normalize(cross(*n_left, tangent))
@@ -452,12 +482,19 @@ fn rewrite_planar_network(
 
     // 3. Solve every affected vertex jointly by its degree in the selected graph.
     for (&v, incident) in &sel_at_vertex {
-        let p_v = verts[v].point;
+        let p_v = verts
+            .get(v)
+            .ok_or_else(|| blend_refusal("selected vertex index out of range"))?
+            .point;
         match incident.len() {
             1 => {
                 // ---- DEGREE 1: Terminal Trim (P2/P3) ----
-                let (si, is_end) = incident[0];
-                let sp = &specs[si];
+                let [(si, is_end)] = *incident.as_slice() else {
+                    return Err(blend_refusal("unexpected degree-1 incidence"));
+                };
+                let sp = specs
+                    .get(si)
+                    .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
                 let all_inc = faces_at_vertex
                     .get(&v)
                     .ok_or_else(|| blend_refusal("vertex missing from face incidence"))?;
@@ -466,19 +503,25 @@ fn rewrite_planar_network(
                     .copied()
                     .filter(|&fi| fi != sp.f_left && fi != sp.f_right)
                     .collect();
-                if term_faces.len() != 1 {
+                let [f_term] = *term_faces.as_slice() else {
                     return Err(blend_refusal(
                         "degree-1 blend endpoint requires a single planar terminal face",
                     ));
-                }
-                let f_term = term_faces[0];
-                let FaceCarrier::Plane { normal: n_term, .. } = faces[f_term].carrier else {
+                };
+                let FaceCarrier::Plane { normal: n_term, .. } = faces
+                    .get(f_term)
+                    .ok_or_else(|| blend_refusal("terminal face index out of range"))?
+                    .carrier
+                else {
                     return Err(blend_refusal(
                         "terminal face at blend endpoint is not planar",
                     ));
                 };
 
-                let p_v0 = verts[sp.v0].point;
+                let p_v0 = verts
+                    .get(sp.v0)
+                    .ok_or_else(|| blend_refusal("spec v0 index out of range"))?
+                    .point;
                 let ql_raw = sp.q_left_at(p_v0, 0.0);
                 let qr_raw = sp.q_right_at(p_v0, 0.0);
                 let ql_pt = sp
@@ -520,7 +563,9 @@ fn rewrite_planar_network(
                     (vec![vl, vr], None)
                 };
 
-                let vl = curve_verts[0];
+                let vl = *curve_verts
+                    .first()
+                    .ok_or_else(|| blend_refusal("empty curve"))?;
                 let vr = *curve_verts
                     .last()
                     .ok_or_else(|| blend_refusal("empty curve"))?;
@@ -545,7 +590,11 @@ fn rewrite_planar_network(
                 insert_unique_replacement(&mut face_vert_replacements, sp.f_left, v, vec![vl])?;
                 insert_unique_replacement(&mut face_vert_replacements, sp.f_right, v, vec![vr])?;
 
-                end_curves[si][usize::from(is_end)] = Some(EndCurve {
+                let slot = end_curves
+                    .get_mut(si)
+                    .and_then(|pair| pair.get_mut(usize::from(is_end)))
+                    .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                *slot = Some(EndCurve {
                     verts: curve_verts,
                     ctrl,
                 });
@@ -553,10 +602,15 @@ fn rewrite_planar_network(
 
             2 => {
                 // ---- DEGREE 2: Equal-Radius Miter (P5) ----
-                let (s1, end1) = incident[0];
-                let (s2, end2) = incident[1];
-                let sp1 = &specs[s1];
-                let sp2 = &specs[s2];
+                let [(s1, end1), (s2, end2)] = *incident.as_slice() else {
+                    return Err(blend_refusal("unexpected degree-2 incidence"));
+                };
+                let sp1 = specs
+                    .get(s1)
+                    .ok_or_else(|| blend_refusal("degree-2 first spec lookup failed"))?;
+                let sp2 = specs
+                    .get(s2)
+                    .ok_or_else(|| blend_refusal("degree-2 second spec lookup failed"))?;
                 if (sp1.sigma - sp2.sigma).abs() > 1.0e-6 {
                     return Err(blend_refusal(
                         "mixed convex/concave degree-2 vertex is outside the admitted miter class",
@@ -588,10 +642,18 @@ fn rewrite_planar_network(
                     };
 
                 // Find the direction of the 3rd (unfilleted) edge `F_o1 ∩ F_o2` leaving `v`.
-                let FaceCarrier::Plane { normal: n_o1, .. } = faces[f_o1].carrier else {
+                let FaceCarrier::Plane { normal: n_o1, .. } = faces
+                    .get(f_o1)
+                    .ok_or_else(|| blend_refusal("miter adjacent face index out of range"))?
+                    .carrier
+                else {
                     return Err(blend_refusal("miter adjacent face is not planar"));
                 };
-                let FaceCarrier::Plane { normal: n_o2, .. } = faces[f_o2].carrier else {
+                let FaceCarrier::Plane { normal: n_o2, .. } = faces
+                    .get(f_o2)
+                    .ok_or_else(|| blend_refusal("miter adjacent face index out of range"))?
+                    .carrier
+                else {
                     return Err(blend_refusal("miter adjacent face is not planar"));
                 };
                 let d_other = normalize(cross(n_o1, n_o2))
@@ -620,8 +682,14 @@ fn rewrite_planar_network(
                     .ok_or_else(|| blend_refusal("degenerate miter plane"))?;
 
                 // Project both edges' arcs/segments onto the miter plane and verify they match!
-                let p1_v0 = verts[sp1.v0].point;
-                let p2_v0 = verts[sp2.v0].point;
+                let p1_v0 = verts
+                    .get(sp1.v0)
+                    .ok_or_else(|| blend_refusal("spec v0 index out of range"))?
+                    .point;
+                let p2_v0 = verts
+                    .get(sp2.v0)
+                    .ok_or_else(|| blend_refusal("spec v0 index out of range"))?
+                    .point;
                 let (verts_s_to_o, ctrl1_l_to_r, ctrl2_l_to_r) = if kind.is_fillet() {
                     let (raw1, wm1) = sp1
                         .section_arc_ctrl(p1_v0)
@@ -728,7 +796,9 @@ fn rewrite_planar_network(
                     (vs, None, None)
                 };
 
-                let v_s = verts_s_to_o[0];
+                let v_s = *verts_s_to_o
+                    .first()
+                    .ok_or_else(|| blend_refusal("empty miter"))?;
                 let v_o = *verts_s_to_o
                     .last()
                     .ok_or_else(|| blend_refusal("empty miter"))?;
@@ -751,11 +821,19 @@ fn rewrite_planar_network(
                 insert_unique_replacement(&mut face_vert_replacements, f_o1, v, vec![v_o])?;
                 insert_unique_replacement(&mut face_vert_replacements, f_o2, v, vec![v_o])?;
 
-                end_curves[s1][usize::from(end1)] = Some(EndCurve {
+                let slot1 = end_curves
+                    .get_mut(s1)
+                    .and_then(|pair| pair.get_mut(usize::from(end1)))
+                    .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                *slot1 = Some(EndCurve {
                     verts: c1_verts,
                     ctrl: ctrl1_l_to_r,
                 });
-                end_curves[s2][usize::from(end2)] = Some(EndCurve {
+                let slot2 = end_curves
+                    .get_mut(s2)
+                    .and_then(|pair| pair.get_mut(usize::from(end2)))
+                    .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                *slot2 = Some(EndCurve {
                     verts: c2_verts,
                     ctrl: ctrl2_l_to_r,
                 });
@@ -772,7 +850,10 @@ fn rewrite_planar_network(
                     ));
                 }
                 for &(si, _) in incident {
-                    if specs[si].sigma < 0.0 {
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    if sp.sigma < 0.0 {
                         return Err(blend_refusal(
                             "concave degree-3 corner is outside the admitted spherical corner class",
                         ));
@@ -781,13 +862,21 @@ fn rewrite_planar_network(
                 let f_list: Vec<usize> = all_inc.iter().copied().collect();
                 let mut normals = [[0.0; 3]; 3];
                 for (dst, &fi) in normals.iter_mut().zip(&f_list) {
-                    let FaceCarrier::Plane { normal, .. } = faces[fi].carrier else {
+                    let face = faces
+                        .get(fi)
+                        .ok_or_else(|| blend_refusal("degree-3 corner face index out of range"))?;
+                    let FaceCarrier::Plane { normal, .. } = face.carrier else {
                         return Err(blend_refusal("degree-3 corner face is not planar"));
                     };
                     *dst = normal;
                 }
                 // Order the 3 faces positively around the corner so `det(n0, n1, n2) > 0`.
-                let mut f_ord = [f_list[0], f_list[1], f_list[2]];
+                let [f0, f1, f2] = *f_list.as_slice() else {
+                    return Err(blend_refusal(
+                        "degree-3 corner blend requires exactly 3 incident planar faces",
+                    ));
+                };
+                let mut f_ord = [f0, f1, f2];
                 let mut n_ord = normals;
                 if dot(n_ord[0], cross(n_ord[1], n_ord[2])) < 0.0 {
                     f_ord.swap(1, 2);
@@ -817,38 +906,52 @@ fn rewrite_planar_network(
                     // Build exact great-circle arcs between each pair `(i, j)` in `{(0,1), (1,2), (2,0)}`.
                     let mut pair_arcs: HashMap<(usize, usize), (Vec<usize>, [[f64; 3]; 3], f64)> =
                         HashMap::new();
-                    for &(i, j) in &[(0usize, 1usize), (1, 2), (2, 0)] {
-                        let a_ang = dot(n_ord[i], n_ord[j]).clamp(-1.0, 1.0).acos();
+                    let corner_items = [
+                        (n_ord[0], t_pts[0], t_verts[0], f_ord[0]),
+                        (n_ord[1], t_pts[1], t_verts[1], f_ord[1]),
+                        (n_ord[2], t_pts[2], t_verts[2], f_ord[2]),
+                    ];
+                    for (item_i, item_j) in [
+                        (corner_items[0], corner_items[1]),
+                        (corner_items[1], corner_items[2]),
+                        (corner_items[2], corner_items[0]),
+                    ] {
+                        let (ni, ti, tvi, fi) = item_i;
+                        let (nj, tj, tvj, fj) = item_j;
+                        let a_ang = dot(ni, nj).clamp(-1.0, 1.0).acos();
                         let wm = (0.5 * a_ang).cos();
-                        let em = normalize(add(n_ord[i], n_ord[j]))
+                        let em = normalize(add(ni, nj))
                             .ok_or_else(|| blend_refusal("antipodal normals at corner"))?;
                         let mid_ctrl = add(center, scale(em, r / wm));
-                        let ctrl = [t_pts[i], mid_ctrl, t_pts[j]];
+                        let ctrl = [ti, mid_ctrl, tj];
                         let mut arc_v = Vec::with_capacity(arc_chords + 1);
-                        arc_v.push(t_verts[i]);
+                        arc_v.push(tvi);
                         for k in 1..arc_chords {
                             let u = k as f64 / arc_chords as f64;
                             let pt = eval_rational_quad(ctrl[0], ctrl[1], ctrl[2], wm, u);
                             arc_v.push(push_vertex(pt));
                         }
-                        arc_v.push(t_verts[j]);
-                        pair_arcs.insert((f_ord[i], f_ord[j]), (arc_v.clone(), ctrl, wm));
+                        arc_v.push(tvj);
+                        pair_arcs.insert((fi, fj), (arc_v.clone(), ctrl, wm));
                         let mut rev_v = arc_v;
                         rev_v.reverse();
-                        pair_arcs.insert(
-                            (f_ord[j], f_ord[i]),
-                            (rev_v, [ctrl[2], ctrl[1], ctrl[0]], wm),
-                        );
+                        pair_arcs.insert((fj, fi), (rev_v, [ctrl[2], ctrl[1], ctrl[0]], wm));
                     }
 
                     // Assign each incident edge's end curve from `pair_arcs`.
                     for &(si, is_end) in incident {
-                        let sp = &specs[si];
+                        let sp = specs
+                            .get(si)
+                            .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
                         let (arc_v, ctrl, wm) = pair_arcs
                             .get(&(sp.f_left, sp.f_right))
                             .cloned()
                             .ok_or_else(|| blend_refusal("degree-3 corner edge face mismatch"))?;
-                        end_curves[si][usize::from(is_end)] = Some(EndCurve {
+                        let slot = end_curves
+                            .get_mut(si)
+                            .and_then(|pair| pair.get_mut(usize::from(is_end)))
+                            .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                        *slot = Some(EndCurve {
                             verts: arc_v,
                             ctrl: Some((ctrl, wm)),
                         });
@@ -876,9 +979,15 @@ fn rewrite_planar_network(
                     // Therefore the spherical corner face MUST traverse `T0 -> T1 -> T2 -> T0` —
                     // WHICH IS EXACTLY CCW OUTWARD (`det(n0, n1, n2) > 0`)!!
                     // Topology confirms geometry 100%!
-                    let (a01, _, _) = &pair_arcs[&(f_ord[0], f_ord[1])];
-                    let (a12, _, _) = &pair_arcs[&(f_ord[1], f_ord[2])];
-                    let (a20, _, _) = &pair_arcs[&(f_ord[2], f_ord[0])];
+                    let (a01, _, _) = pair_arcs
+                        .get(&(f_ord[0], f_ord[1]))
+                        .ok_or_else(|| blend_refusal("degree-3 corner pair arc missing"))?;
+                    let (a12, _, _) = pair_arcs
+                        .get(&(f_ord[1], f_ord[2]))
+                        .ok_or_else(|| blend_refusal("degree-3 corner pair arc missing"))?;
+                    let (a20, _, _) = pair_arcs
+                        .get(&(f_ord[2], f_ord[0]))
+                        .ok_or_else(|| blend_refusal("degree-3 corner pair arc missing"))?;
                     let mut corner_loop: Vec<usize> = Vec::with_capacity(3 * arc_chords);
                     corner_loop.extend(a01.iter().take(arc_chords).copied());
                     corner_loop.extend(a12.iter().take(arc_chords).copied());
@@ -905,26 +1014,32 @@ fn rewrite_planar_network(
                     // 3-way Chamfer Corner: exact planar triangle (T0, T1, T2)!
                     // On each face F_k, find the intersection T_k of the two incident edges'
                     // contact lines lying on F_k.
-                    let mut t_pts = [[0.0; 3]; 3];
-                    for k in 0..3 {
-                        let fk = f_ord[k];
+                    let mut t_pts_vec: Vec<[f64; 3]> = Vec::with_capacity(3);
+                    for &fk in &f_ord {
                         let mut lines: Vec<([f64; 3], [f64; 3])> = Vec::new();
                         for &(si, _) in incident {
-                            let sp = &specs[si];
+                            let sp = specs
+                                .get(si)
+                                .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
                             if sp.f_left == fk {
                                 lines.push((add(p_v, scale(sp.u_left, sp.setback)), sp.tangent));
                             } else if sp.f_right == fk {
                                 lines.push((add(p_v, scale(sp.u_right, sp.setback)), sp.tangent));
                             }
                         }
-                        if lines.len() != 2 {
+                        let [l0, l1] = *lines.as_slice() else {
                             return Err(blend_refusal("degree-3 chamfer face incidence mismatch"));
-                        }
-                        t_pts[k] = intersect_coplanar_lines(
-                            lines[0].0, lines[0].1, lines[1].0, lines[1].1,
-                        )
-                        .ok_or_else(|| blend_refusal("degree-3 chamfer contact lines parallel"))?;
+                        };
+                        t_pts_vec.push(
+                            intersect_coplanar_lines(l0.0, l0.1, l1.0, l1.1).ok_or_else(|| {
+                                blend_refusal("degree-3 chamfer contact lines parallel")
+                            })?,
+                        );
                     }
+                    let [t_pt0, t_pt1, t_pt2] = *t_pts_vec.as_slice() else {
+                        return Err(blend_refusal("degree-3 chamfer face count mismatch"));
+                    };
+                    let t_pts = [t_pt0, t_pt1, t_pt2];
                     let t_verts = [
                         push_vertex(t_pts[0]),
                         push_vertex(t_pts[1]),
@@ -934,18 +1049,24 @@ fn rewrite_planar_network(
                         insert_unique_replacement(&mut face_vert_replacements, fi, v, vec![tv])?;
                     }
                     let face_to_vert = |f_idx: usize| -> Result<usize, Cause> {
-                        for k in 0..3 {
-                            if f_ord[k] == f_idx {
-                                return Ok(t_verts[k]);
-                            }
-                        }
-                        Err(blend_refusal("degree-3 chamfer face lookup failed"))
+                        f_ord
+                            .iter()
+                            .zip(&t_verts)
+                            .find(|(&f, _)| f == f_idx)
+                            .map(|(_, &tv)| tv)
+                            .ok_or_else(|| blend_refusal("degree-3 chamfer face lookup failed"))
                     };
                     for &(si, is_end) in incident {
-                        let sp = &specs[si];
+                        let sp = specs
+                            .get(si)
+                            .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
                         let vl = face_to_vert(sp.f_left)?;
                         let vr = face_to_vert(sp.f_right)?;
-                        end_curves[si][usize::from(is_end)] = Some(EndCurve {
+                        let slot = end_curves
+                            .get_mut(si)
+                            .and_then(|pair| pair.get_mut(usize::from(is_end)))
+                            .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                        *slot = Some(EndCurve {
                             verts: vec![vl, vr],
                             ctrl: None,
                         });
@@ -980,26 +1101,31 @@ fn rewrite_planar_network(
                         "setback corner requires every edge at the vertex to be blended",
                     ));
                 }
-                if incident.iter().any(|&(si, _)| specs[si].sigma < 0.0) {
-                    return Err(blend_refusal(
-                        "concave setback corner is outside the admitted class",
-                    ));
+                for &(si, _) in incident {
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    if sp.sigma < 0.0 {
+                        return Err(blend_refusal(
+                            "concave setback corner is outside the admitted class",
+                        ));
+                    }
                 }
                 // Each incident edge's direction away from the corner.
                 let away: Vec<[f64; 3]> = incident
                     .iter()
                     .map(|&(si, is_end)| {
-                        if is_end {
-                            neg(specs[si].tangent)
-                        } else {
-                            specs[si].tangent
-                        }
+                        let sp = specs
+                            .get(si)
+                            .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                        Ok(if is_end { neg(sp.tangent) } else { sp.tangent })
                     })
-                    .collect();
+                    .collect::<Result<_, Cause>>()?;
                 // The spring line of incident edge `k` on face `f` (its point
                 // beside the corner), when `f` is one of its supports.
                 let spring_line = |k: usize, f: usize| -> Option<[f64; 3]> {
-                    let sp = &specs[incident[k].0];
+                    let &(si, _) = incident.get(k)?;
+                    let sp = specs.get(si)?;
                     if sp.f_left == f {
                         Some(add(p_v, scale(sp.u_left, sp.setback)))
                     } else if sp.f_right == f {
@@ -1019,25 +1145,42 @@ fn rewrite_planar_network(
                 };
                 // The cut of each fillet lies past the point where its springs
                 // meet its neighbours' on either support face.
-                let mut reach: Vec<f64> =
-                    incident.iter().map(|&(si, _)| specs[si].setback).collect();
+                let mut reach: Vec<f64> = incident
+                    .iter()
+                    .map(|&(si, _)| {
+                        specs
+                            .get(si)
+                            .map(|sp| sp.setback)
+                            .ok_or_else(|| blend_refusal("edge spec index out of range"))
+                    })
+                    .collect::<Result<_, _>>()?;
                 for &f in all_inc {
                     let (a, b) = pair_on(f)?;
                     let pa = spring_line(a, f).ok_or_else(|| blend_refusal("no spring line"))?;
                     let pb = spring_line(b, f).ok_or_else(|| blend_refusal("no spring line"))?;
-                    let x = intersect_coplanar_lines(pa, away[a], pb, away[b])
+                    let away_a = *away
+                        .get(a)
+                        .ok_or_else(|| blend_refusal("away index out of range"))?;
+                    let away_b = *away
+                        .get(b)
+                        .ok_or_else(|| blend_refusal("away index out of range"))?;
+                    let x = intersect_coplanar_lines(pa, away_a, pb, away_b)
                         .ok_or_else(|| blend_refusal("setback corner springs are parallel"))?;
-                    for k in [a, b] {
-                        reach[k] = reach[k].max(dot(sub(x, p_v), away[k]));
+                    for (k, away_k) in [(a, away_a), (b, away_b)] {
+                        let r_k = reach
+                            .get_mut(k)
+                            .ok_or_else(|| blend_refusal("reach index out of range"))?;
+                        *r_k = r_k.max(dot(sub(x, p_v), away_k));
                     }
                 }
                 let cut: Vec<f64> = reach.iter().map(|r| SETBACK_ADVANCE * r).collect();
                 // The fillet section arcs at the cuts (left to right contact).
                 let mut arcs: Vec<(Vec<usize>, [[f64; 3]; 3], f64)> = Vec::with_capacity(n);
-                for k in 0..n {
-                    let (si, is_end) = incident[k];
-                    let sp = &specs[si];
-                    let at = add(p_v, scale(away[k], cut[k]));
+                for ((&(si, is_end), &away_k), &cut_k) in incident.iter().zip(&away).zip(&cut) {
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    let at = add(p_v, scale(away_k, cut_k));
                     let (ctrl, wm) = sp
                         .section_arc_ctrl(at)
                         .ok_or_else(|| blend_refusal("setback arc dihedral too sharp"))?;
@@ -1053,26 +1196,43 @@ fn rewrite_planar_network(
                         };
                         vs.push(push_vertex(pt));
                     }
-                    end_curves[si][usize::from(is_end)] = Some(EndCurve {
+                    let slot = end_curves
+                        .get_mut(si)
+                        .and_then(|pair| pair.get_mut(usize::from(is_end)))
+                        .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+                    *slot = Some(EndCurve {
                         verts: vs.clone(),
                         ctrl: Some((ctrl, wm)),
                     });
                     arcs.push((vs, ctrl, wm));
                 }
-                let spring_vertex = |k: usize, f: usize| -> usize {
-                    let vs = &arcs[k].0;
-                    if specs[incident[k].0].f_left == f {
-                        vs[0]
+                let spring_vertex = |k: usize, f: usize| -> Result<usize, Cause> {
+                    let (vs, _, _) = arcs
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback arc index out of range"))?;
+                    let &(si, _) = incident
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback incident index out of range"))?;
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    let opt = if sp.f_left == f {
+                        vs.first()
                     } else {
-                        vs[vs.len() - 1]
-                    }
+                        vs.last()
+                    };
+                    opt.copied()
+                        .ok_or_else(|| blend_refusal("setback arc empty"))
                 };
                 // Each face takes the chord between its two springs in place
                 // of the corner, in its own loop order.
                 for &f in all_inc {
                     let (a, b) = pair_on(f)?;
-                    let lp = std::iter::once(&faces[f].outer)
-                        .chain(faces[f].holes.iter())
+                    let face = faces
+                        .get(f)
+                        .ok_or_else(|| blend_refusal("setback face index out of range"))?;
+                    let lp = std::iter::once(&face.outer)
+                        .chain(face.holes.iter())
                         .find(|lp| lp.contains(&v))
                         .ok_or_else(|| blend_refusal("corner missing from its face loop"))?;
                     let m = lp.len();
@@ -1080,9 +1240,22 @@ fn rewrite_planar_network(
                         .iter()
                         .position(|&x| x == v)
                         .ok_or_else(|| blend_refusal("corner missing from its face loop"))?;
-                    let prev = normalize(sub(verts[lp[(pos + m - 1) % m]].point, p_v))
+                    let prev_vi = *lp
+                        .get((pos + m - 1) % m)
+                        .ok_or_else(|| blend_refusal("face loop index out of range"))?;
+                    let prev_pt = verts
+                        .get(prev_vi)
+                        .ok_or_else(|| blend_refusal("vertex index out of range"))?
+                        .point;
+                    let prev = normalize(sub(prev_pt, p_v))
                         .ok_or_else(|| blend_refusal("degenerate corner face edge"))?;
-                    let (first, second) = if dot(prev, away[a]) >= dot(prev, away[b]) {
+                    let away_a = *away
+                        .get(a)
+                        .ok_or_else(|| blend_refusal("away index out of range"))?;
+                    let away_b = *away
+                        .get(b)
+                        .ok_or_else(|| blend_refusal("away index out of range"))?;
+                    let (first, second) = if dot(prev, away_a) >= dot(prev, away_b) {
                         (a, b)
                     } else {
                         (b, a)
@@ -1091,39 +1264,46 @@ fn rewrite_planar_network(
                         &mut face_vert_replacements,
                         f,
                         v,
-                        vec![spring_vertex(first, f), spring_vertex(second, f)],
+                        vec![spring_vertex(first, f)?, spring_vertex(second, f)?],
                     )?;
                 }
                 // The 2n rim: each cut arc against its fillet's traversal,
                 // then the chord on the face it ends on.
-                let end_face = |k: usize| {
-                    let sp = &specs[incident[k].0];
-                    if incident[k].1 {
-                        sp.f_right
-                    } else {
-                        sp.f_left
-                    }
+                let end_face = |k: usize| -> Result<usize, Cause> {
+                    let &(si, is_end) = incident
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback incident index out of range"))?;
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    Ok(if is_end { sp.f_right } else { sp.f_left })
                 };
-                let start_face = |k: usize| {
-                    let sp = &specs[incident[k].0];
-                    if incident[k].1 {
-                        sp.f_left
-                    } else {
-                        sp.f_right
-                    }
+                let start_face = |k: usize| -> Result<usize, Cause> {
+                    let &(si, is_end) = incident
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback incident index out of range"))?;
+                    let sp = specs
+                        .get(si)
+                        .ok_or_else(|| blend_refusal("edge spec index out of range"))?;
+                    Ok(if is_end { sp.f_left } else { sp.f_right })
                 };
                 let mut order = vec![0usize];
                 loop {
-                    let k = order[order.len() - 1];
-                    let f = end_face(k);
+                    let k = *order
+                        .last()
+                        .ok_or_else(|| blend_refusal("empty setback order"))?;
+                    let f = end_face(k)?;
                     let (a, b) = pair_on(f)?;
                     let j = if a == k { b } else { a };
-                    if start_face(j) != f {
+                    if start_face(j)? != f {
                         return Err(blend_refusal(
                             "setback corner rim is not consistently oriented",
                         ));
                     }
-                    if j == order[0] {
+                    let first_k = *order
+                        .first()
+                        .ok_or_else(|| blend_refusal("empty setback order"))?;
+                    if j == first_k {
                         break;
                     }
                     if order.contains(&j) || order.len() >= n {
@@ -1138,22 +1318,35 @@ fn rewrite_planar_network(
                 // fixed halving sequence) that keeps every hub rail beside a
                 // face chord at least half the chord's length along it, so
                 // no rail turns back against its chord.
-                let oriented_end = |k: usize, last: bool| {
-                    let c = &arcs[k].1;
-                    match (incident[k].1, last) {
+                let oriented_end = |k: usize, last: bool| -> Option<[f64; 3]> {
+                    let c = &arcs.get(k)?.1;
+                    let is_end = incident.get(k)?.1;
+                    Some(match (is_end, last) {
                         (true, true) | (false, false) => c[2],
                         (true, false) | (false, true) => c[0],
-                    }
+                    })
                 };
                 let lambda = SETBACK_ADVANCE_FRACTIONS
                     .iter()
                     .copied()
                     .find(|&lambda| {
                         (0..n).all(|idx| {
-                            let (k, j) = (order[idx], order[(idx + 1) % n]);
-                            let (a, b) = (oriented_end(k, true), oriented_end(j, false));
-                            let ha = add(a, scale(away[k], -lambda * cut[k]));
-                            let hb = add(b, scale(away[j], -lambda * cut[j]));
+                            let (Some(&k), Some(&j)) = (order.get(idx), order.get((idx + 1) % n))
+                            else {
+                                return false;
+                            };
+                            let (Some(a), Some(b)) =
+                                (oriented_end(k, true), oriented_end(j, false))
+                            else {
+                                return false;
+                            };
+                            let (Some(&away_k), Some(&away_j), Some(&cut_k), Some(&cut_j)) =
+                                (away.get(k), away.get(j), cut.get(k), cut.get(j))
+                            else {
+                                return false;
+                            };
+                            let ha = add(a, scale(away_k, -lambda * cut_k));
+                            let hb = add(b, scale(away_j, -lambda * cut_j));
                             let chord = sub(b, a);
                             dot(sub(hb, ha), chord) >= 0.5 * dot(chord, chord)
                         })
@@ -1163,9 +1356,19 @@ fn rewrite_planar_network(
                     })?;
                 let mut rim: Vec<SetbackArc> = Vec::with_capacity(2 * n);
                 for (idx, &k) in order.iter().enumerate() {
-                    let j = order[(idx + 1) % n];
-                    let (vs, ctrl, wm) = &arcs[k];
-                    let (verts_k, ctrl_k) = if incident[k].1 {
+                    let j = *order
+                        .get((idx + 1) % n)
+                        .ok_or_else(|| blend_refusal("setback corner rim index out of range"))?;
+                    let (vs, ctrl, wm) = arcs
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback corner arc index out of range"))?;
+                    let is_end_k = incident
+                        .get(k)
+                        .ok_or_else(|| {
+                            blend_refusal("setback corner incidence index out of range")
+                        })?
+                        .1;
+                    let (verts_k, ctrl_k) = if is_end_k {
                         (vs.clone(), *ctrl)
                     } else {
                         (
@@ -1173,17 +1376,40 @@ fn rewrite_planar_network(
                             [ctrl[2], ctrl[1], ctrl[0]],
                         )
                     };
-                    let advance_k = scale(away[k], -lambda * cut[k]);
-                    let advance_j = scale(away[j], -lambda * cut[j]);
+                    let away_k = *away
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback corner away index out of range"))?;
+                    let away_j = *away
+                        .get(j)
+                        .ok_or_else(|| blend_refusal("setback corner away index out of range"))?;
+                    let cut_k = *cut
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback corner cut index out of range"))?;
+                    let cut_j = *cut
+                        .get(j)
+                        .ok_or_else(|| blend_refusal("setback corner cut index out of range"))?;
+                    let advance_k = scale(away_k, -lambda * cut_k);
+                    let advance_j = scale(away_j, -lambda * cut_j);
                     let end = *verts_k
                         .last()
                         .ok_or_else(|| blend_refusal("empty setback arc"))?;
-                    let vs_j = &arcs[j].0;
-                    let next_start = if incident[j].1 {
-                        vs_j[0]
+                    let vs_j = &arcs
+                        .get(j)
+                        .ok_or_else(|| blend_refusal("setback corner arc index out of range"))?
+                        .0;
+                    let is_end_j = incident
+                        .get(j)
+                        .ok_or_else(|| {
+                            blend_refusal("setback corner incidence index out of range")
+                        })?
+                        .1;
+                    let next_start_opt = if is_end_j {
+                        vs_j.first().copied()
                     } else {
-                        vs_j[vs_j.len() - 1]
+                        vs_j.last().copied()
                     };
+                    let next_start =
+                        next_start_opt.ok_or_else(|| blend_refusal("empty setback next arc"))?;
                     rim.push(SetbackArc::Profile {
                         verts: verts_k,
                         ctrl: ctrl_k,
@@ -1196,13 +1422,15 @@ fn rewrite_planar_network(
                         advance: (advance_k, advance_j),
                     });
                 }
-                let normal_sum =
-                    all_inc
-                        .iter()
-                        .try_fold([0.0; 3], |acc, &f| match faces[f].carrier {
-                            FaceCarrier::Plane { normal, .. } => Ok(add(acc, normal)),
-                            _ => Err(blend_refusal("setback corner face is not planar")),
-                        })?;
+                let normal_sum = all_inc.iter().try_fold([0.0; 3], |acc, &f| {
+                    let face = faces
+                        .get(f)
+                        .ok_or_else(|| blend_refusal("setback corner face index out of range"))?;
+                    match face.carrier {
+                        FaceCarrier::Plane { normal, .. } => Ok(add(acc, normal)),
+                        _ => Err(blend_refusal("setback corner face is not planar")),
+                    }
+                })?;
                 let outward = normalize(normal_sum)
                     .ok_or_else(|| blend_refusal("setback corner faces cancel"))?;
                 let pieces = setback_pieces(&rim, &mut push_vertex, outward, scale_ref)?;
@@ -1235,16 +1463,34 @@ fn rewrite_planar_network(
     //    Along each selected edge `v0 -> v1`, the contact segment `q(start) -> q(end)`
     //    must keep strictly positive projection along `sp.tangent` (no oversized radius!).
     for (si, sp) in specs.iter().enumerate() {
-        let start_c = end_curves[si][0]
+        let pair = end_curves
+            .get(si)
+            .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+        let start_c = pair[0]
             .as_ref()
             .ok_or_else(|| blend_refusal("missing start curve"))?;
-        let end_c = end_curves[si][1]
+        let end_c = pair[1]
             .as_ref()
             .ok_or_else(|| blend_refusal("missing end curve"))?;
-        let ql_start = pool[start_c.verts[0]];
-        let ql_end = pool[end_c.verts[0]];
-        let qr_start = pool[*start_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
-        let qr_end = pool[*end_c.verts.last().ok_or_else(|| blend_refusal("empty"))?];
+        let ql_start_v = *start_c
+            .verts
+            .first()
+            .ok_or_else(|| blend_refusal("empty"))?;
+        let ql_end_v = *end_c.verts.first().ok_or_else(|| blend_refusal("empty"))?;
+        let qr_start_v = *start_c.verts.last().ok_or_else(|| blend_refusal("empty"))?;
+        let qr_end_v = *end_c.verts.last().ok_or_else(|| blend_refusal("empty"))?;
+        let ql_start = *pool
+            .get(ql_start_v)
+            .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
+        let ql_end = *pool
+            .get(ql_end_v)
+            .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
+        let qr_start = *pool
+            .get(qr_start_v)
+            .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
+        let qr_end = *pool
+            .get(qr_end_v)
+            .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
         let min_len = 1.0e-6 * scale_ref.max(1.0);
         if dot(sub(ql_end, ql_start), sp.tangent) <= min_len
             || dot(sub(qr_end, qr_start), sp.tangent) <= min_len
@@ -1282,7 +1528,9 @@ fn rewrite_planar_network(
     let mut new_faces: Vec<FacePatchSpec> =
         Vec::with_capacity(affected_faces.len() + specs.len() + extra_corner_faces.len());
     for &fi in &affected_faces {
-        let orig = &faces[fi];
+        let orig = faces
+            .get(fi)
+            .ok_or_else(|| blend_refusal("affected face index out of range"))?;
         let rebuild_loop = |lp: &[usize]| -> Vec<usize> {
             let mut out = Vec::with_capacity(lp.len() + 8);
             for &v in lp {
@@ -1357,10 +1605,13 @@ fn rewrite_planar_network(
 
     // 6. Author one exact blend face per selected straight edge.
     for (si, sp) in specs.iter().enumerate() {
-        let start_c = end_curves[si][0]
+        let pair = end_curves
+            .get(si)
+            .ok_or_else(|| blend_refusal("end curve index out of range"))?;
+        let start_c = pair[0]
             .as_ref()
             .ok_or_else(|| blend_refusal("missing start curve"))?;
-        let end_c = end_curves[si][1]
+        let end_c = pair[1]
             .as_ref()
             .ok_or_else(|| blend_refusal("missing end curve"))?;
 
@@ -1389,7 +1640,10 @@ fn rewrite_planar_network(
             let wm = 0.5 * (wm_s + wm_e);
             let net = build_ruled_arc_net(c_start, c_end, wm, arc_chords)
                 .ok_or_else(|| blend_refusal("failed to author exact rational cylinder net"))?;
-            let p_v0 = verts[sp.v0].point;
+            let p_v0 = verts
+                .get(sp.v0)
+                .ok_or_else(|| blend_refusal("spec v0 index out of range"))?
+                .point;
             let origin = sp.center_at(p_v0, 0.0);
             FaceCarrier::Cylinder {
                 origin,
@@ -1399,9 +1653,18 @@ fn rewrite_planar_network(
                 net: Some(net),
             }
         } else {
-            let p0 = pool[blend_loop[0]];
-            let p1 = pool[blend_loop[1]];
-            let p2 = pool[blend_loop[2]];
+            let [v0, v1, v2, ..] = *blend_loop.as_slice() else {
+                return Err(blend_refusal("chamfer loop has fewer than 3 vertices"));
+            };
+            let p0 = *pool
+                .get(v0)
+                .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
+            let p1 = *pool
+                .get(v1)
+                .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
+            let p2 = *pool
+                .get(v2)
+                .ok_or_else(|| blend_refusal("vertex pool index out of range"))?;
             let cn = normalize(cross(sub(p1, p0), sub(p2, p0)))
                 .ok_or_else(|| blend_refusal("degenerate chamfer face"))?;
             let (cu, cv) = plane_basis(cn);
@@ -1498,28 +1761,34 @@ fn setback_pieces(
             "setback rim must alternate n >= 4 cuts and chords",
         ));
     }
-    let start_point = |k: usize| -> [f64; 3] {
-        match &rim[k] {
-            SetbackArc::Profile { ctrl, .. } => ctrl[0],
-            SetbackArc::Spring { .. } => match &rim[(k + m - 1) % m] {
-                SetbackArc::Profile { ctrl, .. } => ctrl[2],
-                SetbackArc::Spring { .. } => [f64::NAN; 3],
+    let start_point = |k: usize| -> Option<[f64; 3]> {
+        match rim.get(k)? {
+            SetbackArc::Profile { ctrl, .. } => Some(ctrl[0]),
+            SetbackArc::Spring { .. } => match rim.get((k + m - 1) % m)? {
+                SetbackArc::Profile { ctrl, .. } => Some(ctrl[2]),
+                SetbackArc::Spring { .. } => Some([f64::NAN; 3]),
             },
         }
     };
-    let start_advance = |k: usize| -> [f64; 3] {
-        match &rim[k] {
-            SetbackArc::Profile { advance, .. } => *advance,
-            SetbackArc::Spring { advance, .. } => advance.0,
+    let start_advance = |k: usize| -> Option<[f64; 3]> {
+        match rim.get(k)? {
+            SetbackArc::Profile { advance, .. } => Some(*advance),
+            SetbackArc::Spring { advance, .. } => Some(advance.0),
         }
     };
-    let corners: Vec<[f64; 3]> = (0..m).map(start_point).collect();
+    let corners: Vec<[f64; 3]> = (0..m)
+        .map(start_point)
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| blend_refusal("setback rim index out of range"))?;
     if corners.iter().flatten().any(|c| !c.is_finite()) {
         return Err(blend_refusal(
             "setback rim does not alternate cuts and chords",
         ));
     }
-    let hub: Vec<[f64; 3]> = (0..m).map(|k| add(corners[k], start_advance(k))).collect();
+    let hub: Vec<[f64; 3]> = (0..m)
+        .map(|k| Some(add(*corners.get(k)?, start_advance(k)?)))
+        .collect::<Option<Vec<_>>>()
+        .ok_or_else(|| blend_refusal("setback hub index out of range"))?;
     let hub_ids: Vec<usize> = hub.iter().map(|&h| push_vertex(h)).collect();
     let centre = scale(
         hub.iter().fold([0.0; 3], |acc, &h| add(acc, h)),
@@ -1529,7 +1798,7 @@ fn setback_pieces(
 
     let mut out = Vec::with_capacity(m + m / 2);
     let mut rail_weights: Vec<[f64; 4]> = Vec::with_capacity(m);
-    for k in 0..m {
+    for (k, arc) in rim.iter().enumerate() {
         let next = (k + 1) % m;
         let (curve, w, cross, rim_ids, rim_u): (
             [[f64; 3]; 4],
@@ -1537,7 +1806,7 @@ fn setback_pieces(
             [[f64; 3]; 4],
             Vec<usize>,
             Vec<f64>,
-        ) = match &rim[k] {
+        ) = match arc {
             SetbackArc::Profile {
                 verts,
                 ctrl,
@@ -1557,7 +1826,14 @@ fn setback_pieces(
                 (curve, w, [*advance; 4], verts.clone(), us)
             }
             SetbackArc::Spring { from, to, advance } => {
-                let (a, b) = (corners[k], corners[next]);
+                let (&a, &b) = (
+                    corners
+                        .get(k)
+                        .ok_or_else(|| blend_refusal("setback corner index out of range"))?,
+                    corners
+                        .get(next)
+                        .ok_or_else(|| blend_refusal("setback corner index out of range"))?,
+                );
                 let curve = [a, lerp3(a, b, 1.0 / 3.0), lerp3(a, b, 2.0 / 3.0), b];
                 let cross = [
                     advance.0,
@@ -1568,19 +1844,40 @@ fn setback_pieces(
                 (curve, [1.0; 4], cross, vec![*from, *to], vec![0.0, 1.0])
             }
         };
+        let (&hk, &hnext) = (
+            hub.get(k)
+                .ok_or_else(|| blend_refusal("setback hub index out of range"))?,
+            hub.get(next)
+                .ok_or_else(|| blend_refusal("setback hub index out of range"))?,
+        );
         let mut rows = [[[0.0; 3]; 4]; 4];
-        for j in 0..4 {
+        let [row0, row1, row2, row3] = &mut rows;
+        for (j, (((((&cj, &xj), d0), d1), d2), d3)) in curve
+            .iter()
+            .zip(&cross)
+            .zip(row0.iter_mut())
+            .zip(row1.iter_mut())
+            .zip(row2.iter_mut())
+            .zip(row3.iter_mut())
+            .enumerate()
+        {
             let t = j as f64 / 3.0;
-            rows[0][j] = curve[j];
-            rows[1][j] = add(curve[j], scale(cross[j], 1.0 / 3.0));
-            rows[3][j] = lerp3(hub[k], hub[next], t);
-            rows[2][j] = scale(add(rows[1][j], rows[3][j]), 0.5);
+            *d0 = cj;
+            *d1 = add(cj, scale(xj, 1.0 / 3.0));
+            *d3 = lerp3(hk, hnext, t);
+            *d2 = scale(add(*d1, *d3), 0.5);
         }
         let mut loop_v = rim_ids;
         let mut loop_uv: Vec<[f64; 2]> = rim_u.iter().map(|&u| [u, 0.0]).collect();
-        loop_v.push(hub_ids[next]);
+        let hub_next = *hub_ids
+            .get(next)
+            .ok_or_else(|| blend_refusal("setback hub id out of range"))?;
+        let hub_k = *hub_ids
+            .get(k)
+            .ok_or_else(|| blend_refusal("setback hub id out of range"))?;
+        loop_v.push(hub_next);
         loop_uv.push([1.0, 1.0]);
-        loop_v.push(hub_ids[k]);
+        loop_v.push(hub_k);
         loop_uv.push([0.0, 1.0]);
         let net = bicubic_net(rows, [w; 4], loop_uv)
             .ok_or_else(|| blend_refusal("setback ribbon net rejected"))?;
@@ -1591,13 +1888,25 @@ fn setback_pieces(
     // carried with that ribbon's rail weights, the rest is polynomial.
     for q in 0..m / 2 {
         let (ka, kb, kc) = (2 * q, 2 * q + 1, (2 * q + 2) % m);
-        let (a, b, c) = (hub[ka], hub[kb], hub[kc]);
-        if rail_weights[kb].iter().any(|&w| w != 1.0) {
+        let (&a, &b, &c) = (
+            hub.get(ka)
+                .ok_or_else(|| blend_refusal("setback hub index out of range"))?,
+            hub.get(kb)
+                .ok_or_else(|| blend_refusal("setback hub index out of range"))?,
+            hub.get(kc)
+                .ok_or_else(|| blend_refusal("setback hub index out of range"))?,
+        );
+        let rw_b = rail_weights
+            .get(kb)
+            .ok_or_else(|| blend_refusal("setback rail weights out of range"))?;
+        if rw_b.iter().any(|&w| w != 1.0) {
             return Err(blend_refusal("setback hub pairs are out of phase"));
         }
         let mut rows = [[[0.0; 3]; 4]; 4];
         let mut weights = [[1.0; 4]; 4];
-        weights[0] = rail_weights[ka];
+        weights[0] = *rail_weights
+            .get(ka)
+            .ok_or_else(|| blend_refusal("setback rail weights out of range"))?;
         for (vi, row) in rows.iter_mut().enumerate() {
             let s = vi as f64 / 3.0;
             for (ui, point) in row.iter_mut().enumerate() {
@@ -1611,7 +1920,18 @@ fn setback_pieces(
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
         .ok_or_else(|| blend_refusal("setback hub net rejected"))?;
-        out.push((net, vec![hub_ids[ka], hub_ids[kb], hub_ids[kc], centre_id]));
+        let (&ha, &hb, &hc) = (
+            hub_ids
+                .get(ka)
+                .ok_or_else(|| blend_refusal("setback hub id out of range"))?,
+            hub_ids
+                .get(kb)
+                .ok_or_else(|| blend_refusal("setback hub id out of range"))?,
+            hub_ids
+                .get(kc)
+                .ok_or_else(|| blend_refusal("setback hub id out of range"))?,
+        );
+        out.push((net, vec![ha, hb, hc, centre_id]));
     }
     // Regular and outward at every sample (FloatDecided; the pieces' interval
     // certificates are not ported).
@@ -1669,17 +1989,18 @@ fn build_spherical_corner_net(
     corner_loop: &[usize],
 ) -> Option<RationalNet> {
     // Find an index `p_idx` whose normal is perpendicular to the other two.
-    let p_idx = (0..3).find(|&k| {
-        let a = (k + 1) % 3;
-        let b = (k + 2) % 3;
-        dot(n_ord[k], n_ord[a]).abs() <= 1.0e-6 && dot(n_ord[k], n_ord[b]).abs() <= 1.0e-6
-    })?;
-    let a_idx = (p_idx + 1) % 3;
-    let b_idx = (p_idx + 2) % 3;
-
-    let np = n_ord[p_idx];
-    let na = n_ord[a_idx];
-    let nb = n_ord[b_idx];
+    const ORTHO_DOT_MAX: f64 = 1.0e-6; // H-3: unit-normal orthogonality dot check
+    let [n0, n1, n2] = n_ord;
+    let (p_idx, a_idx, b_idx, np, na, nb) =
+        if dot(n0, n1).abs() <= ORTHO_DOT_MAX && dot(n0, n2).abs() <= ORTHO_DOT_MAX {
+            (0usize, 1usize, 2usize, n0, n1, n2)
+        } else if dot(n1, n2).abs() <= ORTHO_DOT_MAX && dot(n1, n0).abs() <= ORTHO_DOT_MAX {
+            (1usize, 2usize, 0usize, n1, n2, n0)
+        } else if dot(n2, n0).abs() <= ORTHO_DOT_MAX && dot(n2, n1).abs() <= ORTHO_DOT_MAX {
+            (2usize, 0usize, 1usize, n2, n0, n1)
+        } else {
+            return None;
+        };
 
     // Equatorial arc from `na` to `nb` (angle `theta`), weight `wu = cos(theta/2)`.
     let theta = dot(na, nb).clamp(-1.0, 1.0).acos();
@@ -1710,12 +2031,12 @@ fn build_spherical_corner_net(
     let wus = [1.0, wu, 1.0];
     let wvs = [1.0, wv, 1.0];
     let rows = [eq_pts, mid_pts, [pole_pt, pole_pt, pole_pt]];
-    let mut points = vec![[0.0; 3]; 9];
-    let mut weights = vec![0.0; 9];
-    for j in 0..3 {
-        for i in 0..3 {
-            points[i + 3 * j] = rows[j][i];
-            weights[i + 3 * j] = wus[i] * wvs[j];
+    let mut points = Vec::with_capacity(9);
+    let mut weights = Vec::with_capacity(9);
+    for (row, &wv_j) in rows.iter().zip(&wvs) {
+        for (&pt, &wu_i) in row.iter().zip(&wus) {
+            points.push(pt);
+            weights.push(wu_i * wv_j);
         }
     }
 
@@ -1736,11 +2057,11 @@ fn build_spherical_corner_net(
     for k in 0..n_ch {
         let t = k as f64 / n_ch as f64;
         // `p_idx -> a_idx`
-        loop_uv[seg_offset(p_idx) + k] = [0.0, 1.0 - t];
+        *loop_uv.get_mut(seg_offset(p_idx) + k)? = [0.0, 1.0 - t];
         // `a_idx -> b_idx`
-        loop_uv[seg_offset(a_idx) + k] = [t, 0.0];
+        *loop_uv.get_mut(seg_offset(a_idx) + k)? = [t, 0.0];
         // `b_idx -> p_idx`
-        loop_uv[seg_offset(b_idx) + k] = [1.0, t];
+        *loop_uv.get_mut(seg_offset(b_idx) + k)? = [1.0, t];
     }
     // At vertex `seg_offset(p_idx)` (the pole `T_p`):
     // arrival from `b_idx -> p_idx` is `[1.0, 1.0]`, departure along `p_idx -> a_idx` is `[0.0, 1.0]`!
@@ -1791,10 +2112,13 @@ fn rewrite_circular_rim(
         .fold(1.0_f64, |acc, c| acc.max(c.abs()));
 
     // Identify the planar face and the cylinder face group.
-    let (plane_fi, plane_is_left, cyl_gid) = match (
-        &faces[edge.face_left].carrier,
-        &faces[edge.face_right].carrier,
-    ) {
+    let left_face = faces
+        .get(edge.face_left)
+        .ok_or_else(|| blend_refusal("rim left face index out of range"))?;
+    let right_face = faces
+        .get(edge.face_right)
+        .ok_or_else(|| blend_refusal("rim right face index out of range"))?;
+    let (plane_fi, plane_is_left, cyl_gid) = match (&left_face.carrier, &right_face.carrier) {
         (FaceCarrier::Plane { .. }, FaceCarrier::Cylinder { .. }) => {
             (edge.face_left, true, edge.face_group_right)
         }
@@ -1804,12 +2128,15 @@ fn rewrite_circular_rim(
         _ => return Err(blend_refusal("rim edge does not meet a plane and cylinder")),
     };
 
+    let plane_face = faces
+        .get(plane_fi)
+        .ok_or_else(|| blend_refusal("rim planar face index out of range"))?;
     let FaceCarrier::Plane {
         origin: plane_origin,
         normal: plane_n,
         u_axis: plane_u,
         v_axis: plane_v,
-    } = faces[plane_fi].carrier
+    } = plane_face.carrier
     else {
         return Err(blend_refusal("expected planar face on rim"));
     };
@@ -1818,19 +2145,28 @@ fn rewrite_circular_rim(
     let mut cyl_face_set: BTreeSet<usize> = BTreeSet::new();
     for &(fl, fr) in &edge.segment_faces {
         let cf = if plane_is_left { fr } else { fl };
-        if faces[cf].group_id != cyl_gid {
+        let cf_face = faces
+            .get(cf)
+            .ok_or_else(|| blend_refusal("rim cylinder face index out of range"))?;
+        if cf_face.group_id != cyl_gid {
             return Err(blend_refusal("rim cylinder group mismatch"));
         }
         cyl_face_set.insert(cf);
     }
     let cyl_faces: Vec<usize> = cyl_face_set.into_iter().collect();
+    let first_cyl_idx = *cyl_faces
+        .first()
+        .ok_or_else(|| blend_refusal("rim edge has no cylinder faces"))?;
+    let first_cyl_face = faces
+        .get(first_cyl_idx)
+        .ok_or_else(|| blend_refusal("rim cylinder face index out of range"))?;
     let FaceCarrier::Cylinder {
         origin: cyl_origin,
         axis: cyl_axis,
         radius: cyl_r,
         outward_radial,
         ..
-    } = faces[cyl_faces[0]].carrier
+    } = first_cyl_face.carrier
     else {
         return Err(blend_refusal("expected cylinder face on rim"));
     };
@@ -1846,11 +2182,18 @@ fn rewrite_circular_rim(
     let mut h_min = f64::INFINITY;
     let mut h_max = f64::NEG_INFINITY;
     for &cf in &cyl_faces {
-        for &v in &faces[cf].outer {
+        let cf_face = faces
+            .get(cf)
+            .ok_or_else(|| blend_refusal("rim cylinder face index out of range"))?;
+        for &v in &cf_face.outer {
             if rim_vert_set.contains(&v) {
                 continue;
             }
-            let h = dot(sub(verts[v].point, center), plane_n);
+            let pt = verts
+                .get(v)
+                .ok_or_else(|| blend_refusal("cylinder face vertex out of range"))?
+                .point;
+            let h = dot(sub(pt, center), plane_n);
             h_min = h_min.min(h);
             h_max = h_max.max(h);
         }
@@ -1911,14 +2254,17 @@ fn rewrite_circular_rim(
         let seg_c: Vec<usize> = (0..base_len)
             .map(|i| {
                 let k = (2 * base_len - 2 - i) % base_len;
-                edge.segment_faces[k].0
+                edge.segment_faces
+                    .get(k)
+                    .map(|&(fl, _)| fl)
+                    .ok_or_else(|| blend_refusal("rim segment face index out of range"))
             })
-            .collect();
+            .collect::<Result<Vec<_>, Cause>>()?;
         (r, seg_c)
     };
     if ring_cyl_faces.len() == base_len {
         if let Some(first_seam) = (0..base_len)
-            .find(|&i| ring_cyl_faces[i] != ring_cyl_faces[(i + base_len - 1) % base_len])
+            .find(|&i| ring_cyl_faces.get(i) != ring_cyl_faces.get((i + base_len - 1) % base_len))
         {
             ring.rotate_left(first_seam);
             ring_cyl_faces.rotate_left(first_seam);
@@ -1932,7 +2278,10 @@ fn rewrite_circular_rim(
     // construction sagitta budget against the exact circular cone/torus rim.
     let mut base_hats: Vec<[f64; 3]> = Vec::with_capacity(base_len);
     for &rv in &ring {
-        let p = verts[rv].point;
+        let p = verts
+            .get(rv)
+            .ok_or_else(|| blend_refusal("rim vertex index out of range"))?
+            .point;
         let rel = sub(p, center);
         let rad = sub(rel, scale(plane_n, dot(rel, plane_n)));
         let r_hat =
@@ -1965,14 +2314,16 @@ fn rewrite_circular_rim(
     let mut seg_mid_c: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
     let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(ring_len);
 
-    let ring_ccw_base = dot(cross(base_hats[0], base_hats[1 % base_len]), plane_n) > 0.0;
+    let b0 = *base_hats
+        .first()
+        .ok_or_else(|| blend_refusal("empty rim base"))?;
+    let b1 = *base_hats
+        .get(1 % base_len)
+        .ok_or_else(|| blend_refusal("empty rim base"))?;
+    let ring_ccw_base = dot(cross(b0, b1), plane_n) > 0.0;
     let turn_axis_base = if ring_ccw_base { plane_n } else { neg(plane_n) };
 
-    for i in 0..base_len {
-        let rv_a = ring[i];
-        let rv_b = ring[(i + 1) % base_len];
-        let ra = base_hats[i];
-        let rb = base_hats[(i + 1) % base_len];
+    for ((rv_a, rv_b), (ra, rb)) in cyclic_pairs(&ring).zip(cyclic_pairs(&base_hats)) {
         let d_ang = {
             let c = dot(ra, rb).clamp(-1.0, 1.0);
             let s = dot(cross(ra, rb), turn_axis_base);
@@ -2017,13 +2368,12 @@ fn rewrite_circular_rim(
     }
 
     // 1. Rebuild the planar face `plane_fi`, replacing the rim ring vertices with `p_ring`.
-    let orig_plane = &faces[plane_fi];
+    let orig_plane = faces
+        .get(plane_fi)
+        .ok_or_else(|| blend_refusal("rim planar face index out of range"))?;
     let map_plane_loop = |lp: &[usize]| -> Vec<usize> {
         let mut out = Vec::with_capacity(lp.len() * sub_per_seg);
-        let n = lp.len();
-        for k in 0..n {
-            let a = lp[k];
-            let b = lp[(k + 1) % n];
+        for (a, b) in cyclic_pairs(lp) {
             out.push(old_to_p.get(&a).copied().unwrap_or(a));
             if let Some(mids) = seg_mid_p.get(&(a, b)) {
                 out.extend_from_slice(mids);
@@ -2065,10 +2415,7 @@ fn rewrite_circular_rim(
     //    and updating its exact cylindrical `RationalNet`!
     let map_cyl_loop = |lp: &[usize]| -> Vec<usize> {
         let mut out = Vec::with_capacity(lp.len() * sub_per_seg);
-        let n = lp.len();
-        for k in 0..n {
-            let a = lp[k];
-            let b = lp[(k + 1) % n];
+        for (a, b) in cyclic_pairs(lp) {
             out.push(old_to_c.get(&a).copied().unwrap_or(a));
             if let Some(mids) = seg_mid_c.get(&(a, b)) {
                 out.extend_from_slice(mids);
@@ -2080,7 +2427,9 @@ fn rewrite_circular_rim(
     };
     for &cf in &cyl_faces {
         affected.insert(cf);
-        let orig_cyl = &faces[cf];
+        let orig_cyl = faces
+            .get(cf)
+            .ok_or_else(|| blend_refusal("rim cylinder face index out of range"))?;
         let new_outer = map_cyl_loop(&orig_cyl.outer);
         let new_holes: Vec<Vec<usize>> = orig_cyl.holes.iter().map(|h| map_cyl_loop(h)).collect();
         let updated_net =
@@ -2107,9 +2456,12 @@ fn rewrite_circular_rim(
     //    quadratic parameterization on both sides.
     let mut seam_bounds: Vec<usize> = vec![0];
     if ring_cyl_faces.len() == base_len {
-        for i in 1..base_len {
-            if ring_cyl_faces[i] != ring_cyl_faces[i - 1] {
-                seam_bounds.push(i * sub_per_seg);
+        for (i, w) in ring_cyl_faces.windows(2).enumerate() {
+            let [prev, cur] = *w else {
+                continue;
+            };
+            if cur != prev {
+                seam_bounds.push((i + 1) * sub_per_seg);
             }
         }
     }
@@ -2117,14 +2469,15 @@ fn rewrite_circular_rim(
     let max_chunk_segs = (ring_len / 4).max(1);
     let mut chunk_bounds: Vec<usize> = vec![0];
     for w in seam_bounds.windows(2) {
-        let (a, b) = (w[0], w[1]);
+        let [a, b] = *w else {
+            continue;
+        };
         let span = b - a;
         let parts = span.div_ceil(max_chunk_segs).max(1);
         for p in 1..=parts {
             chunk_bounds.push(a + (p * span) / parts);
         }
     }
-    let num_chunks = chunk_bounds.len().saturating_sub(1);
     let blend_gid = hash_authored_face(table.revision(), b"rim_blend_grp", idx as u64);
 
     if kind.is_fillet() {
@@ -2136,8 +2489,7 @@ fn rewrite_circular_rim(
         for s in 1..n_lat {
             let theta = std::f64::consts::FRAC_PI_2 * (s as f64 / n_lat as f64);
             let mut lr = Vec::with_capacity(ring_len);
-            for i in 0..ring_len {
-                let r_hat = rad_hats[i];
+            for &r_hat in &rad_hats {
                 // Center of tube at angle i: `center + r_center * r_hat + z_center * plane_n`.
                 // Vector to plane contact (theta=0): `-cyl_side * size * plane_n`.
                 // Vector to cyl contact (theta=pi/2): `-radial_sign * size * r_hat`.
@@ -2163,13 +2515,18 @@ fn rewrite_circular_rim(
         lat_rings.push(c_ring.clone());
 
         // Determine traversal sign around `plane_n` so we build the torus net with exact turn angle.
-        let r0 = rad_hats[0];
-        let r1 = rad_hats[1 % ring_len];
+        let r0 = *rad_hats
+            .first()
+            .ok_or_else(|| blend_refusal("empty rim rad_hats"))?;
+        let r1 = *rad_hats
+            .get(1 % ring_len)
+            .ok_or_else(|| blend_refusal("empty rim rad_hats"))?;
         let ring_ccw_around_plane_n = dot(cross(r0, r1), plane_n) > 0.0;
 
-        for ci in 0..num_chunks {
-            let i_start = chunk_bounds[ci];
-            let i_end = chunk_bounds[ci + 1];
+        for (ci, w) in chunk_bounds.windows(2).enumerate() {
+            let [i_start, i_end] = *w else {
+                continue;
+            };
             let segs = i_end - i_start;
             if segs == 0 {
                 continue;
@@ -2183,17 +2540,41 @@ fn rewrite_circular_rim(
             //   3. `c_ring[i_start+1..=i_end]` (opposite to cylinder!)
             //   4. `lat[n_lat-1..=1][i_end]` (up meridian at `i_end`)
             let mut loop_verts = Vec::with_capacity(2 * segs + 2 * n_lat);
+            let top_ring = lat_rings
+                .first()
+                .ok_or_else(|| blend_refusal("missing top latitude ring"))?;
+            let bot_ring = lat_rings
+                .get(n_lat)
+                .ok_or_else(|| blend_refusal("missing bottom latitude ring"))?;
             for k in (i_start..=i_end).rev() {
-                loop_verts.push(lat_rings[0][k % ring_len]);
+                loop_verts.push(
+                    *top_ring
+                        .get(k % ring_len)
+                        .ok_or_else(|| blend_refusal("rim vertex ring index out of range"))?,
+                );
             }
             for s in 1..=n_lat {
-                loop_verts.push(lat_rings[s][i_start % ring_len]);
+                loop_verts.push(
+                    *lat_rings
+                        .get(s)
+                        .and_then(|lr| lr.get(i_start % ring_len))
+                        .ok_or_else(|| blend_refusal("rim latitude ring index out of range"))?,
+                );
             }
             for k in (i_start + 1)..=i_end {
-                loop_verts.push(lat_rings[n_lat][k % ring_len]);
+                loop_verts.push(
+                    *bot_ring
+                        .get(k % ring_len)
+                        .ok_or_else(|| blend_refusal("rim vertex ring index out of range"))?,
+                );
             }
             for s in (1..n_lat).rev() {
-                loop_verts.push(lat_rings[s][i_end % ring_len]);
+                loop_verts.push(
+                    *lat_rings
+                        .get(s)
+                        .and_then(|lr| lr.get(i_end % ring_len))
+                        .ok_or_else(|| blend_refusal("rim latitude ring index out of range"))?,
+                );
             }
 
             let net = build_torus_rim_patch_net(
@@ -2236,8 +2617,12 @@ fn rewrite_circular_rim(
         }
     } else {
         // Chamfer Rim: exact revolved linear segment (frustum cone) in seam-aligned exact degree-(2,1) patches!
-        let r0 = rad_hats[0];
-        let r1 = rad_hats[1 % ring_len];
+        let r0 = *rad_hats
+            .first()
+            .ok_or_else(|| blend_refusal("empty rim rad_hats"))?;
+        let r1 = *rad_hats
+            .get(1 % ring_len)
+            .ok_or_else(|| blend_refusal("empty rim rad_hats"))?;
         let ring_ccw_around_plane_n = dot(cross(r0, r1), plane_n) > 0.0;
 
         // Exact cone apex along axis: line from `(r_plane, 0)` to `(big_r, z_cyl)` hits `r = 0` at
@@ -2245,19 +2630,28 @@ fn rewrite_circular_rim(
         let h_apex = z_cyl * r_plane / (r_plane - big_r);
         let apex = add(center, scale(plane_n, h_apex));
 
-        for ci in 0..num_chunks {
-            let i_start = chunk_bounds[ci];
-            let i_end = chunk_bounds[ci + 1];
+        for (ci, w) in chunk_bounds.windows(2).enumerate() {
+            let [i_start, i_end] = *w else {
+                continue;
+            };
             let segs = i_end - i_start;
             if segs == 0 {
                 continue;
             }
             let mut loop_verts = Vec::with_capacity(2 * (segs + 1));
             for k in (i_start..=i_end).rev() {
-                loop_verts.push(p_ring[k % ring_len]);
+                loop_verts.push(
+                    *p_ring
+                        .get(k % ring_len)
+                        .ok_or_else(|| blend_refusal("rim vertex ring index out of range"))?,
+                );
             }
             for k in i_start..=i_end {
-                loop_verts.push(c_ring[k % ring_len]);
+                loop_verts.push(
+                    *c_ring
+                        .get(k % ring_len)
+                        .ok_or_else(|| blend_refusal("rim vertex ring index out of range"))?,
+                );
             }
             let net = build_cone_rim_patch_net(
                 &RimPatchRing {
@@ -2330,8 +2724,8 @@ fn build_torus_rim_patch_net(
         ring_ccw,
     } = *ring;
     let segs = i_end - i_start;
-    let r_a = rad_hats[i_start % ring_len];
-    let r_b = rad_hats[i_end % ring_len];
+    let r_a = *rad_hats.get(i_start % ring_len)?;
+    let r_b = *rad_hats.get(i_end % ring_len)?;
     let turn_axis = if ring_ccw { plane_n } else { neg(plane_n) };
     // Compute exact sweep angle from `r_a` to `r_b` around `turn_axis`.
     let c = dot(r_a, r_b).clamp(-1.0, 1.0);
@@ -2373,26 +2767,23 @@ fn build_torus_rim_patch_net(
     let zs_j = [0.0, 0.0, z_center];
     let _ = e_plane;
 
-    let mut points = vec![[0.0; 3]; 9];
-    let mut weights = vec![0.0; 9];
-    for j in 0..3 {
-        for i in 0..3 {
-            let p = add(
-                add(center, scale(r_ctrl[i], radii_j[j])),
-                scale(plane_n, zs_j[j]),
-            );
-            points[i + 3 * j] = p;
-            weights[i + 3 * j] = wus[i] * wvs[j];
+    let mut points = Vec::with_capacity(9);
+    let mut weights = Vec::with_capacity(9);
+    for (&rj, (&zj, &wv_j)) in radii_j.iter().zip(zs_j.iter().zip(&wvs)) {
+        for (&rc_i, &wu_i) in r_ctrl.iter().zip(&wus) {
+            let p = add(add(center, scale(rc_i, rj)), scale(plane_n, zj));
+            points.push(p);
+            weights.push(wu_i * wv_j);
         }
     }
 
-    let arc_u = |k: usize| -> f64 {
+    let arc_u = |k: usize| -> Option<f64> {
         // `k` runs from `i_end` (alpha=0) down to `i_start` (alpha=turn).
-        let r_k = rad_hats[k % ring_len];
+        let r_k = *rad_hats.get(k % ring_len)?;
         let ck = dot(r_b, r_k).clamp(-1.0, 1.0);
         let sk = dot(cross(r_b, r_k), neg(turn_axis));
         let alpha = sk.atan2(ck).clamp(0.0, turn);
-        rational_quad_arc_param(alpha, turn)
+        Some(rational_quad_arc_param(alpha, turn))
     };
     let lat_v = |s: usize| -> f64 {
         let th = std::f64::consts::FRAC_PI_2 * (s as f64 / n_lat as f64);
@@ -2401,13 +2792,13 @@ fn build_torus_rim_patch_net(
 
     let mut loop_uv = Vec::with_capacity(2 * segs + 2 * n_lat);
     for k in (i_start..=i_end).rev() {
-        loop_uv.push([arc_u(k), 0.0]);
+        loop_uv.push([arc_u(k)?, 0.0]);
     }
     for s in 1..=n_lat {
         loop_uv.push([1.0, lat_v(s)]);
     }
     for k in (i_start + 1)..=i_end {
-        loop_uv.push([arc_u(k), 1.0]);
+        loop_uv.push([arc_u(k)?, 1.0]);
     }
     for s in (1..n_lat).rev() {
         loop_uv.push([0.0, lat_v(s)]);
@@ -2434,8 +2825,8 @@ fn build_cone_rim_patch_net(
         ring_ccw,
     } = *ring;
     let segs = i_end - i_start;
-    let r_a = rad_hats[i_start % ring_len];
-    let r_b = rad_hats[i_end % ring_len];
+    let r_a = *rad_hats.get(i_start % ring_len)?;
+    let r_b = *rad_hats.get(i_end % ring_len)?;
     let turn_axis = if ring_ccw { plane_n } else { neg(plane_n) };
     let c = dot(r_a, r_b).clamp(-1.0, 1.0);
     let s = dot(cross(r_a, r_b), turn_axis);
@@ -2458,19 +2849,19 @@ fn build_cone_rim_patch_net(
         points.push(add(add(center, scale(rc, r_cyl)), scale(plane_n, z_cyl)));
     }
     let weights = vec![1.0, wu, 1.0, 1.0, wu, 1.0];
-    let arc_u = |k: usize| -> f64 {
-        let r_k = rad_hats[k % ring_len];
+    let arc_u = |k: usize| -> Option<f64> {
+        let r_k = *rad_hats.get(k % ring_len)?;
         let ck = dot(r_b, r_k).clamp(-1.0, 1.0);
         let sk = dot(cross(r_b, r_k), neg(turn_axis));
         let alpha = sk.atan2(ck).clamp(0.0, turn);
-        rational_quad_arc_param(alpha, turn)
+        Some(rational_quad_arc_param(alpha, turn))
     };
     let mut loop_uv = Vec::with_capacity(2 * (segs + 1));
     for k in (i_start..=i_end).rev() {
-        loop_uv.push([arc_u(k), 0.0]);
+        loop_uv.push([arc_u(k)?, 0.0]);
     }
     for k in i_start..=i_end {
-        loop_uv.push([arc_u(k), 1.0]);
+        loop_uv.push([arc_u(k)?, 1.0]);
     }
     let knots_u = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
     let knots_v = vec![0.0, 0.0, 1.0, 1.0];
@@ -2493,7 +2884,7 @@ fn rebuild_trimmed_cylinder_net(
     let mut angles = Vec::with_capacity(outer.len());
     let mut hs = Vec::with_capacity(outer.len());
     for &vi in outer {
-        let rel = sub(pool[vi], origin);
+        let rel = sub(*pool.get(vi)?, origin);
         let h = dot(rel, axis);
         let rad = sub(rel, scale(axis, h));
         let ang = dot(rad, v_ax).atan2(dot(rad, u_ax));
@@ -2501,7 +2892,7 @@ fn rebuild_trimmed_cylinder_net(
         hs.push(h);
     }
     // Unwrap angles continuously relative to `angles[0]`.
-    let a0 = angles[0];
+    let a0 = *angles.first()?;
     let mut unwrapped = Vec::with_capacity(angles.len());
     for &a in &angles {
         let mut da = a - a0;
@@ -2572,15 +2963,18 @@ fn validate_trimmed_planar_face(
     u_axis: [f64; 3],
     v_axis: [f64; 3],
 ) -> Result<(), Cause> {
-    let proj = |lp: &[usize]| -> Vec<[f64; 2]> {
+    let proj = |lp: &[usize]| -> Result<Vec<[f64; 2]>, Cause> {
         lp.iter()
             .map(|&vi| {
-                let rel = sub(pool[vi], origin);
-                [dot(rel, u_axis), dot(rel, v_axis)]
+                let p = pool
+                    .get(vi)
+                    .ok_or_else(|| blend_refusal("planar face vertex index out of range"))?;
+                let rel = sub(*p, origin);
+                Ok([dot(rel, u_axis), dot(rel, v_axis)])
             })
             .collect()
     };
-    let o2 = proj(outer);
+    let o2 = proj(outer)?;
     let area = signed_area_2d(&o2);
     if !(area.is_finite() && area > 1.0e-10) {
         return Err(blend_refusal(
@@ -2593,7 +2987,7 @@ fn validate_trimmed_planar_face(
         ));
     }
     for hole in holes {
-        let h2 = proj(hole);
+        let h2 = proj(hole)?;
         let h_area = signed_area_2d(&h2);
         if !(h_area.is_finite() && h_area < -1.0e-10) {
             return Err(blend_refusal(
