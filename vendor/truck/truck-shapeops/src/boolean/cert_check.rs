@@ -999,7 +999,7 @@ impl NonzeroWitness {
         if !box_ordered(cell)
             || components
                 .iter()
-                .any(|&(lo, hi)| !lo.is_finite() || !hi.is_finite() || lo > hi)
+                .any(|&interval| !interval_ordered(interval))
             || !denominator_lower.is_finite()
             || denominator_lower <= 0.0
             || !(sign == -1 || sign == 1)
@@ -1112,8 +1112,7 @@ impl JoinWitness {
     /// recomputes the join conditions.
     #[doc(hidden)]
     pub fn from_parts(
-        first: GraphProof,
-        second: GraphProof,
+        proofs: [GraphProof; 2],
         transition_box: [[f64; 2]; 4],
         common_root: ParameterizedRootWitness,
         rank_minor: [[f64; 3]; 3],
@@ -1121,6 +1120,7 @@ impl JoinWitness {
         orientation: i8,
         join_region: Vec<[[f64; 2]; 4]>,
     ) -> Option<Self> {
+        let [first, second] = proofs;
         if !box_ordered(transition_box)
             || !rank_interval.0.is_finite()
             || !rank_interval.1.is_finite()
@@ -1505,11 +1505,8 @@ impl CompletenessCertificate {
 
 fn clip_cell(cell: [[f64; 2]; 4], domain: [[f64; 2]; 4]) -> [[f64; 2]; 4] {
     let mut out = [[0.0, 0.0]; 4];
-    for axis in 0..4 {
-        out[axis] = [
-            cell[axis][0].max(domain[axis][0]),
-            cell[axis][1].min(domain[axis][1]),
-        ];
+    for (dst, ([c0, c1], [d0, d1])) in out.iter_mut().zip(cell.into_iter().zip(domain)) {
+        *dst = [c0.max(d0), c1.min(d1)];
     }
     out
 }
@@ -1552,9 +1549,9 @@ pub fn check_completeness(certificate: &CompletenessCertificate) -> Result<(), C
         .filter(|leaf| leaf.kind() == LeafKind::Exclude)
     {
         let mut found = false;
-        for (index, witness) in certificate.exclusions.iter().enumerate() {
+        for (witness, slot) in certificate.exclusions.iter().zip(matched.iter_mut()) {
             if clip_cell(witness.cell(), certificate.domain) == leaf.cell() {
-                matched[index] = true;
+                *slot = true;
                 found = true;
                 break;
             }
@@ -1713,7 +1710,7 @@ pub fn check_face_arrangement(certificate: &FaceArrangementCertificate) -> Arran
         } else {
             format!("{}: {} refusal(s)", stage.label(), failures.len())
         };
-        refusals.extend(failures.iter().cloned());
+        refusals.extend(failures);
         stages.push(StageVerdict {
             stage,
             accepted,
@@ -2094,14 +2091,21 @@ fn trim_polygons_overlap(left: &ClippedRegularLeaf, right: &ClippedRegularLeaf) 
         || point_in_polygon_strict(centroid(&right_polygon), &left_polygon)
 }
 
+fn closed_edges(points: &[Point2]) -> impl Iterator<Item = (Point2, Point2)> + '_ {
+    points.iter().copied().zip(
+        points
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(points.first().copied()),
+    )
+}
+
 /// Strict point-in-polygon (boundary points count as outside), for the
 /// cross-pair positive-area overlap test.
 fn point_in_polygon_strict(point: Point2, polygon: &[Point2]) -> bool {
-    let count = polygon.len();
     let mut inside = false;
-    for index in 0..count {
-        let current = polygon[index];
-        let next = polygon[(index + 1) % count];
+    for (current, next) in closed_edges(polygon) {
         if point_on_segment(point, current, next) {
             return false;
         }
@@ -2126,13 +2130,13 @@ fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<
     let mut graph_refs = vec![0usize; certificate.preimages.len()];
     let mut typed_refs = vec![0usize; certificate.preimages.len()];
     for (index, preimage) in certificate.preimages.iter().enumerate() {
-        if !box4_ordered(preimage.cell) {
+        if !box_ordered(preimage.cell) {
             failures.push(format!(
                 "stage 1: preimage {index} is not an ordered 4D cell"
             ));
             continue;
         }
-        if !box2_ordered(preimage.projected) {
+        if !box_ordered(preimage.projected) {
             failures.push(format!(
                 "stage 1: preimage {index} is not an ordered 2D projection"
             ));
@@ -2207,7 +2211,7 @@ fn check_arrangement_partition(certificate: &FaceArrangementCertificate) -> Vec<
         if let Some(slot) = typed_refs.get_mut(hole.preimage) {
             *slot += 1;
         }
-        if !box2_ordered(hole.projected) || !box2_inside(hole.projected, domain) {
+        if !box_ordered(hole.projected) || !box2_inside(hole.projected, domain) {
             failures.push(format!(
                 "stage 1: hole {index} is not a closed rectangle inside the domain"
             ));
@@ -2484,15 +2488,16 @@ fn check_arrangement_dcel(certificate: &FaceArrangementCertificate) -> Vec<Strin
                 }
             }
             for (index, face) in dcel.faces.iter().enumerate() {
-                if face.cycle.len() < 1 {
+                if face.cycle.is_empty() {
                     failures.push(format!("stage 3: face {index} has an empty boundary"));
                     continue;
                 }
                 for pair in face.cycle.windows(2) {
+                    let &[first, second] = pair else { continue };
                     if !dcel
                         .edges
                         .iter()
-                        .any(|edge| edge_between(edge, pair[0], pair[1]))
+                        .any(|edge| edge_between(edge, first, second))
                     {
                         failures.push(format!(
                             "stage 3: face {index} boundary is not an edge sequence"
@@ -2723,7 +2728,10 @@ fn check_arrangement_unresolved(certificate: &FaceArrangementCertificate) -> Vec
         if certificate.domain_covered_by_holes {
             failures.push("stage 5: a hole-free arrangement cannot cover the domain".to_string());
         }
-    } else if certificate.holes.is_empty() || !(certificate.hole_area > 0.0) {
+    } else if certificate.holes.is_empty()
+        || certificate.hole_area.is_nan()
+        || certificate.hole_area <= 0.0
+    {
         failures.push("stage 5: the excised region is vacuous".to_string());
     }
     if certificate.hole_area > 1.0 + 1.0e-9 {
@@ -2806,18 +2814,6 @@ fn domain_ordered(domain: [Point2; 2]) -> bool {
         && domain[0][1] < domain[1][1]
 }
 
-fn box4_ordered(box_: [[f64; 2]; 4]) -> bool {
-    box_.iter().all(|interval| {
-        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
-    })
-}
-
-fn box2_ordered(box_: [[f64; 2]; 2]) -> bool {
-    box_.iter().all(|interval| {
-        interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
-    })
-}
-
 fn box2_inside(box_: [[f64; 2]; 2], domain: [Point2; 2]) -> bool {
     box_[0][0] >= domain[0][0]
         && box_[0][1] <= domain[1][0]
@@ -2835,18 +2831,20 @@ fn box2_close(left: [[f64; 2]; 2], right: [[f64; 2]; 2]) -> bool {
 fn projected_2d(cell: [[f64; 2]; 4], domain: [Point2; 2]) -> [[f64; 2]; 2] {
     [
         [
-            cell[0][0].max(domain[0][0]).min(domain[1][0]),
-            cell[0][1].max(domain[0][0]).min(domain[1][0]),
+            cell[0][0].clamp(domain[0][0], domain[1][0]),
+            cell[0][1].clamp(domain[0][0], domain[1][0]),
         ],
         [
-            cell[1][0].max(domain[0][1]).min(domain[1][1]),
-            cell[1][1].max(domain[0][1]).min(domain[1][1]),
+            cell[1][0].clamp(domain[0][1], domain[1][1]),
+            cell[1][1].clamp(domain[0][1], domain[1][1]),
         ],
     ]
 }
 
 fn separated_4d(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
-    (0..4).any(|axis| left[axis][1] < right[axis][0] || right[axis][1] < left[axis][0])
+    left.into_iter()
+        .zip(right)
+        .any(|([l0, l1], [r0, r1])| l1 < r0 || r1 < l0)
 }
 
 fn point_in_box(point: Point2, box_: [[f64; 2]; 2]) -> bool {
@@ -3095,15 +3093,13 @@ fn edge_between(edge: &crate::face_arrangement::DcelEdge, first: usize, second: 
 
 fn polygon_area(points: &[Point2]) -> f64 {
     let mut area = 0.0;
-    for index in 0..points.len() {
-        let current = points[index];
-        let next = points[(index + 1) % points.len()];
+    for (current, next) in closed_edges(points) {
         area += current[0] * next[1] - next[0] * current[1];
     }
     0.5 * area
 }
 
-fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> {
+fn compressed_grid_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> (Vec<f64>, Vec<f64>) {
     let mut xs = vec![domain[0][0], domain[1][0]];
     let mut ys = vec![domain[0][1], domain[1][1]];
     for box_ in boxes {
@@ -3124,9 +3120,16 @@ fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> 
     xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
     ys.sort_by(|left, right| left.total_cmp(right));
     ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    (xs, ys)
+}
+
+fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> {
+    let (xs, ys) = compressed_grid_2d(domain, boxes);
     for x in xs.windows(2) {
+        let &[x0, x1] = x else { continue };
         for y in ys.windows(2) {
-            let midpoint = [0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1])];
+            let &[y0, y1] = y else { continue };
+            let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
             if !boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
                 return Some(midpoint);
             }
@@ -3136,32 +3139,15 @@ fn cover_gap_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> Option<Point2> 
 }
 
 fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
-    let mut xs = vec![domain[0][0], domain[1][0]];
-    let mut ys = vec![domain[0][1], domain[1][1]];
-    for box_ in boxes {
-        let lo_x = box_[0][0].max(domain[0][0]);
-        let hi_x = box_[0][1].min(domain[1][0]);
-        let lo_y = box_[1][0].max(domain[0][1]);
-        let hi_y = box_[1][1].min(domain[1][1]);
-        if lo_x < hi_x {
-            xs.push(lo_x);
-            xs.push(hi_x);
-        }
-        if lo_y < hi_y {
-            ys.push(lo_y);
-            ys.push(hi_y);
-        }
-    }
-    xs.sort_by(|left, right| left.total_cmp(right));
-    xs.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
-    ys.sort_by(|left, right| left.total_cmp(right));
-    ys.dedup_by(|left, right| (*left - *right).abs() <= POINT_TOL);
+    let (xs, ys) = compressed_grid_2d(domain, boxes);
     let mut area = 0.0;
     for x in xs.windows(2) {
+        let &[x0, x1] = x else { continue };
         for y in ys.windows(2) {
-            let midpoint = [0.5 * (x[0] + x[1]), 0.5 * (y[0] + y[1])];
+            let &[y0, y1] = y else { continue };
+            let midpoint = [0.5 * (x0 + x1), 0.5 * (y0 + y1)];
             if boxes.iter().any(|box_| point_in_box(midpoint, *box_)) {
-                area += (x[1] - x[0]) * (y[1] - y[0]);
+                area += (x1 - x0) * (y1 - y0);
             }
         }
     }
@@ -3198,24 +3184,30 @@ fn interval_ordered(interval: (f64, f64)) -> bool {
 }
 
 fn interval_ordered_iv(interval: Iv) -> bool {
-    interval[0].is_finite() && interval[1].is_finite() && interval[0] <= interval[1]
+    interval_ordered((interval[0], interval[1]))
 }
 
-fn box_ordered(box_: [[f64; 2]; 4]) -> bool {
+fn box_ordered<const N: usize>(box_: [[f64; 2]; N]) -> bool {
     box_.iter().copied().all(interval_ordered_iv)
 }
 
-fn units_box(box_: [[f64; 2]; 4]) -> bool {
+fn units_box<const N: usize>(box_: [[f64; 2]; N]) -> bool {
     box_.iter()
-        .all(|interval| interval_ordered_iv(*interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
+        .copied()
+        .all(|interval| interval_ordered_iv(interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
 }
 
 fn box_inside(inner: [[f64; 2]; 4], outer: [[f64; 2]; 4]) -> bool {
-    (0..4).all(|axis| inner[axis][0] >= outer[axis][0] && inner[axis][1] <= outer[axis][1])
+    inner
+        .into_iter()
+        .zip(outer)
+        .all(|([i0, i1], [o0, o1])| i0 >= o0 && i1 <= o1)
 }
 
 fn boxes_overlap(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
-    (0..4).all(|axis| left[axis][0] <= right[axis][1] && right[axis][0] <= left[axis][1])
+    left.into_iter()
+        .zip(right)
+        .all(|([l0, l1], [r0, r1])| l0 <= r1 && r0 <= l1)
 }
 
 fn approx_eq(left: f64, right: f64) -> bool {
@@ -3260,17 +3252,16 @@ fn det3_interval(matrix: [[Iv; 3]; 3]) -> Iv {
 
 fn defect_from(inverse: [[f64; 3]; 3], jacobian: [[[f64; 2]; 3]; 3]) -> [[[f64; 2]; 3]; 3] {
     let mut defect = [[[0.0, 0.0]; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
+    for (row, (defect_row, inv_row)) in defect.iter_mut().zip(inverse).enumerate() {
+        for (column, dst) in defect_row.iter_mut().enumerate() {
             let mut sum = [0.0, 0.0];
-            for k in 0..3 {
-                sum = iv_add(
-                    sum,
-                    iv_mul([inverse[row][k], inverse[row][k]], jacobian[k][column]),
-                );
+            for (inv_val, jac_row) in inv_row.into_iter().zip(jacobian) {
+                if let Some(&jac_entry) = jac_row.get(column) {
+                    sum = iv_add(sum, iv_mul([inv_val, inv_val], jac_entry));
+                }
             }
             let identity = if row == column { 1.0 } else { 0.0 };
-            defect[row][column] = iv_sub([identity, identity], sum);
+            *dst = iv_sub([identity, identity], sum);
         }
     }
     defect
@@ -3278,10 +3269,10 @@ fn defect_from(inverse: [[f64; 3]; 3], jacobian: [[[f64; 2]; 3]; 3]) -> [[[f64; 
 
 fn contraction_of(defect: [[[f64; 2]; 3]; 3]) -> f64 {
     let mut norm: f64 = 0.0;
-    for row in 0..3 {
+    for row in defect {
         let mut sum = 0.0;
-        for column in 0..3 {
-            sum += iv_sup(defect[row][column]);
+        for entry in row {
+            sum += iv_sup(entry);
         }
         norm = norm.max(sum);
     }
@@ -3294,24 +3285,21 @@ fn image_from(witness: &ParameterizedRootWitness, defect: [[[f64; 2]; 3]; 3]) ->
     let residual = witness.residual();
     let center = witness.center();
     let variables = witness.variables();
-    for row in 0..3 {
+    for (dst, ((inv_row, defect_row), center_val)) in image
+        .iter_mut()
+        .zip(inverse.into_iter().zip(defect).zip(center))
+    {
         let mut applied = [0.0, 0.0];
-        for column in 0..3 {
-            applied = iv_add(
-                applied,
-                iv_mul(
-                    [inverse[row][column], inverse[row][column]],
-                    residual[column],
-                ),
-            );
+        for (inv_val, &res_val) in inv_row.into_iter().zip(residual) {
+            applied = iv_add(applied, iv_mul([inv_val, inv_val], res_val));
         }
         let mut correction = [0.0, 0.0];
-        for column in 0..3 {
-            let offset = iv_sub(variables[column], [center[column], center[column]]);
-            correction = iv_add(correction, iv_mul(defect[row][column], offset));
+        for ((def_val, var_val), ctr_val) in defect_row.into_iter().zip(variables).zip(center) {
+            let offset = iv_sub(var_val, [ctr_val, ctr_val]);
+            correction = iv_add(correction, iv_mul(def_val, offset));
         }
-        let start = [center[row], center[row]];
-        image[row] = iv_add(iv_sub(start, applied), correction);
+        let start = [center_val, center_val];
+        *dst = iv_add(iv_sub(start, applied), correction);
     }
     image
 }
@@ -3320,11 +3308,11 @@ fn witness_box(witness: &ParameterizedRootWitness) -> [[f64; 2]; 4] {
     let mut box_ = [[0.0, 0.0]; 4];
     let axis = witness.continuation_axis() as usize;
     let mut slot = 0;
-    for index in 0..4usize {
+    for (index, dst) in box_.iter_mut().enumerate() {
         if index == axis {
-            box_[index] = witness.continuation_interval();
+            *dst = witness.continuation_interval();
         } else if let Some(variable) = witness.variables().get(slot) {
-            box_[index] = *variable;
+            *dst = *variable;
             slot += 1;
         }
     }
@@ -3361,7 +3349,7 @@ pub fn check_exclude(witness: &NonzeroWitness) -> Result<f64, CertFailure> {
             ));
         }
         let component_margin = if witness.sign() > 0 { lo } else { -hi };
-        if !(component_margin > 0.0) || !component_margin.is_finite() {
+        if component_margin <= 0.0 || !component_margin.is_finite() {
             return reject(format!(
                 "component {index} does not certify the recorded sign"
             ));
@@ -3372,7 +3360,7 @@ pub fn check_exclude(witness: &NonzeroWitness) -> Result<f64, CertFailure> {
         NonzeroKind::Bernstein => margin / witness.denominator_lower(),
         NonzeroKind::Interval => margin,
     };
-    if !(lower > 0.0) || !lower.is_finite() {
+    if lower <= 0.0 || !lower.is_finite() {
         return reject("the recomputed exclusion lower bound is not strictly positive".to_string());
     }
     if !approx_eq(lower, witness.lower_bound()) {
@@ -3416,12 +3404,7 @@ fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFai
             "the continuation interval is not a non-degenerate unit interval".to_string(),
         );
     }
-    if !witness
-        .variables()
-        .iter()
-        .copied()
-        .all(|interval| interval_ordered_iv(interval) && interval[0] >= 0.0 && interval[1] <= 1.0)
-    {
+    if !units_box(witness.variables()) {
         return reject("the variable boxes are not finite ordered unit intervals".to_string());
     }
     if witness
@@ -3434,7 +3417,8 @@ fn check_graph_witness(witness: &ParameterizedRootWitness) -> Result<(), CertFai
     }
     let defect = defect_from(witness.inverse(), *witness.jacobian());
     let contraction = contraction_of(defect);
-    if !(contraction < 1.0) || !approx_eq(contraction, witness.contraction()) {
+    if contraction.is_nan() || contraction >= 1.0 || !approx_eq(contraction, witness.contraction())
+    {
         return reject(format!(
             "the uniform contraction {contraction} does not reproduce the stored {}",
             witness.contraction()
@@ -3600,7 +3584,7 @@ pub fn check_margin(separator: &SeparatorWitness) -> Result<(), CertFailure> {
         }
         let first_lower = first.0;
         let second_lower = second.0;
-        if !(first_lower > 0.0) || !(second_lower > 0.0) {
+        if first_lower <= 0.0 || second_lower <= 0.0 {
             return Err(CertFailure::new(
                 CertFamily::Margin,
                 None,
@@ -3698,21 +3682,20 @@ pub fn check_partition(partition: &PartitionWitness) -> Result<(), CertFailure> 
         ));
     }
     for (index, leaf) in leaves.iter().enumerate() {
-        for axis in 0..4 {
-            for (side, sign) in [(0usize, -1i8), (1usize, 1i8)] {
-                let value = leaf.cell()[axis][side];
-                let on_domain = if sign < 0 {
-                    value <= domain[axis][0]
-                } else {
-                    value >= domain[axis][1]
-                };
+        for (axis, ([c0, c1], [d0, d1])) in leaf.cell().into_iter().zip(domain).enumerate() {
+            for (side, value, on_domain) in [(0usize, c0, c0 <= d0), (1usize, c1, c1 >= d1)] {
                 if on_domain {
                     continue;
                 }
                 let overlap_owns = leaf.overlaps().iter().any(|&other| {
                     leaves.get(other).is_some_and(|neighbor| {
-                        let neighbor_value = neighbor.cell()[axis][side];
-                        (neighbor_value - value).abs() <= 0.0 && neighbor.boundary_owner()
+                        let neighbor_value = neighbor
+                            .cell()
+                            .get(axis)
+                            .and_then(|iv| iv.get(side))
+                            .copied();
+                        neighbor_value.is_some_and(|nv| (nv - value).abs() <= 0.0)
+                            && neighbor.boundary_owner()
                     })
                 });
                 if !leaf.boundary_owner() && !overlap_owns {
@@ -3736,36 +3719,31 @@ pub fn check_partition(partition: &PartitionWitness) -> Result<(), CertFailure> 
 /// (no sampling tolerance) while pruning completely covered subgrids in `O(1)`.
 fn cover_gap(domain: [[f64; 2]; 4], boxes: &[[[f64; 2]; 4]]) -> Option<[f64; 4]> {
     let mut coords: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for axis in 0..4 {
-        coords[axis].push(domain[axis][0]);
-        coords[axis].push(domain[axis][1]);
+    for (axis_coords, [d0, d1]) in coords.iter_mut().zip(domain) {
+        axis_coords.push(d0);
+        axis_coords.push(d1);
     }
     for box_ in boxes {
-        for axis in 0..4 {
-            let lo = box_[axis][0].max(domain[axis][0]);
-            let hi = box_[axis][1].min(domain[axis][1]);
+        for (axis_coords, (&[b0, b1], [d0, d1])) in coords.iter_mut().zip(box_.iter().zip(domain)) {
+            let lo = b0.max(d0);
+            let hi = b1.min(d1);
             if lo < hi {
-                coords[axis].push(lo);
-                coords[axis].push(hi);
+                axis_coords.push(lo);
+                axis_coords.push(hi);
             }
         }
     }
     let mut mids: [Vec<f64>; 4] = [Vec::new(), Vec::new(), Vec::new(), Vec::new()];
-    for axis in 0..4 {
-        coords[axis].sort_by(|left, right| left.total_cmp(right));
-        coords[axis].dedup();
-        if coords[axis].len() < 2 {
-            return Some([
-                domain[axis][0],
-                domain[axis][0],
-                domain[axis][0],
-                domain[axis][0],
-            ]);
+    for ((axis_coords, axis_mids), [d0, _]) in coords.iter_mut().zip(mids.iter_mut()).zip(domain) {
+        axis_coords.sort_by(|left, right| left.total_cmp(right));
+        axis_coords.dedup();
+        if axis_coords.len() < 2 {
+            return Some([d0, d0, d0, d0]);
         }
-        mids[axis].reserve(coords[axis].len().saturating_sub(1));
-        for window in coords[axis].windows(2) {
+        axis_mids.reserve(axis_coords.len().saturating_sub(1));
+        for window in axis_coords.windows(2) {
             if let [lo, hi] = *window {
-                mids[axis].push(0.5 * (lo + hi));
+                axis_mids.push(0.5 * (lo + hi));
             }
         }
     }
@@ -3789,9 +3767,9 @@ fn cover_gap_region(
     let mut hi_mid = [0.0; 4];
     let mut split_axis = 0usize;
     let mut max_span = 0usize;
-    for (axis, (((&[lo, hi], axis_mids), lo_out), hi_out)) in bounds
-        .iter()
-        .zip(mids.iter())
+    for (axis, ((([lo, hi], axis_mids), lo_dst), hi_dst)) in bounds
+        .into_iter()
+        .zip(mids)
         .zip(lo_mid.iter_mut())
         .zip(hi_mid.iter_mut())
         .enumerate()
@@ -3799,8 +3777,8 @@ fn cover_gap_region(
         if lo >= hi {
             return None;
         }
-        *lo_out = *axis_mids.get(lo)?;
-        *hi_out = *axis_mids.get(hi - 1)?;
+        *lo_dst = *axis_mids.get(lo)?;
+        *hi_dst = *axis_mids.get(hi - 1)?;
         let span = hi - lo;
         if span > max_span {
             max_span = span;
@@ -3811,18 +3789,16 @@ fn cover_gap_region(
     for &box_index in active {
         let box_ = *boxes.get(box_index)?;
         let overlaps = box_
-            .iter()
-            .zip(lo_mid.iter())
-            .zip(hi_mid.iter())
-            .all(|((&[b0, b1], &l), &h)| b0 <= h && b1 >= l);
+            .into_iter()
+            .zip(lo_mid.into_iter().zip(hi_mid))
+            .all(|([b0, b1], (l, h))| b0 <= h && b1 >= l);
         if !overlaps {
             continue;
         }
         let covers_all = box_
-            .iter()
-            .zip(lo_mid.iter())
-            .zip(hi_mid.iter())
-            .all(|((&[b0, b1], &l), &h)| b0 <= l && h <= b1);
+            .into_iter()
+            .zip(lo_mid.into_iter().zip(hi_mid))
+            .all(|([b0, b1], (l, h))| b0 <= l && h <= b1);
         if covers_all {
             return None;
         }
@@ -4210,8 +4186,7 @@ mod tests {
         let transition = witness_box(&root);
         let rank = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let join = JoinWitness::from_parts(
-            first.clone(),
-            second.clone(),
+            [first.clone(), second.clone()],
             transition,
             root.clone(),
             rank,
@@ -4227,8 +4202,7 @@ mod tests {
             *first_interval = [0.5, 0.75];
         }
         let broken = JoinWitness::from_parts(
-            first,
-            second,
+            [first, second],
             shifted,
             root,
             rank,

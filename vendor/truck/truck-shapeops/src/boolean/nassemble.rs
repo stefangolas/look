@@ -785,7 +785,7 @@ fn nary_assemble_inner(
                 };
                 let d = [pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]];
                 let length2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-                if !(length2 > 0.0) {
+                if length2.is_nan() || length2 <= 0.0 {
                     continue;
                 }
                 let length = length2.sqrt();
@@ -1187,7 +1187,7 @@ fn is_planar_net(net: &super::nary::RationalNet) -> bool {
     let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let n = cross(sub(pts[1], pts[0]), sub(pts[2], pts[0]));
     let len = dot(n, n).sqrt();
-    if !(len > 0.0) {
+    if len.is_nan() || len <= 0.0 {
         return false;
     }
     let scale = pts
@@ -2234,7 +2234,7 @@ fn lies_on_curved_carrier(verts: &[[f64; 3]], face: &LeafFace) -> bool {
         .iter()
         .map(|&p| vec_norm(vec_sub(p, origin)))
         .fold(0.0_f64, f64::max);
-    if !(length > 0.0) || extent == 0.0 {
+    if length.is_nan() || length <= 0.0 || extent == 0.0 {
         return false;
     }
     let n = [normal[0] / length, normal[1] / length, normal[2] / length];
@@ -2954,7 +2954,7 @@ fn bridge_holes_and_triangulate(
                 };
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let len2 = dx * dx + dy * dy;
-                if !(len2 > 0.0) {
+                if len2.is_nan() || len2 <= 0.0 {
                     continue;
                 }
                 let t = ((hp[0] - a[0]) * dx + (hp[1] - a[1]) * dy) / len2;

@@ -1212,7 +1212,7 @@ fn inside_face(seed: Point2, outer: &[usize], holes: &[Vec<usize>], points: &[Po
             let edge = [iv_sub(iv(b[0]), iv(a[0])), iv_sub(iv(b[1]), iv(a[1]))];
             let offset = [iv_sub(iv(seed[0]), iv(a[0])), iv_sub(iv(seed[1]), iv(a[1]))];
             let cross = iv_sub(iv_mul(edge[0], offset[1]), iv_mul(edge[1], offset[0]));
-            if !(cross[0] > 0.0) {
+            if cross[0].is_nan() || cross[0] <= 0.0 {
                 return false;
             }
         }
@@ -1857,7 +1857,7 @@ pub mod trace_tube {
         if !input.is_finite() || budget.is_nan() {
             return Err(TubeFluxRefusal::NonFiniteEnclosure);
         }
-        if !(input.span[0] <= input.span[1]) {
+        if input.span[0] > input.span[1] {
             return Err(TubeFluxRefusal::DegenerateSpan);
         }
         if !(input.radius.interval[0] >= 0.0 && input.radius.interval[1] >= 0.0) {
@@ -2669,7 +2669,7 @@ pub mod exclusion {
                 NonzeroKind::Bernstein => margin / denominator_lower,
                 NonzeroKind::Interval => margin,
             };
-            if !(lower_bound > 0.0) || !lower_bound.is_finite() {
+            if lower_bound <= 0.0 || !lower_bound.is_finite() {
                 return None;
             }
             Some(Self {
@@ -2920,7 +2920,7 @@ pub mod exclusion {
                 width = candidate;
             }
         }
-        if !(width >= MIN_CELL_WIDTH) {
+        if width.is_nan() || width < MIN_CELL_WIDTH {
             return None;
         }
         let &[lo, hi] = cell.get(axis)?;
