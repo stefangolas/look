@@ -19,6 +19,7 @@
 //! Every marched point carries its Newton residual (model units); a marched
 //! arc is `FloatDecided` with `eta = max residual`. The mesh only seeds.
 
+use super::geomap::{dist3, point_segment_distance};
 use truck_base::cgmath64::{EuclideanSpace, InnerSpace, Matrix4, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_geometry::prelude::{ParametricSurface, ParametricSurface3D};
@@ -39,6 +40,8 @@ pub const MAX_UV_STEP: f64 = 0.05;
 pub const DEFAULT_SAG_TOL: f64 = 1.0e-2;
 /// The largest turn angle (radians) accepted on one step before halving.
 pub const TURN_MAX: f64 = 0.5;
+/// Minimum spatial tangent speed along a cofactor branch.
+const COFACTOR_V3_MAG_MIN: f64 = 1.0e-30; // H-3: non-degenerate 3D cofactor speed floor
 
 /// Step-size control for [`march_intersection_with`].
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -337,7 +340,8 @@ impl ArcChart {
         S1: ParametricSurface3D,
     {
         let dt = self.domain[1] - self.domain[0];
-        if !(dt.abs() > 1.0e-15) || !t.is_finite() {
+        const MIN_CHART_SPAN: f64 = 1.0e-15; // H-3: minimum parameter span for chart eval
+        if dt.abs().is_nan() || dt.abs() <= MIN_CHART_SPAN || !t.is_finite() {
             return None;
         }
         let s = (t - self.domain[0]) / dt;
@@ -351,13 +355,18 @@ impl ArcChart {
         let h01 = -2.0 * s3 + 3.0 * s2;
         let h11 = s3 - s2;
         let mut q_pred = [0.0_f64; 4];
-        for k in 0..4 {
-            q_pred[k] = h00 * self.start_q[k]
-                + h10 * dt * self.start_deriv[k]
-                + h01 * self.end_q[k]
-                + h11 * dt * self.end_deriv[k];
+        for (dst, (((&sq, &sd), &eq), &ed)) in q_pred.iter_mut().zip(
+            self.start_q
+                .iter()
+                .zip(&self.start_deriv)
+                .zip(&self.end_q)
+                .zip(&self.end_deriv),
+        ) {
+            *dst = h00 * sq + h10 * dt * sd + h01 * eq + h11 * dt * ed;
         }
-        q_pred[self.free_axis.index()] = t;
+        if let Some(slot) = q_pred.get_mut(self.free_axis.index()) {
+            *slot = t;
+        }
         monotone_3x3_corrector_and_deriv(left, right, self.free_axis, q_pred, tau_in)
     }
 }
@@ -502,7 +511,8 @@ pub fn cofactor_tangent_4d(
             best_axis = *axis;
         }
     }
-    if !(best_score > 1.0e-30) {
+    const COFACTOR_SCORE_MIN: f64 = 1.0e-30; // H-3: non-degenerate cofactor axis score floor
+    if best_score.is_nan() || best_score <= COFACTOR_SCORE_MIN {
         return None;
     }
     Some((t, best_axis))
@@ -518,10 +528,14 @@ fn implicit_deriv_4d(
     let y_prime = factor.solve(-free_col)?;
     let [i0, i1, i2] = free_axis.constrained_indices();
     let mut deriv = [0.0_f64; 4];
-    deriv[free_axis.index()] = 1.0;
-    deriv[i0] = y_prime[0];
-    deriv[i1] = y_prime[1];
-    deriv[i2] = y_prime[2];
+    if let Some(slot) = deriv.get_mut(free_axis.index()) {
+        *slot = 1.0;
+    }
+    for (idx, val) in [i0, i1, i2].into_iter().zip(y_prime) {
+        if let Some(slot) = deriv.get_mut(idx) {
+            *slot = val;
+        }
+    }
     Some(deriv)
 }
 
@@ -604,7 +618,7 @@ where
             let final_res = if res <= 1.0e-12 {
                 res
             } else {
-                distance(left.subs(q[0], q[1]), right.subs(q[2], q[3]))
+                dist3(left.subs(q[0], q[1]).into(), right.subs(q[2], q[3]).into())
             };
             if final_res.is_finite() && final_res <= accept_floor {
                 let deriv_4d = if compute_deriv {
@@ -681,7 +695,7 @@ where
     let (mut t4, free_axis) = cofactor_tangent_4d(su0, sv0, su1, sv1)?;
     let v3 = su0 * t4[0] + sv0 * t4[1];
     let v3_mag = v3.magnitude();
-    if !(v3_mag > 1.0e-30) || !v3_mag.is_finite() {
+    if !v3_mag.is_finite() || v3_mag <= COFACTOR_V3_MAG_MIN {
         return None;
     }
     if v3.dot(tangent) < 0.0 {
@@ -799,25 +813,6 @@ where
     charts
 }
 
-/// The model-space distance between two points.
-fn distance(left: Point3, right: Point3) -> f64 {
-    let d = left - right;
-    (d.x * d.x + d.y * d.y + d.z * d.z).sqrt()
-}
-
-/// Model-space distance from `point` to the closed segment `a -> b`.
-fn point_segment_distance(point: Point3, a: Point3, b: Point3) -> f64 {
-    let ab = b - a;
-    let len2 = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z;
-    if !(len2 > 0.0) {
-        return distance(point, a);
-    }
-    let ap = point - a;
-    let t = ((ap.x * ab.x + ap.y * ab.y + ap.z * ab.z) / len2).clamp(0.0, 1.0);
-    let foot = a + ab * t;
-    distance(point, foot)
-}
-
 /// Wraps a parameter point through a periodic surface range.
 fn wrap_periodic<S: ParametricSurface>(surface: &S, uv: [f64; 2]) -> [f64; 2] {
     let mut out = uv;
@@ -913,7 +908,8 @@ fn surface_normal<S: ParametricSurface3D>(surface: &S, uv: [f64; 2]) -> Vector3 
         .uder(inside[0], inside[1])
         .cross(surface.vder(inside[0], inside[1]));
     let scale = surface.uder(uv[0], uv[1]).magnitude() * surface.vder(uv[0], uv[1]).magnitude();
-    if !(limit.magnitude() > 0.0) || !limit.magnitude().is_finite() {
+    let limit_mag = limit.magnitude();
+    if !limit_mag.is_finite() || limit_mag <= 0.0 {
         return raw;
     }
     let half = [0.5 * (uv[0] + inside[0]), 0.5 * (uv[1] + inside[1])];
@@ -1138,7 +1134,7 @@ where
     let Vector4 { x, y, z, w } = solved;
     let pt0 = left.subs(x, y);
     let pt1 = right.subs(z, w);
-    let gap = distance(pt0, pt1);
+    let gap = dist3(pt0.into(), pt1.into());
     let midpoint = pt0 + (pt1 - pt0) * 0.5;
     let plane = plane_normal.dot(midpoint - plane_point).abs();
     Some((solved, gap.max(plane), last_ders.get()))
@@ -1285,8 +1281,8 @@ where
             );
             match (left_clip, right_clip) {
                 (Some(l), Some(r)) => {
-                    distance(point, right.subs(r.1[0], r.1[1]))
-                        < distance(point, left.subs(l.0[0], l.0[1]))
+                    dist3(point.into(), right.subs(r.1[0], r.1[1]).into())
+                        < dist3(point.into(), left.subs(l.0[0], l.0[1]).into())
                 }
                 (None, Some(_)) => true,
                 _ => false,
@@ -1297,9 +1293,9 @@ where
     }
     let exit_left = left_out && !partner_first;
     if !exit_left && crate::boolean::diag::on("LOOK_MARCH_EXIT") {
-        let gap = distance(
-            left.subs(next_uv.0[0], next_uv.0[1]),
-            right.subs(next_uv.1[0], next_uv.1[1]),
+        let gap = dist3(
+            left.subs(next_uv.0[0], next_uv.0[1]).into(),
+            right.subs(next_uv.1[0], next_uv.1[1]).into(),
         );
         let prev_uv1 = prev_uv.1;
         let next_uv1 = next_uv.1;
@@ -1410,15 +1406,15 @@ where
     } else {
         (uv0, snapped)
     };
-    let gap = distance(left.subs(a[0], a[1]), right.subs(b[0], b[1]));
-    if !(gap <= tau_in) {
+    let gap = dist3(left.subs(a[0], a[1]).into(), right.subs(b[0], b[1]).into());
+    if gap.is_nan() || gap > tau_in {
         return None;
     }
     crate::boolean::witness::event("march", "edge_ridden"); // @witness(march.edge_ridden)
     Some(snapped)
 }
 
-/// Walks the exact intersection of two surfaces from `start`, continuing the/// Walks the exact intersection of two surfaces from `start`, continuing the
+/// Walks the exact intersection of two surfaces from `start`, continuing the
 /// arc in `direction` (a model-space vector pointing away from the arc's
 /// interior).
 ///
@@ -1479,7 +1475,7 @@ fn cofactor_predictor_4d(
     let (mut t4, _) = cofactor_tangent_4d(su0, sv0, su1, sv1)?;
     let v3 = su0 * t4[0] + sv0 * t4[1];
     let v3_mag = v3.magnitude();
-    if !(v3_mag > 1.0e-30) || !v3_mag.is_finite() {
+    if !v3_mag.is_finite() || v3_mag <= COFACTOR_V3_MAG_MIN {
         return None;
     }
     if v3.dot(tangent) < 0.0 {
@@ -1601,7 +1597,7 @@ where
     if !finite {
         return MarchOutcome::refused(MarchStop::OffIntersection, f64::INFINITY);
     }
-    let raw = distance(start_point0, start_point1);
+    let raw = dist3(start_point0.into(), start_point1.into());
     if raw > tau_in {
         return MarchOutcome::refused(MarchStop::OffIntersection, raw);
     }
@@ -1813,7 +1809,7 @@ where
             let left_out = !inside_left(next_uv0);
             let right_out = !inside_right(next_uv1);
             steps += 1;
-            length += distance(point, next_point);
+            length += dist3(point.into(), next_point.into());
             eta = eta.max(residual);
             points.push(MarchPoint {
                 uv0: next_uv0,
@@ -1876,7 +1872,7 @@ where
                     .abs()
                     .max(dm.dot(nm1.normalize()).abs())
             } else {
-                distance(pm0, pm1)
+                dist3(pm0.into(), pm1.into())
             };
             let sec_dot = if sec_len > 0.0 {
                 (sec / sec_len).dot(tangent)
@@ -1904,7 +1900,7 @@ where
             step *= 0.5;
             continue;
         }
-        let step_len = distance(point, next_point);
+        let step_len = dist3(point.into(), next_point.into());
         let mut measured_sag: Option<(f64, f64)> = None;
         if let Some(sag_tol) = config.sag_tol {
             let d0 = unwrap_delta(left, uv0, next_uv0);
@@ -1945,10 +1941,16 @@ where
                 let sag_arc = 0.5 * step_len * (0.25 * turn).tan();
                 let mid_uv0 = [uv0[0] + 0.5 * d0[0], uv0[1] + 0.5 * d0[1]];
                 let mid_uv1 = [uv1[0] + 0.5 * d1[0], uv1[1] + 0.5 * d1[1]];
-                let perp0 =
-                    point_segment_distance(left.subs(mid_uv0[0], mid_uv0[1]), point, next_point);
-                let perp1 =
-                    point_segment_distance(right.subs(mid_uv1[0], mid_uv1[1]), point, next_point);
+                let perp0 = point_segment_distance(
+                    left.subs(mid_uv0[0], mid_uv0[1]).into(),
+                    point.into(),
+                    next_point.into(),
+                );
+                let perp1 = point_segment_distance(
+                    right.subs(mid_uv1[0], mid_uv1[1]).into(),
+                    point.into(),
+                    next_point.into(),
+                );
                 let sag = sag_arc.max(perp0).max(perp1);
                 if !sag.is_finite() || sag > eff_sag_tol {
                     step = (step * 0.5).max(sag_step_floor);
@@ -1963,7 +1965,7 @@ where
             step = (step * 0.5).max(coarse_floor);
             continue;
         }
-        let dist_start = distance(next_point, start_model);
+        let dist_start = dist3(next_point.into(), start_model.into());
         let close_tol = if config.sag_tol.is_some() {
             tau_in.min(step.max(h_min * 4.0))
         } else {
@@ -1972,7 +1974,8 @@ where
         if left_start_ball
             && step > coarse_floor
             && dist_start > close_tol
-            && point_segment_distance(start_model, point, next_point) <= close_tol
+            && point_segment_distance(start_model.into(), point.into(), next_point.into())
+                <= close_tol
         {
             step = (step * 0.5).max(coarse_floor);
             continue;
@@ -2007,7 +2010,7 @@ where
             stop = MarchStop::MetArc;
             break;
         }
-        let returned = point_segment_distance(start_model, point, next_point);
+        let returned = point_segment_distance(start_model.into(), point.into(), next_point.into());
         // Staying within tau_in while still moving away from the start is a
         // short or finely-stepped feature, not a loop: the march must come
         // back toward the start from at least four times farther away (or
@@ -2033,8 +2036,7 @@ where
             (Some(_), Some((sag, eff_tol))) if sag <= 0.25 * eff_tol => (step * 1.8).min(h_max),
             (Some(_), Some((sag, eff_tol))) if sag <= 0.5 * eff_tol => (step * 1.25).min(h_max),
             (Some(_), Some(_)) => step.min(h_max),
-            (Some(_), None) => (step * 1.5).min(h_max),
-            (None, _) => (step * 1.5).min(h_max),
+            (Some(_), None) | (None, _) => (step * 1.5).min(h_max),
         };
     }
 
@@ -2219,7 +2221,10 @@ mod tests {
         for point in &outcome.points {
             let p0 = left.subs(point.uv0[0], point.uv0[1]);
             let p1 = right.subs(point.uv1[0], point.uv1[1]);
-            assert!(distance(p0, p1) <= 1.0e-9, "point is on both surfaces");
+            assert!(
+                dist3(p0.into(), p1.into()) <= 1.0e-9, // H-3: test surface gap bound
+                "point is on both surfaces"
+            );
             assert!(point.residual <= 1.0e-9, "residual is below 1e-9");
         }
     }
@@ -2431,7 +2436,11 @@ mod tests {
                 0.5 * (pair[0].uv0[0] + pair[1].uv0[0]),
                 0.5 * (pair[0].uv0[1] + pair[1].uv0[1]),
             ];
-            let sag = point_segment_distance(cyl.subs(mid_uv0[0], mid_uv0[1]), p0, p1);
+            let sag = point_segment_distance(
+                cyl.subs(mid_uv0[0], mid_uv0[1]).into(),
+                p0.into(),
+                p1.into(),
+            );
             assert!(
                 sag <= sag_tol * 1.01,
                 "segment sagitta {sag:.3e} exceeded {sag_tol:.3e}"
