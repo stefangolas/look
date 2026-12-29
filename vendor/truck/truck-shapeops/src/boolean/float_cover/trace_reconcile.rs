@@ -5218,9 +5218,11 @@ pub(super) fn trace_face_arcs(
                     canonical,
                     Some(surface),
                     None,
-                    realization::RealizationSource::TraceMarched,
-                    Some((seed.edge_leaf, seed.edge_lo, seed.edge_hi)),
-                    false,
+                    realization::RealizationMeta::new(
+                        realization::RealizationSource::TraceMarched,
+                        Some((seed.edge_leaf, seed.edge_lo, seed.edge_hi)),
+                        false,
+                    ),
                 ) {
                     table.realizations.observe(identity, face, record);
                 }

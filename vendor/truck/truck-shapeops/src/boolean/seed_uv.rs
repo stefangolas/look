@@ -129,9 +129,11 @@ pub(super) fn owned_uv_table(
                 canonical,
                 surface,
                 trim.as_deref(),
-                RealizationSource::SeedIncident,
-                Some(seed_support(seed)),
-                established,
+                super::realization::RealizationMeta::new(
+                    RealizationSource::SeedIncident,
+                    Some(seed_support(seed)),
+                    established,
+                ),
             ) else {
                 continue;
             };
@@ -156,9 +158,11 @@ pub(super) fn owned_uv_table(
                 canonical,
                 surface,
                 trim.as_deref(),
-                RealizationSource::SeedPartner,
-                Some(seed_support(seed)),
-                false,
+                super::realization::RealizationMeta::new(
+                    RealizationSource::SeedPartner,
+                    Some(seed_support(seed)),
+                    false,
+                ),
             ) else {
                 continue;
             };
