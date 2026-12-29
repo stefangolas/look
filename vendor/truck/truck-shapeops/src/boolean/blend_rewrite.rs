@@ -29,6 +29,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 
+use super::geomap::dist3;
 use super::nary::RationalNet;
 use super::result_table::{
     add, cross, dot, hash_authored_face, neg, norm, normalize, plane_basis, scale, sub,
@@ -92,7 +93,8 @@ fn adaptive_arc_chords(radius: f64) -> usize {
     }
     let cos_half = (1.0 - TARGET_SAGITTA / radius).clamp(-1.0, 1.0);
     let half_step = cos_half.acos();
-    if !(half_step > 1.0e-9) {
+    const HALF_STEP_MIN_RAD: f64 = 1.0e-9; // H-3: minimum angular step in radians for chord clamping
+    if half_step.is_nan() || half_step <= HALF_STEP_MIN_RAD {
         return 32;
     }
     let needed = (std::f64::consts::FRAC_PI_4 / half_step).ceil() as usize;
@@ -175,10 +177,8 @@ pub fn rewrite_blend(
     if !straight_handles.is_empty() {
         current = rewrite_planar_network(&current, &straight_handles, kind)?;
     }
-    if !rim_handles.is_empty() {
-        for rim_h in rim_handles {
-            current = rewrite_circular_rim(&current, rim_h, kind)?;
-        }
+    for rim_h in rim_handles {
+        current = rewrite_circular_rim(&current, rim_h, kind)?;
     }
     // Each curved edge is rewritten on the revision the previous one
     // published. A rewrite can renumber the restrictions of a face pair, so a
@@ -195,12 +195,11 @@ pub fn rewrite_blend(
             .logical_edges()
             .filter(|e| e.handle.face_a == h.face_a && e.handle.face_b == h.face_b)
             .min_by(|x, y| {
-                let dx = norm(sub(x.carrier.center(), mid));
-                let dy = norm(sub(y.carrier.center(), mid));
+                let dx = dist3(x.carrier.center(), mid);
+                let dy = dist3(y.carrier.center(), mid);
                 dx.total_cmp(&dy)
             })
-            .map(|e| e.handle)
-            .unwrap_or(h);
+            .map_or(h, |e| e.handle);
         current = super::blend_curved::rewrite_curved_edge(&current, found, kind)?.0;
     }
     Ok(current)
@@ -382,7 +381,8 @@ fn rewrite_planar_network(
         };
         let cos_a = dot(*n_left, *n_right).clamp(-1.0, 1.0);
         let alpha = cos_a.acos();
-        if alpha < 1.0e-4 || alpha > std::f64::consts::PI - 1.0e-4 {
+        const MIN_DIHEDRAL_RAD: f64 = 1.0e-4; // H-3: dimensionless dihedral angle bound
+        if !(MIN_DIHEDRAL_RAD..=std::f64::consts::PI - MIN_DIHEDRAL_RAD).contains(&alpha) {
             return Err(blend_refusal("nearly flat or knife-edge dihedral angle"));
         }
         let size = kind.size();
@@ -656,9 +656,9 @@ fn rewrite_planar_network(
                     let tol = 1.0e-5 * scale_ref.max(1.0);
                     let mid1 = eval_rational_quad(c1_so[0], c1_so[1], c1_so[2], wm1, 0.5);
                     let mid2 = eval_rational_quad(c2_so[0], c2_so[1], c2_so[2], wm2, 0.5);
-                    if norm(sub(c1_so[0], c2_so[0])) > tol
-                        || norm(sub(c1_so[2], c2_so[2])) > tol
-                        || norm(sub(mid1, mid2)) > tol * 5.0
+                    if dist3(c1_so[0], c2_so[0]) > tol
+                        || dist3(c1_so[2], c2_so[2]) > tol
+                        || dist3(mid1, mid2) > tol * 5.0
                     {
                         return Err(blend_refusal(
                             "unequal-dihedral degree-2 miter curves do not meet in a shared plane",
@@ -718,7 +718,7 @@ fn rewrite_planar_network(
                         )
                         .ok_or_else(|| blend_refusal("chamfer miter projection singular"))?;
                     let tol = 1.0e-5 * scale_ref.max(1.0);
-                    if norm(sub(q1_o, q2_o)) > tol {
+                    if dist3(q1_o, q2_o) > tol {
                         return Err(blend_refusal(
                             "unequal-dihedral chamfer miter lines do not meet at a common point",
                         ));
@@ -780,11 +780,11 @@ fn rewrite_planar_network(
                 }
                 let f_list: Vec<usize> = all_inc.iter().copied().collect();
                 let mut normals = [[0.0; 3]; 3];
-                for k in 0..3 {
-                    let FaceCarrier::Plane { normal, .. } = faces[f_list[k]].carrier else {
+                for (dst, &fi) in normals.iter_mut().zip(&f_list) {
+                    let FaceCarrier::Plane { normal, .. } = faces[fi].carrier else {
                         return Err(blend_refusal("degree-3 corner face is not planar"));
                     };
-                    normals[k] = normal;
+                    *dst = normal;
                 }
                 // Order the 3 faces positively around the corner so `det(n0, n1, n2) > 0`.
                 let mut f_ord = [f_list[0], f_list[1], f_list[2]];
@@ -810,13 +810,8 @@ fn rewrite_planar_network(
                         push_vertex(t_pts[1]),
                         push_vertex(t_pts[2]),
                     ];
-                    for k in 0..3 {
-                        insert_unique_replacement(
-                            &mut face_vert_replacements,
-                            f_ord[k],
-                            v,
-                            vec![t_verts[k]],
-                        )?;
+                    for (&fi, &tv) in f_ord.iter().zip(&t_verts) {
+                        insert_unique_replacement(&mut face_vert_replacements, fi, v, vec![tv])?;
                     }
 
                     // Build exact great-circle arcs between each pair `(i, j)` in `{(0,1), (1,2), (2,0)}`.
@@ -885,9 +880,9 @@ fn rewrite_planar_network(
                     let (a12, _, _) = &pair_arcs[&(f_ord[1], f_ord[2])];
                     let (a20, _, _) = &pair_arcs[&(f_ord[2], f_ord[0])];
                     let mut corner_loop: Vec<usize> = Vec::with_capacity(3 * arc_chords);
-                    corner_loop.extend_from_slice(&a01[..arc_chords]);
-                    corner_loop.extend_from_slice(&a12[..arc_chords]);
-                    corner_loop.extend_from_slice(&a20[..arc_chords]);
+                    corner_loop.extend(a01.iter().take(arc_chords).copied());
+                    corner_loop.extend(a12.iter().take(arc_chords).copied());
+                    corner_loop.extend(a20.iter().take(arc_chords).copied());
 
                     // Build exact rational sphere patch with pole when one face is perpendicular
                     // to the other two (all boxes and straight prisms!).
@@ -935,13 +930,8 @@ fn rewrite_planar_network(
                         push_vertex(t_pts[1]),
                         push_vertex(t_pts[2]),
                     ];
-                    for k in 0..3 {
-                        insert_unique_replacement(
-                            &mut face_vert_replacements,
-                            f_ord[k],
-                            v,
-                            vec![t_verts[k]],
-                        )?;
+                    for (&fi, &tv) in f_ord.iter().zip(&t_verts) {
+                        insert_unique_replacement(&mut face_vert_replacements, fi, v, vec![tv])?;
                     }
                     let face_to_vert = |f_idx: usize| -> Result<usize, Cause> {
                         for k in 0..3 {
@@ -1278,11 +1268,14 @@ fn rewrite_planar_network(
     // Also drop any intermediate collinear vertices strictly inside a selected edge's chain.
     let mut interior_chain_verts: HashMap<(usize, usize), bool> = HashMap::new();
     for sp in &specs {
-        if sp.chain.len() > 2 {
-            for &mid_v in &sp.chain[1..sp.chain.len() - 1] {
-                interior_chain_verts.insert((sp.f_left, mid_v), true);
-                interior_chain_verts.insert((sp.f_right, mid_v), true);
-            }
+        for &mid_v in sp
+            .chain
+            .iter()
+            .skip(1)
+            .take(sp.chain.len().saturating_sub(2))
+        {
+            interior_chain_verts.insert((sp.f_left, mid_v), true);
+            interior_chain_verts.insert((sp.f_right, mid_v), true);
         }
     }
 
@@ -1631,7 +1624,8 @@ fn setback_pieces(
                     .eval_jet_uv(uv)
                     .ok_or_else(|| blend_refusal("setback piece does not evaluate"))?;
                 let n = cross(su, sv);
-                if !(norm(n) > floor) || dot(n, outward) <= 0.0 {
+                let n_len = norm(n);
+                if n_len.is_nan() || n_len <= floor || dot(n, outward) <= 0.0 {
                     return Err(blend_refusal("setback corner piece folds or is singular"));
                 }
             }
@@ -1908,11 +1902,11 @@ fn rewrite_circular_rim(
     // Orient ring in the plane face's traversal direction (`plane_loop_ring`).
     let (mut ring, mut ring_cyl_faces): (Vec<usize>, Vec<usize>) = if plane_is_left {
         (
-            edge.chain[..base_len].to_vec(),
+            edge.chain.iter().take(base_len).copied().collect(),
             edge.segment_faces.iter().map(|&(_, fr)| fr).collect(),
         )
     } else {
-        let mut r = edge.chain[..base_len].to_vec();
+        let mut r: Vec<usize> = edge.chain.iter().take(base_len).copied().collect();
         r.reverse();
         let seg_c: Vec<usize> = (0..base_len)
             .map(|i| {
@@ -1946,7 +1940,8 @@ fn rewrite_circular_rim(
         base_hats.push(r_hat);
     }
     let tau_rim = truck_epistemics::Policy::default_construction().tau_in;
-    let target_sagitta = (0.25 * tau_rim).min(0.02).max(1.0e-4);
+    const RIM_SAGITTA_MIN: f64 = 1.0e-4; // H-3: minimum rim subdivision sagitta target
+    let target_sagitta = (0.25 * tau_rim).clamp(RIM_SAGITTA_MIN, 0.02);
     let max_rim_r = r_plane.max(big_r);
     let sub_per_seg = if max_rim_r > target_sagitta {
         let half = (1.0 - target_sagitta / max_rim_r).clamp(-1.0, 1.0).acos();
@@ -2621,14 +2616,17 @@ fn validate_trimmed_planar_face(
     Ok(())
 }
 
+fn cyclic_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
 fn signed_area_2d(poly: &[[f64; 2]]) -> f64 {
-    let n = poly.len();
-    let mut sum = 0.0;
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
-        sum += a[0] * b[1] - b[0] * a[1];
-    }
+    let sum: f64 = cyclic_pairs(poly)
+        .map(|(a, b)| a[0] * b[1] - b[0] * a[1])
+        .sum();
     0.5 * sum
 }
 
@@ -2647,15 +2645,11 @@ fn seg_properly_intersects_2d(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]
 
 fn polygon_self_intersects_2d(poly: &[[f64; 2]]) -> bool {
     let n = poly.len();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
-        for j in (i + 2)..n {
-            if i == 0 && j == n - 1 {
+    for (i, (a, b)) in cyclic_pairs(poly).enumerate() {
+        for (j, (c, d)) in cyclic_pairs(poly).enumerate().skip(i + 2) {
+            if i == 0 && j + 1 == n {
                 continue;
             }
-            let c = poly[j];
-            let d = poly[(j + 1) % n];
             if seg_properly_intersects_2d(a, b, c, d) {
                 return true;
             }
@@ -2665,14 +2659,8 @@ fn polygon_self_intersects_2d(poly: &[[f64; 2]]) -> bool {
 }
 
 fn loops_intersect_2d(a_loop: &[[f64; 2]], b_loop: &[[f64; 2]]) -> bool {
-    let na = a_loop.len();
-    let nb = b_loop.len();
-    for i in 0..na {
-        let a0 = a_loop[i];
-        let a1 = a_loop[(i + 1) % na];
-        for j in 0..nb {
-            let b0 = b_loop[j];
-            let b1 = b_loop[(j + 1) % nb];
+    for (a0, a1) in cyclic_pairs(a_loop) {
+        for (b0, b1) in cyclic_pairs(b_loop) {
             if seg_properly_intersects_2d(a0, a1, b0, b1) {
                 return true;
             }
@@ -2683,10 +2671,7 @@ fn loops_intersect_2d(a_loop: &[[f64; 2]], b_loop: &[[f64; 2]]) -> bool {
 
 fn point_in_polygon_2d(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
     let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
+    for (a, b) in cyclic_pairs(poly) {
         if (a[1] > p[1]) != (b[1] > p[1]) {
             let x_int = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
             if p[0] < x_int {
@@ -2795,7 +2780,7 @@ mod arc_param_tests {
                 let u = rational_quad_arc_param(alpha, span);
                 let pt = eval_rational_quad(p0, p1, p2, w, u);
                 let exact = [alpha.cos(), alpha.sin(), 0.0];
-                let err = norm(sub(pt, exact));
+                let err = dist3(pt, exact);
                 assert!(err < 1.0e-14, "span={span} alpha={alpha} u={u} err={err}");
             }
         }
