@@ -34,6 +34,13 @@ pub(super) const COINCIDENCE_BAND: f64 = 1.0e-6;
 /// Upper edges of the G2 residual bins (mm); a sixth bin holds the rest.
 pub(super) const G2_EDGES: [f64; 5] = [1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3, 1.0e-1];
 
+type SegmentCopyMap = BTreeMap<(u64, u64), Vec<((usize, u32), [f64; 3], f64)>>;
+type WorstSegmentList<'a> = Vec<(f64, &'a str, (usize, u32), u64, u64)>;
+
+fn kind_name(kind: usize) -> &'static str {
+    KIND_NAMES.get(kind).copied().unwrap_or("other")
+}
+
 /// The G1-G4 counts of one cover.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct GeometricCounts {
@@ -80,7 +87,7 @@ impl GeometricCounts {
             self.g4_near_pairs,
             self.g4_by_kind
                 .iter()
-                .map(|((a, b), count)| format!("{}-{}:{count}", KIND_NAMES[*a], KIND_NAMES[*b]))
+                .map(|((a, b), count)| format!("{}-{}:{count}", kind_name(*a), kind_name(*b)))
                 .collect::<Vec<_>>()
                 .join(","),
             self.g4_min_gap
@@ -238,9 +245,13 @@ pub(super) fn geometric_census(
                             .iter()
                             .position(|edge| residual <= *edge)
                             .unwrap_or(G2_EDGES.len());
-                        counts.g2_bins[bin] += 1;
+                        if let Some(slot) = counts.g2_bins.get_mut(bin) {
+                            *slot += 1;
+                        }
                         if bin >= 3 {
-                            counts.g2_over_by_kind[id_kind(*id)] += 1;
+                            if let Some(slot) = counts.g2_over_by_kind.get_mut(id_kind(*id)) {
+                                *slot += 1;
+                            }
                             if examples {
                                 g2_worst.push((residual, *face, *id, *uv, arc.origin));
                             }
@@ -252,7 +263,9 @@ pub(super) fn geometric_census(
                 match trim.as_deref() {
                     Some(polygon) if polygon.len() >= 3 => {
                         let class = trim_membership(*uv, polygon);
-                        counts.g3[class] += 1;
+                        if let Some(slot) = counts.g3.get_mut(class) {
+                            *slot += 1;
+                        }
                         if examples && class == 2 && printed[2] < 8 {
                             printed[2] += 1;
                             eprintln!(
@@ -271,7 +284,7 @@ pub(super) fn geometric_census(
     for (residual, face, id, uv, origin) in g2_worst.iter().take(8) {
         eprintln!(
             "INVARIANT_G2 face={face:?} id={id:#x} kind={} uv={uv:?} residual={residual:.3e} origin={origin:?}",
-            KIND_NAMES[id_kind(*id)]
+            kind_name(id_kind(*id))
         );
     }
     counts.ids = copies.len();
@@ -326,10 +339,12 @@ pub(super) fn geometric_census(
         })
         .collect();
     swept.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)));
-    for i in 0..swept.len() {
-        let (ti, id_i, p) = swept[i];
+    for (i, &(ti, id_i, p)) in swept.iter().enumerate() {
         let limit = ti + sweep_tol;
-        for &(tj, id_j, q) in &swept[i + 1..] {
+        let Some(rest) = swept.get(i + 1..) else {
+            continue;
+        };
+        for &(tj, id_j, q) in rest {
             if tj > limit {
                 break;
             }
@@ -357,7 +372,8 @@ pub(super) fn geometric_census(
                     printed[3] += 1;
                     eprintln!(
                         "INVARIANT_G4 ids={id:#x},{other:#x} kinds={}-{} gap={gap:.3e} at={p:?}",
-                        KIND_NAMES[kinds.0], KIND_NAMES[kinds.1]
+                        kind_name(kinds.0),
+                        kind_name(kinds.1)
                     );
                 }
             }
@@ -435,7 +451,13 @@ pub(super) fn segment_census(
     let mut grid: BTreeMap<(i64, i64, i64), Vec<usize>> = BTreeMap::new();
     for (index, curve) in curves.iter().enumerate() {
         let coarse: Vec<[f64; 3]> = (0..=8).map(|k| curve.eval(k as f64 / 8.0)).collect();
-        let length: f64 = coarse.windows(2).map(|w| distance(w[0], w[1])).sum();
+        let length: f64 = coarse
+            .windows(2)
+            .filter_map(|w| match *w {
+                [a, b] => Some(distance(a, b)),
+                _ => None,
+            })
+            .sum();
         let n = ((length / cell).ceil() as usize * 2).clamp(8, 512);
         let mut keys: BTreeSet<(i64, i64, i64)> = BTreeSet::new();
         for k in 0..=n {
@@ -463,8 +485,8 @@ pub(super) fn segment_census(
         1.0 + a.iter().chain(b.iter()).fold(0.0f64, |m, x| m.max(x.abs()))
     };
     // id pair -> (face, midpoint image, own sag)
-    let mut copies: BTreeMap<(u64, u64), Vec<((usize, u32), [f64; 3], f64)>> = BTreeMap::new();
-    let mut worst: Vec<(f64, &str, (usize, u32), u64, u64)> = Vec::new();
+    let mut copies: SegmentCopyMap = BTreeMap::new();
+    let mut worst: WorstSegmentList<'_> = Vec::new();
     for (face, arcs) in out {
         let Some(surface) = surfaces
             .get(face)
@@ -473,14 +495,18 @@ pub(super) fn segment_census(
             continue;
         };
         for arc in arcs {
-            let n = arc.ids.len().min(arc.points.len()).min(arc.canonical.len());
-            for i in 1..n {
-                let (ia, ib) = (arc.ids[i - 1], arc.ids[i]);
+            for ((id_pair, canon_pair), uv_pair) in arc
+                .ids
+                .windows(2)
+                .zip(arc.canonical.windows(2))
+                .zip(arc.points.windows(2))
+            {
+                let (&[ia, ib], &[a, b], &[ua, ub]) = (id_pair, canon_pair, uv_pair) else {
+                    continue;
+                };
                 if ia == ib || id_kind(ia) == 2 || id_kind(ib) == 2 {
                     continue;
                 }
-                let (a, b) = (arc.canonical[i - 1], arc.canonical[i]);
-                let (ua, ub) = (arc.points[i - 1], arc.points[i]);
                 if !(ua.iter().chain(ub.iter()).all(|x| x.is_finite())) {
                     continue;
                 }
@@ -503,7 +529,9 @@ pub(super) fn segment_census(
                 let mut excess = 0.0f64;
                 let mut detail = String::new();
                 for index in near(a) {
-                    let curve = curves[index];
+                    let Some(curve) = curves.get(index).copied() else {
+                        continue;
+                    };
                     let pa = curve.project(a);
                     if pa.gap > band {
                         continue;
@@ -549,18 +577,23 @@ pub(super) fn segment_census(
         counts.pairs += 1;
         let own = list.iter().map(|c| c.2).fold(f64::INFINITY, f64::min);
         let mut spread = 0.0f64;
-        for x in 0..list.len() {
-            for y in x + 1..list.len() {
-                spread = spread.max(distance(list[x].1, list[y].1));
+        for (x, first) in list.iter().enumerate() {
+            if let Some(rest) = list.get(x + 1..) {
+                for second in rest {
+                    spread = spread.max(distance(first.1, second.1));
+                }
             }
         }
-        let band = COINCIDENCE_BAND * scale_of(list[0].1, list[0].1);
+        let Some(head) = list.first() else {
+            continue;
+        };
+        let band = COINCIDENCE_BAND * scale_of(head.1, head.1);
         let excess = spread - 2.0 * own - band;
         if excess > 0.0 {
             counts.pair_over += 1;
             counts.pair_max = counts.pair_max.max(excess);
             if examples {
-                worst.push((excess, "pair", list[0].0, *ia, *ib));
+                worst.push((excess, "pair", head.0, *ia, *ib));
             }
         }
     }

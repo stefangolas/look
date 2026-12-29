@@ -27,6 +27,15 @@ use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
 
 use super::nary::{CarrierProjection, FaceProvenance, FaceRef, LeafBoundary, LeafSolid};
 
+type ChartEdgeUses = BTreeMap<(usize, usize), Vec<(usize, usize, EdgeImage)>>;
+
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
 /// The surface volume and its evidence counts.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct SurfaceVolume {
@@ -253,13 +262,13 @@ where
     if n < 3 || points.len() != n {
         return (arrive, depart);
     }
-    for k in 0..n {
-        let [u, v] = uvs[k];
+    for (k, (&[u, v], &p)) in uvs.iter().zip(points.iter()).enumerate() {
         use truck_base::cgmath64::InnerSpace;
         let (su, sv) = (surface.uder(u, v), surface.vder(u, v));
         let (lu, lv) = (su.magnitude(), sv.magnitude());
         let jacobian = su.cross(sv).magnitude();
-        if !(jacobian <= 1.0e-10 * (lu * lu + lv * lv)) {
+        let bound = 1.0e-10 * (lu * lu + lv * lv); // H-3
+        if jacobian.is_nan() || bound.is_nan() || jacobian > bound {
             continue;
         }
         // The collapsed direction is the one along which the point does not
@@ -273,7 +282,6 @@ where
             }
         };
         let near = |other: [f64; 3]| {
-            let p = points[k];
             let t = 1.0e-4;
             [
                 p[0] + t * (other[0] - p[0]),
@@ -281,12 +289,17 @@ where
                 p[2] + t * (other[2] - p[2]),
             ]
         };
-        let (previous, next) = (points[(k + n - 1) % n], points[(k + 1) % n]);
+        let (Some(&previous), Some(&next)) = (points.get((k + n - 1) % n), points.get((k + 1) % n))
+        else {
+            continue;
+        };
         let (inbound, ok_in) = invert(surface, near(previous), Some((u, v)));
         let (outbound, ok_out) = invert(surface, near(next), Some((u, v)));
         if ok_in && ok_out {
-            arrive[k] = onto_side(inbound);
-            depart[k] = onto_side(outbound);
+            if let (Some(arr_slot), Some(dep_slot)) = (arrive.get_mut(k), depart.get_mut(k)) {
+                *arr_slot = onto_side(inbound);
+                *dep_slot = onto_side(outbound);
+            }
             crate::boolean::witness::event("surface", "pole_vertex_split"); // @witness(surface.pole_vertex_split)
         }
     }
@@ -309,7 +322,7 @@ pub fn surface_volume(
     let vertices = boundary.vertices();
     let mut total = 0.0;
     // Every directed use of an undirected edge, with that face's image of it.
-    let mut uses: BTreeMap<(usize, usize), Vec<(usize, usize, EdgeImage)>> = BTreeMap::new();
+    let mut uses: ChartEdgeUses = BTreeMap::new();
     for (face_index, face) in boundary.faces().iter().enumerate() {
         let points: Vec<[f64; 3]> = face
             .loop_()
@@ -331,8 +344,7 @@ pub fn surface_volume(
         let Some(surface) = surface else {
             out.unmapped += 1;
             for lp in face.all_loops() {
-                for k in 0..lp.len() {
-                    let (from, to) = (lp[k], lp[(k + 1) % lp.len()]);
+                for (from, to) in closed_pairs(lp) {
                     if let (Some(&a), Some(&b)) = (vertices.get(from), vertices.get(to)) {
                         uses.entry((from.min(to), from.max(to))).or_default().push((
                             from,
@@ -398,8 +410,7 @@ pub fn surface_volume(
                     let Some(&a) = lp.first().and_then(|i| vertices.get(*i)) else {
                         continue;
                     };
-                    for k in 0..lp.len() {
-                        let (from, to) = (lp[k], lp[(k + 1) % lp.len()]);
+                    for (from, to) in closed_pairs(lp) {
                         let (Some(&b), Some(&c)) = (vertices.get(from), vertices.get(to)) else {
                             continue;
                         };
@@ -452,26 +463,30 @@ pub fn surface_volume(
             // Each edge takes the uv it reaches the side with.
             let (arrive, depart) = pole_uvs(&surface, &loop_points, &loop_uvs);
             if ring.len() == loop_uvs.len() {
-                for k in 0..ring.len() {
-                    let next = (k + 1) % ring.len();
-                    let (from, to) = (ring[k], ring[next]);
+                for ((from, to), (&dep, &arr)) in
+                    closed_pairs(ring).zip(depart.iter().zip(arrive.iter().cycle().skip(1)))
+                {
                     uses.entry((from.min(to), from.max(to))).or_default().push((
                         from,
                         to,
-                        EdgeImage::Chart(surface.clone(), depart[k], arrive[next]),
+                        EdgeImage::Chart(surface.clone(), dep, arr),
                     ));
                 }
             }
             let mut polygon: Vec<[f64; 2]> = Vec::with_capacity(loop_uvs.len());
-            for k in 0..loop_uvs.len() {
-                polygon.push(arrive[k]);
-                if depart[k] != arrive[k] {
-                    polygon.push(depart[k]);
+            for (&arr, &dep) in arrive.iter().zip(depart.iter()) {
+                polygon.push(arr);
+                if dep != arr {
+                    polygon.push(dep);
                 }
             }
             let flat: Vec<[f64; 3]> = polygon.iter().map(|uv| [uv[0], uv[1], 0.0]).collect();
             for [i, j, k] in super::nassemble::triangulate_loop(&flat) {
-                face_flux += triangle_integral(&surface, polygon[i], polygon[j], polygon[k]);
+                if let (Some(&pi), Some(&pj), Some(&pk)) =
+                    (polygon.get(i), polygon.get(j), polygon.get(k))
+                {
+                    face_flux += triangle_integral(&surface, pi, pj, pk);
+                }
             }
             if loop_index == 0 {
                 uvs = loop_uvs;
@@ -499,17 +514,17 @@ pub fn surface_volume(
         if crate::boolean::diag::on("LOOK_SURFACE_FACES") {
             let mut faceted = 0.0;
             for [i, j, k] in super::nassemble::triangulate_loop(&points) {
-                let (a, b, c) = (points[i], points[j], points[k]);
+                let (Some(&a), Some(&b), Some(&c)) = (points.get(i), points.get(j), points.get(k))
+                else {
+                    continue;
+                };
                 faceted += (a[0] * (b[1] * c[2] - b[2] * c[1])
                     + a[1] * (b[2] * c[0] - b[0] * c[2])
                     + a[2] * (b[0] * c[1] - b[1] * c[0]))
                     / 2.0;
             }
-            let uv_area: f64 = (0..uvs.len())
-                .map(|k| {
-                    let (p, q) = (uvs[k], uvs[(k + 1) % uvs.len()]);
-                    p[0] * q[1] - q[0] * p[1]
-                })
+            let uv_area: f64 = closed_pairs(&uvs)
+                .map(|(p, q)| p[0] * q[1] - q[0] * p[1])
                 .sum::<f64>()
                 * 0.5;
             eprintln!(
@@ -599,7 +614,7 @@ fn strip_integral(first: &EdgeImage, second: &EdgeImage) -> f64 {
         (0.101_666_761_293_186_6, 0.111_190_517_226_687_2),
         (0.237_233_795_041_835_5, 0.156_853_322_938_943_6),
         (0.408_282_678_752_175_1, 0.181_341_891_689_181_1),
-        (0.591_717_321_247_824_9, 0.181_341_891_689_181_1),
+        (0.591_717_321_247_825, 0.181_341_891_689_181_1),
         (0.762_766_204_958_164_5, 0.156_853_322_938_943_6),
         (0.898_333_238_706_813_4, 0.111_190_517_226_687_2),
         (0.980_144_928_248_768_2, 0.050_614_268_145_188_1),

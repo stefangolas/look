@@ -42,18 +42,26 @@ fn dist(a: P, b: P) -> f64 {
     ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
-fn find(parent: &mut [usize], mut i: usize) -> usize {
-    while parent[i] != i {
-        parent[i] = parent[parent[i]];
-        i = parent[i];
+pub(super) fn find(parent: &mut [usize], mut i: usize) -> usize {
+    while let Some(&p) = parent.get(i) {
+        if p == i {
+            break;
+        }
+        let gp = parent.get(p).copied().unwrap_or(p);
+        if let Some(slot) = parent.get_mut(i) {
+            *slot = gp;
+        }
+        i = gp;
     }
     i
 }
 
-fn union(parent: &mut [usize], a: usize, b: usize) {
+pub(super) fn union(parent: &mut [usize], a: usize, b: usize) {
     let (ra, rb) = (find(parent, a), find(parent, b));
     if ra != rb {
-        parent[ra.max(rb)] = ra.min(rb);
+        if let Some(slot) = parent.get_mut(ra.max(rb)) {
+            *slot = ra.min(rb);
+        }
     }
 }
 
@@ -62,7 +70,7 @@ fn point_segment(p: P, a: P, b: P) -> (f64, f64) {
     let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
     let ap = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
     let len2 = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-    if !(len2 > 0.0) {
+    if len2.is_nan() || len2 <= 0.0 {
         return (dist(p, a), 0.0);
     }
     let t = (ab[0] * ap[0] + ab[1] * ap[1] + ab[2] * ap[2]) / len2;
@@ -127,7 +135,9 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
                         if other <= index {
                             continue;
                         }
-                        let ((other_leaf, _), q) = points[other];
+                        let Some(&((other_leaf, _), q)) = points.get(other) else {
+                            continue;
+                        };
                         if other_leaf != *leaf && dist(*p, q) <= coincidence_band(&[*p, q]) {
                             union(&mut parent, index, other);
                         }
@@ -138,10 +148,10 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
     }
     let mut vclass_of: BTreeMap<(usize, usize), usize> = BTreeMap::new();
     let mut groups: BTreeMap<usize, Vec<(usize, usize)>> = BTreeMap::new();
-    for index in 0..points.len() {
+    for (index, &(key, _)) in points.iter().enumerate() {
         let root = find(&mut parent, index);
-        groups.entry(root).or_default().push(points[index].0);
-        vclass_of.insert(points[index].0, root);
+        groups.entry(root).or_default().push(key);
+        vclass_of.insert(key, root);
     }
     for list in groups.values() {
         if list.len() > 1 {
@@ -168,7 +178,13 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
     // Duplicate loops: the sorted vertex-class multiset of the loop.
     let mut by_loop: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     for (index, (leaf_index, face)) in faces.iter().enumerate() {
-        let loop_ = leaves[*leaf_index].boundary().faces()[*face as usize].loop_();
+        let Some(leaf) = leaves.get(*leaf_index) else {
+            continue;
+        };
+        let Some(boundary_face) = leaf.boundary().faces().get(*face as usize) else {
+            continue;
+        };
+        let loop_ = boundary_face.loop_();
         let mut classes: Vec<usize> = loop_
             .iter()
             .filter_map(|&v| vclass_of.get(&(*leaf_index, v)).copied())
@@ -181,9 +197,12 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
     }
     for list in by_loop.values() {
         for pair in list.windows(2) {
-            if faces[pair[0]].0 != faces[pair[1]].0 {
-                union(&mut fparent, pair[0], pair[1]);
-                duplicate_pairs.insert((pair[0], pair[1]));
+            let [i0, i1] = *pair else {
+                continue;
+            };
+            if faces.get(i0).map(|f| f.0) != faces.get(i1).map(|f| f.0) {
+                union(&mut fparent, i0, i1);
+                duplicate_pairs.insert((i0, i1));
             }
         }
     }
@@ -196,9 +215,12 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
         if list.len() > 1 {
             let duplicate = list
                 .windows(2)
-                .any(|pair| duplicate_pairs.contains(&(pair[0], pair[1])));
-            out.face_classes
-                .push(list.iter().map(|&index| faces[index]).collect());
+                .any(|pair| matches!(*pair, [a, b] if duplicate_pairs.contains(&(a, b))));
+            out.face_classes.push(
+                list.iter()
+                    .filter_map(|&index| faces.get(index).copied())
+                    .collect(),
+            );
             out.face_class_duplicate.push(duplicate);
         }
     }
@@ -210,8 +232,7 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
         let vertices = leaf.boundary().vertices();
         for face in leaf.boundary().faces() {
             let loop_ = face.loop_();
-            for i in 0..loop_.len() {
-                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+            for (&a, &b) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
                 let key = (leaf_index, a.min(b), a.max(b));
                 if seen.insert(key) {
                     if let (Some(&pa), Some(&pb)) = (vertices.get(a), vertices.get(b)) {
@@ -281,7 +302,9 @@ fn coincidence_inner(leaves: &[LeafSolid], coplanar: &BTreeSet<(FaceKey, FaceKey
             if other == index {
                 continue;
             }
-            let (okey, oa, ob) = edges[other];
+            let Some(&(okey, oa, ob)) = edges.get(other) else {
+                continue;
+            };
             if okey.0 == key.0 {
                 continue;
             }
