@@ -307,12 +307,12 @@ pub(super) fn march_certified_seed<S: truck_geometry::prelude::ParametricSurface
     let inside_left = |uv: [f64; 2]| {
         left_trim
             .as_ref()
-            .map_or(true, |trim| trim.contains_strict(uv))
+            .is_none_or(|trim| trim.contains_strict(uv))
     };
     let inside_right = |uv: [f64; 2]| {
         right_trim
             .as_ref()
-            .map_or(true, |trim| trim.contains_strict(uv))
+            .is_none_or(|trim| trim.contains_strict(uv))
     };
     let normal_left = left_surface
         .uder(seed_left[0], seed_left[1])
@@ -331,8 +331,8 @@ pub(super) fn march_certified_seed<S: truck_geometry::prelude::ParametricSurface
         right_surface,
         (seed_left, seed_right),
         tangent,
-        &inside_left,
-        &inside_right,
+        inside_left,
+        inside_right,
         |_| false,
         tau_in,
     );
@@ -341,8 +341,8 @@ pub(super) fn march_certified_seed<S: truck_geometry::prelude::ParametricSurface
         right_surface,
         (seed_left, seed_right),
         -tangent,
-        &inside_left,
-        &inside_right,
+        inside_left,
+        inside_right,
         |_| false,
         tau_in,
     );
@@ -752,6 +752,8 @@ pub(super) fn is_fallback_edge_id(id: u64) -> bool {
     (FALLBACK_EDGE_BASE..0x8000_0000_0000_0000).contains(&id)
 }
 
+pub(super) type EdgePointMap = BTreeMap<(usize, usize, usize, (usize, u32)), Vec<([f64; 3], u64)>>;
+
 /// Identity state for certified fallback arcs. A fallback arc used to carry no
 /// identities, so every point was a face-private LOCAL id: its two face copies
 /// could not weld, and an end on an authored edge split that edge on one face
@@ -762,7 +764,7 @@ pub(super) struct FallbackIds {
     pub(super) seed_ids: BTreeMap<float_trace::SeedId, u64>,
     pub(super) seed_models: BTreeMap<float_trace::SeedId, [f64; 3]>,
     /// (leaf, edge lo, edge hi, partner face) to (model point, id).
-    pub(super) edge_points: BTreeMap<(usize, usize, usize, (usize, u32)), Vec<([f64; 3], u64)>>,
+    pub(super) edge_points: EdgePointMap,
     pub(super) next_edge: u64,
     /// Per call: which side stashes instead of keeping (see the call site).
     pub(super) stash: [bool; 2],
@@ -850,9 +852,7 @@ impl FaceTrim {
     pub(in crate::boolean) fn side(&self, point: [f64; 2]) -> TrimSide {
         let tol = polygon_uv_tol(&self.polygon);
         let on_loop = |lp: &[[f64; 2]]| {
-            let count = lp.len();
-            (0..count)
-                .any(|index| point_segment_gap_uv(point, lp[index], lp[(index + 1) % count]) <= tol)
+            polygon_edges(lp).any(|(a, b)| point_segment_gap_uv(point, a, b) <= tol)
         };
         if on_loop(&self.polygon) || self.holes.iter().any(|h| on_loop(h)) {
             return TrimSide::Boundary;
@@ -937,13 +937,20 @@ fn polygon_uv_tol(polygon: &[[f64; 2]]) -> f64 {
     incidence::exact_uv_for_span(span)
 }
 
+fn polygon_edges(points: &[[f64; 2]]) -> impl Iterator<Item = ([f64; 2], [f64; 2])> + '_ {
+    points.iter().copied().zip(
+        points
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(points.first().copied()),
+    )
+}
+
 /// Classifies `point` against `polygon` (see [`TrimSide`]).
 pub(in crate::boolean) fn trim_side(point: [f64; 2], polygon: &[[f64; 2]]) -> TrimSide {
     let tol = polygon_uv_tol(polygon);
-    let count = polygon.len();
-    if (0..count).any(|index| {
-        point_segment_gap_uv(point, polygon[index], polygon[(index + 1) % count]) <= tol
-    }) {
+    if polygon_edges(polygon).any(|(a, b)| point_segment_gap_uv(point, a, b) <= tol) {
         TrimSide::Boundary
     } else if in_trim_polygon(point, polygon) {
         TrimSide::Inside
@@ -955,10 +962,7 @@ pub(in crate::boolean) fn trim_side(point: [f64; 2], polygon: &[[f64; 2]]) -> Tr
 /// Whether a uv point is inside the authored trim polygon.
 pub(in crate::boolean) fn in_trim_polygon(point: [f64; 2], polygon: &[[f64; 2]]) -> bool {
     let mut inside = false;
-    let count = polygon.len();
-    for index in 0..count {
-        let current = polygon[index];
-        let next = polygon[(index + 1) % count];
+    for (current, next) in polygon_edges(polygon) {
         if (current[1] > point[1]) != (next[1] > point[1]) {
             let intersection = current[0]
                 + (point[1] - current[1]) * (next[0] - current[0]) / (next[1] - current[1]);

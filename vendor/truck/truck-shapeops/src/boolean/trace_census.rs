@@ -768,6 +768,13 @@ enum ChainSide {
     Right,
 }
 
+type ChainEndpointsSummary = (
+    [EndpointClass; 2],
+    [Vec<(u8, i8)>; 2],
+    [Option<&'static str>; 2],
+    EvidenceClass,
+);
+
 /// The endpoint classes, touched edges, and undecidable reasons of one
 /// maximal certified chain, read from the owning face's parameter footprint.
 ///
@@ -781,12 +788,7 @@ fn chain_endpoints(
     chain: &CertifiedTraceChain,
     chain_indices: &[usize],
     side: ChainSide,
-) -> (
-    [EndpointClass; 2],
-    [Vec<(u8, i8)>; 2],
-    [Option<&'static str>; 2],
-    EvidenceClass,
-) {
+) -> ChainEndpointsSummary {
     let first = chain_indices
         .first()
         .and_then(|index| chain.links().get(*index));
@@ -937,9 +939,7 @@ fn chain_boundary_incidences(
         chain,
         chain_indices,
         side,
-        0,
-        endpoints[0],
-        &edges[0],
+        (0, endpoints[0], &edges[0]),
     );
     let last = refine_endpoint(
         leaves,
@@ -947,9 +947,7 @@ fn chain_boundary_incidences(
         chain,
         chain_indices,
         side,
-        1,
-        endpoints[1],
-        &edges[1],
+        (1, endpoints[1], &edges[1]),
     );
     ([first.0, last.0], [first.1, last.1], [first.2, last.2])
 }
@@ -961,10 +959,9 @@ fn refine_endpoint(
     chain: &CertifiedTraceChain,
     chain_indices: &[usize],
     side: ChainSide,
-    end: usize,
-    endpoint: EndpointClass,
-    edges: &[(u8, i8)],
+    end_spec: (usize, EndpointClass, &[(u8, i8)]),
 ) -> EndpointIncidence {
+    let (end, endpoint, edges) = end_spec;
     match endpoint {
         EndpointClass::Interior => (BoundaryIncidenceClass::Interior, None, None),
         EndpointClass::Undecidable => (BoundaryIncidenceClass::Undecidable, None, None),
