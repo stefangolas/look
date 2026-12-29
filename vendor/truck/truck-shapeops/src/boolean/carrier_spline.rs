@@ -23,6 +23,7 @@
 //!   outward-rounded `inari::Interval` `interval_grid` ($P_{\text{exact}} \in [P]$)
 //!   are extracted lazily per span on first demand via local Böhm insertion.
 
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::collections::BinaryHeap;
 use std::sync::{Arc, OnceLock};
@@ -185,7 +186,7 @@ pub struct FastBezier3x3 {
     du: u8,
     dv: u8,
     origin: [f64; 3],
-    cp: [[f64; 4]; 16],
+    cp: [[[f64; 4]; 4]; 4],
 }
 
 impl FastBezier3x3 {
@@ -198,16 +199,16 @@ impl FastBezier3x3 {
         if grid.len() != du + 1 || grid.iter().any(|r| r.len() != dv + 1) {
             return None;
         }
-        let h00 = grid[0][0];
+        let h00 = *grid.first().and_then(|r| r.first())?;
         let origin = if h00[3] != 0.0 && h00[3].is_finite() {
             [h00[0] / h00[3], h00[1] / h00[3], h00[2] / h00[3]]
         } else {
             [0.0, 0.0, 0.0]
         };
-        let mut cp = [[0.0_f64; 4]; 16];
-        for (i, row) in grid.iter().enumerate() {
-            for (j, &h) in row.iter().enumerate() {
-                cp[i * 4 + j] = [
+        let mut cp = [[[0.0_f64; 4]; 4]; 4];
+        for (cp_row, row) in cp.iter_mut().zip(grid.iter()) {
+            for (dst, &h) in cp_row.iter_mut().zip(row.iter()) {
+                *dst = [
                     h[0] - h[3] * origin[0],
                     h[1] - h[3] * origin[1],
                     h[2] - h[3] * origin[2],
@@ -228,15 +229,8 @@ impl FastBezier3x3 {
     pub fn eval_subs(&self, xi: f64, eta: f64) -> Point3 {
         let nu = (self.du as usize) + 1;
         let mut rows = [[0.0_f64; 4]; 4];
-        for (i, slot) in rows.iter_mut().enumerate().take(nu) {
-            let base = i * 4;
-            let slice = [
-                self.cp[base],
-                self.cp[base + 1],
-                self.cp[base + 2],
-                self.cp[base + 3],
-            ];
-            *slot = dc0_3(self.dv, &slice, eta);
+        for (slot, row_cp) in rows.iter_mut().zip(self.cp.iter()).take(nu) {
+            *slot = dc0_3(self.dv, row_cp, eta);
         }
         let h = dc0_3(self.du, &rows, xi);
         let inv_w = 1.0 / h[3];
@@ -253,17 +247,15 @@ impl FastBezier3x3 {
         let nu = (self.du as usize) + 1;
         let mut r0 = [[0.0_f64; 4]; 4];
         let mut r1 = [[0.0_f64; 4]; 4];
-        for i in 0..nu {
-            let base = i * 4;
-            let slice = [
-                self.cp[base],
-                self.cp[base + 1],
-                self.cp[base + 2],
-                self.cp[base + 3],
-            ];
-            let (p, pv) = dc1_3(self.dv, &slice, eta);
-            r0[i] = p;
-            r1[i] = pv;
+        for ((r0_slot, r1_slot), row_cp) in r0
+            .iter_mut()
+            .zip(r1.iter_mut())
+            .zip(self.cp.iter())
+            .take(nu)
+        {
+            let (p, pv) = dc1_3(self.dv, row_cp, eta);
+            *r0_slot = p;
+            *r1_slot = pv;
         }
         let (h, hu) = dc1_3(self.du, &r0, xi);
         let hv = dc0_3(self.du, &r1, xi);
@@ -303,18 +295,17 @@ impl FastBezier3x3 {
         let mut r0 = [[0.0_f64; 4]; 4];
         let mut r1 = [[0.0_f64; 4]; 4];
         let mut r2 = [[0.0_f64; 4]; 4];
-        for i in 0..nu {
-            let base = i * 4;
-            let slice = [
-                self.cp[base],
-                self.cp[base + 1],
-                self.cp[base + 2],
-                self.cp[base + 3],
-            ];
-            let (p, pv, pvv) = dc2_3(self.dv, &slice, eta);
-            r0[i] = p;
-            r1[i] = pv;
-            r2[i] = pvv;
+        for (((r0_slot, r1_slot), r2_slot), row_cp) in r0
+            .iter_mut()
+            .zip(r1.iter_mut())
+            .zip(r2.iter_mut())
+            .zip(self.cp.iter())
+            .take(nu)
+        {
+            let (p, pv, pvv) = dc2_3(self.dv, row_cp, eta);
+            *r0_slot = p;
+            *r1_slot = pv;
+            *r2_slot = pvv;
         }
         let (h, hu, huu) = dc2_3(self.du, &r0, xi);
         let (hv, huv) = dc1_3(self.du, &r1, xi);
@@ -631,35 +622,37 @@ impl SeparableExtractor {
                 let p = *pts.get(idx)?;
                 let w = *wts.get(idx)?;
                 let h = [p[0] * w, p[1] * w, p[2] * w, w];
-                for a in 0..=du {
-                    let e = eu.weights[a * (du + 1) + r];
+                for (temp_row, eu_row) in temp.iter_mut().zip(eu.weights.chunks_exact(du + 1)) {
+                    let e = *eu_row.get(r)?;
                     if e != 0.0 {
-                        let slot = &mut temp[a][s];
-                        for k in 0..4 {
-                            slot[k] += e * h[k];
+                        if let Some(slot) = temp_row.get_mut(s) {
+                            for (slot_k, &h_k) in slot.iter_mut().zip(h.iter()) {
+                                *slot_k += e * h_k;
+                            }
                         }
                     }
                 }
             }
         }
-        let mut grid = vec![vec![[0.0_f64; 4]; dv + 1]; du + 1];
+        let mut grid = Vec::with_capacity(du + 1);
         let mut all_pos = true;
-        for a in 0..=du {
-            for b in 0..=dv {
+        for temp_row in &temp {
+            let mut out_row = Vec::with_capacity(dv + 1);
+            for ev_row in ev.weights.chunks_exact(dv + 1) {
                 let mut acc = [0.0_f64; 4];
-                for s in 0..=dv {
-                    let e = ev.weights[b * (dv + 1) + s];
+                for (&e, t) in ev_row.iter().zip(temp_row.iter()) {
                     if e != 0.0 {
-                        for k in 0..4 {
-                            acc[k] += e * temp[a][s][k];
+                        for (acc_k, &t_k) in acc.iter_mut().zip(t.iter()) {
+                            *acc_k += e * t_k;
                         }
                     }
                 }
-                if !(acc[3] > 0.0 && acc[3].is_finite()) {
+                if !acc[3].is_finite() || acc[3] <= 0.0 {
                     all_pos = false;
                 }
-                grid[a][b] = acc;
+                out_row.push(acc);
             }
+            grid.push(out_row);
         }
         Some((grid, all_pos))
     }
@@ -776,8 +769,8 @@ impl SpanIndex {
             let mut row_iv = Vec::with_capacity(cv);
             for j in 0..cv {
                 let idx = i + cu * j;
-                let p = points[idx];
-                let wf = weights[idx];
+                let p = *points.get(idx)?;
+                let wf = *weights.get(idx)?;
                 row_fp.push([p[0] * wf, p[1] * wf, p[2] * wf, wf]);
                 let wi = iv_point(wf);
                 row_iv.push([
@@ -807,11 +800,11 @@ impl SpanIndex {
 
     fn build_from_source(carrier: CarrierId, source: BsplineSource) -> Option<Self> {
         let (du, dv) = (source.du, source.dv);
-        if du == 0 || dv == 0 || source.ctrl_fp.is_empty() || source.ctrl_fp[0].is_empty() {
+        if du == 0 || dv == 0 || source.ctrl_fp.first().map_or(true, Vec::is_empty) {
             return None;
         }
         let cu = source.ctrl_fp.len();
-        let cv = source.ctrl_fp[0].len();
+        let cv = source.ctrl_fp.first().map_or(0, Vec::len);
         if source.knots_u.len() != cu + du + 1 || source.knots_v.len() != cv + dv + 1 {
             return None;
         }
@@ -823,12 +816,12 @@ impl SpanIndex {
             return None;
         }
         let mut u_breaks = Vec::with_capacity(nu + 1);
-        u_breaks.push(u_spans[0].1);
+        u_breaks.push(u_spans.first()?.1);
         for &(_, _, u1) in &u_spans {
             u_breaks.push(u1);
         }
         let mut v_breaks = Vec::with_capacity(nv + 1);
-        v_breaks.push(v_spans[0].1);
+        v_breaks.push(v_spans.first()?.1);
         for &(_, _, v1) in &v_spans {
             v_breaks.push(v1);
         }
@@ -863,7 +856,7 @@ impl SpanIndex {
             }
         }
         let mut nodes = Vec::with_capacity(2 * spans.len());
-        let root = build_bvh_recursive(&spans, 0, nu, 0, nv, nv, &mut nodes);
+        let root = build_bvh_recursive(&spans, 0, nu, 0, nv, nv, &mut nodes)?;
         Some(Self {
             carrier,
             du,
@@ -941,7 +934,9 @@ impl SpanIndex {
     /// Root outward-rounded AABB enclosing the entire surface (from local B-spline support hulls).
     #[inline]
     pub fn root_aabb(&self) -> Aabb3 {
-        self.nodes[self.root].aabb
+        self.nodes
+            .get(self.root)
+            .map_or(([f64::NAN; 3], [f64::NAN; 3]), |node| node.aabb)
     }
 
     /// Locates span indices `(iu, iv)` containing global `(u, v)` in `O(log nu + log nv)`.
@@ -1021,9 +1016,8 @@ impl SpanIndex {
     #[inline]
     pub fn eval_subs(&self, u: f64, v: f64) -> Point3 {
         let (iu, iv) = self.locate_span(u, v);
-        let span = &self.spans[iu * self.nv + iv];
-        let (xi, eta) = span.to_local_unclamped(u, v);
-        if let Some(fp) = self.fp_span(iu, iv) {
+        if let (Some(span), Some(fp)) = (self.span(iu, iv), self.fp_span(iu, iv)) {
+            let (xi, eta) = span.to_local_unclamped(u, v);
             eval_fp_subs(fp, xi, eta)
         } else {
             Point3::new(f64::NAN, f64::NAN, f64::NAN)
@@ -1034,9 +1028,8 @@ impl SpanIndex {
     #[inline]
     pub fn eval_ders1(&self, u: f64, v: f64) -> (Point3, Vector3, Vector3) {
         let (iu, iv) = self.locate_span(u, v);
-        let span = &self.spans[iu * self.nv + iv];
-        let (xi, eta) = span.to_local_unclamped(u, v);
-        if let Some(fp) = self.fp_span(iu, iv) {
+        if let (Some(span), Some(fp)) = (self.span(iu, iv), self.fp_span(iu, iv)) {
+            let (xi, eta) = span.to_local_unclamped(u, v);
             eval_fp_ders1_global(fp, span.u_range, span.v_range, xi, eta)
         } else {
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -1053,9 +1046,8 @@ impl SpanIndex {
         v: f64,
     ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
         let (iu, iv) = self.locate_span(u, v);
-        let span = &self.spans[iu * self.nv + iv];
-        let (xi, eta) = span.to_local_unclamped(u, v);
-        if let Some(fp) = self.fp_span(iu, iv) {
+        if let (Some(span), Some(fp)) = (self.span(iu, iv), self.fp_span(iu, iv)) {
+            let (xi, eta) = span.to_local_unclamped(u, v);
             eval_fp_ders2_global(fp, span.u_range, span.v_range, xi, eta)
         } else {
             let nan = Vector3::new(f64::NAN, f64::NAN, f64::NAN);
@@ -1086,15 +1078,21 @@ impl SpanIndex {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut any = false;
-        for iu in 0..self.nu {
-            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+        for (iu, u_pair) in self.u_breaks.windows(2).enumerate() {
+            let &[su0, su1] = u_pair else {
+                continue;
+            };
+            let su = (su0, su1);
             let a0 = ulo.max(su.0);
             let a1 = uhi.min(su.1);
             if a0 > a1 || (ulo < uhi && a0 == a1) {
                 continue;
             }
-            for iv in 0..self.nv {
-                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+            for (iv, v_pair) in self.v_breaks.windows(2).enumerate() {
+                let &[sv0, sv1] = v_pair else {
+                    continue;
+                };
+                let sv = (sv0, sv1);
                 let b0 = vlo.max(sv.0);
                 let b1 = vhi.min(sv.1);
                 if b0 > b1 || (vlo < vhi && b0 == b1) {
@@ -1106,19 +1104,21 @@ impl SpanIndex {
                 let restricted = restrict_interval_grid(igrid, s0, s1, t0, t1)?;
                 for row in &restricted {
                     for h in row {
-                        if !(h[3].inf() > 0.0 && h[3].sup().is_finite()) {
+                        if h[3].inf().is_nan() || h[3].inf() <= 0.0 || !h[3].sup().is_finite() {
                             return None;
                         }
-                        for axis in 0..3 {
-                            let coord = h[axis] / h[3];
+                        for ((&h_c, lo_ref), hi_ref) in
+                            h.iter().zip(lo.iter_mut()).zip(hi.iter_mut())
+                        {
+                            let coord = h_c / h[3];
                             if coord.is_empty()
                                 || !coord.inf().is_finite()
                                 || !coord.sup().is_finite()
                             {
                                 return None;
                             }
-                            lo[axis] = lo[axis].min(coord.inf());
-                            hi[axis] = hi[axis].max(coord.sup());
+                            *lo_ref = lo_ref.min(coord.inf());
+                            *hi_ref = hi_ref.max(coord.sup());
                         }
                     }
                 }
@@ -1152,24 +1152,34 @@ impl SpanIndex {
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         let mut any = false;
-        for iu in 0..self.nu {
-            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+        for (iu, u_pair) in self.u_breaks.windows(2).enumerate() {
+            let &[su0, su1] = u_pair else {
+                continue;
+            };
+            let su = (su0, su1);
             let a0 = ulo.max(su.0);
             let a1 = uhi.min(su.1);
             if a0 > a1 || (ulo < uhi && a0 == a1) {
                 continue;
             }
-            for iv in 0..self.nv {
-                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+            for (iv, v_pair) in self.v_breaks.windows(2).enumerate() {
+                let &[sv0, sv1] = v_pair else {
+                    continue;
+                };
+                let sv = (sv0, sv1);
                 let b0 = vlo.max(sv.0);
                 let b1 = vhi.min(sv.1);
                 if b0 > b1 || (vlo < vhi && b0 == b1) {
                     continue;
                 }
                 let span = self.span(iu, iv)?;
-                for axis in 0..3 {
-                    lo[axis] = lo[axis].min(span.aabb.0[axis]);
-                    hi[axis] = hi[axis].max(span.aabb.1[axis]);
+                for ((lo_k, hi_k), (&sb0, &sb1)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(span.aabb.0.iter().zip(span.aabb.1.iter()))
+                {
+                    *lo_k = lo_k.min(sb0);
+                    *hi_k = hi_k.max(sb1);
                 }
                 any = true;
             }
@@ -1313,28 +1323,34 @@ impl SpanIndex {
         let mut du_acc: Option<[Interval; 3]> = None;
         let mut dv_acc: Option<[Interval; 3]> = None;
 
-        for iu in 0..self.nu {
-            let su = (self.u_breaks[iu], self.u_breaks[iu + 1]);
+        for (iu, u_pair) in self.u_breaks.windows(2).enumerate() {
+            let &[su0, su1] = u_pair else {
+                continue;
+            };
+            let su = (su0, su1);
             let a0 = u_iv.inf().max(su.0);
             let a1 = u_iv.sup().min(su.1);
             if a0 > a1 {
                 continue;
             }
             let du_span = iv_point(su.1) - iv_point(su.0);
-            if !(du_span.inf() > 0.0) {
+            if du_span.inf().is_nan() || du_span.inf() <= 0.0 {
                 return None;
             }
             let (s0, s1) = global_to_local_interval_pair(a0, a1, su)?;
 
-            for iv in 0..self.nv {
-                let sv = (self.v_breaks[iv], self.v_breaks[iv + 1]);
+            for (iv, v_pair) in self.v_breaks.windows(2).enumerate() {
+                let &[sv0, sv1] = v_pair else {
+                    continue;
+                };
+                let sv = (sv0, sv1);
                 let b0 = v_iv.inf().max(sv.0);
                 let b1 = v_iv.sup().min(sv.1);
                 if b0 > b1 {
                     continue;
                 }
                 let dv_span = iv_point(sv.1) - iv_point(sv.0);
-                if !(dv_span.inf() > 0.0) {
+                if dv_span.inf().is_nan() || dv_span.inf() <= 0.0 {
                     return None;
                 }
                 let (t0, t1) = global_to_local_interval_pair(b0, b1, sv)?;
@@ -1378,7 +1394,8 @@ impl SpanIndex {
         let igrid = self.interval_grid(iu, iv)?;
         let du_iv = iv_point(span.u_range.1) - iv_point(span.u_range.0);
         let dv_iv = iv_point(span.v_range.1) - iv_point(span.v_range.0);
-        if !(du_iv.inf() > 0.0 && dv_iv.inf() > 0.0) {
+        if du_iv.inf().is_nan() || du_iv.inf() <= 0.0 || dv_iv.inf().is_nan() || dv_iv.inf() <= 0.0
+        {
             return None;
         }
         eval_interval_jet_on_grid(igrid, xi_iv, eta_iv, du_iv, dv_iv)
@@ -1496,8 +1513,9 @@ impl SpanIndex {
         let mut visited = 0u64;
         while let Some((na_idx, nb_idx)) = stack.pop() {
             visited += 1;
-            let na = &self.nodes[na_idx];
-            let nb = &other.nodes[nb_idx];
+            let (Some(na), Some(nb)) = (self.nodes.get(na_idx), other.nodes.get(nb_idx)) else {
+                continue;
+            };
             if na.all_weights_positive && nb.all_weights_positive {
                 if aabb_disjoint(&na.aabb, &nb.aabb) {
                     continue;
@@ -1515,8 +1533,10 @@ impl SpanIndex {
             }
             match (na.kind, nb.kind) {
                 (SpanBvhKind::Leaf(sa_idx), SpanBvhKind::Leaf(sb_idx)) => {
-                    let sa = &self.spans[sa_idx];
-                    let sb = &other.spans[sb_idx];
+                    let (Some(sa), Some(sb)) = (self.spans.get(sa_idx), other.spans.get(sb_idx))
+                    else {
+                        continue;
+                    };
                     if sa.all_weights_positive && sb.all_weights_positive {
                         if let Some(slab_a) = sa.slab {
                             if slab_separates_points(slab_a, &sb.support_points) {
@@ -1823,14 +1843,16 @@ fn try_projected_contraction_cert(index: &SpanIndex) -> Option<InjectivityCert> 
     let u_mid = 0.5 * (u0 + u1);
     let v_mid = 0.5 * (v0 + v1);
     let (_, su_m, sv_m) = index.eval_ders1(u_mid, v_mid);
+    const MIN_DERIV_LEN: f64 = 1.0e-12; // H-3: minimum tangent norm for orthonormal basis
+    const MIN_JACOBIAN_DET: f64 = 1.0e-15; // H-3: minimum 2x2 projected Jacobian determinant
     let e1_len = su_m.magnitude();
-    if !(e1_len.is_finite() && e1_len > 1.0e-12) {
+    if !e1_len.is_finite() || e1_len <= MIN_DERIV_LEN {
         return None;
     }
     let e1 = su_m / e1_len;
     let sv_perp = sv_m - e1 * sv_m.dot(e1);
     let e2_len = sv_perp.magnitude();
-    if !(e2_len.is_finite() && e2_len > 1.0e-12) {
+    if !e2_len.is_finite() || e2_len <= MIN_DERIV_LEN {
         return None;
     }
     let e2 = sv_perp / e2_len;
@@ -1855,7 +1877,7 @@ fn try_projected_contraction_cert(index: &SpanIndex) -> Option<InjectivityCert> 
     let j10 = a10.mid();
     let j11 = a11.mid();
     let det = j00 * j11 - j01 * j10;
-    if !(det.is_finite() && det.abs() > 1.0e-15) {
+    if !det.is_finite() || det.abs() <= MIN_JACOBIAN_DET {
         return None;
     }
     let precond = [[j11 / det, -j01 / det], [-j10 / det, j00 / det]];
@@ -1895,8 +1917,7 @@ fn try_monotone_loft_cert(net: &RationalNet, index: &SpanIndex) -> Option<Inject
     let cv = net.knots_v().len().checked_sub(dv + 1)?;
     let pts = net.points();
     let wts = net.weights();
-    if cv < 2 || cu < 2 || pts.len() != cu * cv || wts.iter().any(|&w| !(w > 0.0 && w.is_finite()))
-    {
+    if cv < 2 || cu < 2 || pts.len() != cu * cv || wts.iter().any(|&w| !w.is_finite() || w <= 0.0) {
         return None;
     }
     let u0 = *index.u_breaks.first()?;
@@ -1904,14 +1925,33 @@ fn try_monotone_loft_cert(net: &RationalNet, index: &SpanIndex) -> Option<Inject
     let v0 = *index.v_breaks.first()?;
     let v1 = *index.v_breaks.last()?;
     let jet = index.enclose_jet1_cross_span(iv_pair(u0, u1), iv_pair(v0, v1))?;
+    let coord_f = |arr: [f64; 3], idx: usize| match idx {
+        0 => arr[0],
+        1 => arr[1],
+        _ => arr[2],
+    };
+    let coord_iv = |arr: [Interval; 3], idx: usize| match idx {
+        0 => arr[0],
+        1 => arr[1],
+        _ => arr[2],
+    };
+    const MIN_SECTION_LEN: f64 = 1.0e-12; // H-3: minimum section derivative magnitude
 
-    for axis_idx in 0..3 {
+    for (axis_idx, a1, a2) in [(0usize, 1usize, 2usize), (1, 0, 2), (2, 0, 1)] {
         // Exact u-invariance per v-row guarantees Z(u, v) = h(v) even for non-uniform rational weights!
         let mut row_vals = Vec::with_capacity(cv);
         let mut exact_planar_sections = true;
         for j in 0..cv {
-            let z0 = pts[j * cu][axis_idx];
-            if !(0..cu).all(|i| pts[i + cu * j][axis_idx] == z0) {
+            let row_base = j * cu;
+            let Some(&p0) = pts.get(row_base) else {
+                exact_planar_sections = false;
+                break;
+            };
+            let z0 = coord_f(p0, axis_idx);
+            if !pts
+                .get(row_base..row_base + cu)
+                .is_some_and(|row| row.iter().all(|&p| coord_f(p, axis_idx) == z0))
+            {
                 exact_planar_sections = false;
                 break;
             }
@@ -1927,36 +1967,37 @@ fn try_monotone_loft_cert(net: &RationalNet, index: &SpanIndex) -> Option<Inject
         }
         // Confirm strict certified monotonicity on [h_v] over the full domain.
         let sign = if inc { 1.0 } else { -1.0 };
-        let hv = jet.dv[axis_idx] * iv_point(sign);
+        let hv = coord_iv(jet.dv, axis_idx) * iv_point(sign);
         let min_slope = hv.inf();
-        if !(min_slope > 0.0 && min_slope.is_finite()) {
+        if !min_slope.is_finite() || min_slope <= 0.0 {
             continue;
         }
         // Now certify every cross-section u -> (X, Y) in the orthogonal 2D plane is injective:
         // sufficient condition: some fixed unit direction d in the 2D section plane satisfies
         // d · S_u(u, v) > 0 everywhere on D (strict monotonicity of projected section coordinate).
-        let (a1, a2) = match axis_idx {
-            0 => (1, 2),
-            1 => (0, 2),
-            _ => (0, 1),
-        };
         let (_, su_m, _) = index.eval_ders1(0.5 * (u0 + u1), 0.5 * (v0 + v1));
         let su_arr = [su_m.x, su_m.y, su_m.z];
+        let s1 = coord_f(su_arr, a1);
+        let s2 = coord_f(su_arr, a2);
+        let du1 = coord_iv(jet.du, a1);
+        let du2 = coord_iv(jet.du, a2);
         let candidates = [[1.0, 0.0], [-1.0, 0.0], [0.0, 1.0], [0.0, -1.0], {
-            let l = (su_arr[a1].powi(2) + su_arr[a2].powi(2)).sqrt();
-            if l > 1.0e-12 && l.is_finite() {
-                [su_arr[a1] / l, su_arr[a2] / l]
+            let l = (s1.powi(2) + s2.powi(2)).sqrt();
+            if l > MIN_SECTION_LEN && l.is_finite() {
+                [s1 / l, s2 / l]
             } else {
                 [1.0, 0.0]
             }
         }];
         let section_injective = candidates.iter().any(|&d| {
-            let dot_iv = iv_point(d[0]) * jet.du[a1] + iv_point(d[1]) * jet.du[a2];
+            let dot_iv = iv_point(d[0]) * du1 + iv_point(d[1]) * du2;
             dot_iv.inf() > 0.0 && dot_iv.inf().is_finite()
         });
         if section_injective {
             let mut axis = [0.0; 3];
-            axis[axis_idx] = sign;
+            if let Some(slot) = axis.get_mut(axis_idx) {
+                *slot = sign;
+            }
             return Some(InjectivityCert::MonotoneLoft { axis, min_slope });
         }
     }
@@ -1985,14 +2026,15 @@ fn interior_knot_continuities(
     if knots.len() <= 2 * (degree + 1) {
         return (Vec::new(), Vec::new());
     }
-    let interior = &knots[degree + 1..knots.len() - degree - 1];
+    let interior = knots
+        .get(degree + 1..knots.len() - degree - 1)
+        .unwrap_or(&[]);
     let mut values = Vec::new();
     let mut conts = Vec::new();
     let mut i = 0;
-    while i < interior.len() {
-        let k = interior[i];
+    while let Some(&k) = interior.get(i) {
         let mut mult = 1usize;
-        while i + mult < interior.len() && interior[i + mult] == k {
+        while interior.get(i + mult).is_some_and(|&v| v == k) {
             mult += 1;
         }
         values.push(k);
@@ -2019,15 +2061,17 @@ fn knot_span_table(knots: &[f64], degree: usize) -> Option<Vec<(usize, f64, f64)
     let mut spans = Vec::new();
     let mut k = degree;
     while k < end {
-        let u0 = knots[k];
-        while k + 1 < end && knots[k + 1] == u0 {
+        let Some(&u0) = knots.get(k) else {
+            break;
+        };
+        while k + 1 < end && knots.get(k + 1).is_some_and(|&v| v == u0) {
             k += 1;
         }
         if k >= end {
             break;
         }
-        let u1 = knots[k + 1];
-        if !(u1 > u0 && u0.is_finite() && u1.is_finite()) {
+        let u1 = *knots.get(k + 1)?;
+        if !u0.is_finite() || !u1.is_finite() || u1 <= u0 {
             return None;
         }
         spans.push((k, u0, u1));
@@ -2053,14 +2097,15 @@ fn classify_u_seam_regularity(index: &SpanIndex) -> Vec<GeometricRegularity> {
         let mut worst_cos = 1.0_f64;
         let mut unresolved = false;
         for iv in 0..index.nv {
-            let (Some(left_fp), Some(right_fp)) =
-                (index.fp_span(seam, iv), index.fp_span(seam + 1, iv))
-            else {
+            let (Some(left_fp), Some(right_fp), Some(left), Some(right)) = (
+                index.fp_span(seam, iv),
+                index.fp_span(seam + 1, iv),
+                index.span(seam, iv),
+                index.span(seam + 1, iv),
+            ) else {
                 unresolved = true;
                 continue;
             };
-            let left = &index.spans[seam * index.nv + iv];
-            let right = &index.spans[(seam + 1) * index.nv + iv];
             for &eta in &[0.15, 0.5, 0.85] {
                 let (_, lu, lv) =
                     eval_fp_ders1_global(left_fp, left.u_range, left.v_range, 1.0, eta);
@@ -2087,14 +2132,15 @@ fn classify_v_seam_regularity(index: &SpanIndex) -> Vec<GeometricRegularity> {
         let mut worst_cos = 1.0_f64;
         let mut unresolved = false;
         for iu in 0..index.nu {
-            let (Some(left_fp), Some(right_fp)) =
-                (index.fp_span(iu, seam), index.fp_span(iu, seam + 1))
-            else {
+            let (Some(left_fp), Some(right_fp), Some(left), Some(right)) = (
+                index.fp_span(iu, seam),
+                index.fp_span(iu, seam + 1),
+                index.span(iu, seam),
+                index.span(iu, seam + 1),
+            ) else {
                 unresolved = true;
                 continue;
             };
-            let left = &index.spans[iu * index.nv + seam];
-            let right = &index.spans[iu * index.nv + (seam + 1)];
             for &xi in &[0.15, 0.5, 0.85] {
                 let (_, lu, lv) =
                     eval_fp_ders1_global(left_fp, left.u_range, left.v_range, xi, 1.0);
@@ -2119,9 +2165,14 @@ fn pair_regularity_cos(
 ) -> Option<f64> {
     let nl = t_cross_l.cross(t_along_l);
     let nr = t_cross_r.cross(t_along_r);
+    const MIN_NORM_LEN: f64 = 1.0e-12; // H-3: minimum seam tangent cross-product length
     let nl_len = nl.magnitude();
     let nr_len = nr.magnitude();
-    if !(nl_len.is_finite() && nr_len.is_finite() && nl_len > 1.0e-12 && nr_len > 1.0e-12) {
+    if !nl_len.is_finite()
+        || !nr_len.is_finite()
+        || nl_len <= MIN_NORM_LEN
+        || nr_len <= MIN_NORM_LEN
+    {
         return None;
     }
     let n_cos = (nl / nl_len).dot(nr / nr_len);
@@ -2156,23 +2207,29 @@ fn compute_1d_extraction_op_fp(
         return None;
     }
     let m = degree + 1;
-    let mut loc_knots = knots[k_idx - degree..=k_idx + degree + 1].to_vec();
-    let u_a = loc_knots[degree];
-    let u_b = loc_knots[degree + 1];
-    if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
+    let mut loc_knots = knots.get(k_idx - degree..=k_idx + degree + 1)?.to_vec();
+    let u_a = *loc_knots.get(degree)?;
+    let u_b = *loc_knots.get(degree + 1)?;
+    if !u_a.is_finite() || !u_b.is_finite() || u_b <= u_a {
         return None;
     }
     // Rows of the identity matrix: row i starts as e_i in R^{degree + 1}.
     let mut rows: Vec<Vec<f64>> = (0..m)
         .map(|i| {
             let mut r = vec![0.0_f64; m];
-            r[i] = 1.0;
+            if let Some(slot) = r.get_mut(i) {
+                *slot = 1.0;
+            }
             r
         })
         .collect();
 
     // 1. Insert left endpoint u_a until multiplicity reaches degree.
-    let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
+    let m_a = loc_knots
+        .get(1..=degree)?
+        .iter()
+        .filter(|&&x| x == u_a)
+        .count();
     let mut idx_a = degree;
     for _ in m_a..degree {
         let n = rows.len();
@@ -2180,19 +2237,23 @@ fn compute_1d_extraction_op_fp(
         let start = idx_a.saturating_sub(degree);
         for i in 0..=n {
             if i <= start {
-                next_rows.push(rows[i].clone());
+                next_rows.push(rows.get(i)?.clone());
             } else if i > idx_a {
-                next_rows.push(rows[i - 1].clone());
+                next_rows.push(rows.get(i - 1)?.clone());
             } else {
-                let denom = loc_knots[i + degree] - loc_knots[i];
-                if !(denom > 0.0 && denom.is_finite()) {
+                let k_hi = *loc_knots.get(i + degree)?;
+                let k_lo = *loc_knots.get(i)?;
+                let denom = k_hi - k_lo;
+                if !denom.is_finite() || denom <= 0.0 {
                     return None;
                 }
-                let alpha = (u_a - loc_knots[i]) / denom;
+                let alpha = (u_a - k_lo) / denom;
                 let omt = 1.0 - alpha;
                 let mut row = vec![0.0_f64; m];
-                for c in 0..m {
-                    row[c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+                let prev_r = rows.get(i - 1)?;
+                let cur_r = rows.get(i)?;
+                for (dst_c, (&p_c, &c_c)) in row.iter_mut().zip(prev_r.iter().zip(cur_r.iter())) {
+                    *dst_c = omt * p_c + alpha * c_c;
                 }
                 next_rows.push(row);
             }
@@ -2203,7 +2264,8 @@ fn compute_1d_extraction_op_fp(
     }
 
     // 2. Insert right endpoint u_b until multiplicity reaches degree.
-    let m_b = loc_knots[idx_a + 1..=idx_a + degree]
+    let m_b = loc_knots
+        .get(idx_a + 1..=idx_a + degree)?
         .iter()
         .filter(|&&x| x == u_b)
         .count();
@@ -2211,21 +2273,26 @@ fn compute_1d_extraction_op_fp(
         let k_ins = idx_a + m_b + step;
         let start_i = k_ins + 1 - degree;
         for i in (start_i..=idx_a).rev() {
-            let denom = loc_knots[i + degree] - loc_knots[i];
-            if !(denom > 0.0 && denom.is_finite()) {
+            let k_hi = *loc_knots.get(i + degree)?;
+            let k_lo = *loc_knots.get(i)?;
+            let denom = k_hi - k_lo;
+            if !denom.is_finite() || denom <= 0.0 {
                 return None;
             }
-            let alpha = (u_b - loc_knots[i]) / denom;
+            let alpha = (u_b - k_lo) / denom;
             let omt = 1.0 - alpha;
-            for c in 0..m {
-                rows[i][c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+            let (left_rows, right_rows) = rows.split_at_mut(i);
+            let prev_r = left_rows.get(i - 1)?;
+            let cur_r = right_rows.first_mut()?;
+            for (cur_c, &prev_c) in cur_r.iter_mut().zip(prev_r.iter()) {
+                *cur_c = omt * prev_c + alpha * *cur_c;
             }
         }
         loc_knots.insert(k_ins + 1, u_b);
     }
 
     let mut weights = Vec::with_capacity(m * m);
-    for row in &rows[idx_a - degree..=idx_a] {
+    for row in rows.get(idx_a - degree..=idx_a)? {
         weights.extend_from_slice(row);
     }
     Some(ExtractionOpFp { degree, weights })
@@ -2242,10 +2309,10 @@ fn compute_1d_extraction_op_iv(
         return None;
     }
     let m = degree + 1;
-    let mut loc_knots = knots[k_idx - degree..=k_idx + degree + 1].to_vec();
-    let u_a = loc_knots[degree];
-    let u_b = loc_knots[degree + 1];
-    if !(u_b > u_a && u_a.is_finite() && u_b.is_finite()) {
+    let mut loc_knots = knots.get(k_idx - degree..=k_idx + degree + 1)?.to_vec();
+    let u_a = *loc_knots.get(degree)?;
+    let u_b = *loc_knots.get(degree + 1)?;
+    if !u_a.is_finite() || !u_b.is_finite() || u_b <= u_a {
         return None;
     }
     let zero = iv_point(0.0);
@@ -2253,12 +2320,18 @@ fn compute_1d_extraction_op_iv(
     let mut rows: Vec<Vec<Interval>> = (0..m)
         .map(|i| {
             let mut r = vec![zero; m];
-            r[i] = one;
+            if let Some(slot) = r.get_mut(i) {
+                *slot = one;
+            }
             r
         })
         .collect();
 
-    let m_a = loc_knots[1..=degree].iter().filter(|&&x| x == u_a).count();
+    let m_a = loc_knots
+        .get(1..=degree)?
+        .iter()
+        .filter(|&&x| x == u_a)
+        .count();
     let mut idx_a = degree;
     for _ in m_a..degree {
         let n = rows.len();
@@ -2266,22 +2339,26 @@ fn compute_1d_extraction_op_iv(
         let start = idx_a.saturating_sub(degree);
         for i in 0..=n {
             if i <= start {
-                next_rows.push(rows[i].clone());
+                next_rows.push(rows.get(i)?.clone());
             } else if i > idx_a {
-                next_rows.push(rows[i - 1].clone());
+                next_rows.push(rows.get(i - 1)?.clone());
             } else {
-                let denom = iv_point(loc_knots[i + degree]) - iv_point(loc_knots[i]);
-                if !(denom.inf() > 0.0) {
+                let k_hi = *loc_knots.get(i + degree)?;
+                let k_lo = *loc_knots.get(i)?;
+                let denom = iv_point(k_hi) - iv_point(k_lo);
+                if denom.inf().is_nan() || denom.inf() <= 0.0 {
                     return None;
                 }
-                let alpha = (iv_point(u_a) - iv_point(loc_knots[i])) / denom;
+                let alpha = (iv_point(u_a) - iv_point(k_lo)) / denom;
                 if alpha.is_empty() {
                     return None;
                 }
                 let omt = one - alpha;
                 let mut row = vec![zero; m];
-                for c in 0..m {
-                    row[c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+                let prev_r = rows.get(i - 1)?;
+                let cur_r = rows.get(i)?;
+                for (dst_c, (&p_c, &c_c)) in row.iter_mut().zip(prev_r.iter().zip(cur_r.iter())) {
+                    *dst_c = omt * p_c + alpha * c_c;
                 }
                 next_rows.push(row);
             }
@@ -2291,7 +2368,8 @@ fn compute_1d_extraction_op_iv(
         idx_a += 1;
     }
 
-    let m_b = loc_knots[idx_a + 1..=idx_a + degree]
+    let m_b = loc_knots
+        .get(idx_a + 1..=idx_a + degree)?
         .iter()
         .filter(|&&x| x == u_b)
         .count();
@@ -2299,24 +2377,29 @@ fn compute_1d_extraction_op_iv(
         let k_ins = idx_a + m_b + step;
         let start_i = k_ins + 1 - degree;
         for i in (start_i..=idx_a).rev() {
-            let denom = iv_point(loc_knots[i + degree]) - iv_point(loc_knots[i]);
-            if !(denom.inf() > 0.0) {
+            let k_hi = *loc_knots.get(i + degree)?;
+            let k_lo = *loc_knots.get(i)?;
+            let denom = iv_point(k_hi) - iv_point(k_lo);
+            if denom.inf().is_nan() || denom.inf() <= 0.0 {
                 return None;
             }
-            let alpha = (iv_point(u_b) - iv_point(loc_knots[i])) / denom;
+            let alpha = (iv_point(u_b) - iv_point(k_lo)) / denom;
             if alpha.is_empty() {
                 return None;
             }
             let omt = one - alpha;
-            for c in 0..m {
-                rows[i][c] = omt * rows[i - 1][c] + alpha * rows[i][c];
+            let (left_rows, right_rows) = rows.split_at_mut(i);
+            let prev_r = left_rows.get(i - 1)?;
+            let cur_r = right_rows.first_mut()?;
+            for (cur_c, &prev_c) in cur_r.iter_mut().zip(prev_r.iter()) {
+                *cur_c = omt * prev_c + alpha * *cur_c;
             }
         }
         loc_knots.insert(k_ins + 1, u_b);
     }
 
     let mut weights = Vec::with_capacity(m * m);
-    for row in &rows[idx_a - degree..=idx_a] {
+    for row in rows.get(idx_a - degree..=idx_a)? {
         weights.extend_from_slice(row);
     }
     Some(ExtractionOpIv { degree, weights })
@@ -2345,16 +2428,14 @@ fn extract_single_span_fp(
     let mv = dv + 1;
     // T[a][s] = sum_r E_u[a, r] * P[ku_idx - du + r][kv_idx - dv + s]
     let mut temp = vec![vec![[0.0_f64; 4]; mv]; mu];
-    for r in 0..mu {
-        let row_p = &source.ctrl_fp[ku_idx - du + r];
-        for a in 0..mu {
-            let e = eu.weights[a * mu + r];
+    for (r, row_p) in source.ctrl_fp.iter().skip(ku_idx - du).take(mu).enumerate() {
+        let p_win = row_p.get(kv_idx - dv..kv_idx - dv + mv)?;
+        for (a, t_row) in temp.iter_mut().take(mu).enumerate() {
+            let e = *eu.weights.get(a * mu + r)?;
             if e == 0.0 {
                 continue;
             }
-            for s in 0..mv {
-                let p = row_p[kv_idx - dv + s];
-                let slot = &mut temp[a][s];
+            for (slot, &p) in t_row.iter_mut().zip(p_win.iter()) {
                 slot[0] += e * p[0];
                 slot[1] += e * p[1];
                 slot[2] += e * p[2];
@@ -2363,23 +2444,23 @@ fn extract_single_span_fp(
         }
     }
     // B[a][b] = sum_s T[a][s] * E_v[b, s]
-    let mut grid = vec![vec![[0.0_f64; 4]; mv]; mu];
-    for a in 0..mu {
-        for b in 0..mv {
+    let mut grid = Vec::with_capacity(mu);
+    for t_row in temp.iter().take(mu) {
+        let mut out_row = Vec::with_capacity(mv);
+        for ev_row in ev.weights.chunks_exact(mv).take(mv) {
             let mut acc = [0.0_f64; 4];
-            for s in 0..mv {
-                let e = ev.weights[b * mv + s];
+            for (&e, &t) in ev_row.iter().zip(t_row.iter()) {
                 if e == 0.0 {
                     continue;
                 }
-                let t = temp[a][s];
                 acc[0] += e * t[0];
                 acc[1] += e * t[1];
                 acc[2] += e * t[2];
                 acc[3] += e * t[3];
             }
-            grid[a][b] = acc;
+            out_row.push(acc);
         }
+        grid.push(out_row);
     }
     Some(grid)
 }
@@ -2408,38 +2489,41 @@ fn extract_single_span_interval(
     let mv = dv + 1;
     let zero = iv_point(0.0);
     let mut temp = vec![vec![[zero; 4]; mv]; mu];
-    for r in 0..mu {
-        let row_p = &source.ctrl_iv[ku_idx - du + r];
-        for a in 0..mu {
-            let e = eu.weights[a * mu + r];
+    for (r, row_p) in source
+        .ctrl_iv
+        .get(ku_idx - du..ku_idx - du + mu)?
+        .iter()
+        .enumerate()
+    {
+        let p_win = row_p.get(kv_idx - dv..kv_idx - dv + mv)?;
+        for (a, t_row) in temp.iter_mut().enumerate() {
+            let e = *eu.weights.get(a * mu + r)?;
             if e.inf() == 0.0 && e.sup() == 0.0 {
                 continue;
             }
-            for s in 0..mv {
-                let p = row_p[kv_idx - dv + s];
-                let slot = &mut temp[a][s];
-                for k in 0..4 {
-                    slot[k] = slot[k] + e * p[k];
+            for (slot, &p) in t_row.iter_mut().zip(p_win.iter()) {
+                for (slot_k, &p_k) in slot.iter_mut().zip(p.iter()) {
+                    *slot_k = *slot_k + e * p_k;
                 }
             }
         }
     }
-    let mut grid = vec![vec![[zero; 4]; mv]; mu];
-    for a in 0..mu {
-        for b in 0..mv {
+    let mut grid = Vec::with_capacity(mu);
+    for t_row in &temp {
+        let mut out_row = Vec::with_capacity(mv);
+        for ev_row in ev.weights.chunks_exact(mv).take(mv) {
             let mut acc = [zero; 4];
-            for s in 0..mv {
-                let e = ev.weights[b * mv + s];
+            for (&e, t) in ev_row.iter().zip(t_row.iter()) {
                 if e.inf() == 0.0 && e.sup() == 0.0 {
                     continue;
                 }
-                let t = temp[a][s];
-                for k in 0..4 {
-                    acc[k] = acc[k] + e * t[k];
+                for (acc_k, &t_k) in acc.iter_mut().zip(t.iter()) {
+                    *acc_k = *acc_k + e * t_k;
                 }
             }
-            grid[a][b] = acc;
+            out_row.push(acc);
         }
+        grid.push(out_row);
     }
     Some(grid)
 }
@@ -2455,14 +2539,15 @@ fn rational_patch_from_grid(
     let mut weights = Vec::with_capacity(cu * cv);
     for j in 0..cv {
         for row in grid.iter().take(cu) {
-            let h = row[j];
-            let w = h[3];
-            if w != 0.0 && w.is_finite() {
-                points.push([h[0] / w, h[1] / w, h[2] / w]);
-            } else {
-                points.push([f64::NAN, f64::NAN, f64::NAN]);
+            if let Some(&h) = row.get(j) {
+                let w = h[3];
+                if w != 0.0 && w.is_finite() {
+                    points.push([h[0] / w, h[1] / w, h[2] / w]);
+                } else {
+                    points.push([f64::NAN, f64::NAN, f64::NAN]);
+                }
+                weights.push(w);
             }
-            weights.push(w);
         }
     }
     RationalPatch::new(points, weights, du, dv)
@@ -2526,10 +2611,10 @@ fn eval_fp_ders2_global(
 
 #[inline]
 fn locate_axis_span(breaks: &[f64], n_spans: usize, t: f64) -> usize {
-    if n_spans <= 1 || t <= breaks[0] {
+    if n_spans <= 1 || breaks.first().is_some_and(|&b0| t <= b0) {
         return 0;
     }
-    if t >= breaks[n_spans] {
+    if breaks.get(n_spans).is_some_and(|&bn| t >= bn) {
         return n_spans - 1;
     }
     let idx = breaks.partition_point(|&k| k <= t);
@@ -2676,7 +2761,11 @@ fn dc_general(coeffs: &[[f64; 4]], t: f64) -> ([f64; 4], [f64; 4], [f64; 4]) {
         return ([0.0; 4], [0.0; 4], [0.0; 4]);
     }
     if n == 1 {
-        return (coeffs[0], [0.0; 4], [0.0; 4]);
+        return (
+            coeffs.first().copied().unwrap_or([0.0; 4]),
+            [0.0; 4],
+            [0.0; 4],
+        );
     }
     let deg = n - 1;
     let s = 1.0 - t;
@@ -2684,19 +2773,30 @@ fn dc_general(coeffs: &[[f64; 4]], t: f64) -> ([f64; 4], [f64; 4], [f64; 4]) {
     let mut d2 = [0.0; 4];
     for level in (1..=deg).rev() {
         if level == 2 {
-            let dd = sub4(sub4(work[2], work[1]), sub4(work[1], work[0]));
-            d2 = scale4(dd, (deg * (deg - 1)) as f64);
+            if let Some(&[w0, w1, w2, ..]) = work.get(..3) {
+                let dd = sub4(sub4(w2, w1), sub4(w1, w0));
+                d2 = scale4(dd, (deg * (deg - 1)) as f64);
+            }
         }
         if level == 1 {
-            let d1 = scale4(sub4(work[1], work[0]), deg as f64);
-            let val = lerp4(work[0], work[1], s, t);
+            let (w0, w1) = match work.get(..2) {
+                Some(&[a, b, ..]) => (a, b),
+                _ => ([0.0; 4], [0.0; 4]),
+            };
+            let d1 = scale4(sub4(w1, w0), deg as f64);
+            let val = lerp4(w0, w1, s, t);
             return (val, d1, d2);
         }
-        for i in 0..level {
-            work[i] = lerp4(work[i], work[i + 1], s, t);
+        if let Some(sub) = work.get_mut(..=level) {
+            let cells = Cell::from_mut(sub).as_slice_of_cells();
+            for pair in cells.windows(2) {
+                if let [c0, c1] = pair {
+                    c0.set(lerp4(c0.get(), c1.get(), s, t));
+                }
+            }
         }
     }
-    (work[0], [0.0; 4], d2)
+    (work.first().copied().unwrap_or([0.0; 4]), [0.0; 4], d2)
 }
 
 fn eval_general_bezier_subs(grid: &[Vec<[f64; 4]>], xi: f64, eta: f64) -> Point3 {
@@ -2810,7 +2910,7 @@ fn global_to_local_interval_pair(
     span_range: (f64, f64),
 ) -> Option<(Interval, Interval)> {
     let denom = iv_point(span_range.1) - iv_point(span_range.0);
-    if !(denom.inf() > 0.0) {
+    if denom.inf().is_nan() || denom.inf() <= 0.0 {
         return None;
     }
     let unit = iv_pair(0.0, 1.0);
@@ -2825,19 +2925,29 @@ fn global_to_local_interval_pair(
 fn split_interval_keep_left(coeffs: &mut [[Interval; 4]], t: Interval) {
     let n = coeffs.len();
     let mut work = coeffs.to_vec();
+    let cells = Cell::from_mut(work.as_mut_slice()).as_slice_of_cells();
     for level in 1..n {
         for i in (level..n).rev() {
-            work[i] = iv_lerp4(work[i - 1], work[i], t);
+            if let (Some(prev_c), Some(cur_c)) = (cells.get(i - 1), cells.get(i)) {
+                cur_c.set(iv_lerp4(prev_c.get(), cur_c.get(), t));
+            }
         }
-        coeffs[level] = work[level];
+        if let (Some(dst), Some(src)) = (coeffs.get_mut(level), cells.get(level)) {
+            *dst = src.get();
+        }
     }
 }
 
 fn split_interval_keep_right(coeffs: &mut [[Interval; 4]], t: Interval) {
     let n = coeffs.len();
+    let cells = Cell::from_mut(coeffs).as_slice_of_cells();
     for level in 1..n {
-        for i in 0..n - level {
-            coeffs[i] = iv_lerp4(coeffs[i], coeffs[i + 1], t);
+        if let Some(sub) = cells.get(..=n - level) {
+            for pair in sub.windows(2) {
+                if let [c0, c1] = pair {
+                    c0.set(iv_lerp4(c0.get(), c1.get(), t));
+                }
+            }
         }
     }
 }
@@ -2848,7 +2958,9 @@ fn restrict_interval_1d(coeffs: &mut [[Interval; 4]], t0: Interval, t1: Interval
         return Some(());
     }
     if t1.sup() <= 0.0 {
-        let first = coeffs[0];
+        let Some(&first) = coeffs.first() else {
+            return Some(());
+        };
         coeffs.iter_mut().for_each(|c| *c = first);
         return Some(());
     }
@@ -2872,11 +2984,15 @@ fn bernstein_diff_u(grid: &IntervalGrid) -> IntervalGrid {
         return vec![vec![[iv_point(0.0); 4]; nv.max(1)]];
     }
     let scale = iv_point((nu - 1) as f64);
-    (0..nu - 1)
-        .map(|i| {
-            (0..nv)
-                .map(|j| iv_scale4(iv_sub4(grid[i + 1][j], grid[i][j]), scale))
-                .collect()
+    grid.windows(2)
+        .filter_map(|pair| match pair {
+            [r0, r1] => Some(
+                r1.iter()
+                    .zip(r0.iter())
+                    .map(|(&a, &b)| iv_scale4(iv_sub4(a, b), scale))
+                    .collect(),
+            ),
+            _ => None,
         })
         .collect()
 }
@@ -2888,10 +3004,13 @@ fn bernstein_diff_v(grid: &IntervalGrid) -> IntervalGrid {
         return vec![vec![[iv_point(0.0); 4]]; nu.max(1)];
     }
     let scale = iv_point((nv - 1) as f64);
-    (0..nu)
-        .map(|i| {
-            (0..nv - 1)
-                .map(|j| iv_scale4(iv_sub4(grid[i][j + 1], grid[i][j]), scale))
+    grid.iter()
+        .map(|row| {
+            row.windows(2)
+                .filter_map(|pair| match pair {
+                    [c0, c1] => Some(iv_scale4(iv_sub4(*c1, *c0), scale)),
+                    _ => None,
+                })
                 .collect()
         })
         .collect()
@@ -2924,7 +3043,7 @@ fn hull_rational_grid(grid: &IntervalGrid) -> Option<([Interval; 3], Interval)> 
     for row in grid {
         for &c in row {
             let w = c[3];
-            if !(w.inf() > 0.0 && w.sup().is_finite()) {
+            if w.inf().is_nan() || w.inf() <= 0.0 || !w.sup().is_finite() {
                 return None;
             }
             let p = [c[0] / w, c[1] / w, c[2] / w];
@@ -2956,10 +3075,16 @@ fn restrict_interval_grid(
     let mut out = grid.clone();
     let cv = out.first()?.len();
     for b in 0..cv {
-        let mut col: Vec<[Interval; 4]> = out.iter().map(|row| row[b]).collect();
+        let mut col: Vec<[Interval; 4]> =
+            out.iter().filter_map(|row| row.get(b).copied()).collect();
+        if col.len() != out.len() {
+            return None;
+        }
         restrict_interval_1d(&mut col, s0, s1)?;
         for (row, val) in out.iter_mut().zip(col) {
-            row[b] = val;
+            if let Some(slot) = row.get_mut(b) {
+                *slot = val;
+            }
         }
     }
     for row in &mut out {
@@ -2996,14 +3121,21 @@ fn enclose_interval_jet1_on_grid(
 
     let mut du = [Interval::EMPTY; 3];
     let mut dv = [Interval::EMPTY; 3];
-    for k in 0..3 {
-        let s_xi = (h_xi[k] - h_xi[3] * value[k]) * inv_w;
-        let s_eta = (h_eta[k] - h_eta[3] * value[k]) * inv_w;
-        du[k] = s_xi * inv_du;
-        dv[k] = s_eta * inv_dv;
-        if value[k].is_empty() || du[k].is_empty() || dv[k].is_empty() {
+    for (((&v_k, (&hx_k, &he_k)), du_slot), dv_slot) in value
+        .iter()
+        .zip(h_xi.iter().zip(h_eta.iter()))
+        .zip(du.iter_mut())
+        .zip(dv.iter_mut())
+    {
+        let s_xi = (hx_k - h_xi[3] * v_k) * inv_w;
+        let s_eta = (he_k - h_eta[3] * v_k) * inv_w;
+        let d_u = s_xi * inv_du;
+        let d_v = s_eta * inv_dv;
+        if v_k.is_empty() || d_u.is_empty() || d_v.is_empty() {
             return None;
         }
+        *du_slot = d_u;
+        *dv_slot = d_v;
     }
     Some((value, du, dv))
 }
@@ -3057,27 +3189,48 @@ fn eval_interval_jet_on_grid(
     let mut duv = [Interval::EMPTY; 3];
     let mut dvv = [Interval::EMPTY; 3];
 
-    for k in 0..3 {
-        let s = value[k];
-        let s_xi = (h_xi[k] - h_xi[3] * s) * inv_w;
-        let s_eta = (h_eta[k] - h_eta[3] * s) * inv_w;
-        let s_xixi = (h_xixi[k] - two * h_xi[3] * s_xi - h_xixi[3] * s) * inv_w;
-        let s_xieta = (h_xieta[k] - h_xi[3] * s_eta - h_eta[3] * s_xi - h_xieta[3] * s) * inv_w;
-        let s_etaeta = (h_etaeta[k] - two * h_eta[3] * s_eta - h_etaeta[3] * s) * inv_w;
+    for (k, ((((&s, &hx), &he), (&hxx, &hxe)), &hee)) in value
+        .iter()
+        .zip(h_xi.iter())
+        .zip(h_eta.iter())
+        .zip(h_xixi.iter().zip(h_xieta.iter()))
+        .zip(h_etaeta.iter())
+        .enumerate()
+    {
+        let s_xi = (hx - h_xi[3] * s) * inv_w;
+        let s_eta = (he - h_eta[3] * s) * inv_w;
+        let s_xixi = (hxx - two * h_xi[3] * s_xi - h_xixi[3] * s) * inv_w;
+        let s_xieta = (hxe - h_xi[3] * s_eta - h_eta[3] * s_xi - h_xieta[3] * s) * inv_w;
+        let s_etaeta = (hee - two * h_eta[3] * s_eta - h_etaeta[3] * s) * inv_w;
 
-        du[k] = s_xi * inv_du;
-        dv[k] = s_eta * inv_dv;
-        duu[k] = s_xixi * inv_du2;
-        duv[k] = s_xieta * inv_dudv;
-        dvv[k] = s_etaeta * inv_dv2;
-        if value[k].is_empty()
-            || du[k].is_empty()
-            || dv[k].is_empty()
-            || duu[k].is_empty()
-            || duv[k].is_empty()
-            || dvv[k].is_empty()
+        let d_u = s_xi * inv_du;
+        let d_v = s_eta * inv_dv;
+        let d_uu = s_xixi * inv_du2;
+        let d_uv = s_xieta * inv_dudv;
+        let d_vv = s_etaeta * inv_dv2;
+        if s.is_empty()
+            || d_u.is_empty()
+            || d_v.is_empty()
+            || d_uu.is_empty()
+            || d_uv.is_empty()
+            || d_vv.is_empty()
         {
             return None;
+        }
+        if let Some(slot) = du.get_mut(k) {
+            *slot = d_u;
+        }
+        if let Some(slot) = dv.get_mut(k) {
+            *slot = d_v;
+        }
+        if let Some(slot) = duu.get_mut(k) {
+            *slot = d_uu;
+        }
+        if let Some(slot) = duv.get_mut(k) {
+            *slot = d_uv;
+        }
+        if let Some(slot) = dvv.get_mut(k) {
+            *slot = d_vv;
         }
     }
     Some(SpanIntervalJet {
@@ -3106,9 +3259,23 @@ fn support_window_hull(
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     let mut pts = Vec::with_capacity((i1 - i0 + 1) * (j1 - j0 + 1));
-    for row in &ctrl[i0..=i1] {
-        for &h in &row[j0..=j1] {
-            if !(h[3] > 0.0 && h[3].is_finite()) {
+    let Some(rows) = ctrl.get(i0..=i1) else {
+        return (
+            false,
+            Vec::new(),
+            ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+        );
+    };
+    for row in rows {
+        let Some(win) = row.get(j0..=j1) else {
+            return (
+                false,
+                Vec::new(),
+                ([f64::NEG_INFINITY; 3], [f64::INFINITY; 3]),
+            );
+        };
+        for &h in win {
+            if !h[3].is_finite() || h[3] <= 0.0 {
                 return (
                     false,
                     Vec::new(),
@@ -3124,13 +3291,16 @@ fn support_window_hull(
                 );
             }
             pts.push(p);
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+            for ((lo_k, hi_k), &p_k) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+                *lo_k = lo_k.min(p_k);
+                *hi_k = hi_k.max(p_k);
             }
         }
     }
-    let scale = 1.0 + (0..3).fold(0.0_f64, |m, k| m.max(lo[k].abs()).max(hi[k].abs()));
+    let scale = 1.0
+        + lo.iter()
+            .chain(hi.iter())
+            .fold(0.0_f64, |m, &v| m.max(v.abs()));
     let pad = ROUNDING_PAD * scale;
     let aabb = (
         [
@@ -3150,24 +3320,26 @@ fn support_window_hull(
 /// Computes a conservative oriented slab from a `(du+1) x (dv+1)` support point
 /// window using its diagonal cross product as the candidate normal (zero Bézier extraction).
 fn compute_support_slab(du: usize, dv: usize, pts: &[[f64; 3]]) -> Option<FaceSlab> {
+    const MIN_SLAB_CROSS: f64 = 1.0e-12; // H-3: minimum diagonal cross length for slab normal
+    const MIN_SLAB_LEN: f64 = 1.0e-15; // H-3: minimum fallback slab normal length
     let cv = dv + 1;
     if pts.len() != (du + 1) * cv {
         return None;
     }
-    let p00 = pts[0];
-    let p10 = pts[du * cv];
-    let p01 = pts[dv];
-    let p11 = pts[du * cv + dv];
+    let p00 = *pts.first()?;
+    let p10 = *pts.get(du * cv)?;
+    let p01 = *pts.get(dv)?;
+    let p11 = *pts.get(du * cv + dv)?;
     let d1 = Vector3::new(p11[0] - p00[0], p11[1] - p00[1], p11[2] - p00[2]);
     let d2 = Vector3::new(p01[0] - p10[0], p01[1] - p10[1], p01[2] - p10[2]);
     let mut n = d1.cross(d2);
-    if !(n.magnitude().is_finite() && n.magnitude() > 1.0e-12) {
+    if !n.magnitude().is_finite() || n.magnitude() <= MIN_SLAB_CROSS {
         let e1 = Vector3::new(p10[0] - p00[0], p10[1] - p00[1], p10[2] - p00[2]);
         let e2 = Vector3::new(p01[0] - p00[0], p01[1] - p00[1], p01[2] - p00[2]);
         n = e1.cross(e2);
     }
     let len = n.magnitude();
-    if !(len.is_finite() && len > 1.0e-15) {
+    if !len.is_finite() || len <= MIN_SLAB_LEN {
         return None;
     }
     let normal = [n.x / len, n.y / len, n.z / len];
@@ -3180,7 +3352,7 @@ fn span_hull_and_points(grid: &[Vec<[f64; 4]>]) -> (bool, Vec<[f64; 3]>, Aabb3) 
     let mut pts = Vec::new();
     for row in grid {
         for &h in row {
-            if !(h[3] > 0.0 && h[3].is_finite()) {
+            if !h[3].is_finite() || h[3] <= 0.0 {
                 return (
                     false,
                     Vec::new(),
@@ -3196,13 +3368,16 @@ fn span_hull_and_points(grid: &[Vec<[f64; 4]>]) -> (bool, Vec<[f64; 3]>, Aabb3) 
                 );
             }
             pts.push(p);
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+            for ((lo_k, hi_k), &p_k) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+                *lo_k = lo_k.min(p_k);
+                *hi_k = hi_k.max(p_k);
             }
         }
     }
-    let scale = 1.0 + (0..3).fold(0.0_f64, |m, k| m.max(lo[k].abs()).max(hi[k].abs()));
+    let scale = 1.0
+        + lo.iter()
+            .chain(hi.iter())
+            .fold(0.0_f64, |m, &v| m.max(v.abs()));
     let pad = ROUNDING_PAD * scale;
     let aabb = (
         [
@@ -3299,7 +3474,7 @@ fn compute_span_normal_cone_fp(
     let one = iv_point(1.0);
     let du_iv = iv_point(u_range.1) - iv_point(u_range.0);
     let dv_iv = iv_point(v_range.1) - iv_point(v_range.0);
-    if !(du_iv.inf() > 0.0 && dv_iv.inf() > 0.0) {
+    if du_iv.inf().is_nan() || du_iv.inf() <= 0.0 || dv_iv.inf().is_nan() || dv_iv.inf() <= 0.0 {
         return None;
     }
     let (_, du, dv) = enclose_interval_jet1_on_grid(&igrid, zero, one, zero, one, du_iv, dv_iv)?;
@@ -3340,12 +3515,12 @@ fn build_bvh_recursive(
     v1: usize,
     nv_total: usize,
     nodes: &mut Vec<SpanBvhNode>,
-) -> usize {
+) -> Option<usize> {
     let du = u1 - u0;
     let dv = v1 - v0;
     if du == 1 && dv == 1 {
         let span_idx = u0 * nv_total + v0;
-        let span = &spans[span_idx];
+        let span = spans.get(span_idx)?;
         let idx = nodes.len();
         nodes.push(SpanBvhNode {
             aabb: span.aabb,
@@ -3355,21 +3530,21 @@ fn build_bvh_recursive(
             v_range: span.v_range,
             kind: SpanBvhKind::Leaf(span_idx),
         });
-        return idx;
+        return Some(idx);
     }
     let (left, right) = if du >= dv {
         let mid = u0 + du / 2;
-        let l = build_bvh_recursive(spans, u0, mid, v0, v1, nv_total, nodes);
-        let r = build_bvh_recursive(spans, mid, u1, v0, v1, nv_total, nodes);
+        let l = build_bvh_recursive(spans, u0, mid, v0, v1, nv_total, nodes)?;
+        let r = build_bvh_recursive(spans, mid, u1, v0, v1, nv_total, nodes)?;
         (l, r)
     } else {
         let mid = v0 + dv / 2;
-        let l = build_bvh_recursive(spans, u0, u1, v0, mid, nv_total, nodes);
-        let r = build_bvh_recursive(spans, u0, u1, mid, v1, nv_total, nodes);
+        let l = build_bvh_recursive(spans, u0, u1, v0, mid, nv_total, nodes)?;
+        let r = build_bvh_recursive(spans, u0, u1, mid, v1, nv_total, nodes)?;
         (l, r)
     };
-    let nl = &nodes[left];
-    let nr = &nodes[right];
+    let nl = nodes.get(left)?;
+    let nr = nodes.get(right)?;
     let all_weights_positive = nl.all_weights_positive && nr.all_weights_positive;
     let aabb = merge_aabb(&nl.aabb, &nr.aabb);
     let u_range = (
@@ -3397,8 +3572,12 @@ fn build_bvh_recursive(
         };
         avg_n.and_then(|n| {
             let pts = (u0..u1).flat_map(|iu| {
-                (v0..v1)
-                    .flat_map(move |iv| spans[iu * nv_total + iv].support_points.iter().copied())
+                (v0..v1).flat_map(move |iv| {
+                    spans
+                        .get(iu * nv_total + iv)
+                        .into_iter()
+                        .flat_map(|s| s.support_points.iter().copied())
+                })
             });
             slab_from_normal_and_points(n, pts)
         })
@@ -3414,7 +3593,7 @@ fn build_bvh_recursive(
         v_range,
         kind: SpanBvhKind::Internal { left, right },
     });
-    idx
+    Some(idx)
 }
 
 /// Maximum recursive homogeneous de Casteljau halving depth for thin-shell
@@ -3423,32 +3602,56 @@ const THIN_SHELL_SUBDIV_DEPTH: u8 = 4;
 
 fn split_half_1d(coeffs: &[[f64; 4]]) -> (Vec<[f64; 4]>, Vec<[f64; 4]>) {
     let n = coeffs.len();
+    if n == 0 {
+        return (Vec::new(), Vec::new());
+    }
     let mut work = coeffs.to_vec();
     let mut left = Vec::with_capacity(n);
     let mut right = vec![[0.0; 4]; n];
-    left.push(work[0]);
-    right[n - 1] = work[n - 1];
+    if let Some(&first) = work.first() {
+        left.push(first);
+    }
+    if let (Some(dst), Some(&last)) = (right.last_mut(), work.last()) {
+        *dst = last;
+    }
+    let cells = Cell::from_mut(work.as_mut_slice()).as_slice_of_cells();
     for level in 1..n {
-        for i in 0..n - level {
-            work[i] = lerp4(work[i], work[i + 1], 0.5, 0.5);
+        if let Some(sub) = cells.get(..=n - level) {
+            for pair in sub.windows(2) {
+                if let [c0, c1] = pair {
+                    c0.set(lerp4(c0.get(), c1.get(), 0.5, 0.5));
+                }
+            }
         }
-        left.push(work[0]);
-        right[n - 1 - level] = work[n - 1 - level];
+        if let Some(first) = cells.first() {
+            left.push(first.get());
+        }
+        if let (Some(dst), Some(src)) = (right.get_mut(n - 1 - level), cells.get(n - 1 - level)) {
+            *dst = src.get();
+        }
     }
     (left, right)
 }
 
 fn split_grid_u(grid: &[Vec<[f64; 4]>]) -> (Vec<Vec<[f64; 4]>>, Vec<Vec<[f64; 4]>>) {
     let cu = grid.len();
-    let cv = grid[0].len();
+    let cv = grid.first().map_or(0, Vec::len);
     let mut left = vec![vec![[0.0; 4]; cv]; cu];
     let mut right = vec![vec![[0.0; 4]; cv]; cu];
     for j in 0..cv {
-        let col: Vec<[f64; 4]> = (0..cu).map(|i| grid[i][j]).collect();
+        let col: Vec<[f64; 4]> = grid.iter().filter_map(|row| row.get(j).copied()).collect();
         let (l, r) = split_half_1d(&col);
-        for i in 0..cu {
-            left[i][j] = l[i];
-            right[i][j] = r[i];
+        for ((l_row, r_row), (&lv, &rv)) in left
+            .iter_mut()
+            .zip(right.iter_mut())
+            .zip(l.iter().zip(r.iter()))
+        {
+            if let Some(slot) = l_row.get_mut(j) {
+                *slot = lv;
+            }
+            if let Some(slot) = r_row.get_mut(j) {
+                *slot = rv;
+            }
         }
     }
     (left, right)
@@ -3467,7 +3670,7 @@ fn split_grid_v(grid: &[Vec<[f64; 4]>]) -> (Vec<Vec<[f64; 4]>>, Vec<Vec<[f64; 4]
 
 fn grid_split_axis_u(grid: &[Vec<[f64; 4]>]) -> bool {
     let cu = grid.len();
-    let cv = grid[0].len();
+    let cv = grid.first().map_or(0, Vec::len);
     if cu <= 2 && cv > 2 {
         return false;
     }
@@ -3478,10 +3681,16 @@ fn grid_split_axis_u(grid: &[Vec<[f64; 4]>]) -> bool {
     let d2 = |a: [f64; 3], b: [f64; 3]| {
         (a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)
     };
-    let u_span = d2(proj(grid[0][0]), proj(grid[cu - 1][0]))
-        .max(d2(proj(grid[0][cv - 1]), proj(grid[cu - 1][cv - 1])));
-    let v_span = d2(proj(grid[0][0]), proj(grid[0][cv - 1]))
-        .max(d2(proj(grid[cu - 1][0]), proj(grid[cu - 1][cv - 1])));
+    let (Some(&g00), Some(&g10), Some(&g01), Some(&g11)) = (
+        grid.first().and_then(|r| r.first()),
+        grid.get(cu - 1).and_then(|r| r.first()),
+        grid.first().and_then(|r| r.get(cv - 1)),
+        grid.get(cu - 1).and_then(|r| r.get(cv - 1)),
+    ) else {
+        return true;
+    };
+    let u_span = d2(proj(g00), proj(g10)).max(d2(proj(g01), proj(g11)));
+    let v_span = d2(proj(g00), proj(g01)).max(d2(proj(g10), proj(g11)));
     u_span >= v_span
 }
 
@@ -3556,8 +3765,8 @@ fn aabb_diag_sq(a: &Aabb3) -> f64 {
 #[inline]
 fn aabb_point_dist_sq(a: &Aabb3, p: [f64; 3]) -> f64 {
     let mut s = 0.0;
-    for k in 0..3 {
-        let d = (a.0[k] - p[k]).max(0.0).max(p[k] - a.1[k]);
+    for ((&lo_k, &hi_k), &p_k) in a.0.iter().zip(a.1.iter()).zip(p.iter()) {
+        let d = (lo_k - p_k).max(0.0).max(p_k - hi_k);
         s += d * d;
     }
     s
@@ -3578,9 +3787,11 @@ fn slab_separates_aabb(slab: FaceSlab, other: &Aabb3) -> bool {
     ];
     let center_d = c[0] * n[0] + c[1] * n[1] + c[2] * n[2];
     let radius = e[0] * n[0].abs() + e[1] * n[1].abs() + e[2] * n[2].abs();
-    let other_scale = (0..3).fold(0.0_f64, |m, k| {
-        m.max(other.0[k].abs()).max(other.1[k].abs())
-    });
+    let other_scale = other
+        .0
+        .iter()
+        .chain(other.1.iter())
+        .fold(0.0_f64, |m, &v| m.max(v.abs()));
     let tol = 1.0e-9 * (1.0 + slab.scale.max(other_scale));
     (center_d + radius) < slab.min_d - tol || (center_d - radius) > slab.max_d + tol
 }
@@ -3724,10 +3935,11 @@ fn nearest_on_span(
             } else {
                 (s_eta_v, s_etaeta)
             };
+            const MIN_EDGE_HESSIAN: f64 = 1.0e-15; // H-3: minimum Newton edge-projection Hessian
             let diff = s - point;
             let g = diff.dot(d1);
             let h = d1.dot(d1) + diff.dot(d2_v);
-            if !(h > 1.0e-15 && h.is_finite() && g.is_finite()) {
+            if !h.is_finite() || !g.is_finite() || h <= MIN_EDGE_HESSIAN {
                 break;
             }
             let next_t = (t - g / h).clamp(lo, hi);
@@ -4172,13 +4384,55 @@ mod tests {
                         let suu = cyl.uuder(u, v);
                         let suv = cyl.uvder(u, v);
                         let svv = cyl.vvder(u, v);
-                        for k in 0..3 {
-                            assert!(jet.value[k].contains([p.x, p.y, p.z][k]));
-                            assert!(jet.du[k].contains([su.x, su.y, su.z][k]));
-                            assert!(jet.dv[k].contains([sv.x, sv.y, sv.z][k]));
-                            assert!(jet.duu[k].contains([suu.x, suu.y, suu.z][k]));
-                            assert!(jet.duv[k].contains([suv.x, suv.y, suv.z][k]));
-                            assert!(jet.dvv[k].contains([svv.x, svv.y, svv.z][k]));
+                        for (k, ((val_iv, du_iv), dv_iv)) in jet
+                            .value
+                            .iter()
+                            .zip(jet.du.iter())
+                            .zip(jet.dv.iter())
+                            .enumerate()
+                        {
+                            let p_coord = [p.x, p.y, p.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            let su_coord = [su.x, su.y, su.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            let sv_coord = [sv.x, sv.y, sv.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            let duu_coord = [suu.x, suu.y, suu.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            let duv_coord = [suv.x, suv.y, suv.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            let dvv_coord = [svv.x, svv.y, svv.z]
+                                .get(k)
+                                .copied()
+                                .ok_or_else(|| "axis in bounds".to_string())?;
+                            assert!(val_iv.contains(p_coord));
+                            assert!(du_iv.contains(su_coord));
+                            assert!(dv_iv.contains(sv_coord));
+                            let duu_iv = jet
+                                .duu
+                                .get(k)
+                                .ok_or_else(|| "duu axis in bounds".to_string())?;
+                            let duv_iv = jet
+                                .duv
+                                .get(k)
+                                .ok_or_else(|| "duv axis in bounds".to_string())?;
+                            let dvv_iv = jet
+                                .dvv
+                                .get(k)
+                                .ok_or_else(|| "dvv axis in bounds".to_string())?;
+                            assert!(duu_iv.contains(duu_coord));
+                            assert!(duv_iv.contains(duv_coord));
+                            assert!(dvv_iv.contains(dvv_coord));
                         }
                     }
                 }
