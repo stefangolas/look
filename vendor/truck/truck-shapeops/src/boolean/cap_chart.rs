@@ -263,50 +263,61 @@ fn balanced_chart(
     let n_count = numerator_degree + 1;
     let mut numerator: Vec<[f64; 4]> = Vec::with_capacity(n_count);
     for index in 0..n_count {
+        let (e_pt, a_pt, tc_pt) = (e_up.get(index)?, a_up.get(index)?, t_times_c.get(index)?);
         let mut value = [0.0; 4];
-        for axis in 0..4 {
-            let t_b = (index as f64) / (numerator_degree as f64) * corner_b[axis];
-            value[axis] = e_up[index][axis] - a_up[index][axis] - t_times_c[index][axis] + t_b;
+        for (slot, ((&ev, &av), (&tcv, &cb))) in value.iter_mut().zip(
+            e_pt.iter()
+                .zip(a_pt.iter())
+                .zip(tc_pt.iter().zip(corner_b.iter())),
+        ) {
+            let t_b = (index as f64) / (numerator_degree as f64) * cb;
+            *slot = ev - av - tcv + t_b;
         }
         numerator.push(value);
     }
     let q_count = chart_degree;
+    if numerator.len() < q_count + 1 {
+        return None;
+    }
     let mut q: Vec<[f64; 4]> = Vec::with_capacity(q_count);
-    for k in 0..q_count {
+    for (k, num_pt) in numerator.iter().skip(1).take(q_count).enumerate() {
         let index = k + 1;
         let factor = binomial(numerator_degree, index) / binomial(chart_degree - 1, k);
         let mut value = [0.0; 4];
-        for axis in 0..4 {
-            value[axis] = numerator[index][axis] * factor;
+        for (slot, &nv) in value.iter_mut().zip(num_pt.iter()) {
+            *slot = nv * factor;
         }
         q.push(value);
     }
     // W = (1 - u) Q at degree D.
     let w_count = chart_degree + 1;
-    let mut w: Vec<[f64; 4]> = Vec::with_capacity(w_count);
-    for k in 0..w_count {
-        let mut value = [0.0; 4];
-        if k < q_count {
-            let factor = binomial(chart_degree - 1, k) / binomial(chart_degree, k);
-            for axis in 0..4 {
-                value[axis] = q[k][axis] * factor;
-            }
+    let mut w: Vec<[f64; 4]> = vec![[0.0; 4]; w_count];
+    for ((k, q_pt), w_slot) in q.iter().enumerate().zip(w.iter_mut()) {
+        let factor = binomial(chart_degree - 1, k) / binomial(chart_degree, k);
+        for (slot, &qv) in w_slot.iter_mut().zip(q_pt.iter()) {
+            *slot = qv * factor;
         }
-        w.push(value);
     }
 
     // Tensor-product control net of S(u, v), degree (D, D), `u` fastest.
     let count = chart_degree + 1;
+    if h_a.len() < count || h_c.len() < count || w.len() < count {
+        return None;
+    }
     let mut points = Vec::with_capacity(count.checked_mul(count)?);
     let mut weights = Vec::with_capacity(points.capacity());
-    for j in 0..count {
+    for (j, hc_j) in h_c.iter().take(count).enumerate() {
         let v_factor = (j as f64) / (chart_degree as f64);
-        for i in 0..count {
-            let u_factor = (i as f64) / (chart_degree as f64);
+        for ((ha_i, w_i), u_factor_idx) in h_a.iter().zip(w.iter()).zip(0..count) {
+            let u_factor = (u_factor_idx as f64) / (chart_degree as f64);
             let mut value = [0.0; 4];
-            for axis in 0..4 {
-                value[axis] = h_a[i][axis] + u_factor * h_c[j][axis] - u_factor * corner_b[axis]
-                    + w[i][axis] * v_factor;
+            for (slot, (((&av, &cv), &bv), &wv)) in value.iter_mut().zip(
+                ha_i.iter()
+                    .zip(hc_j.iter())
+                    .zip(corner_b.iter())
+                    .zip(w_i.iter()),
+            ) {
+                *slot = av + u_factor * cv - u_factor * bv + wv * v_factor;
             }
             let weight = value[3];
             if !weight.is_finite() || weight == 0.0 {
@@ -340,16 +351,19 @@ fn elevate_homogeneous(curve: &[[f64; 4]], target: usize) -> Option<Vec<[f64; 4]
     while current.len().saturating_sub(1) < target {
         let degree = current.len().checked_sub(1)?;
         let mut next: Vec<[f64; 4]> = Vec::with_capacity(degree + 2);
-        next.push(current[0]);
-        for i in 1..=degree {
-            let alpha = i as f64 / (degree + 1) as f64;
+        next.push(*current.first()?);
+        for (i, pair) in current.windows(2).enumerate() {
+            let [prev, curr] = *pair else {
+                continue;
+            };
+            let alpha = (i + 1) as f64 / (degree + 1) as f64;
             let mut value = [0.0; 4];
-            for (axis, slot) in value.iter_mut().enumerate() {
-                *slot = alpha * current[i - 1][axis] + (1.0 - alpha) * current[i][axis];
+            for ((slot, &p_axis), &c_axis) in value.iter_mut().zip(prev.iter()).zip(curr.iter()) {
+                *slot = alpha * p_axis + (1.0 - alpha) * c_axis;
             }
             next.push(value);
         }
-        next.push(current[degree]);
+        next.push(*current.last()?);
         current = next;
     }
     (current.len() == target + 1).then_some(current)
@@ -369,16 +383,18 @@ fn multiply_linear(curve: &[[f64; 4]], left: f64, right: f64) -> Option<Vec<[f64
     let mut out = Vec::with_capacity(degree + 2);
     for k in 0..=degree + 1 {
         let mut value = [0.0; 4];
-        if k <= degree {
+        if let Some(c_k) = curve.get(k) {
             let factor = binomial(degree, k) / binomial(degree + 1, k);
-            for axis in 0..4 {
-                value[axis] += left * curve[k][axis] * factor;
+            for (slot, &cv) in value.iter_mut().zip(c_k.iter()) {
+                *slot += left * cv * factor;
             }
         }
-        if k > 0 && k - 1 <= degree {
-            let factor = binomial(degree, k - 1) / binomial(degree + 1, k);
-            for axis in 0..4 {
-                value[axis] += right * curve[k - 1][axis] * factor;
+        if k > 0 {
+            if let Some(c_prev) = curve.get(k - 1) {
+                let factor = binomial(degree, k - 1) / binomial(degree + 1, k);
+                for (slot, &cv) in value.iter_mut().zip(c_prev.iter()) {
+                    *slot += right * cv * factor;
+                }
             }
         }
         out.push(value);

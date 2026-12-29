@@ -33,6 +33,28 @@ pub(super) type FaceKey = (usize, u32);
 /// One authored edge of one leaf: `(leaf, vertex_lo, vertex_hi)`.
 pub(super) type EdgeKey = (usize, usize, usize);
 
+/// Provenance metadata recorded alongside a [`Realization`].
+#[derive(Clone, Copy, Debug)]
+pub(super) struct RealizationMeta {
+    pub(super) source: RealizationSource,
+    pub(super) support: Option<EdgeKey>,
+    pub(super) incidence_established: bool,
+}
+
+impl RealizationMeta {
+    pub(super) const fn new(
+        source: RealizationSource,
+        support: Option<EdgeKey>,
+        incidence_established: bool,
+    ) -> Self {
+        Self {
+            source,
+            support,
+            incidence_established,
+        }
+    }
+}
+
 /// The producer that placed a realization. Kept distinct so a later consumer
 /// can ask *how* a placement became accepted, not only where it sits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -190,9 +212,7 @@ impl Realizations {
         canonical: [f64; 3],
         surface: Option<&S>,
         trim: Option<&[[f64; 2]]>,
-        source: RealizationSource,
-        support: Option<EdgeKey>,
-        incidence_established: bool,
+        meta: RealizationMeta,
     ) -> Option<Realization> {
         if !uv.iter().all(|value| value.is_finite())
             || !canonical.iter().all(|value| value.is_finite())
@@ -206,16 +226,14 @@ impl Realizations {
                     self.rejected += 1;
                     return None;
                 };
+                const UV_BORDER_TOL: f64 = 1.0e-9; // H-3
                 let inside = trim.is_none_or(|polygon| {
                     polygon.len() < 3
                         || in_trim_polygon(uv, polygon)
-                        || (0..polygon.len()).any(|index| {
-                            point_segment_gap_uv(
-                                uv,
-                                polygon[index],
-                                polygon[(index + 1) % polygon.len()],
-                            ) <= 1.0e-9
-                        })
+                        || polygon
+                            .iter()
+                            .zip(polygon.iter().cycle().skip(1))
+                            .any(|(&a, &b)| point_segment_gap_uv(uv, a, b) <= UV_BORDER_TOL)
                 });
                 let validity = if inside {
                     RealizationValidity::Verified
@@ -231,9 +249,9 @@ impl Realizations {
             image,
             residual,
             grade: P2Grade::FloatDecided,
-            source,
-            support,
-            incidence_established,
+            source: meta.source,
+            support: meta.support,
+            incidence_established: meta.incidence_established,
             revision: 0,
             validity,
         })
@@ -252,6 +270,7 @@ pub(super) fn solve_triple_point<S: truck_geometry::prelude::ParametricSurface3D
     surfaces: [&S; 3],
     start: [[f64; 2]; 3],
 ) -> Option<([[f64; 2]; 3], [f64; 3])> {
+    let [s0, s1, s2] = surfaces;
     let mut x = [
         start[0][0],
         start[0][1],
@@ -263,9 +282,9 @@ pub(super) fn solve_triple_point<S: truck_geometry::prelude::ParametricSurface3D
     if !x.iter().all(|value| value.is_finite()) {
         return None;
     }
-    let point = |index: usize, x: &[f64; 6]| surfaces[index].subs(x[2 * index], x[2 * index + 1]);
     for _ in 0..30 {
-        let (p0, p1, p2) = (point(0, &x), point(1, &x), point(2, &x));
+        let [u0, v0, u1, v1, u2, v2] = x;
+        let (p0, p1, p2) = (s0.subs(u0, v0), s1.subs(u1, v1), s2.subs(u2, v2));
         let scale = 1.0f64.max(p0.x.abs()).max(p0.y.abs()).max(p0.z.abs());
         let r = [
             p0.x - p1.x,
@@ -285,31 +304,21 @@ pub(super) fn solve_triple_point<S: truck_geometry::prelude::ParametricSurface3D
                 (p0.y + p1.y + p2.y) / 3.0,
                 (p0.z + p1.z + p2.z) / 3.0,
             ];
-            return Some(([[x[0], x[1]], [x[2], x[3]], [x[4], x[5]]], mean));
+            return Some(([[u0, v0], [u1, v1], [u2, v2]], mean));
         }
-        let d = |index: usize, x: &[f64; 6]| {
-            (
-                surfaces[index].uder(x[2 * index], x[2 * index + 1]),
-                surfaces[index].vder(x[2 * index], x[2 * index + 1]),
-            )
-        };
-        let ((a_u, a_v), (b_u, b_v), (c_u, c_v)) = (d(0, &x), d(1, &x), d(2, &x));
+        let (a_u, a_v) = (s0.uder(u0, v0), s0.vder(u0, v0));
+        let (b_u, b_v) = (s1.uder(u1, v1), s1.vder(u1, v1));
+        let (c_u, c_v) = (s2.uder(u2, v2), s2.vder(u2, v2));
         // Rows 0..3: S0 - S1; rows 3..6: S0 - S2. Columns: u0 v0 u1 v1 u2 v2.
-        let mut m = [[0.0f64; 7]; 6];
-        for axis in 0..3 {
-            m[axis] = [
-                a_u[axis], a_v[axis], -b_u[axis], -b_v[axis], 0.0, 0.0, -r[axis],
-            ];
-            m[axis + 3] = [
-                a_u[axis],
-                a_v[axis],
-                0.0,
-                0.0,
-                -c_u[axis],
-                -c_v[axis],
-                -r[axis + 3],
-            ];
-        }
+        let [r0, r1, r2, r3, r4, r5] = r;
+        let m = [
+            [a_u.x, a_v.x, -b_u.x, -b_v.x, 0.0, 0.0, -r0],
+            [a_u.y, a_v.y, -b_u.y, -b_v.y, 0.0, 0.0, -r1],
+            [a_u.z, a_v.z, -b_u.z, -b_v.z, 0.0, 0.0, -r2],
+            [a_u.x, a_v.x, 0.0, 0.0, -c_u.x, -c_v.x, -r3],
+            [a_u.y, a_v.y, 0.0, 0.0, -c_u.y, -c_v.y, -r4],
+            [a_u.z, a_v.z, 0.0, 0.0, -c_u.z, -c_v.z, -r5],
+        ];
         let step = gauss_solve6(m)?;
         for (value, delta) in x.iter_mut().zip(step) {
             *value += delta;
@@ -328,30 +337,51 @@ fn gauss_solve6(mut m: [[f64; 7]; 6]) -> Option<[f64; 6]> {
         .iter()
         .flat_map(|row| row[..6].iter())
         .fold(0.0f64, |best, value| best.max(value.abs()));
-    if !(scale > 0.0) {
+    if scale.is_nan() || scale <= 0.0 {
         return None;
     }
     for column in 0..6 {
-        let pivot =
-            (column..6).max_by(|&a, &b| m[a][column].abs().total_cmp(&m[b][column].abs()))?;
-        if m[pivot][column].abs() <= 1.0e-12 * scale {
+        let (rel_pivot, _) = m
+            .get(column..)?
+            .iter()
+            .enumerate()
+            .max_by(|(_, a), (_, b)| {
+                a.get(column)
+                    .map_or(0.0, |v| v.abs())
+                    .total_cmp(&b.get(column).map_or(0.0, |v| v.abs()))
+            })?;
+        let pivot = column + rel_pivot;
+        const PIVOT_SCALE_TOL: f64 = 1.0e-12; // H-3
+        if m.get(pivot).and_then(|row| row.get(column))?.abs() <= PIVOT_SCALE_TOL * scale {
             return None;
         }
         m.swap(column, pivot);
-        for row in column + 1..6 {
-            let factor = m[row][column] / m[column][column];
-            for k in column..7 {
-                m[row][k] -= factor * m[column][k];
+        let (head, rest) = m.split_at_mut(column + 1);
+        let pivot_row = head.last()?;
+        let diag = *pivot_row.get(column)?;
+        for row in rest {
+            let factor = *row.get(column)? / diag;
+            for (slot, &pv) in row
+                .get_mut(column..)?
+                .iter_mut()
+                .zip(pivot_row.get(column..)?.iter())
+            {
+                *slot -= factor * pv;
             }
         }
     }
     let mut x = [0.0f64; 6];
-    for row in (0..6).rev() {
-        let mut value = m[row][6];
-        for k in row + 1..6 {
-            value -= m[row][k] * x[k];
+    for row_idx in (0..6).rev() {
+        let row = m.get(row_idx)?;
+        let mut value = row[6];
+        for (&coeff, &xk) in row
+            .get(row_idx + 1..6)?
+            .iter()
+            .zip(x.get(row_idx + 1..)?.iter())
+        {
+            value -= coeff * xk;
         }
-        x[row] = value / m[row][row];
+        *x.get_mut(row_idx)? = value / *row.get(row_idx)?;
     }
     x.iter().all(|value| value.is_finite()).then_some(x)
 }
@@ -749,9 +779,7 @@ mod tests {
                 canonical,
                 Some(&surface_21_7),
                 Some(&trim(face_21_7)),
-                RealizationSource::TraceMarched,
-                Some((23, 59, 61)),
-                false,
+                RealizationMeta::new(RealizationSource::TraceMarched, Some((23, 59, 61)), false),
             )
             .must("the observed placement evaluates");
         assert_eq!(record.grade, P2Grade::FloatDecided);
@@ -785,9 +813,7 @@ mod tests {
                 canonical,
                 Some(&surface_21_7),
                 None,
-                RealizationSource::TraceMarched,
-                None,
-                false,
+                RealizationMeta::new(RealizationSource::TraceMarched, None, false),
             )
             .is_none());
         assert_eq!(records.rejected(), 1);
