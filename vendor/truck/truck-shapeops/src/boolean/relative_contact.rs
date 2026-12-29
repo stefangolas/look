@@ -335,14 +335,11 @@ impl CommonGraphChart {
         let q00 = eff(j2.duu);
         let q01 = eff(j2.duv);
         let q11 = eff(j2.dvv);
+        let [bu, bv] = b;
         let mut hess = [[0.0_f64; 2]; 2];
-        for row in 0..2 {
-            for col in 0..2 {
-                let u_a = b[0][row];
-                let v_a = b[1][row];
-                let u_b = b[0][col];
-                let v_b = b[1][col];
-                hess[row][col] = q00 * u_a * u_b + q01 * (u_a * v_b + v_a * u_b) + q11 * v_a * v_b;
+        for (hess_row, (&u_a, &v_a)) in hess.iter_mut().zip(bu.iter().zip(bv.iter())) {
+            for (slot, (&u_b, &v_b)) in hess_row.iter_mut().zip(bu.iter().zip(bv.iter())) {
+                *slot = q00 * u_a * u_b + q01 * (u_a * v_b + v_a * u_b) + q11 * v_a * v_b;
             }
         }
         let h_xy = 0.5 * (hess[0][1] + hess[1][0]);
@@ -522,13 +519,13 @@ pub fn classify_morse_a1(
         graph_xy: [0.0; 2],
         seed_q: [0.0; 4],
     }; 4];
-    for (idx, d) in raw_dirs.iter().enumerate() {
+    for (slot, d) in exits.iter_mut().zip(raw_dirs.iter()) {
         let len = d[0].hypot(d[1]).max(1.0e-15);
         let u2 = [d[0] / len, d[1] / len];
         let dir3 = add(scale(chart.e_x, u2[0]), scale(chart.e_y, u2[1]));
         let exit_xy = [xy[0] + exit_step * u2[0], xy[1] + exit_step * u2[1]];
         let exit_jet = chart.eval_gap_jet2(dag, s0, s1, exit_xy, q)?;
-        exits[idx] = SaddleExitSeed {
+        *slot = SaddleExitSeed {
             direction_3d: dir3,
             graph_xy: exit_xy,
             seed_q: exit_jet.q,
@@ -696,30 +693,25 @@ mod tests {
 
     trait TestExpect<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
 
     impl<T> TestExpect<T> for Option<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
 
     impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
     #[test]
-    fn morse_a1_isolated_sphere_plane_touch_and_honest_unresolved_without_witness() {
+    fn morse_a1_isolated_sphere_plane_touch_and_honest_unresolved_without_witness(
+    ) -> Result<(), String> {
         let mut dag = SurfaceDag::new();
         // Plane z = 0 tangent to Sphere center=(0,0,5), R=5 at (0,0,0).
         let pl = dag.add_analytic(AnalyticSurface::Plane {
@@ -752,7 +744,7 @@ mod tests {
             },
             0.05,
         )
-        .must("oracle run");
+        .must("oracle run")?;
         assert!(matches!(
             uncert,
             RelativeContactOutcome::UnresolvedContact { .. }
@@ -770,7 +762,7 @@ mod tests {
             },
             0.05,
         )
-        .must("touch");
+        .must("touch")?;
         match touch {
             RelativeContactOutcome::MorseTouch {
                 point,
@@ -782,12 +774,13 @@ mod tests {
                 assert!(norm(point) < 1.0e-11);
                 assert!(residual < 1.0e-12);
             }
-            other => panic!("expected MorseTouch, got {other:?}"),
+            other => return Err(format!("expected MorseTouch, got {other:?}")),
         }
+        Ok(())
     }
 
     #[test]
-    fn morse_a1_saddle_produces_four_asymptotic_exit_branches() {
+    fn morse_a1_saddle_produces_four_asymptotic_exit_branches() -> Result<(), String> {
         let mut dag = SurfaceDag::new();
         // Plane z = 0 intersecting a torus at its inner saddle point (R=10, r=3 -> inner equator at x=7, z=0)
         // Wait: torus z = 0 at (7, 0, 0) has normal (-1, 0, 0)! Use plane x = 7 (normal +x).
@@ -820,7 +813,7 @@ mod tests {
             },
             0.2,
         )
-        .must("saddle");
+        .must("saddle")?;
         match res {
             RelativeContactOutcome::MorseSaddle {
                 point,
@@ -836,18 +829,19 @@ mod tests {
                 for exit in &exits {
                     let p_tor = dag
                         .eval_jet1(tor, [exit.seed_q[2], exit.seed_q[3]])
-                        .must("tor exit")
+                        .must("tor exit")?
                         .p;
                     // On asymptotic curve at distance 0.2, |x - 7| is O(step^3) < 5e-3!
                     assert!((p_tor[0] - 7.0).abs() < 5.0e-3, "exit x={}", p_tor[0]);
                 }
             }
-            other => panic!("expected MorseSaddle, got {other:?}"),
+            other => return Err(format!("expected MorseSaddle, got {other:?}")),
         }
+        Ok(())
     }
 
     #[test]
-    fn rolling_tangency_plane_on_cylinder_ruling_traces_regular_ridge() {
+    fn rolling_tangency_plane_on_cylinder_ruling_traces_regular_ridge() -> Result<(), String> {
         let mut dag = SurfaceDag::new();
         // Plane x = 4 tangent along the ruling (4, 0, z) of Cylinder R = 4 along Z.
         let pl = dag.add_analytic(AnalyticSurface::Plane {
@@ -880,7 +874,7 @@ mod tests {
             2.0,
             9,
         )
-        .must("ridge uncert");
+        .must("ridge uncert")?;
         assert!(matches!(
             uncert,
             RelativeContactOutcome::UnresolvedContact { .. }
@@ -899,7 +893,7 @@ mod tests {
             2.0,
             9,
         )
-        .must("ridge");
+        .must("ridge")?;
         match ridge {
             RelativeContactOutcome::RollingRidge {
                 stations,
@@ -915,7 +909,8 @@ mod tests {
                     assert!(st.point[1].abs() < 1.0e-11);
                 }
             }
-            other => panic!("expected RollingRidge, got {other:?}"),
+            other => return Err(format!("expected RollingRidge, got {other:?}")),
         }
+        Ok(())
     }
 }
