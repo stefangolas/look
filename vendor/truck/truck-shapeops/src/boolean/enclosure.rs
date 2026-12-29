@@ -20,6 +20,7 @@
 //! remaining box is farther than `exact`, `Unresolved` when the box budget
 //! runs out between the two. Newton convergence is never a certificate here.
 
+use super::geomap::dist3;
 use truck_base::cgmath64::Vector4;
 use truck_geometry::prelude::{BSplineCurve, NurbsSurface, ParametricSurface};
 
@@ -67,7 +68,8 @@ pub(super) struct BezierGrid {
 pub(super) fn decompose_bezier_grid(surface: &NurbsSurface<Vector4>) -> Option<BezierGrid> {
     let bsp = surface.non_rationalized();
     let ctrl = bsp.control_points();
-    if ctrl.is_empty() || ctrl[0].is_empty() {
+    let first_row = ctrl.first()?;
+    if first_row.is_empty() {
         return None;
     }
     let (u_knots, _) = bsp.uknot_vec().to_single_multi();
@@ -77,11 +79,14 @@ pub(super) fn decompose_bezier_grid(surface: &NurbsSurface<Vector4>) -> Option<B
     if nu == 0 || nv == 0 {
         return None;
     }
-    let (rows, cols) = (ctrl.len(), ctrl[0].len());
+    let cols = first_row.len();
     // rows of the u-direction: for each v index, the curve over i
     let mut along_u: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(cols);
     for j in 0..cols {
-        let points: Vec<Vector4> = (0..rows).map(|i| ctrl[i][j]).collect();
+        let points: Vec<Vector4> = ctrl
+            .iter()
+            .map(|row| row.get(j).copied())
+            .collect::<Option<Vec<_>>>()?;
         let curve = BSplineCurve::try_new(bsp.uknot_vec().clone(), points).ok()?;
         let pieces = curve.bezier_decomposition();
         if pieces.len() != nu {
@@ -90,12 +95,16 @@ pub(super) fn decompose_bezier_grid(surface: &NurbsSurface<Vector4>) -> Option<B
         along_u.push(pieces);
     }
     let mut patches = Vec::with_capacity(nu * nv);
-    for iu in 0..nu {
-        let degree_u = along_u[0][iu].control_points().len();
+    for (iu, u_span) in u_knots.windows(2).enumerate() {
+        let [u0, u1] = *u_span else {
+            return None;
+        };
+        let degree_u = along_u.first()?.get(iu)?.control_points().len();
         let mut columns: Vec<Vec<BSplineCurve<Vector4>>> = Vec::with_capacity(degree_u);
         for a in 0..degree_u {
-            let points: Vec<Vector4> = (0..cols)
-                .map(|j| along_u[j][iu].control_points().get(a).copied())
+            let points: Vec<Vector4> = along_u
+                .iter()
+                .map(|col_pieces| col_pieces.get(iu)?.control_points().get(a).copied())
                 .collect::<Option<Vec<_>>>()?;
             let curve = BSplineCurve::try_new(bsp.vknot_vec().clone(), points).ok()?;
             let pieces = curve.bezier_decomposition();
@@ -104,14 +113,17 @@ pub(super) fn decompose_bezier_grid(surface: &NurbsSurface<Vector4>) -> Option<B
             }
             columns.push(pieces);
         }
-        for iv in 0..nv {
+        for (iv, v_span) in v_knots.windows(2).enumerate() {
+            let [v0, v1] = *v_span else {
+                return None;
+            };
             let grid: Vec<Vec<[f64; 4]>> = columns
                 .iter()
-                .map(|column| column[iv].control_points().iter().map(h).collect())
-                .collect();
+                .map(|column| Some(column.get(iv)?.control_points().iter().map(h).collect()))
+                .collect::<Option<Vec<_>>>()?;
             patches.push(BezierPatchData {
-                u: (u_knots[iu], u_knots[iu + 1]),
-                v: (v_knots[iv], v_knots[iv + 1]),
+                u: (u0, u1),
+                v: (v0, v1),
                 grid,
             });
         }
@@ -212,8 +224,9 @@ fn restrict(coeffs: &mut [[f64; 4]], t0: f64, t1: f64) {
     }
     let (t0, t1) = (t0.clamp(0.0, 1.0), t1.clamp(0.0, 1.0));
     if t1 <= 0.0 {
-        let first = coeffs[0];
-        coeffs.iter_mut().for_each(|c| *c = first);
+        if let Some(&first) = coeffs.first() {
+            coeffs.fill(first);
+        }
         return;
     }
     if t1 < 1.0 {
@@ -240,9 +253,14 @@ fn split_keep_left(coeffs: &mut [[f64; 4]], t: f64) {
     let mut work = coeffs.to_vec();
     for level in 1..n {
         for i in (level..n).rev() {
-            work[i] = lerp(work[i - 1], work[i], t);
+            let prev = work.get(i - 1).copied();
+            if let (Some(prev), Some(curr)) = (prev, work.get_mut(i)) {
+                *curr = lerp(prev, *curr, t);
+            }
         }
-        coeffs[level] = work[level];
+        if let (Some(dst), Some(&val)) = (coeffs.get_mut(level), work.get(level)) {
+            *dst = val;
+        }
     }
 }
 
@@ -251,15 +269,18 @@ fn split_keep_right(coeffs: &mut [[f64; 4]], t: f64) {
     let n = coeffs.len();
     for level in 1..n {
         for i in 0..n - level {
-            coeffs[i] = lerp(coeffs[i], coeffs[i + 1], t);
+            let next = coeffs.get(i + 1).copied();
+            if let (Some(curr), Some(next)) = (coeffs.get_mut(i), next) {
+                *curr = lerp(*curr, next, t);
+            }
         }
     }
 }
 
 fn box_point_gap(b: &Aabb, p: [f64; 3]) -> f64 {
     let mut s = 0.0;
-    for k in 0..3 {
-        let d = (b.0[k] - p[k]).max(0.0).max(p[k] - b.1[k]);
+    for ((&lo, &hi), &pk) in b.0.iter().zip(b.1.iter()).zip(p.iter()) {
+        let d = (lo - pk).max(0.0).max(pk - hi);
         s += d * d;
     }
     s.sqrt()
@@ -267,15 +288,11 @@ fn box_point_gap(b: &Aabb, p: [f64; 3]) -> f64 {
 
 fn box_box_gap(a: &Aabb, b: &Aabb) -> f64 {
     let mut s = 0.0;
-    for k in 0..3 {
-        let d = (a.0[k] - b.1[k]).max(0.0).max(b.0[k] - a.1[k]);
+    for (((&alo, &ahi), &blo), &bhi) in a.0.iter().zip(a.1.iter()).zip(b.0.iter()).zip(b.1.iter()) {
+        let d = (alo - bhi).max(0.0).max(blo - ahi);
         s += d * d;
     }
     s.sqrt()
-}
-
-fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
-    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
 }
 
 /// A straight uv segment of one face (an authored edge's side), with its
@@ -318,12 +335,17 @@ pub(super) fn point_on_curve(curve: &SideCurve<'_>, p: [f64; 3], exact: f64) -> 
         None => {
             return Decision::Unresolved {
                 lower: 0.0,
-                upper: dist(curve.eval(0.5), p),
+                upper: dist3(curve.eval(0.5), p),
             }
         }
     }
     let mut examined = 0usize;
-    while let Some(index) = (0..open.len()).min_by(|&i, &j| open[i].0.total_cmp(&open[j].0)) {
+    while let Some(index) = open
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))
+        .map(|(i, _)| i)
+    {
         let (lower, t0, t1) = open.swap_remove(index);
         if lower > exact {
             // every remaining box is at least this far (popped in order)
@@ -334,7 +356,7 @@ pub(super) fn point_on_curve(curve: &SideCurve<'_>, p: [f64; 3], exact: f64) -> 
             };
         }
         let tm = 0.5 * (t0 + t1);
-        upper = upper.min(dist(curve.eval(tm), p));
+        upper = upper.min(dist3(curve.eval(tm), p));
         if upper <= exact {
             return Decision::On { gap: upper };
         }
@@ -380,7 +402,7 @@ pub(super) fn curves_meet(
         return (
             Decision::Unresolved {
                 lower: 0.0,
-                upper: dist(a.eval(0.5), b.eval(0.5)),
+                upper: dist3(a.eval(0.5), b.eval(0.5)),
             },
             at,
         );
@@ -389,7 +411,12 @@ pub(super) fn curves_meet(
     let mut open: Vec<(f64, f64, f64, f64, f64)> =
         vec![(box_box_gap(&ba, &bb), 0.0, 1.0, 0.0, 1.0)];
     let mut examined = 0usize;
-    while let Some(index) = (0..open.len()).min_by(|&i, &j| open[i].0.total_cmp(&open[j].0)) {
+    while let Some(index) = open
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))
+        .map(|(i, _)| i)
+    {
         let (lower, s0, s1, t0, t1) = open.swap_remove(index);
         if lower > exact {
             return if upper <= exact {
@@ -400,7 +427,7 @@ pub(super) fn curves_meet(
         }
         let (sm, tm) = (0.5 * (s0 + s1), 0.5 * (t0 + t1));
         let (pa, pb) = (a.eval(sm), b.eval(tm));
-        let gap = dist(pa, pb);
+        let gap = dist3(pa, pb);
         if gap < upper {
             upper = gap;
             at = mid(pa, pb);
@@ -464,7 +491,12 @@ pub(super) fn point_on_surface(
         domain.1 .1,
     )];
     let mut examined = 0usize;
-    while let Some(index) = (0..open.len()).min_by(|&i, &j| open[i].0.total_cmp(&open[j].0)) {
+    while let Some(index) = open
+        .iter()
+        .enumerate()
+        .min_by(|(_, a), (_, b)| a.0.total_cmp(&b.0))
+        .map(|(i, _)| i)
+    {
         let (lower, u0, u1, v0, v1) = open.swap_remove(index);
         if lower > exact {
             return if upper <= exact {
@@ -474,7 +506,7 @@ pub(super) fn point_on_surface(
             };
         }
         let (um, vm) = (0.5 * (u0 + u1), 0.5 * (v0 + v1));
-        let gap = dist(eval(um, vm), p);
+        let gap = dist3(eval(um, vm), p);
         if gap < upper {
             upper = gap;
             at = [um, vm];
@@ -512,27 +544,6 @@ pub(super) fn point_on_surface(
 
 #[cfg(test)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use super::*;
     use truck_geometry::prelude::{BSplineSurface, KnotVec};
 
@@ -581,11 +592,15 @@ mod tests {
     }
 
     #[test]
-    fn enclosure_contains_sampled_points_and_shrinks() {
+    fn enclosure_contains_sampled_points_and_shrinks() -> Result<(), String> {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).must("decomposes");
-        let whole = e.enclose((0.0, 1.0), (0.0, 1.0)).must("encloses");
-        let small = e.enclose((0.4, 0.45), (0.2, 0.25)).must("encloses");
+        let e = FaceEncloser::new(&s).ok_or_else(|| "decomposes".to_string())?;
+        let whole = e
+            .enclose((0.0, 1.0), (0.0, 1.0))
+            .ok_or_else(|| "encloses".to_string())?;
+        let small = e
+            .enclose((0.4, 0.45), (0.2, 0.25))
+            .ok_or_else(|| "encloses".to_string())?;
         for i in 0..=20 {
             for j in 0..=20 {
                 let (u, v) = (i as f64 / 20.0, j as f64 / 20.0);
@@ -598,17 +613,23 @@ mod tests {
             let p = s.subs(u, v);
             assert_eq!(box_point_gap(&small, [p.x, p.y, p.z]), 0.0);
         }
-        let width = |b: &Aabb| (0..3).map(|k| b.1[k] - b.0[k]).fold(0.0f64, f64::max);
+        let width = |b: &Aabb| {
+            b.1.iter()
+                .zip(b.0.iter())
+                .map(|(&hi, &lo)| hi - lo)
+                .fold(0.0f64, f64::max)
+        };
         assert!(
             width(&small) < 0.2 * width(&whole),
             "the sub-box encloses tighter"
         );
+        Ok(())
     }
 
     #[test]
-    fn point_on_curve_returns_all_three_outcomes() {
+    fn point_on_curve_returns_all_three_outcomes() -> Result<(), String> {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).must("decomposes");
+        let e = FaceEncloser::new(&s).ok_or_else(|| "decomposes".to_string())?;
         // the arc at z = 0 (v = 0 side)
         let side = SideCurve {
             encloser: &e,
@@ -629,12 +650,13 @@ mod tests {
         // is allowed, but it must never answer On.
         let close = [on.x * (r + 2.0e-9) / r, on.y * (r + 2.0e-9) / r, 0.0];
         assert!(!point_on_curve(&side, close, 1.0e-9).is_on_());
+        Ok(())
     }
 
     #[test]
-    fn curves_meet_separates_a_near_miss_from_a_crossing() {
+    fn curves_meet_separates_a_near_miss_from_a_crossing() -> Result<(), String> {
         let s = flat();
-        let e = FaceEncloser::new(&s).must("decomposes");
+        let e = FaceEncloser::new(&s).ok_or_else(|| "decomposes".to_string())?;
         // diagonal across the flat patch
         let diag = SideCurve {
             encloser: &e,
@@ -666,12 +688,13 @@ mod tests {
             curves_meet(&bottom, &near, 1.0e-9).0,
             Decision::Off { .. }
         ));
+        Ok(())
     }
 
     #[test]
-    fn point_on_surface_decides_on_and_off() {
+    fn point_on_surface_decides_on_and_off() -> Result<(), String> {
         let s = quarter_cylinder();
-        let e = FaceEncloser::new(&s).must("decomposes");
+        let e = FaceEncloser::new(&s).ok_or_else(|| "decomposes".to_string())?;
         let q = s.subs(0.7, 0.4);
         let (d, uv) = point_on_surface(&e, &s, ((0.0, 1.0), (0.0, 1.0)), [q.x, q.y, q.z], 1.0e-9);
         assert!(d.is_on_(), "{d:?}");
@@ -680,10 +703,11 @@ mod tests {
         let out = [q.x * (r + 1.0e-4) / r, q.y * (r + 1.0e-4) / r, q.z];
         let (d, _) = point_on_surface(&e, &s, ((0.0, 1.0), (0.0, 1.0)), out, 1.0e-9);
         assert!(matches!(d, Decision::Off { .. }), "{d:?}");
+        Ok(())
     }
 
     #[test]
-    fn restrict_reproduces_the_sub_curve() {
+    fn restrict_reproduces_the_sub_curve() -> Result<(), String> {
         // a quadratic Bezier, restricted to [0.25, 0.75], evaluated at its
         // ends, equals the original at 0.25 and 0.75
         let mut c = vec![
@@ -691,20 +715,21 @@ mod tests {
             [1.0, 2.0, 0.0, 1.0],
             [2.0, 0.0, 0.0, 1.0],
         ];
-        let eval = |c: &[[f64; 4]], t: f64| {
+        let eval = |c: &[[f64; 4]], t: f64| -> Result<[f64; 4], String> {
             let mut w = c.to_vec();
-            for level in 1..w.len() {
-                for i in 0..w.len() - level {
-                    w[i] = lerp(w[i], w[i + 1], t);
-                }
-            }
-            w[0]
+            split_keep_right(&mut w, t);
+            w.first().copied().ok_or_else(|| "empty curve".to_string())
         };
-        let (a, b) = (eval(&c, 0.25), eval(&c, 0.75));
+        let (a, b) = (eval(&c, 0.25)?, eval(&c, 0.75)?);
         restrict(&mut c, 0.25, 0.75);
-        for k in 0..4 {
-            assert!((c[0][k] - a[k]).abs() < 1.0e-14);
-            assert!((c[2][k] - b[k]).abs() < 1.0e-14);
+        const TOL: f64 = 1.0e-14; // H-3: de Casteljau restriction tolerance
+        let [c0, _, c2] = c.as_slice() else {
+            return Err(format!("expected 3 control points, got {}", c.len()));
+        };
+        for ((&ak, &bk), (&c0k, &c2k)) in a.iter().zip(b.iter()).zip(c0.iter().zip(c2.iter())) {
+            assert!((c0k - ak).abs() < TOL);
+            assert!((c2k - bk).abs() < TOL);
         }
+        Ok(())
     }
 }
