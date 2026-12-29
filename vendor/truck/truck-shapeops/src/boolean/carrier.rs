@@ -234,29 +234,29 @@ impl Group {
     /// The chart coordinates of a model point: (axial distance along the
     /// axis from the foot, arc length from the seam, in [0, 2 pi r)).
     pub(super) fn chart(&self, p: P) -> [f64; 2] {
-        let Carrier::Cylinder { axis, foot, radius } = self.carrier.clone() else {
+        let Carrier::Cylinder { axis, foot, radius } = &self.carrier else {
             return [f64::NAN; 2]; // groups are cylinders only
         };
-        let d = sub(p, foot);
-        let s = dot(d, axis);
-        let radial = sub(d, scale(axis, s));
-        let angle = angle_about(axis, self.reference, radial);
+        let d = sub(p, *foot);
+        let s = dot(d, *axis);
+        let radial = sub(d, scale(*axis, s));
+        let angle = angle_about(*axis, self.reference, radial);
         let from_seam = (angle - self.seam).rem_euclid(std::f64::consts::TAU);
-        [s, from_seam * radius]
+        [s, from_seam * *radius]
     }
 
     /// The model point of chart coordinates (the inverse of [`Group::chart`]).
     pub(super) fn lift(&self, c: [f64; 2]) -> P {
-        let Carrier::Cylinder { axis, foot, radius } = self.carrier.clone() else {
+        let Carrier::Cylinder { axis, foot, radius } = &self.carrier else {
             return [f64::NAN; 3]; // groups are cylinders only
         };
-        let angle = self.seam + c[1] / radius;
-        let other = cross(axis, self.reference);
+        let angle = self.seam + c[1] / *radius;
+        let other = cross(*axis, self.reference);
         let radial = add(
-            scale(self.reference, radius * angle.cos()),
-            scale(other, radius * angle.sin()),
+            scale(self.reference, *radius * angle.cos()),
+            scale(other, *radius * angle.sin()),
         );
-        add(add(foot, scale(axis, c[0])), radial)
+        add(add(*foot, scale(*axis, c[0])), radial)
     }
 }
 
@@ -279,9 +279,10 @@ struct Span {
 
 #[cfg(test)]
 fn face_span(leaf: &LeafSolid, face: u32, carrier: &Carrier, reference: P) -> Option<Span> {
-    let Carrier::Cylinder { axis, foot, .. } = carrier.clone() else {
+    let Carrier::Cylinder { axis, foot, .. } = carrier else {
         return None;
     };
+    let (axis, foot) = (*axis, *foot);
     let net = leaf.boundary().faces().get(face as usize)?.net()?;
     let surface = super::float_cover::net_surface(net).ok()?;
     let (u0, u1) = (*net.knots_u().first()?, *net.knots_u().last()?);
@@ -383,44 +384,66 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
         };
         let spans: Vec<Option<Span>> = faces
             .iter()
-            .map(|f| face_span(&leaves[f.0], f.1, &carrier, reference))
+            .map(|f| {
+                leaves
+                    .get(f.0)
+                    .and_then(|leaf| face_span(leaf, f.1, &carrier, reference))
+            })
             .collect();
         // union faces of different leaves that overlap with positive area
         let mut parent: Vec<usize> = (0..faces.len()).collect();
         fn find(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
+            while let Some(&p) = parent.get(i).filter(|&&p| p != i) {
+                let gp = parent.get(p).copied().unwrap_or(p);
+                if let Some(slot) = parent.get_mut(i) {
+                    *slot = gp;
+                }
+                i = gp;
             }
             i
         }
         let mut overlapping = vec![false; faces.len()];
-        for i in 0..faces.len() {
-            for j in i + 1..faces.len() {
-                if faces[i].0 == faces[j].0 {
+        for (i, fi) in faces.iter().enumerate() {
+            for (j, fj) in faces.iter().enumerate().skip(i + 1) {
+                if fi.0 == fj.0 {
                     continue;
                 }
-                let (Some(a), Some(b)) = (&spans[i], &spans[j]) else {
+                let (Some(a), Some(b)) = (
+                    spans.get(i).and_then(Option::as_ref),
+                    spans.get(j).and_then(Option::as_ref),
+                ) else {
                     continue;
                 };
                 if spans_overlap(a, b, band, radius) {
                     let (ra, rb) = (find(&mut parent, i), find(&mut parent, j));
-                    parent[ra.max(rb)] = ra.min(rb);
-                    overlapping[i] = true;
-                    overlapping[j] = true;
+                    if let Some(slot) = parent.get_mut(ra.max(rb)) {
+                        *slot = ra.min(rb);
+                    }
+                    if let Some(slot) = overlapping.get_mut(i) {
+                        *slot = true;
+                    }
+                    if let Some(slot) = overlapping.get_mut(j) {
+                        *slot = true;
+                    }
                 }
             }
         }
         let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for i in (0..faces.len()).filter(|i| overlapping[*i]) {
-            components.entry(find(&mut parent, i)).or_default().push(i);
+        for (i, &is_ov) in overlapping.iter().enumerate() {
+            if is_ov {
+                components.entry(find(&mut parent, i)).or_default().push(i);
+            }
         }
         if crate::boolean::diag::on("LOOK_CARRIER_TRACE") {
             for (i, f) in faces.iter().enumerate() {
                 eprintln!(
                     "CARRIER r={radius:.6} face={f:?} span={:?} overlapping={}",
-                    spans[i].map(|s| (s.axial, s.start.to_degrees(), s.sweep.to_degrees())),
-                    overlapping[i]
+                    spans.get(i).copied().flatten().map(|s| (
+                        s.axial,
+                        s.start.to_degrees(),
+                        s.sweep.to_degrees()
+                    )),
+                    overlapping.get(i).copied().unwrap_or(false)
                 );
             }
         }
@@ -428,7 +451,7 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
             // the seam: the middle of the widest angular gap no face covers
             let mut arcs: Vec<(f64, f64)> = members
                 .iter()
-                .filter_map(|i| spans[*i].map(|s| (s.start, s.sweep)))
+                .filter_map(|&i| spans.get(i).copied().flatten().map(|s| (s.start, s.sweep)))
                 .collect();
             arcs.sort_by(|a, b| a.0.total_cmp(&b.0));
             let tau = std::f64::consts::TAU;
@@ -470,7 +493,10 @@ pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
                 carrier: carrier.clone(),
                 reference,
                 seam,
-                faces: members.iter().map(|i| faces[*i]).collect(),
+                faces: members
+                    .iter()
+                    .filter_map(|&i| faces.get(i).copied())
+                    .collect(),
             });
         }
     }
@@ -818,7 +844,7 @@ pub(super) fn co_surface_pairs(groups: &[Group]) -> BTreeSet<(FaceKey, FaceKey)>
     let mut out = BTreeSet::new();
     for group in groups {
         for (i, a) in group.faces.iter().enumerate() {
-            for b in &group.faces[i + 1..] {
+            for b in group.faces.iter().skip(i + 1) {
                 if a.0 != b.0 {
                     out.insert(if a < b { (*a, *b) } else { (*b, *a) });
                 }
@@ -833,11 +859,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_circle_through_three_points_is_exact() {
-        let (c, r, n) = circle3([1.0, 0.0, 5.0], [0.0, 1.0, 5.0], [-1.0, 0.0, 5.0]).unwrap();
+    fn the_circle_through_three_points_is_exact() -> std::result::Result<(), String> {
+        let (c, r, n) = circle3([1.0, 0.0, 5.0], [0.0, 1.0, 5.0], [-1.0, 0.0, 5.0])
+            .ok_or_else(|| "circle through 3 points".to_string())?;
         assert!(norm(sub(c, [0.0, 0.0, 5.0])) < 1e-15);
         assert!((r - 1.0).abs() < 1e-15);
         assert!(norm(cross(n, [0.0, 0.0, 1.0])) < 1e-15);
+        Ok(())
     }
 
     #[test]
