@@ -23,6 +23,12 @@ pub struct SlitVertex {
     pub model: [f64; 3],
 }
 
+/// Identifying tuple `(leaf, edge_lo, edge_hi, partner_leaf, partner_face, rank)` for a boundary seed endpoint.
+pub type EndpointSeedKey = (usize, usize, usize, usize, u32, usize);
+
+type ArcRecordList = Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>>;
+type LocalSlotMap = BTreeMap<u64, Vec<([f64; 2], [f64; 3])>>;
+
 /// One maximal out-and-back chain found on a face before the slit drop.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SlitChainObservation {
@@ -46,7 +52,7 @@ pub struct SlitChainObservation {
     /// The number of record pairs that share both endpoint identities.
     pub records_with_shared_ends: usize,
     /// The seed identity of each endpoint, when the endpoint is a boundary seed.
-    pub endpoint_seeds: Vec<Option<(usize, usize, usize, usize, u32, usize)>>,
+    pub endpoint_seeds: Vec<Option<EndpointSeedKey>>,
 }
 
 /// The stable labels of the slit possibility rows.
@@ -156,7 +162,7 @@ pub fn slit_chains(
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
         let mut arc_keys: Vec<Vec<u64>> = Vec::new();
-        let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut arc_records: ArcRecordList = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
             let face_arc = dedup_face_arc(polyline.clone());
@@ -332,7 +338,10 @@ pub fn slit_chains(
                 .collect();
             let mut ordered: Vec<u64> = Vec::new();
             let mut previous: Option<u64> = None;
-            let mut current = endpoints.first().copied().unwrap_or(component[0]);
+            let Some(&fallback) = component.first() else {
+                continue;
+            };
+            let mut current = endpoints.first().copied().unwrap_or(fallback);
             loop {
                 if ordered.contains(&current) {
                     break;
@@ -514,7 +523,7 @@ pub fn slit_dcel_vertices(
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
         let mut arc_keys: Vec<Vec<u64>> = Vec::new();
-        let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut arc_records: ArcRecordList = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
             let face_arc = dedup_face_arc(polyline.clone());
@@ -1012,7 +1021,7 @@ pub fn gm4_identity_audit(
         let reference = FaceRef::new(leaf, face);
         let mut arcs = Vec::new();
         let mut arc_keys: Vec<Vec<u64>> = Vec::new();
-        let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+        let mut arc_records: ArcRecordList = Vec::new();
         let mut run = 0usize;
         for polyline in polylines {
             let face_arc = dedup_face_arc(polyline.clone());
@@ -1177,7 +1186,7 @@ pub fn gm4_identity_audit(
             })
         });
 
-        let mut local_slots: BTreeMap<u64, Vec<([f64; 2], [f64; 3])>> = BTreeMap::new();
+        let mut local_slots: LocalSlotMap = BTreeMap::new();
         for cell in &raw_cells {
             let mut cell_ids: Vec<u64> = Vec::with_capacity(cell.vertices().len());
             let mut cell_local: Vec<bool> = Vec::with_capacity(cell.vertices().len());

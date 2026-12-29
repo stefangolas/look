@@ -100,7 +100,8 @@ fn pair_gap_and_angle(
     };
     let left_samples = chart_samples(left);
     let right_samples = chart_samples(right);
-    let mut best: Option<(f64, Option<[f64; 3]>, Option<[f64; 3]>)> = None;
+    type PointNormalSample = (f64, Option<[f64; 3]>, Option<[f64; 3]>);
+    let mut best: Option<PointNormalSample> = None;
     for (left_point, left_normal) in &left_samples {
         for (right_point, right_normal) in &right_samples {
             let gap = point_distance(*left_point, *right_point);
