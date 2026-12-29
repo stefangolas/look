@@ -295,14 +295,11 @@ fn scale_of(points: &[[f64; 3]]) -> f64 {
 pub(super) fn local_span(points: &[[f64; 3]]) -> f64 {
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
-    for p in points {
+    for &p in points {
         if !p[0].is_finite() || !p[1].is_finite() || !p[2].is_finite() {
             continue;
         }
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
-        }
+        aabb_expand(&mut lo, &mut hi, p);
     }
     if lo[0].is_finite() {
         (hi[0] - lo[0])
@@ -311,6 +308,39 @@ pub(super) fn local_span(points: &[[f64; 3]]) -> f64 {
             .max(1.0e-12) // H-3: non-zero extent floor
     } else {
         1.0
+    }
+}
+
+const UV_POLY_EDGE_TOL: f64 = 1.0e-14; // H-3: exact UV polygon boundary threshold
+const UV_SIDE_GAP_TOL: f64 = 1.0e-12; // H-3: UV boundary side gap threshold
+const ZERO_AXIS_DIR_TOL: f64 = 1.0e-30; // H-3: zero axis direction guard
+const CURVED_CHORD_SAG_RATIO: f64 = 0.05; // H-3: curved chord sag ratio
+
+fn aabb_contains(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> bool {
+    lo.iter()
+        .zip(hi.iter())
+        .zip(p.iter())
+        .all(|((&l, &h), &c)| c >= l && c <= h)
+}
+
+fn aabb_overlaps(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> bool {
+    a.0.iter()
+        .zip(a.1.iter())
+        .zip(b.0.iter().zip(b.1.iter()))
+        .all(|((&alo, &ahi), (&blo, &bhi))| alo <= bhi && blo <= ahi)
+}
+
+fn aabb_expand(lo: &mut [f64; 3], hi: &mut [f64; 3], p: [f64; 3]) {
+    for ((l, h), &c) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+        *l = l.min(c);
+        *h = h.max(c);
+    }
+}
+
+fn aabb_2d_expand(lo: &mut [f64; 2], hi: &mut [f64; 2], uv: [f64; 2]) {
+    for ((l, h), &c) in lo.iter_mut().zip(hi.iter_mut()).zip(uv.iter()) {
+        *l = l.min(c);
+        *h = h.max(c);
     }
 }
 
@@ -437,10 +467,15 @@ pub(super) fn is_chord_net(net: &super::nary::RationalNet) -> bool {
         return false;
     }
     let (points, weights) = (net.points(), net.weights());
-    if points.len() != 4 || weights.iter().any(|w| *w != weights[0]) {
+    let &[a, b, c, d] = points else {
+        return false;
+    };
+    let Some(&w0) = weights.first() else {
+        return false;
+    };
+    if weights.iter().any(|w| *w != w0) {
         return false;
     }
-    let [a, b, c, d] = [points[0], points[1], points[2], points[3]];
     let sub = |p: [f64; 3], q: [f64; 3]| [p[0] - q[0], p[1] - q[1], p[2] - q[2]];
     let (u, v, w) = (sub(b, a), sub(c, a), sub(d, a));
     let n = [
@@ -453,7 +488,7 @@ pub(super) fn is_chord_net(net: &super::nary::RationalNet) -> bool {
         return false;
     }
     let off = (n[0] * w[0] + n[1] * w[1] + n[2] * w[2]).abs() / len;
-    off <= exact_at(&points[..4])
+    off <= exact_at(&[a, b, c, d])
 }
 
 /// Why a point is recorded ON an edge. Proximity is never evidence.
@@ -621,27 +656,38 @@ impl EdgeCurve {
     pub(super) fn may_reach(&self, p: [f64; 3]) -> bool {
         if self.straight && self.surface.is_planar() {
             let pad = self.band() + STRAIGHT_ROUNDING * self.scale;
-            return (0..3).all(|k| {
-                let lo = self.lo_point[k].min(self.hi_point[k]) - pad;
-                let hi = self.lo_point[k].max(self.hi_point[k]) + pad;
-                p[k] >= lo && p[k] <= hi
-            });
+            return self
+                .lo_point
+                .iter()
+                .zip(self.hi_point.iter())
+                .zip(p.iter())
+                .all(|((&lo_pt, &hi_pt), &pk)| {
+                    let lo = lo_pt.min(hi_pt) - pad;
+                    let hi = lo_pt.max(hi_pt) + pad;
+                    pk >= lo && pk <= hi
+                });
         }
         // Fast O(1) convex-hull pre-check on the surface's precomputed control
         // box before lazily building a Bernstein `FaceEncloser`.
         let [s_lo, s_hi] = self.surface.bbox();
         if s_lo[0].is_finite() {
             let pad = self.band();
-            for k in 0..3 {
-                let lo = s_lo[k].min(self.lo_point[k]).min(self.hi_point[k]) - pad;
-                let hi = s_hi[k].max(self.lo_point[k]).max(self.hi_point[k]) + pad;
-                if p[k] < lo || p[k] > hi {
-                    return false;
-                }
+            let inside = s_lo
+                .iter()
+                .zip(s_hi.iter())
+                .zip(self.lo_point.iter().zip(self.hi_point.iter()))
+                .zip(p.iter())
+                .all(|(((&sl, &sh), (&lp, &hp)), &pk)| {
+                    let lo = sl.min(lp).min(hp) - pad;
+                    let hi = sh.max(lp).max(hp) + pad;
+                    pk >= lo && pk <= hi
+                });
+            if !inside {
+                return false;
             }
         }
         self.certified_box()
-            .is_none_or(|(lo, hi)| (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k]))
+            .is_none_or(|(lo, hi)| aabb_contains(p, lo, hi))
     }
 
     fn enclose_whole(&self) -> Option<([f64; 3], [f64; 3])> {
@@ -661,7 +707,7 @@ impl EdgeCurve {
             ));
         }
         use super::enclosure::{FaceEncloser, SideCurve};
-        let side = self.sides.get(self.primary)?;
+        let side = self.primary_side()?;
         let (lo, hi) = if let Some(span_index) = self.surface.span_index() {
             let a = side.uv(0.0);
             let b = side.uv(1.0);
@@ -681,9 +727,15 @@ impl EdgeCurve {
         };
         let pad = self.band();
         let mut out = ([0.0; 3], [0.0; 3]);
-        for k in 0..3 {
-            out.0[k] = lo[k].min(self.lo_point[k]).min(self.hi_point[k]) - pad;
-            out.1[k] = hi[k].max(self.lo_point[k]).max(self.hi_point[k]) + pad;
+        for ((((&l, &h), (&lp, &hp)), out_lo), out_hi) in lo
+            .iter()
+            .zip(hi.iter())
+            .zip(self.lo_point.iter().zip(self.hi_point.iter()))
+            .zip(out.0.iter_mut())
+            .zip(out.1.iter_mut())
+        {
+            *out_lo = l.min(lp).min(hp) - pad;
+            *out_hi = h.max(lp).max(hp) + pad;
         }
         Some(out)
     }
@@ -697,7 +749,10 @@ impl EdgeCurve {
         if t >= 1.0 {
             return self.hi_point;
         }
-        let uv = self.sides[self.primary].uv(t);
+        let Some(side) = self.primary_side() else {
+            return self.lo_point;
+        };
+        let uv = side.uv(t);
         arr(self.surface.subs(uv[0], uv[1]))
     }
 
@@ -748,7 +803,13 @@ impl EdgeCurve {
                 gap: dist(point, p),
             };
         }
-        let side = self.sides[self.primary];
+        let Some(side) = self.primary_side() else {
+            return CurveProjection {
+                t: 0.0,
+                point: self.lo_point,
+                gap: dist(self.lo_point, p),
+            };
+        };
         project_on_side_fast(&self.surface, side.uv_lo, side.uv_hi, p)
     }
 
@@ -760,11 +821,17 @@ impl EdgeCurve {
             return self.project(p);
         }
         if let Some(t0) = hint_t {
-            let side = self.sides[self.primary];
-            if let Some(proj) =
-                project_on_side_hinted(&self.surface, side.uv_lo, side.uv_hi, p, t0, self.band())
-            {
-                return proj;
+            if let Some(side) = self.primary_side() {
+                if let Some(proj) = project_on_side_hinted(
+                    &self.surface,
+                    side.uv_lo,
+                    side.uv_hi,
+                    p,
+                    t0,
+                    self.band(),
+                ) {
+                    return proj;
+                }
             }
         }
         self.project(p)
@@ -801,7 +868,12 @@ impl EdgeCurve {
                 upper: projected.gap,
             };
         };
-        let side = self.sides[self.primary];
+        let Some(side) = self.primary_side() else {
+            return Decision::Unresolved {
+                lower: 0.0,
+                upper: projected.gap,
+            };
+        };
         point_on_curve(
             &SideCurve {
                 encloser,
@@ -1212,10 +1284,14 @@ impl FaceRegion {
             let mut sub_half_diag = [0.0f64; 16];
             for i in 0..N {
                 for j in 0..N {
-                    let p00 = samples[i * stride + j].1;
-                    let p01 = samples[i * stride + j + 1].1;
-                    let p10 = samples[(i + 1) * stride + j].1;
-                    let p11 = samples[(i + 1) * stride + j + 1].1;
+                    let (Some(&(_, p00)), Some(&(_, p01)), Some(&(_, p10)), Some(&(_, p11))) = (
+                        samples.get(i * stride + j),
+                        samples.get(i * stride + j + 1),
+                        samples.get((i + 1) * stride + j),
+                        samples.get((i + 1) * stride + j + 1),
+                    ) else {
+                        continue;
+                    };
                     let mean = [
                         0.25 * (p00[0] + p01[0] + p10[0] + p11[0]),
                         0.25 * (p00[1] + p01[1] + p10[1] + p11[1]),
@@ -1230,36 +1306,42 @@ impl FaceRegion {
                     let bi = i / 4;
                     let bj = j / 4;
                     let idx = bi * 4 + bj;
-                    sub_sag[idx] = sub_sag[idx].max(sag);
-                    sub_half_diag[idx] = sub_half_diag[idx].max(half_diag);
+                    if let Some(slot) = sub_sag.get_mut(idx) {
+                        *slot = slot.max(sag);
+                    }
+                    if let Some(slot) = sub_half_diag.get_mut(idx) {
+                        *slot = slot.max(half_diag);
+                    }
                 }
             }
+            const CHART_BOX_PAD: f64 = 1.0e-5; // H-3: chart sub-box safety margin
             let single_span = self.surface.is_single_span_fast();
             let mut sub_boxes = [([0.0; 3], [0.0; 3]); 16];
-            for bi in 0..4 {
-                for bj in 0..4 {
-                    let mut lo = [f64::INFINITY; 3];
-                    let mut hi = [f64::NEG_INFINITY; 3];
-                    for i in (bi * 4)..=(bi * 4 + 4) {
-                        for j in (bj * 4)..=(bj * 4 + 4) {
-                            let q = samples[i * stride + j].1;
-                            for k in 0..3 {
-                                lo[k] = lo[k].min(q[k]);
-                                hi[k] = hi[k].max(q[k]);
-                            }
+            for ((idx, box_slot), (&sag, &half_diag)) in sub_boxes
+                .iter_mut()
+                .enumerate()
+                .zip(sub_sag.iter().zip(sub_half_diag.iter()))
+            {
+                let bi = idx / 4;
+                let bj = idx % 4;
+                let mut lo = [f64::INFINITY; 3];
+                let mut hi = [f64::NEG_INFINITY; 3];
+                for i in (bi * 4)..=(bi * 4 + 4) {
+                    for j in (bj * 4)..=(bj * 4 + 4) {
+                        if let Some(&(_, q)) = samples.get(i * stride + j) {
+                            aabb_expand(&mut lo, &mut hi, q);
                         }
                     }
-                    let idx = bi * 4 + bj;
-                    let pad = if single_span {
-                        4.0 * sub_sag[idx] + 1.0e-5
-                    } else {
-                        4.0 * sub_sag[idx] + 0.5 * sub_half_diag[idx] + 1.0e-5
-                    };
-                    sub_boxes[idx] = (
-                        [lo[0] - pad, lo[1] - pad, lo[2] - pad],
-                        [hi[0] + pad, hi[1] + pad, hi[2] + pad],
-                    );
                 }
+                let pad = if single_span {
+                    4.0 * sag + CHART_BOX_PAD
+                } else {
+                    4.0 * sag + 0.5 * half_diag + CHART_BOX_PAD
+                };
+                *box_slot = (
+                    [lo[0] - pad, lo[1] - pad, lo[2] - pad],
+                    [hi[0] + pad, hi[1] + pad, hi[2] + pad],
+                );
             }
             ChartCache {
                 samples,
@@ -1283,11 +1365,8 @@ impl FaceRegion {
             .get_or_init(|| super::enclosure::FaceEncloser::new(self.surface.nurbs()))
             .as_ref()?;
         let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-        for c in &self.corners_uv {
-            for k in 0..2 {
-                lo[k] = lo[k].min(c[k]);
-                hi[k] = hi[k].max(c[k]);
-            }
+        for &c in &self.corners_uv {
+            aabb_2d_expand(&mut lo, &mut hi, c);
         }
         let (decision, uv) = super::enclosure::point_on_surface(
             encloser,
@@ -1344,9 +1423,12 @@ pub(super) fn uv_in_polygon(polygon: &[[f64; 2]], uv: [f64; 2]) -> bool {
         return false;
     }
     let mut inside = false;
-    for i in 0..n {
-        let (a, b) = (polygon[i], polygon[(i + 1) % n]);
-        if super::float_cover::point_segment_gap_uv(uv, a, b) <= 1.0e-14 {
+    for (a, b) in polygon
+        .iter()
+        .copied()
+        .zip(polygon.iter().copied().cycle().skip(1))
+    {
+        if super::float_cover::point_segment_gap_uv(uv, a, b) <= UV_POLY_EDGE_TOL {
             return true;
         }
         if (a[1] > uv[1]) != (b[1] > uv[1]) {
@@ -1396,11 +1478,11 @@ impl Incidence {
                 let reference = FaceRef::new(leaf_index, face_index as u32);
                 let loop_ = face.loop_();
                 let count = loop_.len();
-                let edges: Vec<(EdgeKey, bool)> = (0..count)
-                    .map(|i| {
-                        let (a, b) = (loop_[i], loop_[(i + 1) % count]);
-                        (EdgeKey::new(leaf_index, a, b), a < b)
-                    })
+                let edges: Vec<(EdgeKey, bool)> = loop_
+                    .iter()
+                    .copied()
+                    .zip(loop_.iter().copied().cycle().skip(1))
+                    .map(|(a, b)| (EdgeKey::new(leaf_index, a, b), a < b))
                     .collect();
                 all_keys.extend(edges.iter().map(|(key, _)| *key));
                 let (Ok(surface), Some(corners)) = (
@@ -1416,7 +1498,10 @@ impl Incidence {
                 }
                 let netted = face.net().is_some_and(|net| !is_chord_net(net));
                 for (i, (key, forward)) in edges.iter().enumerate() {
-                    let (start, end) = (corners[i], corners[(i + 1) % count]);
+                    let (Some(&start), Some(&end)) = (corners.get(i), corners.get((i + 1) % count))
+                    else {
+                        continue;
+                    };
                     let (uv_lo, uv_hi) = if *forward { (start, end) } else { (end, start) };
                     sides.entry(*key).or_default().push((
                         Side {
@@ -1462,6 +1547,10 @@ impl Incidence {
                 };
                 // netted first, then lowest face index: deterministic
                 users.sort_by_key(|(side, _)| (!side.netted, side.face));
+                let Some((primary_side, primary_surface)) = users.first() else {
+                    out.refused.insert(key, EdgeRefusal::NoSide);
+                    continue;
+                };
                 let scale = scale_of(&[lo_point, hi_point]);
                 let at = |side: &Side, surface: &super::fast_surface::SharedSurface, t: f64| {
                     let uv = side.uv(t);
@@ -1472,12 +1561,14 @@ impl Incidence {
                 for (side, surface) in users.iter().skip(1) {
                     // a bilinear quad side is a chord: it is only compared when
                     // both sides are exact nets (E1 is about the two nets)
-                    if !(side.netted && users[0].0.netted) {
+                    if !(side.netted && primary_side.netted) {
                         continue;
                     }
                     for t in probes {
-                        agreement = agreement
-                            .max(dist(at(side, surface, t), at(&users[0].0, &users[0].1, t)));
+                        agreement = agreement.max(dist(
+                            at(side, surface, t),
+                            at(primary_side, primary_surface, t),
+                        ));
                     }
                 }
                 // Two exact nets that disagree along the edge by more than the
@@ -1491,7 +1582,7 @@ impl Incidence {
                     super::witness::event("incidence", "edge_nets_disagree_kept");
                     // @witness(incidence.edge_nets_disagree_kept)
                 }
-                let (primary_side, surface) = (users[0].0, users[0].1.clone());
+                let (primary_side, surface) = (*primary_side, primary_surface.clone());
                 // Straight means the curve IS the chord with the chord's own
                 // parameter, to rounding (1e-12 of scale): the projection's
                 // fast path evaluates the chord ratio. The identity band
@@ -1550,7 +1641,9 @@ impl Incidence {
     }
 
     pub(super) fn edge(&self, key: EdgeKey) -> Option<&EdgeCurve> {
-        self.edges.get(&key).map(|&index| &self.curves[index])
+        self.edges
+            .get(&key)
+            .and_then(|&index| self.curves.get(index))
     }
 
     /// Every built (non-refused) edge curve, in key order.
@@ -1590,12 +1683,13 @@ impl Incidence {
     ) -> Option<[f64; 2]> {
         let region = self.regions.get(&face)?;
         let corners = &region.corners_uv;
-        let n = corners.len();
         let band = band_at(point);
-        for i in 0..n {
-            if super::float_cover::point_segment_gap_uv(uv, corners[i], corners[(i + 1) % n])
-                > 1.0e-12
-            {
+        for (i, (&a, &b)) in corners
+            .iter()
+            .zip(corners.iter().cycle().skip(1))
+            .enumerate()
+        {
+            if super::float_cover::point_segment_gap_uv(uv, a, b) > UV_SIDE_GAP_TOL {
                 continue;
             }
             let Some(&(key, _)) = region.edges.get(i) else {
@@ -1658,8 +1752,8 @@ impl Incidence {
             }
             ts.push(projection.t);
         }
-        let up = ts.windows(2).all(|w| w[1] > w[0]);
-        let down = ts.windows(2).all(|w| w[1] < w[0]);
+        let up = ts.windows(2).all(|w| matches!(w, [a, b] if b > a));
+        let down = ts.windows(2).all(|w| matches!(w, [a, b] if b < a));
         (up || down) && ts.iter().any(|t| *t > 0.0 && *t < 1.0)
     }
 
@@ -1687,14 +1781,17 @@ impl Incidence {
         };
         let mut states: Vec<u8> = points.iter().copied().map(classify_uv).collect();
         for w in points.windows(2) {
-            states.push(classify_uv([
-                0.5 * (w[0][0] + w[1][0]),
-                0.5 * (w[0][1] + w[1][1]),
-            ]));
+            let &[a, b] = w else {
+                continue;
+            };
+            states.push(classify_uv([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]));
         }
         if super::diag::on("LOOK_BORDER_CHORD_TRACE") {
             let count = |k: u8| states.iter().filter(|s| **s == k).count();
-            let changes = states.windows(2).filter(|w| w[0] != w[1]).count();
+            let changes = states
+                .windows(2)
+                .filter(|w| matches!(w, [a, b] if a != b))
+                .count();
             let worst = points
                 .iter()
                 .map(|uv| curve.project(arr(region.surface.subs(uv[0], uv[1]))).gap)
@@ -1770,7 +1867,9 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
         if curve.straight {
             straight += 1;
         }
-        let side = curve.sides[curve.primary];
+        let Some(side) = curve.primary_side() else {
+            continue;
+        };
         let span = dist(curve.lo_point, curve.hi_point).max(1.0e-3);
         for (k, t) in [0.1, 0.37, 0.5, 0.81].into_iter().enumerate() {
             let on = curve.eval(t);
@@ -1924,23 +2023,25 @@ pub(super) fn split_census(
                     let n = on.len();
                     let mut i = 0;
                     while i < n {
-                        if on[i].is_none() {
+                        if on.get(i).is_none_or(Option::is_none) {
                             i += 1;
                             continue;
                         }
                         let start = i;
-                        while i + 1 < n && on[i + 1].is_some() {
+                        while i + 1 < n && on.get(i + 1).is_some_and(Option::is_some) {
                             i += 1;
                         }
                         if i > start {
-                            runs[per_face as usize] += 1;
+                            if let Some(slot) = runs.get_mut(usize::from(per_face)) {
+                                *slot += 1;
+                            }
                         }
                         let mut ends = vec![start];
                         if i > start {
                             ends.push(i);
                         }
                         for end in ends {
-                            if let Some(sp) = on[end].clone() {
+                            if let Some(Some(sp)) = on.get(end).cloned() {
                                 if sp.t() > 0.0 && sp.t() < 1.0 {
                                     out.entry((*key, per_face.then_some(*face)))
                                         .or_default()
@@ -2015,7 +2116,7 @@ pub(super) fn split_census(
                 }
             }
         }
-        if counts.windows(2).any(|w| w[0] != w[1]) {
+        if counts.windows(2).any(|w| matches!(w, [a, b] if a != b)) {
             sides_differ += 1;
         }
     }
@@ -2057,7 +2158,9 @@ pub(super) fn split_census(
                                 .iter()
                                 .position(|limit| gap <= *limit)
                                 .unwrap_or(4);
-                            d3_only_uv_gap[bucket] += 1;
+                            if let Some(slot) = d3_only_uv_gap.get_mut(bucket) {
+                                *slot += 1;
+                            }
                         }
                         (false, false) => {}
                     }
@@ -2121,7 +2224,9 @@ pub(super) fn edge_copy_census(
             continue;
         }
         edges_with_foreign += 1;
-        let curve = found.curves[*index];
+        let Some(&curve) = found.curves.get(*index) else {
+            continue;
+        };
         let (merged, conflicted) = found.merged(*index);
         conflicts += conflicted;
         for copy in list {
@@ -2136,8 +2241,12 @@ pub(super) fn edge_copy_census(
                 } else {
                     missing_foreign += 1;
                 }
-                missing_by_producer[copy.producer] += 1;
-                missing_kind[super::identity_census::id_kind(id)] += 1;
+                if let Some(slot) = missing_by_producer.get_mut(copy.producer) {
+                    *slot += 1;
+                }
+                if let Some(slot) = missing_kind.get_mut(super::identity_census::id_kind(id)) {
+                    *slot += 1;
+                }
                 if examples.len() < 8 {
                     examples.push(format!(
                         "{:?} on {:?} by {} t={t:.6} id={id:#x} span=[{:.4},{:.4}]",
@@ -2146,7 +2255,10 @@ pub(super) fn edge_copy_census(
                         if copy.producer == OWN {
                             "own"
                         } else {
-                            PRODUCER_NAMES[copy.producer]
+                            PRODUCER_NAMES
+                                .get(copy.producer)
+                                .copied()
+                                .unwrap_or("other")
                         },
                         copy.span.0,
                         copy.span.1
@@ -2171,29 +2283,32 @@ fn band_match(
     point: EdgePoint,
     merges: &impl Fn(f64) -> bool,
 ) -> Option<EdgePoint> {
-    if candidates.iter().any(|&i| merged[i].id == point.id) {
+    if candidates
+        .iter()
+        .any(|&i| merged.get(i).is_some_and(|m| m.id == point.id))
+    {
         return Some(point);
     }
     candidates
         .iter()
-        .map(|&i| merged[i])
+        .filter_map(|&i| merged.get(i).copied())
         .find(|q| merges(dist(q.point, point.point)))
-        .or_else(|| candidates.first().map(|&i| merged[i]))
+        .or_else(|| candidates.first().and_then(|&i| merged.get(i).copied()))
 }
 
 /// The box of a curve's ordered samples, padded by `pad` plus the largest
 /// step between consecutive samples.
 fn sample_box(samples: &[[f64; 3]], pad: f64) -> ([f64; 3], [f64; 3]) {
     let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-    for p in samples {
-        for i in 0..3 {
-            lo[i] = lo[i].min(p[i]);
-            hi[i] = hi[i].max(p[i]);
-        }
+    for &p in samples {
+        aabb_expand(&mut lo, &mut hi, p);
     }
     let step = samples
         .windows(2)
-        .map(|pair| dist(pair[0], pair[1]))
+        .filter_map(|pair| match pair {
+            &[a, b] => Some(dist(a, b)),
+            _ => None,
+        })
         .fold(0.0_f64, f64::max);
     let pad = pad + step;
     (
@@ -2233,20 +2348,31 @@ impl CurveGrid {
         for (index, curve) in curves.iter().enumerate() {
             let bounds = curve.bounds();
             grid.boxes.push(bounds);
-            for k in 0..3 {
-                grid.lo[k] = grid.lo[k].min(bounds.0[k]);
-                grid.hi[k] = grid.hi[k].max(bounds.1[k]);
+            for ((glo, ghi), (&blo, &bhi)) in grid
+                .lo
+                .iter_mut()
+                .zip(grid.hi.iter_mut())
+                .zip(bounds.0.iter().zip(bounds.1.iter()))
+            {
+                *glo = glo.min(blo);
+                *ghi = ghi.max(bhi);
             }
-            let finite = (0..3).all(|k| {
-                bounds.0[k].is_finite() && bounds.1[k].is_finite() && bounds.0[k] <= bounds.1[k]
-            });
+            let finite = bounds
+                .0
+                .iter()
+                .zip(bounds.1.iter())
+                .all(|(&lo, &hi)| lo.is_finite() && hi.is_finite() && lo <= hi);
             let (Some(a), Some(b)) = (grid.key(bounds.0), grid.key(bounds.1)) else {
                 grid.always.push(index);
                 continue;
             };
-            let span = |k: usize| b[k].saturating_sub(a[k]).saturating_add(1);
-            let count = span(0).saturating_mul(span(1)).saturating_mul(span(2));
-            if !finite || (0..3).any(|k| a[k] > b[k]) || !(1..=4096).contains(&count) {
+            let count = (b[0].saturating_sub(a[0]).saturating_add(1))
+                .saturating_mul(b[1].saturating_sub(a[1]).saturating_add(1))
+                .saturating_mul(b[2].saturating_sub(a[2]).saturating_add(1));
+            if !finite
+                || a.iter().zip(b.iter()).any(|(&ak, &bk)| ak > bk)
+                || !(1..=4096).contains(&count)
+            {
                 grid.always.push(index);
                 continue;
             }
@@ -2263,7 +2389,7 @@ impl CurveGrid {
 
     #[inline]
     fn overlaps(&self, lo: [f64; 3], hi: [f64; 3]) -> bool {
-        (0..3).all(|k| lo[k] <= self.hi[k] && hi[k] >= self.lo[k])
+        aabb_overlaps((lo, hi), (self.lo, self.hi))
     }
 
     /// Every curve that may pass near `p`: those binned in `p`'s cell and
@@ -2279,15 +2405,11 @@ impl CurveGrid {
 
     fn key(&self, p: [f64; 3]) -> Option<[i64; 3]> {
         const MAX_GRID_COORD: f64 = 4.5e18;
-        let mut out = [0i64; 3];
-        for k in 0..3 {
-            let scaled = (p[k] / self.cell).floor();
-            if !scaled.is_finite() || scaled.abs() > MAX_GRID_COORD {
-                return None;
-            }
-            out[k] = scaled as i64;
-        }
-        Some(out)
+        let bin = |v: f64| -> Option<i64> {
+            let scaled = (v / self.cell).floor();
+            (scaled.is_finite() && scaled.abs() <= MAX_GRID_COORD).then_some(scaled as i64)
+        };
+        Some([bin(p[0])?, bin(p[1])?, bin(p[2])?])
     }
 
     /// Every edge `p` lies on (within the edge's band), with its parameter.
@@ -2305,11 +2427,15 @@ impl CurveGrid {
     ) -> Vec<(usize, f64)> {
         let mut found = Vec::new();
         for index in self.candidates(p) {
-            let (lo, hi) = self.boxes[index];
-            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+            let Some(&(lo, hi)) = self.boxes.get(index) else {
+                continue;
+            };
+            if !aabb_contains(p, lo, hi) {
                 continue;
             }
-            let curve = &curves[index];
+            let Some(curve) = curves.get(index) else {
+                continue;
+            };
             let hint_t = hints.iter().find(|&&(i, _)| i == index).map(|&(_, t)| t);
             let projection = curve.project_hinted(p, hint_t);
             if projection.gap <= curve.band() {
@@ -2330,14 +2456,18 @@ impl CurveGrid {
         own_leaf: usize,
     ) -> bool {
         for index in self.candidates(p) {
-            let curve = &curves[index];
+            let Some(curve) = curves.get(index) else {
+                continue;
+            };
             if curve.key.leaf == own_leaf
                 || !super::interact::leaves_interact(curve.key.leaf, own_leaf)
             {
                 continue;
             }
-            let (lo, hi) = self.boxes[index];
-            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+            let Some(&(lo, hi)) = self.boxes.get(index) else {
+                continue;
+            };
+            if !aabb_contains(p, lo, hi) {
                 continue;
             }
             let band = curve.band();
@@ -2471,20 +2601,20 @@ fn edge_samples(
     impl Ctx<'_> {
         /// The host uv of the trace point nearest `t` along the edge.
         fn nearest_hint(&self, host: usize, t: f64) -> Option<[f64; 2]> {
-            let h = &self.hints[host];
+            let h = self.hints.get(host)?;
             if h.is_empty() {
                 return None;
             }
             let i = h.partition_point(|(s, _)| *s < t);
-            let pick = match (i.checked_sub(1), h.get(i)) {
+            let pick = match (i.checked_sub(1).and_then(|idx| h.get(idx)), h.get(i)) {
                 (Some(a), Some(b)) => {
-                    if (t - h[a].0).abs() <= (b.0 - t).abs() {
-                        h[a]
+                    if (t - a.0).abs() <= (b.0 - t).abs() {
+                        *a
                     } else {
                         *b
                     }
                 }
-                (Some(a), None) => h[a],
+                (Some(a), None) => *a,
                 (None, Some(b)) => *b,
                 (None, None) => return None,
             };
@@ -2495,16 +2625,20 @@ fn edge_samples(
         /// the scan grid, each end confirmed by one hinted inversion. None
         /// without hints (a coplanar guest edge: the scan decides).
         fn hinted_runs(&mut self, host: usize) -> Option<Vec<(f64, f64)>> {
-            if self.hints[host].len() < 2 {
+            let h = self.hints.get(host)?;
+            if h.len() < 2 {
                 return None;
             }
-            let ts: Vec<f64> = self.hints[host].iter().map(|(t, _)| *t).collect();
+            let ts: Vec<f64> = h.iter().map(|(t, _)| *t).collect();
             let mut runs = Vec::new();
-            let mut start = ts[0];
+            let mut start = *ts.first()?;
             for w in ts.windows(2) {
-                if w[1] - w[0] > 1.0 / 64.0 {
-                    runs.push((start, w[0]));
-                    start = w[1];
+                let &[t0, t1] = w else {
+                    continue;
+                };
+                if t1 - t0 > 1.0 / 64.0 {
+                    runs.push((start, t0));
+                    start = t1;
                 }
             }
             runs.push((start, *ts.last()?));
@@ -2536,14 +2670,15 @@ fn edge_samples(
                 return *uv;
             }
             let p = self.curve.eval(t);
-            let (lo, hi) = self.boxes[host];
-            if (0..3).any(|k| p[k] < lo[k] || p[k] > hi[k]) {
+            let &(lo, hi) = self.boxes.get(host)?;
+            if !aabb_contains(p, lo, hi) {
                 sample_cost::add(&sample_cost::UV_BOXED_OUT, 1);
                 self.uv.insert(key, None);
                 return None;
             }
             use truck_geometry::prelude::SearchNearestParameter;
-            let surface = self.hosts[host].surface();
+            let host_region = self.hosts.get(host)?;
+            let surface = host_region.surface();
             let band = self.curve.band();
             // O(1) plane-distance rejection for any planar host face before
             // attempting Newton or building a 17x17 chart.
@@ -2586,7 +2721,7 @@ fn edge_samples(
                 hinted
             } else {
                 sample_cost::add(&sample_cost::UV_FALLBACK, 1);
-                let cache = self.hosts[host].chart_cache();
+                let cache = host_region.chart_cache();
                 let single_span = surface.is_single_span_fast();
                 let mut best_uv = None;
                 let mut best_d2 = f64::INFINITY;
@@ -2616,7 +2751,9 @@ fn edge_samples(
                         for i in (bi * 4)..=(bi * 4 + 4) {
                             let row = i * STRIDE;
                             for j in (bj * 4)..=(bj * 4 + 4) {
-                                let (uv_sample, q) = cache.samples[row + j];
+                                let Some(&(uv_sample, q)) = cache.samples.get(row + j) else {
+                                    continue;
+                                };
                                 let dx = q[0] - p[0];
                                 let dy = q[1] - p[1];
                                 let dz = q[2] - p[2];
@@ -2648,10 +2785,13 @@ fn edge_samples(
         /// points, each change of state bisected to the boundary (a host can
         /// cover a small part of a long edge: gridshell capcut_bare 1:6/1:8).
         fn find_runs(&mut self, host: usize) -> Vec<(f64, f64)> {
+            let Some(host_region) = self.hosts.get(host) else {
+                return Vec::new();
+            };
             // Fast path for a straight edge against a planar host: intersect
             // the linear signed plane distance against [-band, +band] in O(1).
             if self.curve.is_straight() {
-                let surface = self.hosts[host].surface();
+                let surface = host_region.surface();
                 if let Some((orig, norm, _)) = surface.plane() {
                     let band = self.curve.band();
                     let a = self.curve.lo_point;
@@ -2741,9 +2881,12 @@ fn edge_samples(
             // only grid points within the clipped [t_lo, t_hi] need evaluation.
             let mut clip_range: Option<(f64, f64)> = None;
             if self.curve.is_straight() {
-                let surface = self.hosts[host].surface();
+                let Some(host_region) = self.hosts.get(host) else {
+                    return Vec::new();
+                };
+                let surface = host_region.surface();
                 if surface.plane().is_none() {
-                    let cache = self.hosts[host].chart_cache();
+                    let cache = host_region.chart_cache();
                     let band = self.curve.band();
                     let a = self.curve.lo_point;
                     let b = self.curve.hi_point;
@@ -2754,18 +2897,20 @@ fn edge_samples(
                         let mut t0 = 0.0f64;
                         let mut t1 = 1.0f64;
                         let mut hit = true;
-                        for k in 0..3 {
-                            let lo = slo[k] - band;
-                            let hi = shi[k] + band;
-                            if d[k].abs() <= 1.0e-30 {
-                                if a[k] < lo || a[k] > hi {
+                        for (((&sl, &sh), &dk), &ak) in
+                            slo.iter().zip(shi.iter()).zip(d.iter()).zip(a.iter())
+                        {
+                            let lo = sl - band;
+                            let hi = sh + band;
+                            if dk.abs() <= ZERO_AXIS_DIR_TOL {
+                                if ak < lo || ak > hi {
                                     hit = false;
                                     break;
                                 }
                             } else {
-                                let inv = 1.0 / d[k];
-                                let s0 = (lo - a[k]) * inv;
-                                let s1 = (hi - a[k]) * inv;
+                                let inv = 1.0 / dk;
+                                let s0 = (lo - ak) * inv;
+                                let s1 = (hi - ak) * inv;
                                 t0 = t0.max(s0.min(s1));
                                 t1 = t1.min(s0.max(s1));
                                 if t0 > t1 {
@@ -2816,12 +2961,12 @@ fn edge_samples(
             let mut runs = Vec::new();
             let mut k = 0;
             while k <= GRID {
-                if !on[k] {
+                if !on.get(k).copied().unwrap_or(false) {
                     k += 1;
                     continue;
                 }
                 let start = k;
-                while k < GRID && on[k + 1] {
+                while k < GRID && on.get(k + 1).copied().unwrap_or(false) {
                     k += 1;
                 }
                 let t = |i: usize| i as f64 / GRID as f64;
@@ -2866,7 +3011,12 @@ fn edge_samples(
             }
             // each host's chart along the part of [a, b] that lies on it
             for host in 0..self.hosts.len() {
-                let overlaps: Vec<(f64, f64)> = self.runs[host]
+                let (Some(host_runs), Some(host_region)) =
+                    (self.runs.get(host), self.hosts.get(host))
+                else {
+                    continue;
+                };
+                let overlaps: Vec<(f64, f64)> = host_runs
                     .iter()
                     .map(|&(c, d)| (c.max(a), d.min(b)))
                     .filter(|(c, d)| d > c)
@@ -2881,7 +3031,7 @@ fn edge_samples(
                     if (uc[0] - ud[0]).abs() <= 1.0e-12 && (uc[1] - ud[1]).abs() <= 1.0e-12 {
                         continue;
                     }
-                    let image = arr(self.hosts[host]
+                    let image = arr(host_region
                         .surface()
                         .subs(0.5 * (uc[0] + ud[0]), 0.5 * (uc[1] + ud[1])));
                     if dist(image, self.curve.eval(0.5 * (c + d))) > sag_tol {
@@ -2889,9 +3039,9 @@ fn edge_samples(
                             eprintln!(
                                 "SAMPLECAP edge={:?} host={:?} c={c:.6} d={d:.6} uc={uc:?} ud={ud:?} miss={:.3e} runs={:?}",
                                 self.curve.key,
-                                self.hosts[host].face(),
+                                host_region.face(),
                                 dist(image, self.curve.eval(0.5 * (c + d))),
-                                self.runs[host]
+                                self.runs.get(host).map(Vec::as_slice).unwrap_or(&[])
                             );
                         }
                         return true;
@@ -2950,12 +3100,15 @@ fn edge_samples(
             let Some((elo, ehi)) = edge_box else {
                 return true;
             };
-            let (hlo, hhi) = ctx.boxes[host];
-            if !(0..3).all(|k| elo[k] <= hhi[k] && hlo[k] <= ehi[k]) {
+            let (Some(&(hlo, hhi)), Some(host_region)) = (ctx.boxes.get(host), hosts.get(host))
+            else {
+                return false;
+            };
+            if !aabb_overlaps((elo, ehi), (hlo, hhi)) {
                 return false;
             }
             if curve.is_straight() {
-                let surface = hosts[host].surface();
+                let surface = host_region.surface();
                 if let Some((orig, norm, _)) = surface.plane() {
                     let m = pad + STRAIGHT_ROUNDING * curve.scale;
                     let da = (curve.lo_point[0] - orig[0]) * norm[0]
@@ -2983,9 +3136,11 @@ fn edge_samples(
         &sample_cost::HOSTS_SKIPPED,
         reachable.iter().filter(|r| !**r).count() as u64,
     );
-    ctx.runs = (0..hosts.len())
-        .map(|host| {
-            if !reachable[host] {
+    ctx.runs = reachable
+        .iter()
+        .enumerate()
+        .map(|(host, &is_reach)| {
+            if !is_reach {
                 return Vec::new();
             }
             match {
@@ -3057,11 +3212,12 @@ pub(super) fn runs_and_hints(
                 continue;
             };
             let at = |uv: &[f64; 2]| arr(region.surface().subs(uv[0], uv[1]));
-            let probe = [
-                at(&points[0]),
-                at(&points[points.len() / 2]),
-                at(&points[points.len() - 1]),
-            ];
+            let (Some(p0), Some(pmid), Some(plast)) =
+                (points.first(), points.get(points.len() / 2), points.last())
+            else {
+                continue;
+            };
+            let probe = [at(p0), at(pmid), at(plast)];
             let has_host_points = host_points.len() == points.len();
             let model: std::cell::OnceCell<Vec<[f64; 3]>> = std::cell::OnceCell::new();
             for (key, _) in region.edges() {
@@ -3215,7 +3371,9 @@ impl EdgeLists {
                     // and of every OTHER edge it lies on by the certified predicate, so a
                     // trace arc ending at the node finds it listed on every edge there.
                     for (index, t) in grid.on_edges(curves, point) {
-                        let other = &curves[index];
+                        let Some(other) = curves.get(index) else {
+                            continue;
+                        };
                         let other_end_guard = if other.is_straight() {
                             other.exact()
                         } else {
@@ -3339,7 +3497,9 @@ impl EdgeLists {
                        point: [f64; 3],
                        rank: u8,
                        evidence: Evidence| {
-            let curve = &curves[index];
+            let Some(curve) = curves.get(index) else {
+                return;
+            };
             if is_end(curve, id, point) {
                 return;
             }
@@ -3372,7 +3532,7 @@ impl EdgeLists {
                     seed.id,
                     grid.on_edges(curves, point)
                         .iter()
-                        .map(|(i, t)| (curves[*i].key, *t))
+                        .filter_map(|&(i, t)| curves.get(i).map(|c| (c.key, t)))
                         .collect::<Vec<_>>()
                 );
                 for curve in curves.iter() {
@@ -3400,7 +3560,9 @@ impl EdgeLists {
             let own = EdgeKey::new(seed.id.edge_leaf, seed.id.edge_lo, seed.id.edge_hi);
             let promoted = at_vertex.is_some_and(|map| map.contains_key(&id));
             for (index, t) in grid.on_edges(curves, point) {
-                let curve = &curves[index];
+                let Some(curve) = curves.get(index) else {
+                    continue;
+                };
                 // Construction provenance holds when the identity table promoted
                 // this seed class to a shared vertex (`par_int_tan_seam` border
                 // split propagation) or when `point` actually lies on `own`.
@@ -3461,14 +3623,17 @@ impl EdgeLists {
                 }
             }
             for (index, t) in grid.on_edges(curves, point) {
+                let Some(curve) = curves.get(index) else {
+                    continue;
+                };
                 // a vertex is an end of its own leaf's edges, never interior
-                if curves[index].key.leaf == leaf {
+                if curve.key.leaf == leaf {
                     continue;
                 }
                 // A vertex of another leaf is a point of this edge only by
                 // the certified predicate (a T-junction), never because it
                 // lies within the band (a near miss stays two features).
-                let evidence = match incident_elsewhere(&curves[index], point) {
+                let evidence = match incident_elsewhere(curve, point) {
                     Ok(evidence) => evidence,
                     Err(undecided) => {
                         unresolved += usize::from(undecided);
@@ -3505,7 +3670,8 @@ impl EdgeLists {
                     let region = incidence.region(*face)?;
                     let h = hints
                         .and_then(|h| h.get(&(*key, *face)))
-                        .map_or(&[][..], |v| v.as_slice());
+                        .map(Vec::as_slice)
+                        .unwrap_or(&[]);
                     Some((region, h))
                 })
                 .unzip();
@@ -3674,7 +3840,10 @@ impl EdgeLists {
                                     .into_iter()
                                     .flatten()
                                 {
-                                    if dist(merged[i].point, point.point) <= band {
+                                    if merged
+                                        .get(i)
+                                        .is_some_and(|m| dist(m.point, point.point) <= band)
+                                    {
                                         candidates.push(i);
                                     }
                                 }
@@ -3684,7 +3853,11 @@ impl EdgeLists {
                     candidates.sort_unstable();
                 } else {
                     candidates.extend(
-                        (0..merged.len()).filter(|&i| dist(merged[i].point, point.point) <= band),
+                        merged
+                            .iter()
+                            .enumerate()
+                            .filter(|(_, m)| dist(m.point, point.point) <= band)
+                            .map(|(i, _)| i),
                     );
                 }
                 let near = band_match(&merged, &candidates, point, &merges);
@@ -3839,12 +4012,12 @@ impl EdgeLists {
                 return false;
             }
             if list.len() <= 16 {
-                for i in 0..list.len() {
-                    for j in (i + 1)..list.len() {
-                        if list[i].id == list[j].id {
-                            return true;
-                        }
+                let mut rest = list.as_slice();
+                while let Some((first, tail)) = rest.split_first() {
+                    if tail.iter().any(|other| other.id == first.id) {
+                        return true;
                     }
+                    rest = tail;
                 }
                 return false;
             }
@@ -3926,8 +4099,13 @@ impl EdgeLists {
         for (face, arcs) in out.iter_mut() {
             for arc in arcs.iter_mut() {
                 for k in 0..arc.ids.len() {
-                    if let Some((id, point)) = self.renamed(arc.ids[k]) {
-                        arc.ids[k] = id;
+                    let Some(&old_id) = arc.ids.get(k) else {
+                        continue;
+                    };
+                    if let Some((id, point)) = self.renamed(old_id) {
+                        if let Some(slot) = arc.ids.get_mut(k) {
+                            *slot = id;
+                        }
                         if let Some(c) = arc.canonical.get_mut(k) {
                             *c = point;
                         }
@@ -3943,7 +4121,7 @@ impl EdgeLists {
                 // a rename can make two neighbours one point
                 let mut k = 1;
                 while k < arc.ids.len() {
-                    if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
+                    if arc.ids.len() > 2 && arc.ids.get(k) == arc.ids.get(k - 1) {
                         arc.ids.remove(k);
                         if k < arc.points.len() {
                             arc.points.remove(k);
@@ -4033,7 +4211,9 @@ pub(super) fn edge_list_census(
     let mut examples: Vec<String> = Vec::new();
     let mut seen: std::collections::BTreeSet<EdgeKey> = std::collections::BTreeSet::new();
     for (index, raw) in &found.lists {
-        let curve = found.curves[*index];
+        let Some(&curve) = found.curves.get(*index) else {
+            continue;
+        };
         let band = curve.band();
         seen.insert(curve.key);
         let table = lists.points(curve.key);
@@ -4053,7 +4233,9 @@ pub(super) fn edge_list_census(
                 Some(_) => renamed += 1,
                 None => {
                     let kind = super::identity_census::id_kind(*id);
-                    missing_kind[kind] += 1;
+                    if let Some(slot) = missing_kind.get_mut(kind) {
+                        *slot += 1;
+                    }
                     if examples.len() < 8 && kind != 1 {
                         examples.push(format!("missing {:?} t={t:.6} id={id:#x}", curve.key));
                     }
@@ -4163,21 +4345,20 @@ impl<'a> EdgeCopies<'a> {
                     continue;
                 }
                 let (mut alo, mut ahi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
-                for p in &arc.canonical[..n] {
-                    for axis in 0..3 {
-                        alo[axis] = alo[axis].min(p[axis]);
-                        ahi[axis] = ahi[axis].max(p[axis]);
-                    }
+                let Some(canon) = arc.canonical.get(..n) else {
+                    continue;
+                };
+                for &p in canon {
+                    aabb_expand(&mut alo, &mut ahi, p);
                 }
                 if !grid.overlaps(alo, ahi) {
                     continue;
                 }
                 let mut slots = Vec::with_capacity(n);
-                for k in 0..n {
-                    if super::identity_census::id_kind(arc.ids[k]) == 2 {
+                for (&id, &p) in arc.ids.iter().zip(canon) {
+                    if super::identity_census::id_kind(id) == 2 {
                         slots.push(0);
                     } else {
-                        let p = arc.canonical[k];
                         let key = [p[0].to_bits(), p[1].to_bits(), p[2].to_bits()];
                         let slot = *memo.entry(key).or_insert_with(|| {
                             let idx = unique_pts.len() + 1; // 0 reserved for empty
@@ -4205,7 +4386,10 @@ impl<'a> EdgeCopies<'a> {
             let mut out_chunk: Vec<Vec<(usize, f64)>> = Vec::with_capacity(range.len());
             let mut prev: Vec<(usize, f64)> = Vec::new();
             for idx in range.clone() {
-                let found = grid.on_edges_hinted(curve_slice, unique_pts[idx], &prev);
+                let Some(&pt) = unique_pts.get(idx) else {
+                    continue;
+                };
+                let found = grid.on_edges_hinted(curve_slice, pt, &prev);
                 prev.clear();
                 prev.extend_from_slice(&found);
                 out_chunk.push(found);
@@ -4218,7 +4402,9 @@ impl<'a> EdgeCopies<'a> {
             arena.extend(chunk);
         }
         let is_own = |index: usize, face: (usize, u32)| {
-            let curve: &EdgeCurve = curves[index];
+            let Some(&curve) = curves.get(index) else {
+                return false;
+            };
             curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
         };
         let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
@@ -4242,36 +4428,40 @@ impl<'a> EdgeCopies<'a> {
             let arc = plan.arc;
             let n = plan.n;
             let hits = &plan.slots;
+            let arena_at = |slot_idx: usize| -> &[(usize, f64)] {
+                hits.get(slot_idx)
+                    .and_then(|&h| arena.get(h))
+                    .map(Vec::as_slice)
+                    .unwrap_or(&[])
+            };
             if !foreign_only {
                 for k in 0..n {
-                    for &(index, t) in &arena[hits[k]] {
+                    let (Some(&pt), Some(&id)) = (arc.canonical.get(k), arc.ids.get(k)) else {
+                        continue;
+                    };
+                    for &(index, t) in arena_at(k) {
                         if t > 0.0 && t < 1.0 {
-                            lists
-                                .entry(index)
-                                .or_default()
-                                .push((t, arc.canonical[k], arc.ids[k]));
+                            lists.entry(index).or_default().push((t, pt, id));
                         }
                         if is_own(index, *face) {
-                            own.entry((index, *face))
-                                .or_default()
-                                .push(arc.canonical[k]);
+                            own.entry((index, *face)).or_default().push(pt);
                         }
                     }
                 }
             }
             // runs: consecutive points on the same edge
             for k in 0..n.saturating_sub(1) {
-                let hk = hits[k];
-                let hk1 = hits[k + 1];
-                if arena[hk].is_empty() || arena[hk1].is_empty() {
+                let ak = arena_at(k);
+                let ak1 = arena_at(k + 1);
+                if ak.is_empty() || ak1.is_empty() {
                     continue;
                 }
-                for &(index, t0) in &arena[hk] {
-                    if !arena[hk1].iter().any(|(i, _)| *i == index) {
+                for &(index, t0) in ak {
+                    if !ak1.iter().any(|(i, _)| *i == index) {
                         continue;
                     }
                     // a run starts here only if the previous point is off E
-                    if k > 0 && arena[hits[k - 1]].iter().any(|(i, _)| *i == index) {
+                    if k > 0 && arena_at(k - 1).iter().any(|(i, _)| *i == index) {
                         continue;
                     }
                     if is_own(index, *face) {
@@ -4279,13 +4469,10 @@ impl<'a> EdgeCopies<'a> {
                         continue;
                     }
                     let mut end = k + 1;
-                    while end + 1 < n
-                        && !arena[hits[end + 1]].is_empty()
-                        && arena[hits[end + 1]].iter().any(|(i, _)| *i == index)
-                    {
+                    while end + 1 < n && arena_at(end + 1).iter().any(|(i, _)| *i == index) {
                         end += 1;
                     }
-                    let t1 = arena[hits[end]]
+                    let t1 = arena_at(end)
                         .iter()
                         .find(|(i, _)| *i == index)
                         .map_or(t0, |(_, t)| *t);
@@ -4295,7 +4482,10 @@ impl<'a> EdgeCopies<'a> {
                         carried: if foreign_only {
                             Vec::new()
                         } else {
-                            arc.canonical[k..=end].to_vec()
+                            arc.canonical
+                                .get(k..=end)
+                                .map(<[_]>::to_vec)
+                                .unwrap_or_default()
                         },
                         producer: producer_of(arc),
                         at: Some((plan.arc_index, k, end)),
@@ -4306,22 +4496,25 @@ impl<'a> EdgeCopies<'a> {
             if foreign_only {
                 let mut k = 0usize;
                 while k + 1 < n {
-                    let hk = hits[k];
-                    let hk1 = hits[k + 1];
+                    let ak = arena_at(k);
+                    let ak1 = arena_at(k + 1);
                     let mut found_step: Option<(usize, usize, usize)> = None;
-                    'pair: for &(idx_a, _) in &arena[hk] {
-                        if is_own(idx_a, *face) || arena[hk1].iter().any(|(i, _)| *i == idx_a) {
+                    'pair: for &(idx_a, _) in ak {
+                        if is_own(idx_a, *face) || ak1.iter().any(|(i, _)| *i == idx_a) {
                             continue;
                         }
-                        for &(idx_b, _) in &arena[hk1] {
+                        for &(idx_b, _) in ak1 {
                             if idx_b == idx_a
                                 || is_own(idx_b, *face)
-                                || arena[hk].iter().any(|(i, _)| *i == idx_b)
+                                || ak.iter().any(|(i, _)| *i == idx_b)
                             {
                                 continue;
                             }
-                            if let Some(v_mid) = shared_vertex(curves[idx_a].key, curves[idx_b].key)
-                            {
+                            let (Some(&ca), Some(&cb)) = (curves.get(idx_a), curves.get(idx_b))
+                            else {
+                                continue;
+                            };
+                            if let Some(v_mid) = shared_vertex(ca.key, cb.key) {
                                 if found_step.is_some() {
                                     // Two authored walks explain the same samples. Leave
                                     // the trace topology and its existing identities alone.
@@ -4337,7 +4530,7 @@ impl<'a> EdgeCopies<'a> {
                         continue;
                     };
                     let mut k0 = k;
-                    while k0 > 0 && arena[hits[k0 - 1]].iter().any(|(i, _)| *i == idx_a) {
+                    while k0 > 0 && arena_at(k0 - 1).iter().any(|(i, _)| *i == idx_a) {
                         k0 -= 1;
                     }
                     let mut edges: Vec<(usize, Option<usize>)> =
@@ -4345,23 +4538,33 @@ impl<'a> EdgeCopies<'a> {
                     let mut cur = idx_b;
                     let mut k1 = k + 1;
                     loop {
-                        while k1 + 1 < n && arena[hits[k1 + 1]].iter().any(|(i, _)| *i == cur) {
+                        while k1 + 1 < n && arena_at(k1 + 1).iter().any(|(i, _)| *i == cur) {
                             k1 += 1;
                         }
                         if k1 + 1 >= n {
                             break;
                         }
-                        let next_hits = &arena[hits[k1 + 1]];
+                        let next_hits = arena_at(k1 + 1);
                         let mut extended = None;
                         for &(idx_next, _) in next_hits {
                             if is_own(idx_next, *face)
                                 || edges.iter().any(|&(e, _)| e == idx_next)
-                                || arena[hits[k1]].iter().any(|(i, _)| *i == idx_next)
+                                || arena_at(k1).iter().any(|(i, _)| *i == idx_next)
                             {
                                 continue;
                             }
-                            if let Some(vn) = shared_vertex(curves[cur].key, curves[idx_next].key) {
-                                if edges[edges.len() - 2].1 == Some(vn) {
+                            let (Some(&ccur), Some(&cnext)) =
+                                (curves.get(cur), curves.get(idx_next))
+                            else {
+                                continue;
+                            };
+                            if let Some(vn) = shared_vertex(ccur.key, cnext.key) {
+                                if edges
+                                    .len()
+                                    .checked_sub(2)
+                                    .and_then(|idx| edges.get(idx))
+                                    .is_some_and(|e| e.1 == Some(vn))
+                                {
                                     continue;
                                 }
                                 if extended.is_some() {
@@ -4415,7 +4618,10 @@ impl<'a> EdgeCopies<'a> {
     /// of merged points that carried two different ids (two names for one
     /// point: an identity question, never resolved here; those are left out).
     fn merged(&self, index: usize) -> (Vec<(f64, [f64; 3], u64)>, usize) {
-        let band = self.curves[index].band();
+        let Some(curve) = self.curves.get(index) else {
+            return (Vec::new(), 0);
+        };
+        let band = curve.band();
         let mut merged: Vec<(f64, [f64; 3], u64, bool)> = Vec::new();
         for &(t, p, id) in self.lists.get(&index).into_iter().flatten() {
             match merged.iter_mut().find(|q| dist(q.1, p) <= band) {
@@ -4517,26 +4723,29 @@ pub(super) fn compare_own_copies(
                         continue;
                     };
                     let corners = region.corners_uv();
-                    let n = corners.len();
                     region
                         .edges()
                         .iter()
-                        .enumerate()
-                        .filter(|(i, _)| {
-                            super::float_cover::point_segment_gap_uv(
-                                *uv,
-                                corners[*i],
-                                corners[(*i + 1) % n],
-                            ) <= 1.0e-12
+                        .zip(
+                            corners
+                                .iter()
+                                .copied()
+                                .zip(corners.iter().copied().cycle().skip(1)),
+                        )
+                        .filter(|(_, (a, b))| {
+                            super::float_cover::point_segment_gap_uv(*uv, *a, *b) <= UV_SIDE_GAP_TOL
                         })
-                        .filter_map(|(_, (key, _))| {
+                        .filter_map(|((key, _), _)| {
                             let index = *incidence.edges.get(key)?;
-                            Some((index, curves[index].project(*p).t))
+                            let curve = curves.get(index)?;
+                            Some((index, curve.project(*p).t))
                         })
                         .collect()
                 };
                 for (index, t) in hits {
-                    let curve = &curves[index];
+                    let Some(curve) = curves.get(index) else {
+                        continue;
+                    };
                     let own = curve.key.leaf == face.0
                         && curve.sides().iter().any(|side| side.face == face.1);
                     if !own
@@ -4563,13 +4772,16 @@ pub(super) fn compare_own_copies(
             .iter()
             .map(|side| (curve.key.leaf, side.face))
             .collect();
-        if faces.len() != 2 || faces[0] == faces[1] {
+        let &[f0, f1] = faces.as_slice() else {
+            continue;
+        };
+        if f0 == f1 {
             continue;
         }
         checked += 1;
         let empty = BTreeMap::new();
-        let a = on.get(&(index, faces[0])).unwrap_or(&empty);
-        let b = on.get(&(index, faces[1])).unwrap_or(&empty);
+        let a = on.get(&(index, f0)).unwrap_or(&empty);
+        let b = on.get(&(index, f1)).unwrap_or(&empty);
         let band = curve.band();
         let mut only_a: Vec<(u64, f64)> = Vec::new();
         let mut only_b: Vec<(u64, f64)> = Vec::new();
@@ -4603,7 +4815,7 @@ pub(super) fn compare_own_copies(
                 .collect();
             eprintln!(
                 "PAIRS edge={:?} faces={:?}/{:?} only_first={:x?} only_second={:x?} renamed={:x?} list={:x?}",
-                curve.key, faces[0], faces[1], only_a, only_b, renamed, list
+                curve.key, f0, f1, only_a, only_b, renamed, list
             );
         }
     }
@@ -4631,7 +4843,9 @@ pub(super) fn check_edge_copies(
     // foreign copies, never split points: only NAMED points are compared
     let sample = |id: u64| (0x5000_cc00_0000_0000..0x5000_d000_0000_0000).contains(&id);
     for (index, copies) in &found.copies {
-        let curve = found.curves[*index];
+        let Some(&curve) = found.curves.get(*index) else {
+            continue;
+        };
         let band = curve.band();
         let list = lists.points(curve.key);
         for copy in copies {
@@ -4647,8 +4861,11 @@ pub(super) fn check_edge_copies(
             let mut carried: Vec<(u64, [f64; 3])> = Vec::new();
             if let Some((arc_index, k0, k1)) = copy.at {
                 if let Some(arc) = out.get(&copy.face).and_then(|arcs| arcs.get(arc_index)) {
-                    for k in k0..=k1.min(arc.ids.len().saturating_sub(1)) {
-                        carried.push((arc.ids[k], arc.canonical[k]));
+                    let end = k1.min(arc.ids.len().min(arc.canonical.len()).saturating_sub(1));
+                    if let (Some(ids), Some(canon)) =
+                        (arc.ids.get(k0..=end), arc.canonical.get(k0..=end))
+                    {
+                        carried.extend(ids.iter().copied().zip(canon.iter().copied()));
                     }
                 }
             } else if let Some(arcs) = out.get(&copy.face) {
@@ -4773,7 +4990,10 @@ pub(super) fn check_class_diameters(
         multi += 1;
         let mut diameter = 0.0f64;
         for (i, p) in points.iter().enumerate() {
-            for q in &points[i + 1..] {
+            let Some(rest) = points.get(i + 1..) else {
+                continue;
+            };
+            for q in rest {
                 diameter = diameter.max(dist(*p, *q));
             }
         }
@@ -4812,7 +5032,6 @@ pub(super) fn check_end_attachment(
             continue;
         };
         let corners = region.corners_uv();
-        let n = corners.len();
         for arc in arcs {
             let m = arc.ids.len();
             if m == 0 || arc.points.len() != m || arc.canonical.len() != m {
@@ -4820,22 +5039,22 @@ pub(super) fn check_end_attachment(
             }
             let ends: &[usize] = if m == 1 { &[0] } else { &[0, m - 1] };
             for &k in ends {
-                let (id, uv, p) = (arc.ids[k], arc.points[k], arc.canonical[k]);
+                let (Some(&id), Some(&uv), Some(&p)) =
+                    (arc.ids.get(k), arc.points.get(k), arc.canonical.get(k))
+                else {
+                    continue;
+                };
                 if is_tip(id) {
                     continue;
                 }
-                for i in 0..n {
-                    if super::float_cover::point_segment_gap_uv(
-                        uv,
-                        corners[i],
-                        corners[(i + 1) % n],
-                    ) > 1.0e-12
-                    {
+                for (&(key, _), (&a, &b)) in region
+                    .edges()
+                    .iter()
+                    .zip(corners.iter().zip(corners.iter().cycle().skip(1)))
+                {
+                    if super::float_cover::point_segment_gap_uv(uv, a, b) > UV_SIDE_GAP_TOL {
                         continue;
                     }
-                    let Some(&(key, _)) = region.edges().get(i) else {
-                        continue;
-                    };
                     let Some(curve) = incidence.edge(key) else {
                         continue;
                     };
@@ -4882,12 +5101,11 @@ pub(super) fn check_one_place(
             if arc.ids.len() != arc.points.len() || arc.canonical.len() != arc.points.len() {
                 continue;
             }
-            for k in 0..arc.ids.len() {
-                let id = arc.ids[k];
+            for ((&id, &uv), &pt) in arc.ids.iter().zip(&arc.points).zip(&arc.canonical) {
                 if super::identity_census::id_kind(id) == 2 {
                     continue;
                 }
-                let entry = (arc.points[k], arc.canonical[k]);
+                let entry = (uv, pt);
                 match places.entry(id) {
                     std::collections::hash_map::Entry::Vacant(slot) => {
                         slot.insert(PlaceSlot::One(entry.0, entry.1));
@@ -4906,7 +5124,9 @@ pub(super) fn check_one_place(
             let PlaceSlot::Many(list) = slot else {
                 continue;
             };
-            let first = list[0].0;
+            let Some(&(first, first_pt)) = list.first() else {
+                continue;
+            };
             let spread = list
                 .iter()
                 .map(|(uv, _)| ((uv[0] - first[0]).powi(2) + (uv[1] - first[1]).powi(2)).sqrt())
@@ -4918,7 +5138,7 @@ pub(super) fn check_one_place(
                 .iter()
                 .map(|(uv, p)| dist(arr(region.surface().subs(uv[0], uv[1])), *p))
                 .fold(0.0f64, f64::max);
-            if worst <= band_at(list[0].1) {
+            if worst <= band_at(first_pt) {
                 continue;
             }
             breaches += 1;
@@ -4981,7 +5201,9 @@ pub(super) fn complete_foreign_runs(
         let found = EdgeCopies::collect_foreign_only(incidence, leaves, out);
         lap("collect");
         for (index, copies) in &found.copies {
-            let curve = found.curves[*index];
+            let Some(&curve) = found.curves.get(*index) else {
+                continue;
+            };
             let band = curve.band();
             let list = lists.points(curve.key);
             for copy in copies {
@@ -5032,26 +5254,30 @@ pub(super) fn complete_foreign_runs(
                 if arc.canonical.len() != arc.points.len() || arc.ids.len() != arc.points.len() {
                     continue;
                 }
-                let (ta, tb) = (
-                    curve.project(arc.canonical[k0]).t,
-                    curve.project(arc.canonical[k1]).t,
-                );
+                let (Some(&p_k0), Some(&p_k1), Some(&id_k0), Some(&id_k1)) = (
+                    arc.canonical.get(k0),
+                    arc.canonical.get(k1),
+                    arc.ids.get(k0),
+                    arc.ids.get(k1),
+                ) else {
+                    continue;
+                };
+                let (ta, tb) = (curve.project(p_k0).t, curve.project(p_k1).t);
                 let (lo, hi) = (ta.min(tb), ta.max(tb));
                 let mut inner: Vec<(u64, [f64; 3])> = list
                     .iter()
                     .filter(|q| {
                         q.t > lo
                             && q.t < hi
-                            && dist(q.point, arc.canonical[k0]) > band
-                            && dist(q.point, arc.canonical[k1]) > band
+                            && dist(q.point, p_k0) > band
+                            && dist(q.point, p_k1) > band
                     })
                     .map(|q| (q.id, q.point))
                     .collect();
                 if tb < ta {
                     inner.reverse();
                 }
-                runs.entry((ordinal, k0, k1, arc.ids[k0], arc.ids[k1]))
-                    .or_insert(inner);
+                runs.entry((ordinal, k0, k1, id_k0, id_k1)).or_insert(inner);
             }
         }
         for chain in &found.chains {
@@ -5071,7 +5297,21 @@ pub(super) fn complete_foreign_runs(
             {
                 continue;
             }
-            let leaf = found.curves[chain.edges[0].0].key.leaf;
+            let (Some(&chain_p0), Some(&chain_p1), Some(&chain_id0), Some(&chain_id1)) = (
+                arc.canonical.get(chain.k0),
+                arc.canonical.get(chain.k1),
+                arc.ids.get(chain.k0),
+                arc.ids.get(chain.k1),
+            ) else {
+                continue;
+            };
+            let Some(&first_edge) = chain.edges.first() else {
+                continue;
+            };
+            let Some(&first_curve) = found.curves.get(first_edge.0) else {
+                continue;
+            };
+            let leaf = first_curve.key.leaf;
             if partner.0 == leaf {
                 continue;
             }
@@ -5093,14 +5333,14 @@ pub(super) fn complete_foreign_runs(
             let mut prev_v: Option<(usize, [f64; 3])> = None;
             let mut chain_ok = true;
             for (pos, &(curve_idx, next_v)) in chain.edges.iter().enumerate() {
-                let curve = found.curves[curve_idx];
+                let Some(&curve) = found.curves.get(curve_idx) else {
+                    chain_ok = false;
+                    break;
+                };
                 let band = curve.band();
                 let list = lists.points(curve.key);
                 let (t_start, start_pt) = if pos == 0 {
-                    (
-                        curve.project(arc.canonical[chain.k0]).t,
-                        arc.canonical[chain.k0],
-                    )
+                    (curve.project(chain_p0).t, chain_p0)
                 } else if let Some((pv, ppt)) = prev_v {
                     (if pv == curve.key.lo { 0.0 } else { 1.0 }, ppt)
                 } else {
@@ -5118,11 +5358,7 @@ pub(super) fn complete_foreign_runs(
                         Some((nv, cid, cpt)),
                     )
                 } else {
-                    (
-                        curve.project(arc.canonical[chain.k1]).t,
-                        arc.canonical[chain.k1],
-                        None,
-                    )
+                    (curve.project(chain_p1).t, chain_p1, None)
                 };
                 let (lo, hi) = (t_start.min(t_end), t_start.max(t_end));
                 let mut seg: Vec<(u64, [f64; 3])> = list
@@ -5140,23 +5376,15 @@ pub(super) fn complete_foreign_runs(
                 }
                 inner.extend(seg);
                 if let Some((nv, cid, cpt)) = corner_entry {
-                    if dist(cpt, arc.canonical[chain.k0]) > band
-                        && dist(cpt, arc.canonical[chain.k1]) > band
-                    {
+                    if dist(cpt, chain_p0) > band && dist(cpt, chain_p1) > band {
                         inner.push((cid, cpt));
                     }
                     prev_v = Some((nv, cpt));
                 }
             }
             if chain_ok && !inner.is_empty() {
-                runs.entry((
-                    ordinal,
-                    chain.k0,
-                    chain.k1,
-                    arc.ids[chain.k0],
-                    arc.ids[chain.k1],
-                ))
-                .or_insert(inner);
+                runs.entry((ordinal, chain.k0, chain.k1, chain_id0, chain_id1))
+                    .or_insert(inner);
             }
         }
     }
@@ -5202,12 +5430,16 @@ pub(super) fn complete_foreign_runs(
                     ok = false;
                     break 'copies;
                 };
+                let Some(&pt_k0) = arc.points.get(*k0) else {
+                    ok = false;
+                    break 'copies;
+                };
                 let hint_at = |p: [f64; 3]| -> [f64; 2] {
                     (*k0..=*k1)
-                        .min_by(|a, b| {
-                            dist(arc.canonical[*a], p).total_cmp(&dist(arc.canonical[*b], p))
-                        })
-                        .map_or(arc.points[*k0], |k| arc.points[k])
+                        .filter_map(|idx| arc.canonical.get(idx).map(|&c| (idx, c)))
+                        .min_by(|(_, ca), (_, cb)| dist(*ca, p).total_cmp(&dist(*cb, p)))
+                        .and_then(|(idx, _)| arc.points.get(idx).copied())
+                        .unwrap_or(pt_k0)
                 };
                 let mut replacement = Vec::with_capacity(inner.len());
                 for (id, p) in inner {
@@ -5397,14 +5629,18 @@ pub(super) fn table_point_rules(
         for (face, arcs) in out.iter_mut() {
             for arc in arcs.iter_mut() {
                 for k in 0..arc.ids.len() {
-                    let Some(Some((class, point))) = rename.get(&arc.ids[k]).copied() else {
+                    let Some(&old) = arc.ids.get(k) else {
                         continue;
                     };
-                    let old = arc.ids[k];
+                    let Some(Some((class, point))) = rename.get(&old).copied() else {
+                        continue;
+                    };
                     super::provenance::note(old, || {
                         format!("table rule A: is vertex {class:#x} (on face {face:?})")
                     });
-                    arc.ids[k] = class;
+                    if let Some(slot) = arc.ids.get_mut(k) {
+                        *slot = class;
+                    }
                     if let Some(c) = arc.canonical.get_mut(k) {
                         *c = point;
                     }
@@ -5422,7 +5658,7 @@ pub(super) fn table_point_rules(
                 // a rename can make neighbours one point
                 let mut k = 1;
                 while k < arc.ids.len() {
-                    if arc.ids[k] == arc.ids[k - 1] && arc.ids.len() > 2 {
+                    if arc.ids.len() > 2 && arc.ids.get(k) == arc.ids.get(k - 1) {
                         arc.ids.remove(k);
                         arc.points.remove(k);
                         if k < arc.canonical.len() {
@@ -5464,7 +5700,10 @@ pub(super) fn table_point_rules(
                 prev_hints.clear();
                 let mut k = 0usize;
                 while k < n {
-                    let (id, p) = (arc.ids[k], arc.canonical[k]);
+                    let (Some(&id), Some(&p)) = (arc.ids.get(k), arc.canonical.get(k)) else {
+                        k += 1;
+                        continue;
+                    };
                     let interior = k != 0 && k + 1 != n;
                     if is_tip(id) || vertex_class.contains(&id) {
                         prev_hints.clear();
@@ -5489,7 +5728,10 @@ pub(super) fn table_point_rules(
                     }
                     curr_hints.clear();
                     for &pick in &picks_buf {
-                        let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
+                        let Some((key, curve)) = face_edges.get(pick) else {
+                            continue;
+                        };
+                        let curve = *curve;
                         local_considered += 1;
                         let band = curve.band();
                         let hint_t = prev_hints
@@ -5502,28 +5744,31 @@ pub(super) fn table_point_rules(
                         }
                         curr_hints.push((pick, projection.t));
                         if interior
-                            && curve
-                                .project_hinted(arc.canonical[k - 1], Some(projection.t))
-                                .gap
-                                <= band
-                            && curve
-                                .project_hinted(arc.canonical[k + 1], Some(projection.t))
-                                .gap
-                                <= band
+                            && arc.canonical.get(k - 1).is_some_and(|&prev_p| {
+                                curve.project_hinted(prev_p, Some(projection.t)).gap <= band
+                            })
+                            && arc.canonical.get(k + 1).is_some_and(|&next_p| {
+                                curve.project_hinted(next_p, Some(projection.t)).gap <= band
+                            })
                         {
                             continue;
                         }
                         let on_own_side = arc.points.get(k).is_some_and(|uv| {
                             let corners = region.corners_uv();
-                            let n = corners.len();
-                            region.edges().iter().enumerate().any(|(i, (side_key, _))| {
-                                side_key == key
-                                    && super::float_cover::point_segment_gap_uv(
-                                        *uv,
-                                        corners[i],
-                                        corners[(i + 1) % n],
-                                    ) <= 1.0e-12
-                            })
+                            region
+                                .edges()
+                                .iter()
+                                .zip(
+                                    corners
+                                        .iter()
+                                        .copied()
+                                        .zip(corners.iter().copied().cycle().skip(1)),
+                                )
+                                .any(|((side_key, _), (a, b))| {
+                                    side_key == key
+                                        && super::float_cover::point_segment_gap_uv(*uv, a, b)
+                                            <= UV_SIDE_GAP_TOL
+                                })
                         });
                         let evidence = if on_own_side {
                             Evidence::Construction
@@ -5610,7 +5855,6 @@ pub(super) fn table_point_rules(
             continue;
         };
         let corners = region.corners_uv();
-        let n = corners.len();
         for arc in arcs {
             let Some((ordinal, _)) = arc.origin else {
                 continue;
@@ -5622,16 +5866,22 @@ pub(super) fn table_point_rules(
                 continue;
             }
             for k in [0usize, arc.ids.len() - 1] {
-                let old_id = arc.ids[k];
-                let old_pt = arc.canonical[k];
+                let (Some(&old_id), Some(&old_pt), Some(&uv)) =
+                    (arc.ids.get(k), arc.canonical.get(k), arc.points.get(k))
+                else {
+                    continue;
+                };
                 if is_tip(old_id) || vertex_class.contains(&old_id) {
                     continue;
                 }
-                let uv = arc.points[k];
-                let Some(side) = (0..n).find(|&i| {
-                    super::float_cover::point_segment_gap_uv(uv, corners[i], corners[(i + 1) % n])
-                        <= 1.0e-12
-                }) else {
+                let Some(side) = corners
+                    .iter()
+                    .copied()
+                    .zip(corners.iter().copied().cycle().skip(1))
+                    .position(|(a, b)| {
+                        super::float_cover::point_segment_gap_uv(uv, a, b) <= UV_SIDE_GAP_TOL
+                    })
+                else {
                     continue;
                 };
                 let Some((key, _)) = region.edges().get(side) else {
@@ -5711,8 +5961,10 @@ pub(super) fn table_point_rules(
                     continue;
                 }
                 for k in [0usize, n - 1] {
-                    let cur_id = arc.ids[k];
-                    let cur_pt = arc.canonical[k];
+                    let (Some(&cur_id), Some(&cur_pt)) = (arc.ids.get(k), arc.canonical.get(k))
+                    else {
+                        continue;
+                    };
                     if let Some(&(_, _, _, id, at, _)) =
                         fresh.iter().find(|&&(ord, oid, opt, _, _, band)| {
                             ord == ordinal && oid == cur_id && dist(opt, cur_pt) <= band
@@ -5722,8 +5974,12 @@ pub(super) fn table_point_rules(
                         super::provenance::note(id, || {
                             format!("table rule C: copy on face {face:?} renamed from {cur_id:#x}")
                         });
-                        arc.ids[k] = id;
-                        arc.canonical[k] = at;
+                        if let Some(slot) = arc.ids.get_mut(k) {
+                            *slot = id;
+                        }
+                        if let Some(slot) = arc.canonical.get_mut(k) {
+                            *slot = at;
+                        }
                         if let Some(slot) = arc.points.get_mut(k) {
                             if let Some(uv) = incidence.place_uv(face, *slot, at) {
                                 *slot = uv;
@@ -5797,7 +6053,10 @@ pub(super) fn join_arc_ends_to_lists_only(
             let n = arc.ids.len();
             let mut k = 0usize;
             while k < n {
-                let (id, at) = (arc.ids[k], arc.canonical[k]);
+                let (Some(&id), Some(&at)) = (arc.ids.get(k), arc.canonical.get(k)) else {
+                    k += 1;
+                    continue;
+                };
                 if listed.contains(&id)
                     || super::identity_census::id_kind(id) == 2
                     || only.is_some_and(|only| !only.contains(&id))
@@ -5826,7 +6085,10 @@ pub(super) fn join_arc_ends_to_lists_only(
                     }
                 }
                 for &pick in &picks_buf {
-                    let (key, curve) = (&face_edges[pick].0, face_edges[pick].1);
+                    let Some((key, curve)) = face_edges.get(pick) else {
+                        continue;
+                    };
+                    let curve = *curve;
                     let points = lists.points(*key);
                     let band = curve.band();
                     let gap = curve.project(at).gap;
@@ -5840,14 +6102,14 @@ pub(super) fn join_arc_ends_to_lists_only(
                         let exact = gap <= exact_at(&[at]);
                         let on_side = arc.points.get(k).is_some_and(|uv| {
                             let corners = region.corners_uv();
-                            let m = corners.len();
-                            (0..m).any(|i| {
-                                super::float_cover::point_segment_gap_uv(
-                                    *uv,
-                                    corners[i],
-                                    corners[(i + 1) % m],
-                                ) <= 1.0e-12
-                            })
+                            corners
+                                .iter()
+                                .copied()
+                                .zip(corners.iter().copied().cycle().skip(1))
+                                .any(|(a, b)| {
+                                    super::float_cover::point_segment_gap_uv(*uv, a, b)
+                                        <= UV_SIDE_GAP_TOL
+                                })
                         });
                         if !exact && !on_side {
                             super::witness::event("incidence", "join_interior_graze_left"); // @witness(incidence.join_interior_graze_left)
@@ -5880,8 +6142,13 @@ pub(super) fn join_arc_ends_to_lists_only(
     for (face, arcs) in out.iter_mut() {
         for arc in arcs.iter_mut() {
             for k in 0..arc.ids.len() {
-                if let Some(Some((id, point))) = map.get(&arc.ids[k]) {
-                    arc.ids[k] = *id;
+                let Some(&cur_id) = arc.ids.get(k) else {
+                    continue;
+                };
+                if let Some(Some((id, point))) = map.get(&cur_id) {
+                    if let Some(slot) = arc.ids.get_mut(k) {
+                        *slot = *id;
+                    }
                     if let Some(c) = arc.canonical.get_mut(k) {
                         *c = *point;
                     }
@@ -6133,9 +6400,11 @@ pub(super) fn split_own_faces(
                                 .zip(&arc.points)
                                 .any(|(id, uv)| *id == q.id && here(uv))
                     })
-                }) || splits
-                    .iter()
-                    .any(|(f, arc)| *f == face && arc.ids[0] == q.id && here(&arc.points[0]));
+                }) || splits.iter().any(|(f, arc)| {
+                    *f == face
+                        && arc.ids.first() == Some(&q.id)
+                        && arc.points.first().is_some_and(here)
+                });
                 if traced == Some(q.id) {
                     eprintln!("SPLITTRACE decide edge={key:?} face={face:?} carries={carries}");
                 }
@@ -6202,18 +6471,20 @@ fn incident_elsewhere(curve: &EdgeCurve, point: [f64; 3]) -> Result<Evidence, bo
 fn edges_cross_near(a: &EdgeCurve, b: &EdgeCurve, near: [f64; 3]) -> bool {
     use super::enclosure::{curves_meet, Decision, FaceEncloser, SideCurve};
     const W: f64 = 2.0 / 256.0;
-    let window = |c: &EdgeCurve| -> ([f64; 2], [f64; 2], [f64; 3]) {
+    let window = |c: &EdgeCurve| -> Option<([f64; 2], [f64; 2], [f64; 3])> {
         let t = c.project(near).t;
         let (t0, t1) = ((t - W).max(0.0), (t + W).min(1.0));
-        let side = c.sides[c.primary];
+        let side = c.primary_side()?;
         let (p0, p1) = (c.eval(t0), c.eval(t1));
-        (
+        Some((
             side.uv(t0),
             side.uv(t1),
             [p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]],
-        )
+        ))
     };
-    let ((a0, a1, da), (b0, b1, db)) = (window(a), window(b));
+    let (Some((a0, a1, da)), Some((b0, b1, db))) = (window(a), window(b)) else {
+        return false;
+    };
     let cross = [
         da[1] * db[2] - da[2] * db[1],
         da[2] * db[0] - da[0] * db[2],
@@ -6269,15 +6540,22 @@ impl BoxGrid {
         let mut origin = [f64::INFINITY; 3];
         let mut far = [f64::NEG_INFINITY; 3];
         for (lo, hi) in &boxes {
-            for k in 0..3 {
-                if lo[k].is_finite() && hi[k].is_finite() {
-                    origin[k] = origin[k].min(lo[k]);
-                    far[k] = far[k].max(hi[k]);
+            for (((o, f), &l), &h) in origin
+                .iter_mut()
+                .zip(far.iter_mut())
+                .zip(lo.iter())
+                .zip(hi.iter())
+            {
+                if l.is_finite() && h.is_finite() {
+                    *o = o.min(l);
+                    *f = f.max(h);
                 }
             }
         }
-        let extent = (0..3)
-            .map(|k| far[k] - origin[k])
+        let extent = far
+            .iter()
+            .zip(origin.iter())
+            .map(|(&f, &o)| f - o)
             .filter(|e| e.is_finite())
             .fold(0.0f64, f64::max);
         let cell = extent / (boxes.len() as f64).cbrt().max(1.0);
@@ -6289,7 +6567,9 @@ impl BoxGrid {
             always: Vec::new(),
         };
         for index in 0..grid.boxes.len() {
-            let (lo, hi) = grid.boxes[index];
+            let Some(&(lo, hi)) = grid.boxes.get(index) else {
+                continue;
+            };
             let (a, b) = (grid.key(lo), grid.key(hi));
             let spans = match (a, b) {
                 (Some(a), Some(b)) if grid.cell > 0.0 => Some(
@@ -6317,21 +6597,22 @@ impl BoxGrid {
     }
 
     fn key(&self, p: [f64; 3]) -> Option<[i64; 3]> {
-        let mut out = [0i64; 3];
-        for k in 0..3 {
-            let x = ((p[k] - self.origin[k]) / self.cell).floor();
-            if !x.is_finite() {
-                return None;
-            }
-            out[k] = x as i64;
-        }
-        Some(out)
+        let bin = |v: f64, orig: f64| -> Option<i64> {
+            let x = ((v - orig) / self.cell).floor();
+            x.is_finite().then_some(x as i64)
+        };
+        Some([
+            bin(p[0], self.origin[0])?,
+            bin(p[1], self.origin[1])?,
+            bin(p[2], self.origin[2])?,
+        ])
     }
 
     pub(super) fn containing(&self, p: [f64; 3]) -> Vec<usize> {
         let inside = |index: &usize| {
-            let (lo, hi) = self.boxes[*index];
-            (0..3).all(|k| p[k] >= lo[k] && p[k] <= hi[k])
+            self.boxes
+                .get(*index)
+                .is_some_and(|&(lo, hi)| aabb_contains(p, lo, hi))
         };
         let mut out: Vec<usize> = self.always.iter().copied().filter(inside).collect();
         // (p - origin) / cell rounds monotonically in p, so a point inside a
@@ -6391,10 +6672,13 @@ pub(super) fn run_is_edge(curve: &EdgeCurve, points: &[[f64; 3]]) -> RunGrade {
         }
     }
     for w in points.windows(2) {
+        let &[p0, p1] = w else {
+            continue;
+        };
         let mid = [
-            (w[0][0] + w[1][0]) / 2.0,
-            (w[0][1] + w[1][1]) / 2.0,
-            (w[0][2] + w[1][2]) / 2.0,
+            (p0[0] + p1[0]) / 2.0,
+            (p0[1] + p1[1]) / 2.0,
+            (p0[2] + p1[2]) / 2.0,
         ];
         // Straight edges have zero curvature sag; curved edges allow bounded
         // chord sag relative to segment length so shallow crescents are not
@@ -6402,7 +6686,7 @@ pub(super) fn run_is_edge(curve: &EdgeCurve, points: &[[f64; 3]]) -> RunGrade {
         let sag_limit = if curve.is_straight() {
             band
         } else {
-            band.max(SAMPLE_SAG.min(0.05 * dist(w[0], w[1])))
+            band.max(SAMPLE_SAG.min(CURVED_CHORD_SAG_RATIO * dist(p0, p1)))
         };
         if curve.project(mid).gap > sag_limit {
             return RunGrade::Off;
@@ -6437,7 +6721,9 @@ fn edge_lies_on_partner(
     // shorter than the band that departs from the edge lies within the band
     // of it everywhere, yet its far end is off the edge: it is a curve of
     // its own, not a stretch of the edge.
-    let (first, last) = (run[0], run[run.len() - 1]);
+    let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
+        return false;
+    };
     let on = |p: [f64; 3]| {
         matches!(
             curve.certified_on(p, exact),
@@ -6517,11 +6803,8 @@ fn drop_border_arcs(
 fn region_uv_box(region: &FaceRegion) -> Option<([f64; 2], [f64; 2], f64)> {
     let corners = region.corners_uv();
     let (mut lo, mut hi) = ([f64::INFINITY; 2], [f64::NEG_INFINITY; 2]);
-    for c in corners {
-        for k in 0..2 {
-            lo[k] = lo[k].min(c[k]);
-            hi[k] = hi[k].max(c[k]);
-        }
+    for &c in corners {
+        aabb_2d_expand(&mut lo, &mut hi, c);
     }
     let diag = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2)).sqrt();
     (diag > 0.0 && diag.is_finite()).then_some((lo, hi, diag))
@@ -6616,10 +6899,12 @@ fn place_on_edge(
     let mut moved = 0;
     for arc in arcs.iter_mut() {
         for k in 0..arc.ids.len() {
-            if arc.ids[k] != id || arc.points[k] == uv {
+            if arc.ids.get(k).copied() != Some(id) || arc.points.get(k).copied() == Some(uv) {
                 continue;
             }
-            let at = arc.points[k];
+            let Some(&at) = arc.points.get(k) else {
+                continue;
+            };
             let gap = ((at[0] - uv[0]).powi(2) + (at[1] - uv[1]).powi(2)).sqrt();
             let surface_gap = dist(arr(region.surface().subs(at[0], at[1])), point);
             if gap > 0.25 * diag || surface_gap > bands.surface {
@@ -6649,8 +6934,12 @@ fn place_on_edge(
                     })
                     .emit();
             }
-            arc.points[k] = uv;
-            arc.canonical[k] = point;
+            if let Some(slot) = arc.points.get_mut(k) {
+                *slot = uv;
+            }
+            if let Some(slot) = arc.canonical.get_mut(k) {
+                *slot = point;
+            }
             moved += 1;
         }
     }
