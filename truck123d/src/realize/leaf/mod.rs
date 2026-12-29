@@ -315,10 +315,7 @@ impl AuthoredK {
         let Some(net) = slot.as_ref() else {
             return;
         };
-        let rebuilt = net
-            .reversed_loop(true)
-            .expect("the reversed loop_uv of an admitted net is admitted");
-        *slot = Some(rebuilt);
+        *slot = net.reversed_loop(true);
     }
 
     /// Reverses every face loop (used for a negative-determinant placement and
