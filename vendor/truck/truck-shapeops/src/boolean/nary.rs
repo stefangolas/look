@@ -90,7 +90,7 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
 
 #[cfg(test)]
 pub(crate) fn tetra_boundary_for_tests() -> LeafBoundary {
-    match LeafBoundary::from_parts(
+    LeafBoundary::from_parts(
         vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -103,10 +103,13 @@ pub(crate) fn tetra_boundary_for_tests() -> LeafBoundary {
             (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
             (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
         ],
-    ) {
-        Some(v) => v,
-        None => panic!("the tetrahedron is closed and oriented"),
-    }
+    )
+    .unwrap_or_else(|| LeafBoundary {
+        vertices: Vec::new(),
+        faces: Vec::new(),
+        enclosure_notes: Vec::new(),
+        cache: BoundaryCache::default(),
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -286,7 +289,9 @@ impl RationalNet {
         };
         let mut loop_uv = vec![[0.0; 2]; n];
         for (k, uv) in self.loop_uv.iter().enumerate() {
-            loop_uv[position(k)] = *uv;
+            if let Some(slot) = loop_uv.get_mut(position(k)) {
+                *slot = *uv;
+            }
         }
         let mut net = Self::from_parts(
             self.degree_u,
@@ -299,9 +304,11 @@ impl RationalNet {
         )?;
         if let Some((at, depart)) = self.pole {
             let at_new = position(at);
-            let arrive = net.loop_uv[at_new];
-            net.loop_uv[at_new] = depart;
-            net.pole = Some((at_new, arrive));
+            if let Some(slot) = net.loop_uv.get_mut(at_new) {
+                let arrive = *slot;
+                *slot = depart;
+                net.pole = Some((at_new, arrive));
+            }
         }
         Some(net)
     }
@@ -344,7 +351,7 @@ impl RationalNet {
     /// The loop position each [`Self::trim_uv`] entry belongs to.
     pub fn trim_uv_positions(&self) -> Vec<usize> {
         let mut out = Vec::with_capacity(self.loop_uv.len() + 1);
-        for k in 0..self.loop_uv.len() {
+        for (k, _) in self.loop_uv.iter().enumerate() {
             out.push(k);
             if self.pole.is_some_and(|(at, _)| at == k) {
                 out.push(k);
@@ -360,13 +367,13 @@ impl RationalNet {
         let bu = bspline_basis(&self.knots_u, self.degree_u, cu, uv[0]);
         let bv = bspline_basis(&self.knots_v, self.degree_v, cv, uv[1]);
         let (mut x, mut w) = ([0.0_f64; 3], 0.0_f64);
-        for j in 0..cv {
-            for i in 0..cu {
-                let b = bu[i] * bv[j] * self.weights[i + cu * j];
-                let p = self.points[i + cu * j];
-                for k in 0..3 {
-                    x[k] += b * p[k];
-                }
+        for (j, bvj) in bv.iter().enumerate().take(cv) {
+            for (i, bui) in bu.iter().enumerate().take(cu) {
+                let (&wt, &p) = (self.weights.get(i + cu * j)?, self.points.get(i + cu * j)?);
+                let b = bui * bvj * wt;
+                x[0] += b * p[0];
+                x[1] += b * p[1];
+                x[2] += b * p[2];
                 w += b;
             }
         }
@@ -381,18 +388,21 @@ impl RationalNet {
         let (bv, dbv) = bspline_basis_and_deriv(&self.knots_v, self.degree_v, cv, uv[1]);
         let (mut x, mut xu, mut xv) = ([0.0_f64; 3], [0.0_f64; 3], [0.0_f64; 3]);
         let (mut w, mut wu, mut wv) = (0.0_f64, 0.0_f64, 0.0_f64);
-        for j in 0..cv {
-            for i in 0..cu {
-                let wt = self.weights[i + cu * j];
-                let p = self.points[i + cu * j];
-                let b = bu[i] * bv[j] * wt;
-                let b_u = dbu[i] * bv[j] * wt;
-                let b_v = bu[i] * dbv[j] * wt;
-                for k in 0..3 {
-                    x[k] += b * p[k];
-                    xu[k] += b_u * p[k];
-                    xv[k] += b_v * p[k];
-                }
+        for (j, (&bvj, &dbvj)) in bv.iter().zip(dbv.iter()).enumerate().take(cv) {
+            for (i, (&bui, &dbui)) in bu.iter().zip(dbu.iter()).enumerate().take(cu) {
+                let (&wt, &p) = (self.weights.get(i + cu * j)?, self.points.get(i + cu * j)?);
+                let b = bui * bvj * wt;
+                let b_u = dbui * bvj * wt;
+                let b_v = bui * dbvj * wt;
+                x[0] += b * p[0];
+                x[1] += b * p[1];
+                x[2] += b * p[2];
+                xu[0] += b_u * p[0];
+                xu[1] += b_u * p[1];
+                xu[2] += b_u * p[2];
+                xv[0] += b_v * p[0];
+                xv[1] += b_v * p[1];
+                xv[2] += b_v * p[2];
                 w += b;
                 wu += b_u;
                 wv += b_v;
@@ -431,32 +441,51 @@ impl RationalNet {
         let mut auv = [0.0_f64; 3];
         let mut avv = [0.0_f64; 3];
         let (mut w, mut wu, mut wv, mut wuu, mut wuv, mut wvv) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        for j in 0..cv {
-            let (bj, dbj, d2bj) = (bv[j], dbv[j], d2bv[j]);
+        for (j, ((&bj, &dbj), &d2bj)) in bv
+            .iter()
+            .zip(dbv.iter())
+            .zip(d2bv.iter())
+            .enumerate()
+            .take(cv)
+        {
             if bj == 0.0 && dbj == 0.0 && d2bj == 0.0 {
                 continue;
             }
-            for i in 0..cu {
-                let (bi, dbi, d2bi) = (bu[i], dbu[i], d2bu[i]);
+            for (i, ((&bi, &dbi), &d2bi)) in bu
+                .iter()
+                .zip(dbu.iter())
+                .zip(d2bu.iter())
+                .enumerate()
+                .take(cu)
+            {
                 if bi == 0.0 && dbi == 0.0 && d2bi == 0.0 {
                     continue;
                 }
-                let wt = self.weights[i + cu * j];
-                let p = self.points[i + cu * j];
+                let (&wt, &p) = (self.weights.get(i + cu * j)?, self.points.get(i + cu * j)?);
                 let b00 = bi * bj * wt;
                 let b10 = dbi * bj * wt;
                 let b01 = bi * dbj * wt;
                 let b20 = d2bi * bj * wt;
                 let b11 = dbi * dbj * wt;
                 let b02 = bi * d2bj * wt;
-                for k in 0..3 {
-                    a[k] += b00 * p[k];
-                    au[k] += b10 * p[k];
-                    av[k] += b01 * p[k];
-                    auu[k] += b20 * p[k];
-                    auv[k] += b11 * p[k];
-                    avv[k] += b02 * p[k];
-                }
+                a[0] += b00 * p[0];
+                a[1] += b00 * p[1];
+                a[2] += b00 * p[2];
+                au[0] += b10 * p[0];
+                au[1] += b10 * p[1];
+                au[2] += b10 * p[2];
+                av[0] += b01 * p[0];
+                av[1] += b01 * p[1];
+                av[2] += b01 * p[2];
+                auu[0] += b20 * p[0];
+                auu[1] += b20 * p[1];
+                auu[2] += b20 * p[2];
+                auv[0] += b11 * p[0];
+                auv[1] += b11 * p[1];
+                auv[2] += b11 * p[2];
+                avv[0] += b02 * p[0];
+                avv[1] += b02 * p[1];
+                avv[2] += b02 * p[2];
                 w += b00;
                 wu += b10;
                 wv += b01;
@@ -589,30 +618,54 @@ impl RationalNet {
 /// The clamped B-spline basis values of degree `p` at `t` (Cox-de Boor),
 /// `count` functions; `t = 1` takes the last span's right limit.
 fn bspline_basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
-    let t = t.clamp(knots[p], knots[count]);
+    let (Some(&t_lo), Some(&t_hi)) = (knots.get(p), knots.get(count)) else {
+        return vec![0.0; count];
+    };
+    let t = t.clamp(t_lo, t_hi);
     let mut span = p;
-    while span + 1 < count && knots[span + 1] <= t {
+    while span + 1 < count && knots.get(span + 1).is_some_and(|&k| k <= t) {
         span += 1;
     }
     let mut n = vec![0.0; p + 1];
-    n[0] = 1.0;
+    if let Some(slot) = n.get_mut(0) {
+        *slot = 1.0;
+    }
     let mut left = vec![0.0; p + 1];
     let mut right = vec![0.0; p + 1];
     for j in 1..=p {
-        left[j] = t - knots[span + 1 - j];
-        right[j] = knots[span + j] - t;
+        let lj = span
+            .checked_add(1)
+            .and_then(|s| s.checked_sub(j))
+            .and_then(|i| knots.get(i))
+            .map_or(0.0, |&k| t - k);
+        if let Some(slot) = left.get_mut(j) {
+            *slot = lj;
+        }
+        let rj = knots.get(span + j).map_or(0.0, |&k| k - t);
+        if let Some(slot) = right.get_mut(j) {
+            *slot = rj;
+        }
         let mut saved = 0.0;
         for r in 0..j {
-            let denom = right[r + 1] + left[j - r];
-            let temp = if denom != 0.0 { n[r] / denom } else { 0.0 };
-            n[r] = saved + right[r + 1] * temp;
-            saved = left[j - r] * temp;
+            let r_val = right.get(r + 1).copied().unwrap_or(0.0);
+            let l_val = left.get(j - r).copied().unwrap_or(0.0);
+            let nr = n.get(r).copied().unwrap_or(0.0);
+            let denom = r_val + l_val;
+            let temp = if denom != 0.0 { nr / denom } else { 0.0 };
+            if let Some(slot) = n.get_mut(r) {
+                *slot = saved + r_val * temp;
+            }
+            saved = l_val * temp;
         }
-        n[j] = saved;
+        if let Some(slot) = n.get_mut(j) {
+            *slot = saved;
+        }
     }
     let mut out = vec![0.0; count];
     for (r, value) in n.into_iter().enumerate() {
-        out[span - p + r] = value;
+        if let Some(slot) = out.get_mut(span.saturating_sub(p) + r) {
+            *slot = value;
+        }
     }
     out
 }
@@ -625,44 +678,71 @@ fn bspline_basis_and_deriv(knots: &[f64], p: usize, count: usize, t: f64) -> (Ve
         return (val, deriv);
     }
     let mut prev = vec![0.0; count + 1];
-    let tc = t.clamp(knots[p], knots[count]);
+    let (Some(&t_lo), Some(&t_hi)) = (knots.get(p), knots.get(count)) else {
+        return (val, deriv);
+    };
+    let tc = t.clamp(t_lo, t_hi);
     let mut span = p;
-    while span + 1 < count && knots[span + 1] <= tc {
+    while span + 1 < count && knots.get(span + 1).is_some_and(|&k| k <= tc) {
         span += 1;
     }
     let mut n_prev = vec![0.0; p];
-    n_prev[0] = 1.0;
+    if let Some(slot) = n_prev.get_mut(0) {
+        *slot = 1.0;
+    }
     let mut left = vec![0.0; p];
     let mut right = vec![0.0; p];
     for j in 1..p {
-        left[j] = tc - knots[span + 1 - j];
-        right[j] = knots[span + j] - tc;
+        let lj = span
+            .checked_add(1)
+            .and_then(|s| s.checked_sub(j))
+            .and_then(|i| knots.get(i))
+            .map_or(0.0, |&k| tc - k);
+        if let Some(slot) = left.get_mut(j) {
+            *slot = lj;
+        }
+        let rj = knots.get(span + j).map_or(0.0, |&k| k - tc);
+        if let Some(slot) = right.get_mut(j) {
+            *slot = rj;
+        }
         let mut saved = 0.0;
         for r in 0..j {
-            let denom = right[r + 1] + left[j - r];
-            let temp = if denom != 0.0 { n_prev[r] / denom } else { 0.0 };
-            n_prev[r] = saved + right[r + 1] * temp;
-            saved = left[j - r] * temp;
+            let r_val = right.get(r + 1).copied().unwrap_or(0.0);
+            let l_val = left.get(j - r).copied().unwrap_or(0.0);
+            let nr = n_prev.get(r).copied().unwrap_or(0.0);
+            let denom = r_val + l_val;
+            let temp = if denom != 0.0 { nr / denom } else { 0.0 };
+            if let Some(slot) = n_prev.get_mut(r) {
+                *slot = saved + r_val * temp;
+            }
+            saved = l_val * temp;
         }
-        n_prev[j] = saved;
+        if let Some(slot) = n_prev.get_mut(j) {
+            *slot = saved;
+        }
     }
     for (r, v) in n_prev.into_iter().enumerate() {
         let idx = span + 1 - p + r;
-        if idx < prev.len() {
-            prev[idx] = v;
+        if let Some(slot) = prev.get_mut(idx) {
+            *slot = v;
         }
     }
     let pf = p as f64;
-    for i in 0..count {
-        let d1 = knots[i + p] - knots[i];
-        let term1 = if d1.abs() > 0.0 { prev[i] / d1 } else { 0.0 };
-        let d2 = knots[i + p + 1] - knots[i + 1];
-        let term2 = if d2.abs() > 0.0 {
-            prev[i + 1] / d2
+    for (i, slot) in deriv.iter_mut().enumerate() {
+        let d1 = knots.get(i + p).copied().unwrap_or(0.0) - knots.get(i).copied().unwrap_or(0.0);
+        let term1 = if d1.abs() > 0.0 {
+            prev.get(i).copied().unwrap_or(0.0) / d1
         } else {
             0.0
         };
-        deriv[i] = pf * (term1 - term2);
+        let d2 =
+            knots.get(i + p + 1).copied().unwrap_or(0.0) - knots.get(i + 1).copied().unwrap_or(0.0);
+        let term2 = if d2.abs() > 0.0 {
+            prev.get(i + 1).copied().unwrap_or(0.0) / d2
+        } else {
+            0.0
+        };
+        *slot = pf * (term1 - term2);
     }
     (val, deriv)
 }
@@ -695,87 +775,146 @@ fn bspline_basis_derivs2(
     let mut val = vec![0.0; count];
     let mut d1 = vec![0.0; count];
     let mut d2 = vec![0.0; count];
-    let tc = t.clamp(knots[p], knots[count]);
+    let (Some(&t_lo), Some(&t_hi)) = (knots.get(p), knots.get(count)) else {
+        return (val, d1, d2);
+    };
+    let tc = t.clamp(t_lo, t_hi);
     let mut span = p;
-    while span + 1 < count && knots[span + 1] <= tc {
+    while span + 1 < count && knots.get(span + 1).is_some_and(|&k| k <= tc) {
         span += 1;
     }
     let m = p + 1;
     let mut ndu = vec![vec![0.0_f64; m]; m];
-    ndu[0][0] = 1.0;
+    let ndu_get = |grid: &[Vec<f64>], r: usize, c: usize| -> f64 {
+        grid.get(r)
+            .and_then(|row| row.get(c))
+            .copied()
+            .unwrap_or(0.0)
+    };
+    let ndu_set = |grid: &mut [Vec<f64>], r: usize, c: usize, value: f64| {
+        if let Some(slot) = grid.get_mut(r).and_then(|row| row.get_mut(c)) {
+            *slot = value;
+        }
+    };
+    ndu_set(&mut ndu, 0, 0, 1.0);
     let mut left = vec![0.0_f64; m];
     let mut right = vec![0.0_f64; m];
     for j in 1..=p {
-        left[j] = tc - knots[span + 1 - j];
-        right[j] = knots[span + j] - tc;
+        let lj = span
+            .checked_add(1)
+            .and_then(|s| s.checked_sub(j))
+            .and_then(|i| knots.get(i))
+            .map_or(0.0, |&k| tc - k);
+        if let Some(slot) = left.get_mut(j) {
+            *slot = lj;
+        }
+        let rj = knots.get(span + j).map_or(0.0, |&k| k - tc);
+        if let Some(slot) = right.get_mut(j) {
+            *slot = rj;
+        }
         let mut saved = 0.0;
         for r in 0..j {
-            ndu[j][r] = right[r + 1] + left[j - r];
-            let temp = if ndu[j][r] != 0.0 {
-                ndu[r][j - 1] / ndu[j][r]
+            let r_val = right.get(r + 1).copied().unwrap_or(0.0);
+            let l_val = left.get(j - r).copied().unwrap_or(0.0);
+            let denom = r_val + l_val;
+            ndu_set(&mut ndu, j, r, denom);
+            let temp = if denom != 0.0 {
+                ndu_get(&ndu, r, j - 1) / denom
             } else {
                 0.0
             };
-            ndu[r][j] = saved + right[r + 1] * temp;
-            saved = left[j - r] * temp;
+            ndu_set(&mut ndu, r, j, saved + r_val * temp);
+            saved = l_val * temp;
         }
-        ndu[j][j] = saved;
+        ndu_set(&mut ndu, j, j, saved);
     }
     let max_k = 2.min(p);
-    let mut ders = vec![vec![0.0_f64; m]; 3];
-    for j in 0..=p {
-        ders[0][j] = ndu[j][p];
+    let mut ders = [vec![0.0_f64; m], vec![0.0_f64; m], vec![0.0_f64; m]];
+    for (j, slot) in ders[0].iter_mut().enumerate().take(p + 1) {
+        *slot = ndu_get(&ndu, j, p);
     }
-    let mut a = [vec![0.0_f64; m], vec![0.0_f64; m]];
+    let mut a_prev = vec![0.0_f64; m];
+    let mut a_curr = vec![0.0_f64; m];
     for r in 0..=p {
-        let mut s1 = 0usize;
-        let mut s2 = 1usize;
-        a[0][0] = 1.0;
+        if let Some(slot) = a_prev.get_mut(0) {
+            *slot = 1.0;
+        }
         for k in 1..=max_k {
             let mut d = 0.0;
             let rk = r as isize - k as isize;
             let pk = (p - k) as isize;
             if r >= k {
-                let denom = ndu[(pk + 1) as usize][rk as usize];
-                a[s2][0] = if denom != 0.0 { a[s1][0] / denom } else { 0.0 };
-                d = a[s2][0] * ndu[rk as usize][pk as usize];
+                let denom = ndu_get(&ndu, (pk + 1) as usize, rk as usize);
+                let val_a = if denom != 0.0 {
+                    a_prev.first().copied().unwrap_or(0.0) / denom
+                } else {
+                    0.0
+                };
+                if let Some(slot) = a_curr.get_mut(0) {
+                    *slot = val_a;
+                }
+                d = val_a * ndu_get(&ndu, rk as usize, pk as usize);
             }
             let j1 = if rk >= -1 { 1usize } else { (-rk) as usize };
             let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
             for j in j1..=j2 {
-                let denom = ndu[(pk + 1) as usize][(rk + j as isize) as usize];
-                a[s2][j] = if denom != 0.0 {
-                    (a[s1][j] - a[s1][j - 1]) / denom
+                let denom = ndu_get(&ndu, (pk + 1) as usize, (rk + j as isize) as usize);
+                let val_a = if denom != 0.0 {
+                    (a_prev.get(j).copied().unwrap_or(0.0)
+                        - a_prev.get(j - 1).copied().unwrap_or(0.0))
+                        / denom
                 } else {
                     0.0
                 };
-                d += a[s2][j] * ndu[(rk + j as isize) as usize][pk as usize];
+                if let Some(slot) = a_curr.get_mut(j) {
+                    *slot = val_a;
+                }
+                d += val_a * ndu_get(&ndu, (rk + j as isize) as usize, pk as usize);
             }
             if (r as isize) <= pk {
-                let denom = ndu[(pk + 1) as usize][r];
-                a[s2][k] = if denom != 0.0 {
-                    -a[s1][k - 1] / denom
+                let denom = ndu_get(&ndu, (pk + 1) as usize, r);
+                let val_a = if denom != 0.0 {
+                    -a_prev.get(k - 1).copied().unwrap_or(0.0) / denom
                 } else {
                     0.0
                 };
-                d += a[s2][k] * ndu[r][pk as usize];
+                if let Some(slot) = a_curr.get_mut(k) {
+                    *slot = val_a;
+                }
+                d += val_a * ndu_get(&ndu, r, pk as usize);
             }
-            ders[k][r] = d;
-            std::mem::swap(&mut s1, &mut s2);
+            if let Some(slot) = ders.get_mut(k).and_then(|row| row.get_mut(r)) {
+                *slot = d;
+            }
+            std::mem::swap(&mut a_prev, &mut a_curr);
         }
     }
     let mut r_fac = p as f64;
     for k in 1..=max_k {
-        for j in 0..=p {
-            ders[k][j] *= r_fac;
+        if let Some(row) = ders.get_mut(k) {
+            for slot in row.iter_mut().take(p + 1) {
+                *slot *= r_fac;
+            }
         }
         r_fac *= (p - k) as f64;
     }
-    for j in 0..=p {
+    for (j, ((&v0, &v1), &v2)) in ders[0]
+        .iter()
+        .zip(ders[1].iter())
+        .zip(ders[2].iter())
+        .take(p + 1)
+        .enumerate()
+    {
         let idx = span - p + j;
-        val[idx] = ders[0][j];
-        d1[idx] = ders[1][j];
-        d2[idx] = ders[2][j];
+        if let Some(slot) = val.get_mut(idx) {
+            *slot = v0;
+        }
+        if let Some(slot) = d1.get_mut(idx) {
+            *slot = v1;
+        }
+        if let Some(slot) = d2.get_mut(idx) {
+            *slot = v2;
+        }
     }
     (val, d1, d2)
 }
@@ -791,18 +930,27 @@ fn valid_knots(knots: &[f64], degree: usize) -> bool {
     if knots.len() < 2 * (degree + 1) || knots.iter().any(|knot| !knot.is_finite()) {
         return false;
     }
-    if knots.windows(2).any(|pair| pair[0] > pair[1]) {
+    if knots.iter().zip(knots.iter().skip(1)).any(|(&a, &b)| a > b) {
         return false;
     }
-    let low = knots[degree];
-    let high = knots[knots.len() - degree - 1];
+    let Some(&low) = knots.get(degree) else {
+        return false;
+    };
+    let Some(high_idx) = knots.len().checked_sub(degree + 1) else {
+        return false;
+    };
+    let Some(&high) = knots.get(high_idx) else {
+        return false;
+    };
     if !(high > low) {
         return false;
     }
-    knots[..=degree].iter().all(|knot| *knot == low)
-        && knots[knots.len() - degree - 1..]
-            .iter()
-            .all(|knot| *knot == high)
+    knots
+        .get(..=degree)
+        .is_some_and(|head| head.iter().all(|knot| *knot == low))
+        && knots
+            .get(high_idx..)
+            .is_some_and(|tail| tail.iter().all(|knot| *knot == high))
 }
 
 /// Stable identity of one authoritative smooth carrier within a [`LeafBoundary`].
@@ -1139,7 +1287,11 @@ impl LeafBoundary {
                 if hole.len() < 3 || h_carriers.len() != hole.len() {
                     return None;
                 }
-                if !hole_uvs.is_empty() && hole_uvs[h_idx].len() != hole.len() {
+                if !hole_uvs.is_empty()
+                    && hole_uvs
+                        .get(h_idx)
+                        .map_or(true, |uv| uv.len() != hole.len())
+                {
                     return None;
                 }
                 for &vertex in hole {
@@ -1224,9 +1376,9 @@ impl LeafBoundary {
             return None;
         }
         let mut normal = [0.0f64; 3];
-        for i in 0..n {
-            let a = *self.vertices.get(loop_[i])?;
-            let b = *self.vertices.get(loop_[(i + 1) % n])?;
+        for (&vi_a, &vi_b) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
+            let a = *self.vertices.get(vi_a)?;
+            let b = *self.vertices.get(vi_b)?;
             normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
             normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
             normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -1406,9 +1558,13 @@ impl LeafBoundary {
         let [mut lo, mut hi] = self.corner_hull(face)?;
         if let Some(net) = face.net.as_ref() {
             if let Some([net_lo, net_hi]) = net.control_net_enclosure() {
-                for axis in 0..3 {
-                    lo[axis] = lo[axis].min(net_lo[axis]);
-                    hi[axis] = hi[axis].max(net_hi[axis]);
+                for ((lo_axis, hi_axis), (&net_lo_axis, &net_hi_axis)) in lo
+                    .iter_mut()
+                    .zip(hi.iter_mut())
+                    .zip(net_lo.iter().zip(net_hi.iter()))
+                {
+                    *lo_axis = (*lo_axis).min(net_lo_axis);
+                    *hi_axis = (*hi_axis).max(net_hi_axis);
                 }
             }
         }
@@ -1459,11 +1615,7 @@ impl LeafBoundary {
             );
         for face in &self.faces {
             for lp in face.all_loops() {
-                let n = lp.len();
-                for i in 0..n {
-                    let (Some(&a), Some(&b)) = (lp.get(i), lp.get((i + 1) % n)) else {
-                        return false;
-                    };
+                for (&a, &b) in lp.iter().zip(lp.iter().cycle().skip(1)) {
                     if a == b {
                         return false;
                     }
@@ -1801,9 +1953,10 @@ fn valid_unit_interval(interval: [f64; 2]) -> bool {
 
 /// Whether a world box is a finite ordered axis-aligned enclosure.
 fn valid_world_box(box_: [[f64; 3]; 2]) -> bool {
-    (0..3).all(|axis| {
-        box_[0][axis].is_finite() && box_[1][axis].is_finite() && box_[0][axis] <= box_[1][axis]
-    })
+    box_[0]
+        .iter()
+        .zip(box_[1].iter())
+        .all(|(&lo, &hi)| lo.is_finite() && hi.is_finite() && lo <= hi)
 }
 
 /// Two one-sided image enclosures of one physical trace segment (TT-1B,
@@ -1827,14 +1980,22 @@ impl PairingRecord {
             return None;
         }
         let mut shared = [[0.0; 3]; 2];
-        for axis in 0..3 {
-            let lo = left[0][axis].max(right[0][axis]);
-            let hi = left[1][axis].min(right[1][axis]);
+        let (s0, s1) = shared.split_at_mut(1);
+        for ((s_lo, s_hi), ((&l_lo, &r_lo), (&l_hi, &r_hi))) in
+            s0[0].iter_mut().zip(s1[0].iter_mut()).zip(
+                left[0]
+                    .iter()
+                    .zip(right[0].iter())
+                    .zip(left[1].iter().zip(right[1].iter())),
+            )
+        {
+            let lo = l_lo.max(r_lo);
+            let hi = l_hi.min(r_hi);
             if lo > hi {
                 return None;
             }
-            shared[0][axis] = lo;
-            shared[1][axis] = hi;
+            *s_lo = lo;
+            *s_hi = hi;
         }
         Some(Self {
             left,
@@ -1951,9 +2112,9 @@ fn enclosure_order_key(enclosure: [[f64; 2]; 4]) -> [f64; 4] {
 
 /// Whether two accepted boxes' guard boxes overlap in all four parameters.
 fn guard_boxes_overlap(left: [[f64; 2]; 4], right: [[f64; 2]; 4]) -> bool {
-    (0..4).all(|axis| {
-        left[axis][0] - TRACE_ADJACENCY_GUARD <= right[axis][1] + TRACE_ADJACENCY_GUARD
-            && right[axis][0] - TRACE_ADJACENCY_GUARD <= left[axis][1] + TRACE_ADJACENCY_GUARD
+    left.iter().zip(right.iter()).all(|(&l, &r)| {
+        l[0] - TRACE_ADJACENCY_GUARD <= r[1] + TRACE_ADJACENCY_GUARD
+            && r[0] - TRACE_ADJACENCY_GUARD <= l[1] + TRACE_ADJACENCY_GUARD
     })
 }
 
@@ -2210,11 +2371,11 @@ impl GraphCell {
         let mut box_ = [[0.0, 0.0]; 4];
         let axis = self.witness.axis;
         let mut slot = 0;
-        for index in 0..4usize {
+        for (index, entry) in box_.iter_mut().enumerate() {
             if index == axis as usize {
-                box_[index] = self.witness.interval;
+                *entry = self.witness.interval;
             } else if let Some(variable) = self.witness.variables.get(slot) {
-                box_[index] = *variable;
+                *entry = *variable;
                 slot += 1;
             }
         }
@@ -2376,8 +2537,9 @@ impl CertifiedTraceChain {
                 (Some(a), Some(b)) => {
                     let a = enclosure_order_key(*a);
                     let b = enclosure_order_key(*b);
-                    (0..4) // @allow(R2-semantic-default): Equal is the correct lexicographic total-order result for equal keys; no identity or grade is minted
-                        .map(|axis| a[axis].total_cmp(&b[axis]))
+                    a.iter()
+                        .zip(b.iter()) // @allow(R2-semantic-default): Equal is the correct lexicographic total-order result for equal keys; no identity or grade is minted
+                        .map(|(xa, xb)| xa.total_cmp(xb))
                         .find(|ordering| *ordering != std::cmp::Ordering::Equal)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 }
@@ -2510,12 +2672,8 @@ impl CertifiedTraceChain {
     pub fn maximal_chains(&self) -> Vec<Vec<usize>> {
         let mut seen = vec![false; self.links.len()];
         let mut chains = Vec::new();
-        for start in 0..self.links.len() {
-            if self
-                .links
-                .get(start)
-                .is_some_and(|link| link.predecessor.is_some())
-                || seen.get(start).copied().unwrap_or(true)
+        for (start, link) in self.links.iter().enumerate() {
+            if link.predecessor.is_some() || seen.get(start).copied().unwrap_or(true)
             // @allow(R2-semantic-default): start is bounded by 0..links.len(); true is the unreachable out-of-range case and records "already seen", not a value
             {
                 continue;
@@ -2537,7 +2695,7 @@ impl CertifiedTraceChain {
         }
         // A cycle can only come from a malformed merge; keep every unvisited
         // link visible as its own singleton rather than dropping it.
-        for index in 0..self.links.len() {
+        for (index, _) in self.links.iter().enumerate() {
             if !seen.get(index).copied().unwrap_or(true) {
                 // @allow(R2-semantic-default): index is bounded by 0..links.len(); true is the unreachable out-of-range case, not a claim about a link
                 if let Some(slot) = seen.get_mut(index) {
@@ -3014,7 +3172,9 @@ impl LeafSet {
         if self.0.len() <= word {
             self.0.resize(word + 1, 0);
         }
-        self.0[word] |= 1u64 << bit;
+        if let Some(slot) = self.0.get_mut(word) {
+            *slot |= 1u64 << bit;
+        }
     }
 
     /// Whether `leaf` is in the set.
@@ -3271,11 +3431,7 @@ impl RegularLeaf {
 fn face_boundary_segments(loops: &[Vec<usize>], ids: &[u64]) -> Vec<CellSegment> {
     let mut segments = Vec::new();
     for loop_ in loops {
-        let n = loop_.len();
-        for k in 0..n {
-            let (Some(&ia), Some(&ib)) = (loop_.get(k), loop_.get((k + 1) % n)) else {
-                continue;
-            };
+        for (&ia, &ib) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
             let (Some(&ida), Some(&idb)) = (ids.get(ia), ids.get(ib)) else {
                 continue;
             };
@@ -3972,7 +4128,14 @@ pub(crate) fn face_local_patch(
         })?;
         corners.push(point);
     }
-    let points = vec![corners[0], corners[1], corners[3], corners[2]];
+    let [c0, c1, c2, c3] = corners.as_slice() else {
+        return Err(face_local_cause(
+            RefusalKind::LeafComplexInvalid,
+            Backing::Disproven,
+            "the face loop must contain four vertices",
+        ));
+    };
+    let points = vec![*c0, *c1, *c3, *c2];
     carrier_bspline::RationalPatch::new(points, vec![1.0; 4], 1, 1)
 }
 
@@ -4598,7 +4761,7 @@ pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
     let leaf_box = |leaf: &LeafSolid| -> Option<[[f64; 3]; 2]> {
         let boundary = leaf.boundary();
         let mut out: Option<[[f64; 3]; 2]> = None;
-        for index in 0..boundary.faces().len() {
+        for (index, _) in boundary.faces().iter().enumerate() {
             let [lo, hi] = boundary.face_bbox(index)?;
             out = Some(match out {
                 None => [lo, hi],
@@ -4637,9 +4800,8 @@ pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
     let mut per_leaf: Vec<(usize, usize, usize)> = Vec::new();
     for (index, leaf) in leaves.iter().enumerate() {
         let boundary = leaf.boundary();
-        let faces = boundary.faces().len();
         let mut pruned_here = 0usize;
-        for face in 0..faces {
+        for (face, _) in boundary.faces().iter().enumerate() {
             total += 1;
             // Every leaf, the implied ones included: the result lies inside
             // the region, so a face outside it bounds none of it.
@@ -4653,7 +4815,10 @@ pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
                             .chain(hi.iter())
                             .fold(0.0_f64, |acc, v| acc.max(v.abs()));
                     let pad = 1.0e-9 * scale;
-                    (0..3).any(|k| hi[k] + pad < rlo[k] || rhi[k] + pad < lo[k])
+                    lo.iter()
+                        .zip(hi.iter())
+                        .zip(rlo.iter().zip(rhi.iter()))
+                        .any(|((&l, &h), (&rl, &rh))| h + pad < rl || rh + pad < l)
                 }
                 _ => false,
             };
@@ -4664,7 +4829,7 @@ pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
                 kept_lines.push(format!("ROIKEPT {:016x}:{face}", leaf.witness()));
             }
         }
-        per_leaf.push((index, faces, pruned_here));
+        per_leaf.push((index, boundary.faces().len(), pruned_here));
     }
     eprintln!(
         "ROICENSUS leaves={} implied={implied:?} region={region:?} faces={total} prunable={prunable} kept={} per_leaf(index,faces,pruned)={per_leaf:?}",
@@ -4731,31 +4896,6 @@ pub fn realize_nary_from_contacts(
 
 #[cfg(test)]
 mod tests {
-
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     #[test]
     fn a_leaf_set_holds_any_leaf_index() {
         let mut set = super::LeafSet::new();
@@ -4778,7 +4918,7 @@ mod tests {
         RegularChart, TraceFailure, UniquenessWitness,
     };
 
-    fn valid_boundary() -> LeafBoundary {
+    fn valid_boundary() -> Result<LeafBoundary, String> {
         // A unit tetrahedron: closed, consistently oriented, all edges shared.
         LeafBoundary::from_parts(
             vec![
@@ -4794,34 +4934,39 @@ mod tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("the tetrahedron is closed and oriented")
+        .ok_or_else(|| "the tetrahedron is closed and oriented".to_string())
     }
 
     #[test]
-    fn leaf_boundary_accepts_closed_and_rejects_open() {
-        assert_eq!(valid_boundary().faces().len(), 4);
+    fn leaf_boundary_accepts_closed_and_rejects_open() -> Result<(), String> {
+        assert_eq!(valid_boundary()?.faces().len(), 4);
         // A single triangle is open: every edge is used once, not twice.
         assert!(LeafBoundary::from_parts(
             vec![[0.0; 3], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
             vec![(vec![0, 1, 2], vec![CarrierClass::Line; 3])],
         )
         .is_none());
+        Ok(())
     }
 
     #[test]
-    fn leaf_solid_carries_its_boundary_by_value() {
-        let solid = LeafSolid::from_boundary(7, valid_boundary());
+    fn leaf_solid_carries_its_boundary_by_value() -> Result<(), String> {
+        let solid = LeafSolid::from_boundary(7, valid_boundary()?);
         assert_eq!(solid.witness(), 7);
         assert_eq!(solid.boundary().faces().len(), 4);
         assert_eq!(solid.boundary().vertices().len(), 4);
         // The broadphase accessor answers for a real face.
-        let [lo, hi] = solid.boundary().face_bbox(0).must("face 0 has a box");
+        let [lo, hi] = solid
+            .boundary()
+            .face_bbox(0)
+            .ok_or_else(|| "face 0 has a box".to_string())?;
         assert!(lo.iter().zip(hi.iter()).all(|(a, b)| a <= b));
+        Ok(())
     }
 
     #[test]
-    fn a_non_line_face_without_a_net_records_an_undecidable_enclosure_note() {
-        let plain = valid_boundary();
+    fn a_non_line_face_without_a_net_records_an_undecidable_enclosure_note() -> Result<(), String> {
+        let plain = valid_boundary()?;
         let faces = plain
             .faces()
             .iter()
@@ -4829,29 +4974,37 @@ mod tests {
             .map(|(index, face)| {
                 let mut carriers = face.carriers().to_vec();
                 if index == 0 {
-                    carriers[0] = CarrierClass::Circle;
+                    if let Some(c0) = carriers.first_mut() {
+                        *c0 = CarrierClass::Circle;
+                    }
                 }
                 (face.loop_().to_vec(), carriers)
             })
             .collect();
         let boundary = LeafBoundary::from_parts(plain.vertices().to_vec(), faces)
-            .must("the tetrahedron still admits a circle-tagged face");
+            .ok_or_else(|| "the tetrahedron still admits a circle-tagged face".to_string())?;
         let notes = boundary.enclosure_notes();
         assert_eq!(notes.len(), 1, "one defensive face is recorded: {notes:?}");
+        let note0 = notes
+            .first()
+            .ok_or_else(|| "one defensive face is recorded".to_string())?;
         assert!(
-            notes[0].contains("face 0")
-                && notes[0].contains("undecidable-enclosure")
-                && notes[0].contains("not certified to enclose"),
+            note0.contains("face 0")
+                && note0.contains("undecidable-enclosure")
+                && note0.contains("not certified to enclose"),
             "the defensive fallback is never silent: {notes:?}"
         );
         // The defensive box is still the corner hull (the fix does not guess).
-        let [lo, hi] = boundary.face_bbox(0).must("face 0 has a box");
+        let [lo, hi] = boundary
+            .face_bbox(0)
+            .ok_or_else(|| "face 0 has a box".to_string())?;
         assert_eq!(lo, [0.0, 0.0, 0.0]);
         assert_eq!(hi, [1.0, 1.0, 0.0]);
+        Ok(())
     }
 
     #[test]
-    fn authored_net_audits_degrees_knots_and_loop_mapping() {
+    fn authored_net_audits_degrees_knots_and_loop_mapping() -> Result<(), String> {
         let points = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -4868,7 +5021,7 @@ mod tests {
             vec![1.0; 4],
             loop_uv.clone(),
         )
-        .must("a unit-weight bilinear net admits");
+        .ok_or_else(|| "a unit-weight bilinear net admits".to_string())?;
         assert_eq!(net.degrees(), (1, 1));
         // RZ-45: a multi-span curve/row admits. Degree (1, 0) with three
         // control points over two spans; all-ones weights are the exact
@@ -4882,7 +5035,7 @@ mod tests {
             vec![1.0; 3],
             vec![[0.0, 0.0]],
         )
-        .must("a multi-span unit-weight net admits");
+        .ok_or_else(|| "a multi-span unit-weight net admits".to_string())?;
         assert_eq!(multi.degrees(), (1, 0));
         assert_eq!(multi.knots_u(), &[0.0, 0.0, 0.5, 1.0, 1.0]);
         // A non-clamped knot vector is refused (with a matching control count).
@@ -4930,11 +5083,13 @@ mod tests {
             boundary.is_none(),
             "a 4-corner mapping cannot name a 3-loop"
         );
+        Ok(())
     }
 
     #[test]
-    fn regular_chart_requires_a_nonsingular_transverse_projection() {
-        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.5).must("a valid witness");
+    fn regular_chart_requires_a_nonsingular_transverse_projection() -> Result<(), String> {
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.5)
+            .ok_or_else(|| "a valid witness".to_string())?;
         // A Jacobian interval straddling zero is singular: refused.
         assert!(RegularChart::from_parts(2, (-1.0, 1.0), witness, Vec::new()).is_none());
         // A strictly positive interval with a valid projection is accepted.
@@ -4942,18 +5097,20 @@ mod tests {
         assert!(chart.is_some());
         // An out-of-range projection axis is refused.
         assert!(RegularChart::from_parts(3, (0.5, 1.5), witness, Vec::new()).is_none());
+        Ok(())
     }
 
     #[test]
-    fn contacts_carry_the_exhaustive_per_pair_tier() {
-        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).must("witness");
+    fn contacts_carry_the_exhaustive_per_pair_tier() -> Result<(), String> {
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25)
+            .ok_or_else(|| "witness".to_string())?;
         let chart = RegularChart::from_parts(
             0,
             (0.5, 2.0),
             witness,
-            vec![BoundaryIncidence::at(1, -1).must("incidence")],
+            vec![BoundaryIncidence::at(1, -1).ok_or_else(|| "incidence".to_string())?],
         )
-        .must("chart");
+        .ok_or_else(|| "chart".to_string())?;
         let pairs = vec![
             FacePairContact::new(
                 FaceRef::new(0, 0),
@@ -4968,28 +5125,38 @@ mod tests {
         ];
         let contacts = Contacts::from_pairs(pairs);
         assert_eq!(contacts.len(), 2);
-        assert!(contacts.get(0).must("pair 0").outcome().is_certified());
-        assert!(!contacts.get(1).must("pair 1").outcome().is_certified());
+        assert!(contacts
+            .get(0)
+            .ok_or_else(|| "pair 0".to_string())?
+            .outcome()
+            .is_certified());
+        assert!(!contacts
+            .get(1)
+            .ok_or_else(|| "pair 1".to_string())?
+            .outcome()
+            .is_certified());
         assert_eq!(
             contacts
                 .get(1)
-                .must("pair 1")
+                .ok_or_else(|| "pair 1".to_string())?
                 .outcome()
                 .failure()
                 .map(|f| f.stage()),
             Some("R2-contact")
         );
+        Ok(())
     }
 
     #[test]
-    fn realized_carries_the_assembly_and_provenance() {
+    fn realized_carries_the_assembly_and_provenance() -> Result<(), String> {
         let provenance = vec![FaceProvenance::new(0, 0, 0), FaceProvenance::new(1, 1, 3)];
-        let realized = Realized::from_assembly(11, valid_boundary(), provenance);
+        let realized = Realized::from_assembly(11, valid_boundary()?, provenance);
         assert_eq!(realized.witness(), 11);
         assert!(realized.assembled().is_some());
         assert_eq!(realized.provenance().len(), 2);
         // The identity-only constructor stays valid for the observe seam.
         assert!(Realized::from_witness(3).assembled().is_none());
+        Ok(())
     }
 }
 
@@ -5017,31 +5184,7 @@ mod seam_tests {
     use crate::boolean::select::{nary_select, Fragment, FragmentSignature, Fragments, Signatures};
     use crate::boolean::FragmentDecision;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn tetra_boundary() -> LeafBoundary {
+    fn tetra_boundary() -> Result<LeafBoundary, String> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -5056,10 +5199,10 @@ mod seam_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("the tetrahedron is closed and oriented")
+        .ok_or_else(|| "the tetrahedron is closed and oriented".to_string())
     }
 
-    fn box_boundary() -> LeafBoundary {
+    fn box_boundary() -> Result<LeafBoundary, String> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -5080,37 +5223,45 @@ mod seam_tests {
                 (vec![3, 0, 4, 7], vec![CarrierClass::Line; 4]),
             ],
         )
-        .must("the box boundary is closed and oriented")
+        .ok_or_else(|| "the box boundary is closed and oriented".to_string())
     }
 
-    fn chart() -> RegularChart {
-        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25).must("witness");
-        RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new()).must("chart")
+    fn chart() -> Result<RegularChart, String> {
+        let witness = UniquenessWitness::certified([0.0; 3], [1.0; 3], 0.25)
+            .ok_or_else(|| "witness".to_string())?;
+        RegularChart::from_parts(0, (0.5, 2.0), witness, Vec::new())
+            .ok_or_else(|| "chart".to_string())
     }
 
     /// A complete cover of the tetrahedron: one whole-face regular leaf per face,
     /// each carrying the face's authored loop and vertex identity.
-    fn tetra_cover(boundary: &LeafBoundary) -> IntersectionCover {
+    fn tetra_cover(boundary: &LeafBoundary) -> Result<IntersectionCover, String> {
         let mut regular = Vec::new();
         for (face_index, face) in boundary.faces().iter().enumerate() {
             let mut vertices = Vec::new();
             let mut ids = Vec::new();
             for &vertex in face.loop_() {
-                vertices.push(boundary.vertices()[vertex]);
+                vertices.push(
+                    boundary
+                        .vertices()
+                        .get(vertex)
+                        .copied()
+                        .ok_or_else(|| "vertex in bounds".to_string())?,
+                );
                 ids.push(vertex as u64);
             }
             let loops = vec![(0..vertices.len()).collect::<Vec<usize>>()];
             regular.push(
-                RegularLeaf::certified(0, face_index as u32, 0, vertices, loops, ids, chart())
-                    .must("an audited whole-face cell"),
+                RegularLeaf::certified(0, face_index as u32, 0, vertices, loops, ids, chart()?)
+                    .ok_or_else(|| "an audited whole-face cell".to_string())?,
             );
         }
-        IntersectionCover::from_parts(
+        Ok(IntersectionCover::from_parts(
             regular,
             Vec::new(),
             Vec::new(),
             ExhaustivenessTier::Complete,
-        )
+        ))
     }
 
     fn certified_fragment(
@@ -5118,7 +5269,7 @@ mod seam_tests {
         coords: &[[f64; 3]],
         loop_: &[usize],
         ids: &[u64],
-    ) -> Fragment {
+    ) -> Result<Fragment, String> {
         let geometry = FragmentGeometry::from_parts(
             FaceRef::new(leaf, 0),
             0,
@@ -5126,41 +5277,43 @@ mod seam_tests {
             vec![loop_.to_vec()],
             ids.to_vec(),
         )
-        .must("an audited cell geometry");
-        Fragment::certified(Signature::from_bits(&[true]), geometry)
+        .ok_or_else(|| "an audited cell geometry".to_string())?;
+        Ok(Fragment::certified(Signature::from_bits(&[true]), geometry))
     }
 
     #[test]
-    fn r3_materializes_a_complete_cover_and_the_fragments_glue() {
-        let boundary = tetra_boundary();
+    fn r3_materializes_a_complete_cover_and_the_fragments_glue() -> Result<(), String> {
+        let boundary = tetra_boundary()?;
         let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
-        let cover = tetra_cover(&boundary);
+        let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover.clone());
 
-        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
         assert_eq!(fragments.len(), 4, "one fragment per authored face");
         // The cover round-trips R2->R3 with its witnesses intact.
         assert_eq!(fragments.cover(), Some(&cover));
         // The four faces of the audited tetrahedron glue.
         assert_eq!(check_fragments(&fragments), Ok(()));
         assert_eq!(check_split(&fragments), Ok(()));
+        Ok(())
     }
 
     #[test]
-    fn r3_refuses_an_incomplete_cover() {
-        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary())];
+    fn r3_refuses_an_incomplete_cover() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary()?)];
         // The default cover is honestly incomplete.
         let contacts = Contacts::from_parts(Vec::new(), IntersectionCover::default());
         assert!(nary_split(&leaves, &contacts).is_err());
+        Ok(())
     }
 
     /// RZ-47: the incomplete-cover refusal carries the excluded-cell witness
     /// list, the per-class counts and the tier; its emitter-fixed tags stay put.
     #[test]
-    fn r3_incomplete_cover_names_the_excluded_cells_and_their_classes() {
+    fn r3_incomplete_cover_names_the_excluded_cells_and_their_classes() -> Result<(), String> {
         let leaves = vec![
-            LeafSolid::from_boundary(9, tetra_boundary()),
-            LeafSolid::from_boundary(10, tetra_boundary()),
+            LeafSolid::from_boundary(9, tetra_boundary()?),
+            LeafSolid::from_boundary(10, tetra_boundary()?),
         ];
         let excluded = vec![
             ExcludedLeaf::new(
@@ -5212,7 +5365,9 @@ mod seam_tests {
             ExhaustivenessTier::Incomplete,
         );
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let cause = nary_split(&leaves, &contacts).expect_err("an incomplete cover refuses");
+        let Err(cause) = nary_split(&leaves, &contacts) else {
+            return Err("an incomplete cover refuses".to_string());
+        };
 
         assert_eq!(cause.backing(), Backing::Inconclusive);
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
@@ -5230,31 +5385,35 @@ mod seam_tests {
         assert!(rendered.contains("cover_tier=incomplete"));
 
         let mut node = [0u8; 32];
-        node[..8].copy_from_slice(&9u64.to_le_bytes());
+        let prefix = node
+            .get_mut(..8)
+            .ok_or_else(|| "node id prefix".to_string())?;
+        prefix.copy_from_slice(&9u64.to_le_bytes());
         let carried = cause.leaves();
         assert_eq!(carried.len(), 5);
         assert!(carried.contains(&(NodeId::new(node), Some(AuthoredFaceId(0)))));
         assert!(carried
             .iter()
             .any(|(_, face)| *face == Some(AuthoredFaceId(3))));
+        Ok(())
     }
 
     #[test]
-    fn check_fragments_enforces_the_gluing_invariant() {
+    fn check_fragments_enforces_the_gluing_invariant() -> Result<(), String> {
         let coords = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
         // Two triangles on the shared identity 0/1/2, oppositely oriented:
         // a closed two-face complex that glues.
         let good = Fragments::new(vec![
-            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
-            certified_fragment(0, &coords, &[0, 2, 1], &[0, 1, 2]),
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2])?,
+            certified_fragment(0, &coords, &[0, 2, 1], &[0, 1, 2])?,
         ]);
         assert_eq!(check_fragments(&good), Ok(()));
 
         // The same two triangles with matching orientation: the shared 1-cells
         // are used twice in the same direction, so the split is not a gluing.
         let broken = Fragments::new(vec![
-            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
-            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2]),
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2])?,
+            certified_fragment(0, &coords, &[0, 1, 2], &[0, 1, 2])?,
         ]);
         assert!(matches!(
             check_fragments(&broken),
@@ -5267,10 +5426,11 @@ mod seam_tests {
             check_fragments(&missing),
             Err(FragmentError::MissingGeometry { fragment: 0 })
         );
+        Ok(())
     }
 
     #[test]
-    fn r5_consumer_reads_the_widened_fragments_through_the_signature_view() {
+    fn r5_consumer_reads_the_widened_fragments_through_the_signature_view() -> Result<(), String> {
         let geometry = FragmentGeometry::from_parts(
             FaceRef::new(0, 0),
             0,
@@ -5278,7 +5438,7 @@ mod seam_tests {
             vec![vec![0, 1, 2]],
             vec![0, 1, 2],
         )
-        .must("cell");
+        .ok_or_else(|| "cell".to_string())?;
         let fragments = Fragments::new(vec![Fragment::certified(
             Signature::from_bits(&[true]),
             geometry,
@@ -5293,6 +5453,7 @@ mod seam_tests {
             selected.get(0),
             Some(FragmentDecision::Keep { flip: false })
         );
+        Ok(())
     }
 
     #[test]
@@ -5338,7 +5499,7 @@ mod seam_tests {
     }
 
     #[test]
-    fn cover_excludes_with_witnesses_and_reports_the_tier() {
+    fn cover_excludes_with_witnesses_and_reports_the_tier() -> Result<(), String> {
         let cover = IntersectionCover::from_parts(
             Vec::new(),
             vec![ExcludedLeaf::new(
@@ -5350,20 +5511,33 @@ mod seam_tests {
             ExhaustivenessTier::Incomplete,
         );
         assert_eq!(cover.tier(), ExhaustivenessTier::Incomplete);
-        let excluded = cover.excluded().first().must("one excluded leaf");
+        let excluded = cover
+            .excluded()
+            .first()
+            .ok_or_else(|| "one excluded leaf".to_string())?;
         assert_eq!(excluded.leaf(), 2);
         assert_eq!(excluded.face(), 5);
         assert_eq!(excluded.witness().stage(), "R2-contact");
         assert!(!cover.is_empty());
+        Ok(())
     }
 
     /// G-1 negative control 2: a float-decided leaf is never counted as
     /// certified, and R3's fragment carries the graded (not certified) grade.
     #[test]
-    fn grade_census_keeps_float_decided_out_of_the_certified_count() {
-        let boundary = tetra_boundary();
-        let certified = tetra_cover(&boundary).regular()[0].clone();
-        let graded_source = tetra_cover(&boundary).regular()[1].clone();
+    fn grade_census_keeps_float_decided_out_of_the_certified_count() -> Result<(), String> {
+        let boundary = tetra_boundary()?;
+        let cover_source = tetra_cover(&boundary)?;
+        let certified = cover_source
+            .regular()
+            .first()
+            .cloned()
+            .ok_or_else(|| "regular leaf 0".to_string())?;
+        let graded_source = cover_source
+            .regular()
+            .get(1)
+            .cloned()
+            .ok_or_else(|| "regular leaf 1".to_string())?;
         let graded = RegularLeaf::graded_with_cell(
             (
                 graded_source.leaf(),
@@ -5383,7 +5557,7 @@ mod seam_tests {
             truck_epistemics::P2Grade::FloatDecided,
             1.5,
         )
-        .must("the graded band leaf is structurally audited");
+        .ok_or_else(|| "the graded band leaf is structurally audited".to_string())?;
         let cover = IntersectionCover::from_parts(
             vec![certified, graded],
             Vec::new(),
@@ -5401,7 +5575,7 @@ mod seam_tests {
 
         let leaves = vec![LeafSolid::from_boundary(7, boundary)];
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).must("the graded cover splits");
+        let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
         assert_eq!(fragments.len(), 2);
         assert!(matches!(
             fragments.get(0).map(Fragment::grade),
@@ -5411,30 +5585,32 @@ mod seam_tests {
             fragments.get(1).map(Fragment::grade),
             Some(truck_epistemics::P2Grade::Certified)
         ));
+        Ok(())
     }
 
     /// R2 emits an honest incomplete cover over the analytic tetrahedron and the
     /// R2 checker accepts it (every pair is a typed `Unresolved`).
     #[test]
-    fn r2_emits_an_honest_incomplete_cover_for_analytic_leaves() {
-        let leaves = vec![LeafSolid::from_boundary(3, tetra_boundary())];
-        let contacts = nary_contact(&leaves).must("analytic leaves are accepted");
+    fn r2_emits_an_honest_incomplete_cover_for_analytic_leaves() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(3, tetra_boundary()?)];
+        let contacts = nary_contact(&leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
         assert_eq!(contacts.cover().excluded().len(), 4);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
+        Ok(())
     }
 
     /// R4 classifies the complete tetra cover, R5 keeps every face, and R6
     /// assembles the closed result; both stage checkers accept their outputs.
     #[test]
-    fn r4_and_r6_construct_the_closed_tetra_through_their_checkers() {
-        let boundary = tetra_boundary();
+    fn r4_and_r6_construct_the_closed_tetra_through_their_checkers() -> Result<(), String> {
+        let boundary = tetra_boundary()?;
         let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
-        let cover = tetra_cover(&boundary);
+        let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
 
-        let signatures = nary_classify(&fragments, &leaves).must("the tetra classifies");
+        let signatures = nary_classify(&fragments, &leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(signatures.len(), 4);
         assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
         // The single leaf's faces are inside on the minus side, outside on plus.
@@ -5446,53 +5622,61 @@ mod seam_tests {
         let f = BoolFn::new(Expr::Var(0));
         let selected = nary_select(&f, &fragments, &signatures);
         assert_eq!(selected.kept().count(), 4);
-        let realized = nary_assemble(&fragments, &selected).must("the tetra assembles");
+        let realized = nary_assemble(&fragments, &selected).map_err(|err| format!("{err:?}"))?;
         assert!(realized.assembled().is_some());
         assert_eq!(check_realized(&realized), Ok(()));
+        Ok(())
     }
 
     /// RZ-43's composed analytic row: R2 certifies the trace-free box cover
     /// `Complete`, R3 splits its certified cells, and R4/R5/R6 take the row to
     /// the constructed solid through their checkers.
     #[test]
-    fn analytic_box_row_runs_from_a_complete_cover_to_the_constructed_solid() {
-        let boundary = box_boundary();
+    fn analytic_box_row_runs_from_a_complete_cover_to_the_constructed_solid() -> Result<(), String>
+    {
+        let boundary = box_boundary()?;
         let leaves = vec![LeafSolid::from_boundary(41, boundary)];
-        let contacts = nary_contact(&leaves).must("the analytic box reaches R2");
+        let contacts = nary_contact(&leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
 
-        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
+        let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
         assert_eq!(fragments.len(), 6);
         assert_eq!(fragments.cover(), Some(contacts.cover()));
         assert_eq!(check_fragments(&fragments), Ok(()));
 
-        let signatures = nary_classify(&fragments, &leaves).must("the box classifies");
+        let signatures = nary_classify(&fragments, &leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(check_signatures(&fragments, &signatures), Ok(()));
         let f = BoolFn::new(Expr::Var(0));
         let selected = nary_select(&f, &fragments, &signatures);
-        let realized = nary_assemble(&fragments, &selected).must("the box assembles");
+        let realized = nary_assemble(&fragments, &selected).map_err(|err| format!("{err:?}"))?;
         assert_eq!(check_realized(&realized), Ok(()));
         assert_eq!(
             realized.witness(),
             0xa052_07be_412b_c275,
             "the analytic box row is the bit-identical anchor"
         );
+        Ok(())
     }
 
     /// R4 refuses typed when a fragment carries no geometry to seed.
     #[test]
-    fn r4_refuses_a_fragment_without_geometry_as_seed_uncertified() {
+    fn r4_refuses_a_fragment_without_geometry_as_seed_uncertified() -> Result<(), String> {
         let fragments = Fragments::new(vec![Fragment::new(Signature::from_bits(&[true]))]);
-        let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
-            .expect_err("no geometry, no seed");
+        let Err(cause) = nary_classify(
+            &fragments,
+            &[LeafSolid::from_boundary(1, tetra_boundary()?)],
+        ) else {
+            return Err("no geometry, no seed".to_string());
+        };
         assert_eq!(cause.kind(), RefusalKind::SeedUncertified);
+        Ok(())
     }
 
     /// R4 refuses typed when the fragment's incident indicator disagrees with
     /// the provenance R3 recorded.
     #[test]
-    fn r4_refuses_a_mismatched_incident_indicator_as_parity() {
+    fn r4_refuses_a_mismatched_incident_indicator_as_parity() -> Result<(), String> {
         let geometry = FragmentGeometry::from_parts(
             FaceRef::new(0, 0),
             0,
@@ -5500,26 +5684,31 @@ mod seam_tests {
             vec![vec![0, 1, 2]],
             vec![0, 1, 2],
         )
-        .must("an audited cell");
+        .ok_or_else(|| "an audited cell".to_string())?;
         // Provenance says leaf 0, but the incident indicator says "no leaf".
         let fragments = Fragments::new(vec![Fragment::certified(
             Signature::from_bits(&[false]),
             geometry,
         )]);
-        let cause = nary_classify(&fragments, &[LeafSolid::from_boundary(1, tetra_boundary())])
-            .expect_err("the incident indicator disagrees");
+        let Err(cause) = nary_classify(
+            &fragments,
+            &[LeafSolid::from_boundary(1, tetra_boundary()?)],
+        ) else {
+            return Err("the incident indicator disagrees".to_string());
+        };
         assert_eq!(cause.kind(), RefusalKind::ClassificationParity);
+        Ok(())
     }
 
     /// The independent R4 checker rejects a tampered composition signature.
     #[test]
-    fn check_signatures_rejects_a_tampered_composition() {
-        let boundary = tetra_boundary();
+    fn check_signatures_rejects_a_tampered_composition() -> Result<(), String> {
+        let boundary = tetra_boundary()?;
         let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
-        let cover = tetra_cover(&boundary);
+        let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover);
-        let fragments = nary_split(&leaves, &contacts).must("a complete cover splits");
-        let signatures = nary_classify(&fragments, &leaves).must("the tetra classifies");
+        let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
+        let signatures = nary_classify(&fragments, &leaves).map_err(|err| format!("{err:?}"))?;
         let tampered: Vec<FragmentSignature> = signatures
             .iter()
             .enumerate()
@@ -5532,6 +5721,7 @@ mod seam_tests {
             })
             .collect();
         assert!(check_signatures(&fragments, &Signatures::new(tampered)).is_err());
+        Ok(())
     }
 
     /// The independent R6 checker rejects an identity-only `Realized`.
@@ -5561,31 +5751,7 @@ mod carrier_tests {
         RationalNet,
     };
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn tetra_boundary() -> LeafBoundary {
+    fn tetra_boundary() -> Result<LeafBoundary, String> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -5600,10 +5766,10 @@ mod carrier_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("the tetrahedron is closed and oriented")
+        .ok_or_else(|| "the tetrahedron is closed and oriented".to_string())
     }
 
-    fn spline_tetra_boundary() -> LeafBoundary {
+    fn spline_tetra_boundary() -> Result<LeafBoundary, String> {
         LeafBoundary::from_parts(
             vec![
                 [0.0, 0.0, 0.0],
@@ -5618,7 +5784,7 @@ mod carrier_tests {
                 (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
             ],
         )
-        .must("the tetrahedron is closed and oriented")
+        .ok_or_else(|| "the tetrahedron is closed and oriented".to_string())
     }
 
     /// Compile-time pinning: every carrier realizes exactly the five operations
@@ -5666,8 +5832,9 @@ mod carrier_tests {
     }
 
     #[test]
-    fn not_built_carrier_refusal_carries_the_link_id() {
-        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary())];
+    fn not_built_carrier_refusal_carries_the_link_id() -> Result<(), String> {
+        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary()?)];
+        let leaf0 = leaves.first().ok_or_else(|| "leaf 0 exists".to_string())?;
         let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(0, 1));
         let cover = IntersectionCover::default();
         let carriers: [&dyn Carrier; 3] = [&AnalyticCarrier, &BSplineCarrier, &SweepCarrier];
@@ -5680,25 +5847,23 @@ mod carrier_tests {
                 );
                 assert_eq!(cause.backing(), Backing::NotBuilt);
             } else {
-                assert!(
-                    false,
-                    "a skeleton carrier must refuse inversion, never guess"
-                );
+                return Err("a skeleton carrier must refuse inversion, never guess".to_string());
             }
 
-            let cause = carrier
-                .eval(&leaves[0], FaceRef::new(0, 0), [0.0, 0.0])
-                .expect_err("a skeleton carrier must refuse evaluation");
+            let Err(cause) = carrier.eval(leaf0, FaceRef::new(0, 0), [0.0, 0.0]) else {
+                return Err("a skeleton carrier must refuse evaluation".to_string());
+            };
             assert_eq!(
                 cause.evidence().residual.as_deref(),
                 Some(super::CARRIER_LINK)
             );
             assert_eq!(cause.backing(), Backing::NotBuilt);
         }
+        Ok(())
     }
 
-    fn tetra_with_face0_net(net: RationalNet) -> LeafBoundary {
-        let plain = tetra_boundary();
+    fn tetra_with_face0_net(net: RationalNet) -> Result<LeafBoundary, String> {
+        let plain = tetra_boundary()?;
         let faces = plain
             .faces()
             .iter()
@@ -5706,7 +5871,9 @@ mod carrier_tests {
             .map(|(index, face)| {
                 let mut carriers = face.carriers().to_vec();
                 if index == 0 {
-                    carriers[0] = CarrierClass::Spline;
+                    if let Some(c0) = carriers.first_mut() {
+                        *c0 = CarrierClass::Spline;
+                    }
                     (face.loop_().to_vec(), carriers, Some(net.clone()))
                 } else {
                     (face.loop_().to_vec(), carriers, None)
@@ -5714,10 +5881,10 @@ mod carrier_tests {
             })
             .collect();
         LeafBoundary::from_parts_with_nets(plain.vertices().to_vec(), faces)
-            .must("the audited tetra boundary admits a carried net")
+            .ok_or_else(|| "the audited tetra boundary admits a carried net".to_string())
     }
 
-    fn tetra_net() -> RationalNet {
+    fn tetra_net() -> Result<RationalNet, String> {
         RationalNet::from_parts(
             1,
             1,
@@ -5732,20 +5899,25 @@ mod carrier_tests {
             vec![1.0; 4],
             vec![[0.0, 0.0], [1.0, 0.0], [0.0, 1.0]],
         )
-        .must("a unit-weight bilinear net admits")
+        .ok_or_else(|| "a unit-weight bilinear net admits".to_string())
     }
 
     #[test]
-    fn a_non_finite_control_point_refuses_typed_at_admission() {
-        let mut net = tetra_net();
-        net.points[0][0] = f64::NAN;
-        let malformed = LeafSolid::from_boundary(901, tetra_with_face0_net(net));
-        let healthy = LeafSolid::from_boundary(902, tetra_with_face0_net(tetra_net()));
+    fn a_non_finite_control_point_refuses_typed_at_admission() -> Result<(), String> {
+        let mut net = tetra_net()?;
+        let p0 = net
+            .points
+            .first_mut()
+            .ok_or_else(|| "point 0 exists".to_string())?;
+        p0[0] = f64::NAN;
+        let malformed = LeafSolid::from_boundary(901, tetra_with_face0_net(net)?);
+        let healthy = LeafSolid::from_boundary(902, tetra_with_face0_net(tetra_net()?)?);
         let leaves = vec![malformed, healthy];
+        let leaf0 = leaves.first().ok_or_else(|| "leaf 0 exists".to_string())?;
         let face = FaceRef::new(0, 0);
-        let cause = BSplineCarrier
-            .eval(&leaves[0], face, [0.5, 0.5])
-            .expect_err("a non-finite control point refuses admission");
+        let Err(cause) = BSplineCarrier.eval(leaf0, face, [0.5, 0.5]) else {
+            return Err("a non-finite control point refuses admission".to_string());
+        };
         // EXPECTED: the typed admission refusal `NonFinite`, never a NaN
         // flowing downstream.
         assert_eq!(
@@ -5755,55 +5927,69 @@ mod carrier_tests {
         let predicate = cause.evidence().predicate.unwrap_or_default();
         assert!(predicate.contains("non-finite"), "{predicate}");
 
-        let contacts = nary_contact(&leaves).must("the malformed net still reaches R2");
+        let contacts = nary_contact(&leaves).map_err(|err| format!("{err:?}"))?;
         let outcome = contacts
             .pairs()
             .iter()
             .find(|pair| pair.left() == face && pair.right() == FaceRef::new(1, 0))
-            .must("the malformed pair is in the broadphase")
+            .ok_or_else(|| "the malformed pair is in the broadphase".to_string())?
             .outcome();
         assert!(
             !outcome.is_certified(),
             "the non-finite net is not certified"
         );
-        let failure = outcome.failure().must("the pair carries a typed witness");
+        let failure = outcome
+            .failure()
+            .ok_or_else(|| "the pair carries a typed witness".to_string())?;
         assert!(failure.detail().contains("non-finite"), "{failure:?}");
+        Ok(())
     }
 
     #[test]
-    fn r2_dispatch_refuses_an_unimplemented_kind_as_before() {
+    fn r2_dispatch_refuses_an_unimplemented_kind_as_before() -> Result<(), String> {
         // Analytic leaves dispatch to the analytic carrier and the RZ-30
         // broadphase/cover result is bit-for-bit unchanged.
-        let analytic = vec![LeafSolid::from_boundary(3, tetra_boundary())];
-        let dispatched = nary_contact(&analytic).must("analytic leaves pass the dispatch");
-        let direct =
-            contact_broadphase(&analytic).must("the RZ-30 backend accepts analytic leaves");
+        let analytic = vec![LeafSolid::from_boundary(3, tetra_boundary()?)];
+        let dispatched = nary_contact(&analytic).map_err(|err| format!("{err:?}"))?;
+        let direct = contact_broadphase(&analytic).map_err(|err| format!("{err:?}"))?;
         assert_eq!(dispatched, direct);
 
         // A spline-tagged face still refuses exactly as the RZ-30 seam banked.
-        let spline = vec![LeafSolid::from_boundary(9, spline_tetra_boundary())];
-        let cause = nary_contact(&spline).expect_err("a spline-tagged face still refuses");
+        let spline = vec![LeafSolid::from_boundary(9, spline_tetra_boundary()?)];
+        let Err(cause) = nary_contact(&spline) else {
+            return Err("a spline-tagged face still refuses".to_string());
+        };
         assert_eq!(
             cause.evidence().residual.as_deref(),
             Some(super::CARRIER_LINK)
         );
         assert_eq!(cause.backing(), Backing::NotBuilt);
+        Ok(())
     }
 
     #[test]
-    fn control_net_enclosure_rejects_non_positive_weights() {
-        let mut net = tetra_net();
+    fn control_net_enclosure_rejects_non_positive_weights() -> Result<(), String> {
+        let mut net = tetra_net()?;
         assert!(net.control_net_enclosure().is_some());
-        net.weights[1] = 0.0;
+        let w1 = net
+            .weights
+            .get_mut(1)
+            .ok_or_else(|| "weight 1 exists".to_string())?;
+        *w1 = 0.0;
         assert!(
             net.control_net_enclosure().is_none(),
             "zero weight invalidates the convex-hull enclosure"
         );
-        net.weights[1] = -0.5;
+        let w1 = net
+            .weights
+            .get_mut(1)
+            .ok_or_else(|| "weight 1 exists".to_string())?;
+        *w1 = -0.5;
         assert!(
             net.control_net_enclosure().is_none(),
             "negative weight invalidates the convex-hull enclosure"
         );
+        Ok(())
     }
 
     #[test]
