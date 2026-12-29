@@ -128,12 +128,13 @@ impl ContactWitness {
         let ContactRestriction::Curve { points, .. } = &self.restriction else {
             return None;
         };
-        if range.end > points.len() || range.len() < 2 {
+        if range.len() < 2 {
             return None;
         }
+        let sliced = points.get(range)?;
         Some(Self {
             restriction: ContactRestriction::Curve {
-                points: points[range].to_vec(),
+                points: sliced.to_vec(),
                 closed: false,
             },
             ..self.clone()

@@ -1593,8 +1593,8 @@ fn clip_chart(
     if count <= 0.0 {
         return None;
     }
-    for axis in 0..3 {
-        center[axis] /= count;
+    for coord in &mut center {
+        *coord /= count;
     }
     let span = (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]);
     let floor = (1.0e-6 * span.min(1.0)).max(1.0e-12); // H-3: feature-scaled chart radius floor
@@ -3371,7 +3371,7 @@ fn build_dcel_with(
                             let dx = candidate[0] - point[0];
                             let dy = candidate[1] - point[1];
                             let distance = dx * dx + dy * dy;
-                            if endpoint.map_or(true, |(_, best)| distance < best) {
+                            if endpoint.is_none_or(|(_, best)| distance < best) {
                                 endpoint = Some((candidate, distance));
                             }
                         }
@@ -3591,7 +3591,7 @@ fn build_dcel_with(
             sorted.dedup();
             sorted.len() == cycle.len()
         };
-        let degenerate_cell = !(area > 0.0)
+        let degenerate_cell = (area.is_nan() || area <= 0.0)
             && area.abs() <= 1.0e-12 * domain_area // H-3: dimensionless fraction of the domain area
             && cycle.len() >= 3
             && distinct;
@@ -4057,7 +4057,7 @@ impl<'r> RingIndex<'r> {
             }
         }
         let span = (hi[0] - lo[0]).max(hi[1] - lo[1]);
-        if !(span > 0.0) || !span.is_finite() {
+        if span <= 0.0 || !span.is_finite() {
             return Self { ring, grid: None };
         }
         let cell = span / (count as f64).sqrt();
