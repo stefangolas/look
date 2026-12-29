@@ -1,8 +1,7 @@
-#![allow(clippy::many_single_char_names)]
 // PR 4A.1 adds sidecar diagnostic types and outcome entry points that are not
 // yet consumed by callers. Silence their dead-code until the census examples
 // wire them up; remove this `allow` when the diagnostic API is finalized.
-#![allow(dead_code, unused)]
+#![allow(clippy::many_single_char_names, dead_code, unused)]
 
 use super::diagnosis;
 use super::diagnosis::ObservedClosure;

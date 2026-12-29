@@ -6089,7 +6089,7 @@ mod topology_summary_tests {
     use super::*;
     use crate::boolean::nary::CarrierClass;
 
-    fn make_boundary(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> LeafBoundary {
+    fn make_boundary(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> Option<LeafBoundary> {
         let parts: Vec<(Vec<usize>, Vec<CarrierClass>)> = faces
             .into_iter()
             .map(|loop_| {
@@ -6097,15 +6097,15 @@ mod topology_summary_tests {
                 (loop_, carriers)
             })
             .collect();
-        LeafBoundary::from_parts(vertices, parts).expect("valid boundary")
+        LeafBoundary::from_parts(vertices, parts)
     }
 
-    fn make_table(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> ResultTable {
-        let boundary = make_boundary(vertices, faces);
+    fn make_table(vertices: Vec<[f64; 3]>, faces: Vec<Vec<usize>>) -> Result<ResultTable, String> {
+        let boundary = make_boundary(vertices, faces).ok_or("valid boundary")?;
         let prov: Vec<FaceProvenance> = (0..boundary.faces().len())
             .map(|i| FaceProvenance::new(i as u32, 0, i as u32))
             .collect();
-        ResultTable::from_assembly(None, &boundary, &prov)
+        Ok(ResultTable::from_assembly(None, &boundary, &prov))
     }
 
     fn box_faces(o: usize) -> Vec<Vec<usize>> {
@@ -6135,12 +6135,12 @@ mod topology_summary_tests {
     }
 
     #[test]
-    fn topology_summary_disjoint_two_boxes_has_chi_4() {
+    fn topology_summary_disjoint_two_boxes_has_chi_4() -> Result<(), String> {
         let mut verts = box_verts(0.0, 0.0, 0.0, 1.0);
         verts.extend(box_verts(5.0, 0.0, 0.0, 1.0));
         let mut faces = box_faces(0);
         faces.extend(box_faces(8));
-        let table = make_table(verts, faces);
+        let table = make_table(verts, faces)?;
         let topo = table.topology_summary();
         assert_eq!(topo.shells, 2);
         assert_eq!(topo.components, 2);
@@ -6150,10 +6150,12 @@ mod topology_summary_tests {
         assert_eq!(topo.nonmanifold_edges, 0);
         assert_eq!(topo.pinch_vertices, 0);
         assert_eq!(topo.irregular_vertex_links, 0);
+        Ok(())
     }
 
     #[test]
-    fn topology_summary_vertex_touching_two_boxes_reports_pinch_and_both_chis() {
+    fn topology_summary_vertex_touching_two_boxes_reports_pinch_and_both_chis() -> Result<(), String>
+    {
         // Box B shares vertex 6 = [1, 1, 1] with Box A.
         let mut verts = box_verts(0.0, 0.0, 0.0, 1.0);
         let b_verts = box_verts(1.0, 1.0, 1.0, 1.0);
@@ -6163,7 +6165,7 @@ mod topology_summary_tests {
         for f in box_faces(0) {
             faces.push(f.into_iter().map(remap).collect());
         }
-        let table = make_table(verts, faces);
+        let table = make_table(verts, faces)?;
         let topo = table.topology_summary();
         assert_eq!(topo.shells, 2);
         assert_eq!(topo.components, 1);
@@ -6177,10 +6179,12 @@ mod topology_summary_tests {
             topo.euler_characteristic,
             topo.normalized_euler_characteristic - topo.pinch_vertices as i64
         );
+        Ok(())
     }
 
     #[test]
-    fn topology_summary_single_shell_pinched_sphere_has_chi_1_norm_2_and_pinch_1() {
+    fn topology_summary_single_shell_pinched_sphere_has_chi_1_norm_2_and_pinch_1(
+    ) -> Result<(), String> {
         // A 2-band prism (chi=2) with its north and south apexes identified into
         // one vertex (S^2 / {N ~ S}, single connected shell with 1 pinch vertex).
         let verts = vec![
@@ -6211,7 +6215,7 @@ mod topology_summary_tests {
             vec![4, 3, 0],
             vec![1, 4, 0],
         ];
-        let table = make_table(verts, faces);
+        let table = make_table(verts, faces)?;
         let topo = table.topology_summary();
         assert_eq!(topo.shells, 1);
         assert_eq!(topo.components, 1);
@@ -6225,6 +6229,7 @@ mod topology_summary_tests {
             homology_passes(table.boundary()),
             "single-shell pinched sphere with disjoint-cycle link must pass homology gate"
         );
+        Ok(())
     }
 
     #[test]

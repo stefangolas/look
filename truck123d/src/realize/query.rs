@@ -109,10 +109,11 @@ pub fn realize_facts_cached(
     if enabled {
         if let Ok(mut cache) = FACTS_CACHE.lock() {
             if let Some(i) = cache.iter().position(|(k, _)| *k == context_key) {
-                let entry = cache.remove(i).expect("position is in range");
-                let hit = entry.1.clone();
-                cache.push_back(entry);
-                return Ok(hit);
+                if let Some(entry) = cache.remove(i) {
+                    let hit = entry.1.clone();
+                    cache.push_back(entry);
+                    return Ok(hit);
+                }
             }
         }
     }
