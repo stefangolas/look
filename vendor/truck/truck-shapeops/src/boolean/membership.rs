@@ -109,9 +109,9 @@ impl UvTrim {
     /// Within the face's scaled parameter slack of a side of the outer loop or of any hole.
     fn on_side(&self, uv: [f64; 2]) -> bool {
         self.rings().any(|ring| {
-            (0..ring.len()).any(|k| {
-                point_segment_gap_uv(uv, ring[k], ring[(k + 1) % ring.len()]) <= self.uv_slack
-            })
+            ring.iter()
+                .zip(ring.iter().cycle().skip(1))
+                .any(|(&a, &b)| point_segment_gap_uv(uv, a, b) <= self.uv_slack)
         })
     }
 
@@ -182,9 +182,9 @@ impl Region {
         let reference = FaceRef::new(0, index as u32);
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         let mut grow = |p: Point| {
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+            for ((lo_k, hi_k), &pk) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+                *lo_k = (*lo_k).min(pk);
+                *hi_k = (*hi_k).max(pk);
             }
         };
         points.iter().for_each(|&p| grow(p));
@@ -197,8 +197,7 @@ impl Region {
         if let (Ok(surface), Some(corners)) = (face_surface(leaf, reference), corners) {
             let surface = surface.surface;
             let mut area = 0.0;
-            for k in 0..corners.len() {
-                let (a, b) = (corners[k], corners[(k + 1) % corners.len()]);
+            for (&a, &b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
                 area += a[0] * b[1] - b[0] * a[1];
             }
             if !(area.abs() > 0.0) {
@@ -300,8 +299,7 @@ impl Region {
             return None;
         }
         let mut n = [0.0f64; 3];
-        for k in 0..points.len() {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
+        for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
             n[0] += (a[1] - b[1]) * (a[2] + b[2]);
             n[1] += (a[2] - b[2]) * (a[0] + b[0]);
             n[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -337,7 +335,9 @@ impl Region {
     }
 
     fn near(&self, p: Point, pad: f64) -> bool {
-        (0..3).all(|k| p[k] >= self.lo[k] - pad && p[k] <= self.hi[k] + pad)
+        p.iter()
+            .zip(self.lo.iter().zip(self.hi.iter()))
+            .all(|(&pk, (&lo_k, &hi_k))| pk >= lo_k - pad && pk <= hi_k + pad)
     }
 
     /// The outward plane when the face is planar.
@@ -605,7 +605,8 @@ fn build_chart(
     let mut sag = 0.0f64;
     for i in 0..N {
         for j in 0..N {
-            let corner = |a: usize, b: usize| chart[a * (N + 1) + b].1;
+            let corner =
+                |a: usize, b: usize| chart.get(a * (N + 1) + b).map_or([0.0; 3], |entry| entry.1);
             let (p00, p01, p10, p11) = (
                 corner(i, j),
                 corner(i, j + 1),
@@ -703,16 +704,17 @@ fn nearest_uv_lazy(
 }
 
 fn ray_box(origin: Point, d: Point, lo: Point, hi: Point, pad: f64) -> Option<(f64, f64)> {
+    const DIR_TINY: f64 = 1.0e-300; // H-3: ray-direction zero-division guard
     let (mut t0, mut t1) = (0.0f64, f64::INFINITY);
-    for k in 0..3 {
-        let (a, b) = (lo[k] - pad, hi[k] + pad);
-        if d[k].abs() < 1.0e-300 {
-            if origin[k] < a || origin[k] > b {
+    for ((&ok, &dk), (&lk, &hk)) in origin.iter().zip(d.iter()).zip(lo.iter().zip(hi.iter())) {
+        let (a, b) = (lk - pad, hk + pad);
+        if dk.abs() < DIR_TINY {
+            if ok < a || ok > b {
                 return None;
             }
             continue;
         }
-        let (mut ta, mut tb) = ((a - origin[k]) / d[k], (b - origin[k]) / d[k]);
+        let (mut ta, mut tb) = ((a - ok) / dk, (b - ok) / dk);
         if ta > tb {
             std::mem::swap(&mut ta, &mut tb);
         }
@@ -724,9 +726,11 @@ fn ray_box(origin: Point, d: Point, lo: Point, hi: Point, pad: f64) -> Option<(f
 
 /// The polygon in its plane, projected along the dominant normal axis.
 fn flat(normal: Point) -> (usize, usize) {
-    let axis = (0..3)
-        .max_by(|&x, &y| normal[x].abs().total_cmp(&normal[y].abs()))
-        .unwrap_or(2);
+    let axis = normal
+        .iter()
+        .enumerate()
+        .max_by(|(_, x), (_, y)| x.abs().total_cmp(&y.abs()))
+        .map_or(2, |(idx, _)| idx);
     match axis {
         0 => (1, 2),
         1 => (2, 0),
@@ -736,14 +740,24 @@ fn flat(normal: Point) -> (usize, usize) {
 
 fn polygon_edge_gap(rings: &[Vec<Point>], normal: Point, q: Point) -> f64 {
     let (u, v) = flat(normal);
-    let target = [q[u], q[v]];
+    let (Some(&qu), Some(&qv)) = (q.get(u), q.get(v)) else {
+        return f64::INFINITY;
+    };
+    let target = [qu, qv];
     rings
         .iter()
         .flat_map(|points| {
-            (0..points.len()).map(move |k| {
-                let (a, b) = (points[k], points[(k + 1) % points.len()]);
-                point_segment_gap_uv(target, [a[u], a[v]], [b[u], b[v]])
-            })
+            points
+                .iter()
+                .zip(points.iter().cycle().skip(1))
+                .filter_map(move |(a, b)| {
+                    let (Some(&au), Some(&av), Some(&bu), Some(&bv)) =
+                        (a.get(u), a.get(v), b.get(u), b.get(v))
+                    else {
+                        return None;
+                    };
+                    Some(point_segment_gap_uv(target, [au, av], [bu, bv]))
+                })
         })
         .fold(f64::INFINITY, f64::min)
 }
@@ -756,14 +770,21 @@ fn polygon_contains(rings: &[Vec<Point>], normal: Point, q: Point, slack: f64) -
         return true;
     }
     let (u, v) = flat(normal);
-    let (x, y) = (q[u], q[v]);
+    let (x, y) = (
+        q.get(u).copied().unwrap_or(0.0),
+        q.get(v).copied().unwrap_or(0.0),
+    );
     let mut inside = false;
     for points in rings {
-        for k in 0..points.len() {
-            let (a, b) = (points[k], points[(k + 1) % points.len()]);
-            let (ay, by) = (a[v], b[v]);
+        for (&a, &b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            let (ay, by) = (
+                a.get(v).copied().unwrap_or(0.0),
+                b.get(v).copied().unwrap_or(0.0),
+            );
             if (ay > y) != (by > y) {
-                let cross_x = a[u] + (y - ay) / (by - ay) * (b[u] - a[u]);
+                let au = a.get(u).copied().unwrap_or(0.0);
+                let bu = b.get(u).copied().unwrap_or(0.0);
+                let cross_x = au + (y - ay) / (by - ay) * (bu - au);
                 if x < cross_x {
                     inside = !inside;
                 }
@@ -832,10 +853,11 @@ fn surface_ray_hits(
         for j in 0..N {
             let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
             for (a, b) in [(i, j), (i, j + 1), (i + 1, j), (i + 1, j + 1)] {
-                let p = chart[a * (N + 1) + b].1;
-                for k in 0..3 {
-                    lo[k] = lo[k].min(p[k]);
-                    hi[k] = hi[k].max(p[k]);
+                if let Some(&(_, p)) = chart.get(a * (N + 1) + b) {
+                    for ((lo_k, hi_k), &p_k) in lo.iter_mut().zip(hi.iter_mut()).zip(&p) {
+                        *lo_k = lo_k.min(p_k);
+                        *hi_k = hi_k.max(p_k);
+                    }
                 }
             }
             let Some((_, exit)) = ray_box(origin, d, lo, hi, sag) else {
@@ -897,8 +919,10 @@ fn surface_ray_hits(
             let rhs = [-res[0], -res[1], -res[2]];
             let col = |c: usize| {
                 let mut copy = m;
-                for row in 0..3 {
-                    copy[row][c] = rhs[row];
+                for (row, &rhs_r) in copy.iter_mut().zip(rhs.iter()) {
+                    if let Some(slot) = row.get_mut(c) {
+                        *slot = rhs_r;
+                    }
                 }
                 det(copy) / dm
             };
@@ -961,9 +985,9 @@ impl LeafRegions {
         let vertices = leaf.boundary().vertices();
         let (mut lo, mut hi) = ([f64::INFINITY; 3], [f64::NEG_INFINITY; 3]);
         for p in vertices {
-            for k in 0..3 {
-                lo[k] = lo[k].min(p[k]);
-                hi[k] = hi[k].max(p[k]);
+            for ((lo_k, hi_k), &pk) in lo.iter_mut().zip(hi.iter_mut()).zip(p.iter()) {
+                *lo_k = (*lo_k).min(pk);
+                *hi_k = (*hi_k).max(pk);
             }
         }
         let max_abs = vertices
@@ -972,7 +996,10 @@ impl LeafRegions {
             .filter(|x| x.is_finite())
             .fold(0.0f64, |m, x| m.max(x.abs()));
         let vert_extent = if lo[0].is_finite() {
-            (0..3).map(|k| hi[k] - lo[k]).fold(0.0f64, f64::max)
+            hi.iter()
+                .zip(lo.iter())
+                .map(|(&h, &l)| h - l)
+                .fold(0.0f64, f64::max)
         } else {
             0.0
         };
@@ -987,9 +1014,13 @@ impl LeafRegions {
             match region {
                 Some(region) => {
                     boxes.push((region.lo, region.hi));
-                    for k in 0..3 {
-                        lo[k] = lo[k].min(region.lo[k]);
-                        hi[k] = hi[k].max(region.hi[k]);
+                    for ((lo_k, hi_k), (&rlk, &rhk)) in lo
+                        .iter_mut()
+                        .zip(hi.iter_mut())
+                        .zip(region.lo.iter().zip(region.hi.iter()))
+                    {
+                        *lo_k = (*lo_k).min(rlk);
+                        *hi_k = (*hi_k).max(rhk);
                     }
                 }
                 None => {
@@ -999,7 +1030,10 @@ impl LeafRegions {
             }
         }
         let extent = if lo[0].is_finite() {
-            (0..3).map(|k| hi[k] - lo[k]).fold(0.0f64, f64::max)
+            hi.iter()
+                .zip(lo.iter())
+                .map(|(&h, &l)| h - l)
+                .fold(0.0f64, f64::max)
         } else {
             0.0
         };
@@ -1016,7 +1050,9 @@ impl LeafRegions {
     }
 
     fn near(&self, p: Point, pad: f64) -> bool {
-        (0..3).all(|k| p[k] >= self.lo[k] - pad && p[k] <= self.hi[k] + pad)
+        p.iter()
+            .zip(self.lo.iter().zip(self.hi.iter()))
+            .all(|(&pk, (&lo_k, &hi_k))| pk >= lo_k - pad && pk <= hi_k + pad)
     }
 
     fn coincident_band(&self) -> f64 {
@@ -1142,13 +1178,14 @@ pub(crate) fn on_surface(p: Point, leaf: &LeafSolid, band: f64) -> bool {
         {
             continue;
         }
-        if let Some(region) = regions.faces[i].as_ref() {
-            if region
-                .project(p)
-                .is_some_and(|projection| projection.gap <= band && projection.in_trim)
-            {
-                return true;
-            }
+        let Some(Some(region)) = regions.faces.get(i) else {
+            continue;
+        };
+        if region
+            .project(p)
+            .is_some_and(|projection| projection.gap <= band && projection.in_trim)
+        {
+            return true;
         }
     }
     false
@@ -1176,7 +1213,12 @@ impl SurfaceIndex {
         let mut sizes: Vec<f64> = regions
             .iter()
             .flat_map(|r| r.faces.iter().flatten())
-            .map(|f| (0..3).map(|k| f.hi[k] - f.lo[k]).fold(0.0, f64::max))
+            .map(|f| {
+                f.hi.iter()
+                    .zip(&f.lo)
+                    .map(|(&hi_k, &lo_k)| hi_k - lo_k)
+                    .fold(0.0, f64::max)
+            })
             .filter(|d| d.is_finite())
             .collect();
         sizes.sort_by(f64::total_cmp);
@@ -1202,8 +1244,10 @@ impl SurfaceIndex {
                     [key(f.lo[0]), key(f.lo[1]), key(f.lo[2])],
                     [key(f.hi[0]), key(f.hi[1]), key(f.hi[2])],
                 );
-                let span = (0..3)
-                    .map(|k| (b[k] - a[k] + 1).max(1) as u64)
+                let span = b
+                    .iter()
+                    .zip(&a)
+                    .map(|(&bk, &ak)| (bk - ak + 1).max(1) as u64)
                     .product::<u64>();
                 if span > 4096 {
                     large.push(entry);
@@ -1529,9 +1573,13 @@ impl Membership {
 fn ray_box_fast(origin: Point, inv_d: Point, lo: Point, hi: Point, pad: f64) -> bool {
     let mut t0 = 0.0f64;
     let mut t1 = f64::INFINITY;
-    for k in 0..3 {
-        let ta = (lo[k] - pad - origin[k]) * inv_d[k];
-        let tb = (hi[k] + pad - origin[k]) * inv_d[k];
+    for ((&ok, &id), (&lk, &hk)) in origin
+        .iter()
+        .zip(inv_d.iter())
+        .zip(lo.iter().zip(hi.iter()))
+    {
+        let ta = (lk - pad - ok) * id;
+        let tb = (hk + pad - ok) * id;
         t0 = t0.max(ta.min(tb));
         t1 = t1.min(ta.max(tb));
     }
@@ -1559,13 +1607,15 @@ pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
             {
                 continue;
             }
-            if let Some(region) = regions.faces[i].as_ref() {
-                if let Some(projection) = region.project(p) {
-                    if projection.gap <= band && projection.in_trim {
-                        super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
-                        return Membership::Boundary;
-                    }
-                }
+            let Some(Some(region)) = regions.faces.get(i) else {
+                continue;
+            };
+            if region
+                .project(p)
+                .is_some_and(|projection| projection.gap <= band && projection.in_trim)
+            {
+                super::witness::event("r4.membership", "authority_on_boundary"); // @witness(r4.membership)
+                return Membership::Boundary;
             }
         }
     } else {
@@ -1593,7 +1643,7 @@ pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
             if !ray_box_fast(p, inv_d, lo, hi, pre_pad) {
                 continue;
             }
-            if let Some(region) = regions.faces[i].as_ref() {
+            if let Some(Some(region)) = regions.faces.get(i) {
                 hits += region.ray_hits(p, d, regions.scale)?;
             }
         }
@@ -1605,12 +1655,14 @@ pub(crate) fn classify_point(p: Point, leaf: &LeafSolid) -> Membership {
         if let Some(inside) = parity(d) {
             votes.push(inside);
         }
-        if votes.len() == 2 && votes[0] == votes[1] {
-            return if votes[0] {
-                Membership::Inside { agreeing: 2 }
-            } else {
-                Membership::Outside { agreeing: 2 }
-            };
+        if let [v0, v1] = votes.as_slice() {
+            if v0 == v1 {
+                return if *v0 {
+                    Membership::Inside { agreeing: 2 }
+                } else {
+                    Membership::Outside { agreeing: 2 }
+                };
+            }
         }
     }
     let decided = match votes.as_slice() {
@@ -1693,7 +1745,9 @@ pub(crate) fn coincident(
         {
             continue;
         }
-        let theirs = &index.regions[other];
+        let Some(theirs) = index.regions.get(other) else {
+            continue;
+        };
         let band = own.coincident_band().max(theirs.coincident_band());
         {
             let Some(Some(candidate)) = theirs.faces.get(face_index as usize) else {
@@ -1754,7 +1808,10 @@ fn co_surface_coincident(
     let Some(own_normal) = own.normal else {
         return Vec::new();
     };
-    let own_band = regions(&leaves[owner]).coincident_band();
+    let Some(owner_leaf) = leaves.get(owner) else {
+        return Vec::new();
+    };
+    let own_band = regions(owner_leaf).coincident_band();
     let mut found: Vec<(usize, bool)> = Vec::new();
     for (other, other_face) in partners {
         if !super::interact::leaves_interact(owner, other)
@@ -1762,7 +1819,10 @@ fn co_surface_coincident(
         {
             continue;
         }
-        let theirs = regions(&leaves[other]);
+        let Some(other_leaf) = leaves.get(other) else {
+            continue;
+        };
+        let theirs = regions(other_leaf);
         let band = own_band.max(theirs.coincident_band());
         let Some(Some(candidate)) = theirs.faces.get(other_face as usize) else {
             continue;
@@ -1857,30 +1917,6 @@ mod tests {
     use super::*;
     use crate::boolean::nclassify::trace1_tests::box_boundary;
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     fn cube(lo: Point, hi: Point) -> LeafSolid {
         LeafSolid::from_boundary(0, box_boundary(lo, hi))
     }
@@ -1901,7 +1937,7 @@ mod tests {
 
     /// A hexagonal plate 1 thick with a square through-hole: the cap faces
     /// are non-quad polygons with one hole each.
-    fn holed_plate() -> LeafSolid {
+    fn holed_plate() -> Result<LeafSolid, String> {
         use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
         let outer = [
             [0.0, 0.0],
@@ -1945,16 +1981,18 @@ mod tests {
             let j = (i + 1) % 4;
             faces.push(face(vec![12 + j, 12 + i, 16 + i, 16 + j], Vec::new()));
         }
-        let boundary = LeafBoundary::from_face_inputs(vertices, faces).must("the plate closes");
-        LeafSolid::from_boundary(0, boundary)
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces)
+            .ok_or_else(|| "the plate closes".to_string())?;
+        Ok(LeafSolid::from_boundary(0, boundary))
     }
 
     #[test]
-    fn a_point_in_a_face_hole_is_outside_the_leaf() {
-        let leaf = holed_plate();
+    fn a_point_in_a_face_hole_is_outside_the_leaf() -> Result<(), String> {
+        let leaf = holed_plate()?;
         assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
         assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
         assert_eq!(point_in_leaf([5.0, 5.0, 3.0], &leaf), Some(false));
+        Ok(())
     }
 
     #[test]
@@ -1968,44 +2006,57 @@ mod tests {
     }
 
     #[test]
-    fn stacked_boxes_share_a_face_with_opposite_normals() {
+    fn stacked_boxes_share_a_face_with_opposite_normals() -> Result<(), String> {
         let leaves = vec![
             cube([0.0; 3], [1.0; 3]),
             cube([0.0, 0.0, 1.0], [1.0, 1.0, 2.0]),
         ];
+        let leaf0 = leaves.first().ok_or_else(|| "leaf 0".to_string())?;
         let top = (0..6)
             .find(|&f| {
-                let regions = regions(&leaves[0]);
-                regions.faces[f]
-                    .as_ref()
+                let regions = regions(leaf0);
+                regions
+                    .faces
+                    .get(f)
+                    .and_then(Option::as_ref)
                     .and_then(Region::plane)
                     .is_some_and(|(n, _)| n[2] > 0.5)
             })
-            .unwrap() as u32;
-        let found = coincident([0.5, 0.5, 1.0], 0, top, &leaves).unwrap();
+            .ok_or_else(|| "top face of leaf 0".to_string())? as u32;
+        let found = coincident([0.5, 0.5, 1.0], 0, top, &leaves)
+            .ok_or_else(|| "coincident leaves".to_string())?;
         assert_eq!(found, vec![(1, false)]);
         // a sample outside the other leaf's face is not coincident
         let wide = vec![
             cube([0.0; 3], [2.0, 2.0, 1.0]),
             cube([0.0, 0.0, 1.0], [1.0, 1.0, 2.0]),
         ];
+        let wide0 = wide.first().ok_or_else(|| "wide leaf 0".to_string())?;
         let top = (0..6)
             .find(|&f| {
-                regions(&wide[0]).faces[f]
-                    .as_ref()
+                regions(wide0)
+                    .faces
+                    .get(f)
+                    .and_then(Option::as_ref)
                     .and_then(Region::plane)
                     .is_some_and(|(n, _)| n[2] > 0.5)
             })
-            .unwrap() as u32;
-        assert_eq!(coincident([1.5, 1.5, 1.0], 0, top, &wide).unwrap(), vec![]);
+            .ok_or_else(|| "top face of wide 0".to_string())? as u32;
         assert_eq!(
-            coincident([0.5, 0.5, 1.0], 0, top, &wide).unwrap(),
+            coincident([1.5, 1.5, 1.0], 0, top, &wide)
+                .ok_or_else(|| "wide outside sample".to_string())?,
+            vec![]
+        );
+        assert_eq!(
+            coincident([0.5, 0.5, 1.0], 0, top, &wide)
+                .ok_or_else(|| "wide inside sample".to_string())?,
             vec![(1, false)]
         );
+        Ok(())
     }
 
     #[test]
-    fn a_quad_plate_with_hole_without_hole_uvs_still_excludes_the_hole() {
+    fn a_quad_plate_with_hole_without_hole_uvs_still_excludes_the_hole() -> Result<(), String> {
         use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafFaceInput};
         // 4-vertex outer loop forces Shape::Surface (quad_surface) while
         // hole_uvs is empty (matching realized_to_leaf_solid / placed leaves).
@@ -2048,12 +2099,14 @@ mod tests {
             let hj = 2 * n + j;
             faces.push(face(vec![hj, hi, hi + n, hj + n], Vec::new()));
         }
-        let boundary = LeafBoundary::from_face_inputs(vertices, faces).must("closed quad plate");
+        let boundary = LeafBoundary::from_face_inputs(vertices, faces)
+            .ok_or_else(|| "closed quad plate".to_string())?;
         let leaf = LeafSolid::from_boundary(99, boundary);
         // Point inside the square through-hole must be Outside (not Inside).
         assert_eq!(point_in_leaf([5.0, 5.0, 0.5], &leaf), Some(false));
         // Point in the solid rim must be Inside.
         assert_eq!(point_in_leaf([1.0, 5.0, 0.5], &leaf), Some(true));
+        Ok(())
     }
 
     #[test]
