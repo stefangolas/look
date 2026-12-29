@@ -129,19 +129,20 @@ impl Lu3x3 {
                 cols[2][2] / col_scale[2],
             ],
         ];
+        const PIVOT_MIN: f64 = 1.0e-12; // H-3
         let mut perm = [0usize, 1, 2];
         let mut min_pivot = f64::INFINITY;
         for k in 0..3 {
             let mut piv_row = k;
-            let mut piv_val = a[k][k].abs();
+            let mut piv_val = a.get(k)?.get(k)?.abs();
             for (r, row) in a.iter().enumerate().skip(k + 1) {
-                let v = row[k].abs();
+                let v = row.get(k)?.abs();
                 if v > piv_val {
                     piv_val = v;
                     piv_row = r;
                 }
             }
-            if !(piv_val.is_finite() && piv_val > 1.0e-12) {
+            if !piv_val.is_finite() || piv_val <= PIVOT_MIN {
                 return None;
             }
             min_pivot = min_pivot.min(piv_val);
@@ -149,12 +150,15 @@ impl Lu3x3 {
                 a.swap(k, piv_row);
                 perm.swap(k, piv_row);
             }
-            let diag = a[k][k];
-            for r in (k + 1)..3 {
-                let mult = a[r][k] / diag;
-                a[r][k] = mult;
-                for c in (k + 1)..3 {
-                    a[r][c] -= mult * a[k][c];
+            let (_, tail_rows) = a.split_at_mut(k);
+            let (piv_cur, below) = tail_rows.split_first_mut()?;
+            let diag = *piv_cur.get(k)?;
+            let piv_tail = piv_cur.get(k + 1..)?;
+            for row in below.iter_mut() {
+                let mult = *row.get(k)? / diag;
+                *row.get_mut(k)? = mult;
+                for (dst, &src) in row.get_mut(k + 1..)?.iter_mut().zip(piv_tail.iter()) {
+                    *dst -= mult * src;
                 }
             }
         }
@@ -168,27 +172,33 @@ impl Lu3x3 {
 
     /// Solves `A x = rhs` using the cached column-equilibrated LU factorization.
     pub fn solve(&self, rhs: [f64; 3]) -> Option<[f64; 3]> {
-        let mut y = [rhs[self.perm[0]], rhs[self.perm[1]], rhs[self.perm[2]]];
-        for r in 1..3 {
-            for c in 0..r {
-                y[r] -= self.lu[r][c] * y[c];
+        let mut y = [
+            *rhs.get(self.perm[0])?,
+            *rhs.get(self.perm[1])?,
+            *rhs.get(self.perm[2])?,
+        ];
+        for (r, lu_row) in self.lu.iter().enumerate().skip(1) {
+            let mut yr = *y.get(r)?;
+            for (&lu_rc, &yc) in lu_row.get(..r)?.iter().zip(y.get(..r)?.iter()) {
+                yr -= lu_rc * yc;
             }
+            *y.get_mut(r)? = yr;
         }
         let mut x = [0.0_f64; 3];
-        for r in (0..3).rev() {
-            let mut acc = y[r];
-            for c in (r + 1)..3 {
-                acc -= self.lu[r][c] * x[c];
+        for ((r, lu_row), &yr) in self.lu.iter().enumerate().zip(y.iter()).rev() {
+            let mut acc = yr;
+            for (&lu_rc, &xc) in lu_row.get(r + 1..)?.iter().zip(x.get(r + 1..)?.iter()) {
+                acc -= lu_rc * xc;
             }
-            let val = acc / self.lu[r][r];
+            let val = acc / *lu_row.get(r)?;
             if !val.is_finite() {
                 return None;
             }
-            x[r] = val;
+            *x.get_mut(r)? = val;
         }
-        for i in 0..3 {
-            x[i] /= self.col_scale[i];
-            if !x[i].is_finite() {
+        for (xi, &scale_i) in x.iter_mut().zip(self.col_scale.iter()) {
+            *xi /= scale_i;
+            if !xi.is_finite() {
                 return None;
             }
         }
@@ -213,8 +223,10 @@ pub fn select_monotone_axis(
         det3(cols[0], cols[1], cols[3]),
         -det3(cols[0], cols[1], cols[2]),
     ];
+    const T_NORM_MIN: f64 = 1.0e-18; // H-3
+    const COL_NORM_MIN: f64 = 1.0e-12; // H-3
     let t_norm = (t[0] * t[0] + t[1] * t[1] + t[2] * t[2] + t[3] * t[3]).sqrt();
-    if !(t_norm > 1.0e-18 && t_norm.is_finite()) {
+    if !t_norm.is_finite() || t_norm <= T_NORM_MIN {
         return None;
     }
     let unit_t = [t[0] / t_norm, t[1] / t_norm, t[2] / t_norm, t[3] / t_norm];
@@ -223,13 +235,54 @@ pub fn select_monotone_axis(
     let mut best_score = -1.0_f64;
     for axis in MonotoneAxis::ALL {
         let idx = axis.index();
-        let score = t[idx].abs() * norm(cols[idx]).max(1.0e-12);
+        let score = t.get(idx)?.abs() * norm(*cols.get(idx)?).max(COL_NORM_MIN);
         if score > best_score {
             best_score = score;
             best_axis = axis;
         }
     }
     Some((unit_t, best_axis))
+}
+
+fn col_at(cols: &[[f64; 3]; 4], idx: usize) -> Result<[f64; 3], ImplicitArcError> {
+    cols.get(idx)
+        .copied()
+        .ok_or(ImplicitArcError::SingularJacobian)
+}
+
+fn assign_monotone_derivs(
+    free_idx: usize,
+    constrained: [usize; 3],
+    free_val: f64,
+    y_vals: [f64; 3],
+) -> Result<[f64; 4], ImplicitArcError> {
+    let mut out = [0.0_f64; 4];
+    *out.get_mut(free_idx)
+        .ok_or(ImplicitArcError::SingularJacobian)? = free_val;
+    for (idx, val) in constrained.into_iter().zip(y_vals) {
+        *out.get_mut(idx).ok_or(ImplicitArcError::SingularJacobian)? = val;
+    }
+    Ok(out)
+}
+
+fn build_chart_root_box(
+    start_q: [f64; 4],
+    end_q: [f64; 4],
+    pad_rel: f64,
+    pad_floor: f64,
+) -> [[f64; 2]; 4] {
+    let mut root_box = [[0.0_f64; 2]; 4];
+    for (dst, (&sq, &eq)) in root_box.iter_mut().zip(start_q.iter().zip(end_q.iter())) {
+        let lo = sq.min(eq);
+        let hi = sq.max(eq);
+        let pad = if pad_rel > 0.0 {
+            pad_rel * (hi - lo) + pad_floor
+        } else {
+            pad_floor
+        };
+        *dst = [lo - pad, hi + pad];
+    }
+    root_box
 }
 
 // ---------------------------------------------------------------------------
@@ -288,18 +341,14 @@ pub fn solve_monotone_point_dag(
         let res = norm(f);
         last_res = res;
         let cols = [j0.du, j0.dv, scale(j1.du, -1.0), scale(j1.dv, -1.0)];
-        let lu = Lu3x3::factor([cols[i0], cols[i1], cols[i2]])
+        let lu = Lu3x3::factor([col_at(&cols, i0)?, col_at(&cols, i1)?, col_at(&cols, i2)?])
             .ok_or(ImplicitArcError::SingularJacobian)?;
 
         if res <= tol {
             let y_prime = lu
-                .solve(scale(cols[free_idx], -1.0))
+                .solve(scale(col_at(&cols, free_idx)?, -1.0))
                 .ok_or(ImplicitArcError::SingularJacobian)?;
-            let mut dq = [0.0_f64; 4];
-            dq[free_idx] = 1.0;
-            dq[i0] = y_prime[0];
-            dq[i1] = y_prime[1];
-            dq[i2] = y_prime[2];
+            let dq = assign_monotone_derivs(free_idx, [i0, i1, i2], 1.0, y_prime)?;
             let tangent = add(scale(j0.du, dq[0]), scale(j0.dv, dq[1]));
             return Ok(ImplicitEval1 {
                 q,
@@ -315,25 +364,26 @@ pub fn solve_monotone_point_dag(
             .solve(scale(f, -1.0))
             .ok_or(ImplicitArcError::SingularJacobian)?;
         let step_norm = norm(dy);
-        q[i0] += dy[0];
-        q[i1] += dy[1];
-        q[i2] += dy[2];
-        if step_norm <= 1.0e-14 && res <= tol * 10.0 {
+        for (idx, delta) in [i0, i1, i2].into_iter().zip(dy) {
+            *q.get_mut(idx).ok_or(ImplicitArcError::SingularJacobian)? += delta;
+        }
+        const STEP_NORM_TOL: f64 = 1.0e-14; // H-3
+        if step_norm <= STEP_NORM_TOL && res <= tol * 10.0 {
             let j0_f = dag.eval_jet1(left, [q[0], q[1]])?;
             let j1_f = dag.eval_jet1(right, [q[2], q[3]])?;
             let final_res = norm(sub(j0_f.p, j1_f.p));
             if final_res <= tol * 10.0 {
                 let cols_f = [j0_f.du, j0_f.dv, scale(j1_f.du, -1.0), scale(j1_f.dv, -1.0)];
-                let lu_f = Lu3x3::factor([cols_f[i0], cols_f[i1], cols_f[i2]])
-                    .ok_or(ImplicitArcError::SingularJacobian)?;
+                let lu_f = Lu3x3::factor([
+                    col_at(&cols_f, i0)?,
+                    col_at(&cols_f, i1)?,
+                    col_at(&cols_f, i2)?,
+                ])
+                .ok_or(ImplicitArcError::SingularJacobian)?;
                 let y_prime = lu_f
-                    .solve(scale(cols_f[free_idx], -1.0))
+                    .solve(scale(col_at(&cols_f, free_idx)?, -1.0))
                     .ok_or(ImplicitArcError::SingularJacobian)?;
-                let mut dq = [0.0_f64; 4];
-                dq[free_idx] = 1.0;
-                dq[i0] = y_prime[0];
-                dq[i1] = y_prime[1];
-                dq[i2] = y_prime[2];
+                let dq = assign_monotone_derivs(free_idx, [i0, i1, i2], 1.0, y_prime)?;
                 let tangent = add(scale(j0_f.du, dq[0]), scale(j0_f.dv, dq[1]));
                 return Ok(ImplicitEval1 {
                     q,
@@ -368,8 +418,8 @@ pub fn eval_monotone_jet2_dag(
     let j1 = dag.eval_jet2(right, [q[2], q[3]])?;
     let cols = [j0.du, j0.dv, scale(j1.du, -1.0), scale(j1.dv, -1.0)];
     let [i0, i1, i2] = free_axis.constrained_indices();
-    let lu =
-        Lu3x3::factor([cols[i0], cols[i1], cols[i2]]).ok_or(ImplicitArcError::SingularJacobian)?;
+    let lu = Lu3x3::factor([col_at(&cols, i0)?, col_at(&cols, i1)?, col_at(&cols, i2)?])
+        .ok_or(ImplicitArcError::SingularJacobian)?;
 
     // Directional 2nd derivative of F = S_0 - S_1 along q':
     // d2_s0 = S_0,uu u0'^2 + 2 S_0,uv u0' v0' + S_0,vv v0'^2
@@ -390,11 +440,7 @@ pub fn eval_monotone_jet2_dag(
     let rhs = scale(sub(d2_s0, d2_s1), -1.0);
     let y_dprime = lu.solve(rhs).ok_or(ImplicitArcError::SingularJacobian)?;
 
-    let mut d2q = [0.0_f64; 4];
-    d2q[free_axis.index()] = 0.0;
-    d2q[i0] = y_dprime[0];
-    d2q[i1] = y_dprime[1];
-    d2q[i2] = y_dprime[2];
+    let d2q = assign_monotone_derivs(free_axis.index(), [i0, i1, i2], 0.0, y_dprime)?;
 
     let accel = add(d2_s0, add(scale(j0.du, d2q[0]), scale(j0.dv, d2q[1])));
     Ok(ImplicitEval2 {
@@ -435,13 +481,8 @@ pub struct ImplicitChart {
 impl ImplicitChart {
     /// Adapts an M8 [`ArcChart`] into a C1 [`ImplicitChart`].
     pub fn from_march_chart(chart: &ArcChart, grade: P2Grade) -> Self {
-        let mut root_box = [[0.0_f64; 2]; 4];
-        for k in 0..4 {
-            let lo = chart.start_q[k].min(chart.end_q[k]);
-            let hi = chart.start_q[k].max(chart.end_q[k]);
-            let pad = 0.05 * (hi - lo) + 1.0e-9;
-            root_box[k] = [lo - pad, hi + pad];
-        }
+        const PAD_FLOOR: f64 = 1.0e-9; // H-3
+        let root_box = build_chart_root_box(chart.start_q, chart.end_q, 0.05, PAD_FLOOR);
         Self {
             free_axis: chart.free_axis,
             domain: chart.domain,
@@ -457,12 +498,14 @@ impl ImplicitChart {
 
     /// Cubic Hermite predictor for `q(t)` inside `self.domain` (exact to `O(h⁴)`).
     pub fn predict_q(&self, t: f64) -> Result<[f64; 4], ImplicitArcError> {
+        const DT_MIN: f64 = 1.0e-15; // H-3
+        const S_PAD: f64 = 1.0e-6; // H-3
         let dt = self.domain[1] - self.domain[0];
-        if !(dt.abs() > 1.0e-15) || !t.is_finite() {
+        if dt.is_nan() || dt.abs() <= DT_MIN || !t.is_finite() {
             return Err(ImplicitArcError::ParameterOutOfRange);
         }
         let s = (t - self.domain[0]) / dt;
-        if !s.is_finite() || !(-1.0e-6..=1.0 + 1.0e-6).contains(&s) {
+        if !s.is_finite() || !(-S_PAD..=1.0 + S_PAD).contains(&s) {
             return Err(ImplicitArcError::ParameterOutOfRange);
         }
         let s2 = s * s;
@@ -472,13 +515,17 @@ impl ImplicitChart {
         let h01 = -2.0 * s3 + 3.0 * s2;
         let h11 = s3 - s2;
         let mut q = [0.0_f64; 4];
-        for k in 0..4 {
-            q[k] = h00 * self.start_q[k]
-                + h10 * dt * self.start_deriv[k]
-                + h01 * self.end_q[k]
-                + h11 * dt * self.end_deriv[k];
+        for ((((qi, &sq), &sd), &eq), &ed) in q
+            .iter_mut()
+            .zip(self.start_q.iter())
+            .zip(self.start_deriv.iter())
+            .zip(self.end_q.iter())
+            .zip(self.end_deriv.iter())
+        {
+            *qi = h00 * sq + h10 * dt * sd + h01 * eq + h11 * dt * ed;
         }
-        q[self.free_axis.index()] = t;
+        *q.get_mut(self.free_axis.index())
+            .ok_or(ImplicitArcError::ParameterOutOfRange)? = t;
         Ok(q)
     }
 
@@ -561,8 +608,10 @@ impl ImplicitArc {
         }
         let mut axis_switches = 0usize;
         for w in charts.windows(2) {
-            if w[0].free_axis != w[1].free_axis {
-                axis_switches += 1;
+            if let [a, b] = w {
+                if a.free_axis != b.free_axis {
+                    axis_switches += 1;
+                }
             }
         }
         if axis_switches > 0 {
@@ -649,7 +698,10 @@ impl ImplicitArc {
         let scaled = s * n as f64;
         let chart_idx = (scaled.floor() as usize).min(n - 1);
         let local_s = (scaled - chart_idx as f64).clamp(0.0, 1.0);
-        let chart = &self.charts[chart_idx];
+        let chart = self
+            .charts
+            .get(chart_idx)
+            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
         let t = chart.domain[0] + local_s * (chart.domain[1] - chart.domain[0]);
         chart.eval1(dag, self.surfaces.0, self.surfaces.1, t, tol)
     }
@@ -678,7 +730,10 @@ impl ImplicitArc {
         let scaled = s * n as f64;
         let chart_idx = (scaled.floor() as usize).min(n - 1);
         let local_s = (scaled - chart_idx as f64).clamp(0.0, 1.0);
-        let chart = &self.charts[chart_idx];
+        let chart = self
+            .charts
+            .get(chart_idx)
+            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
         let t = chart.domain[0] + local_s * (chart.domain[1] - chart.domain[0]);
         chart.eval2(dag, self.surfaces.0, self.surfaces.1, t, tol)
     }
@@ -848,8 +903,13 @@ pub fn march_procedural_arc(
 
         // Recompute derivative along the chosen monotone axis at cur.q.
         let cur_on_axis = solve_monotone_point_dag(dag, left, right, axis, cur.q, cfg.newton_tol)?;
+        const TAN_SPEED_MIN: f64 = 1.0e-15; // H-3
+        const DQ_MIN: f64 = 1.0e-15; // H-3
+        const DT_STEP_MIN: f64 = 1.0e-12; // H-3
+        const CLOSE_BOX_PAD: f64 = 1.0e-6; // H-3
+        const STEP_BOX_PAD: f64 = 1.0e-9; // H-3
         let tan_speed = norm(cur_on_axis.tangent);
-        if !(tan_speed > 1.0e-15 && tan_speed.is_finite()) {
+        if !tan_speed.is_finite() || tan_speed <= TAN_SPEED_MIN {
             return Err(ImplicitArcError::SingularJacobian);
         }
         // Orient step along `axis` to continue consistently with `prev_tan`.
@@ -869,30 +929,36 @@ pub fn march_procedural_arc(
                             dq: [f64; 4],
                             dom: DomainBox,
                             offset: usize|
-         -> Option<(MonotoneAxis, f64)> {
+         -> Result<Option<(MonotoneAxis, f64)>, ImplicitArcError> {
             let mut hit = None;
-            for local in 0..2 {
+            for (local, [lo, hi]) in [dom.u, dom.v].into_iter().enumerate() {
                 let comp = offset + local;
-                let lo = if local == 0 { dom.u[0] } else { dom.v[0] };
-                let hi = if local == 0 { dom.u[1] } else { dom.v[1] };
-                let next_val = q_cur[comp] + (*dt_val) * dq[comp];
-                if next_val < lo && dq[comp].abs() > 1.0e-15 {
-                    *dt_val = (lo - q_cur[comp]) / dq[comp];
-                    hit = Some((MonotoneAxis::ALL[comp], lo));
-                } else if next_val > hi && dq[comp].abs() > 1.0e-15 {
-                    *dt_val = (hi - q_cur[comp]) / dq[comp];
-                    hit = Some((MonotoneAxis::ALL[comp], hi));
+                let q_comp = *q_cur
+                    .get(comp)
+                    .ok_or(ImplicitArcError::ParameterOutOfRange)?;
+                let dq_comp = *dq.get(comp).ok_or(ImplicitArcError::ParameterOutOfRange)?;
+                let comp_axis = MonotoneAxis::ALL
+                    .get(comp)
+                    .copied()
+                    .ok_or(ImplicitArcError::ParameterOutOfRange)?;
+                let next_val = q_comp + (*dt_val) * dq_comp;
+                if next_val < lo && dq_comp.abs() > DQ_MIN {
+                    *dt_val = (lo - q_comp) / dq_comp;
+                    hit = Some((comp_axis, lo));
+                } else if next_val > hi && dq_comp.abs() > DQ_MIN {
+                    *dt_val = (hi - q_comp) / dq_comp;
+                    hit = Some((comp_axis, hi));
                 }
             }
-            hit
+            Ok(hit)
         };
         if let Some(ld) = cfg.left_domain {
-            if let Some(h) = clamp_to_box(&mut dt, cur_on_axis.q, cur_on_axis.deriv_q, ld, 0) {
+            if let Some(h) = clamp_to_box(&mut dt, cur_on_axis.q, cur_on_axis.deriv_q, ld, 0)? {
                 hit_boundary = Some(h);
             }
         }
         if let Some(rd) = cfg.right_domain {
-            if let Some(h) = clamp_to_box(&mut dt, cur_on_axis.q, cur_on_axis.deriv_q, rd, 2) {
+            if let Some(h) = clamp_to_box(&mut dt, cur_on_axis.q, cur_on_axis.deriv_q, rd, 2)? {
                 hit_boundary = Some(h);
             }
         }
@@ -903,24 +969,30 @@ pub fn march_procedural_arc(
             let dist_start = norm(to_start);
             if dist_start <= 1.25 * cfg.step_length && dot(to_start, prev_tan) > 0.0 {
                 let target_dt = orient * dist_start / tan_speed;
-                let mut q_close = [0.0; 4];
-                for k in 0..4 {
-                    q_close[k] = cur_on_axis.q[k] + target_dt * cur_on_axis.deriv_q[k];
-                }
+                let q_close = [
+                    cur_on_axis.q[0] + target_dt * cur_on_axis.deriv_q[0],
+                    cur_on_axis.q[1] + target_dt * cur_on_axis.deriv_q[1],
+                    cur_on_axis.q[2] + target_dt * cur_on_axis.deriv_q[2],
+                    cur_on_axis.q[3] + target_dt * cur_on_axis.deriv_q[3],
+                ];
                 if let Ok(close_eval) =
                     solve_monotone_point_dag(dag, left, right, axis, q_close, cfg.newton_tol)
                 {
                     if norm(sub(close_eval.point, start_point)) <= cfg.step_length * 0.25 {
                         let idx = axis.index();
-                        let mut root_box = [[0.0; 2]; 4];
-                        for k in 0..4 {
-                            let lo = cur_on_axis.q[k].min(close_eval.q[k]);
-                            let hi = cur_on_axis.q[k].max(close_eval.q[k]);
-                            root_box[k] = [lo - 1.0e-6, hi + 1.0e-6];
-                        }
+                        let root_box =
+                            build_chart_root_box(cur_on_axis.q, close_eval.q, 0.0, CLOSE_BOX_PAD);
+                        let dom0 = *cur_on_axis
+                            .q
+                            .get(idx)
+                            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
+                        let dom1 = *close_eval
+                            .q
+                            .get(idx)
+                            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
                         charts.push(ImplicitChart {
                             free_axis: axis,
-                            domain: [cur_on_axis.q[idx], close_eval.q[idx]],
+                            domain: [dom0, dom1],
                             start_q: cur_on_axis.q,
                             end_q: close_eval.q,
                             start_deriv: cur_on_axis.deriv_q,
@@ -936,7 +1008,7 @@ pub fn march_procedural_arc(
             }
         }
 
-        if dt.abs() <= 1.0e-12 {
+        if dt.abs() <= DT_STEP_MIN {
             break;
         }
 
@@ -946,12 +1018,16 @@ pub fn march_procedural_arc(
         let mut accepted = None;
         let mut step_dt = dt;
         for _ in 0..5 {
-            let mut q_pred = [0.0; 4];
-            for k in 0..4 {
-                q_pred[k] = cur_on_axis.q[k] + step_dt * cur_on_axis.deriv_q[k];
-            }
+            let mut q_pred = [
+                cur_on_axis.q[0] + step_dt * cur_on_axis.deriv_q[0],
+                cur_on_axis.q[1] + step_dt * cur_on_axis.deriv_q[1],
+                cur_on_axis.q[2] + step_dt * cur_on_axis.deriv_q[2],
+                cur_on_axis.q[3] + step_dt * cur_on_axis.deriv_q[3],
+            ];
             if let Some((b_axis, b_val)) = hit_boundary {
-                q_pred[b_axis.index()] = b_val;
+                *q_pred
+                    .get_mut(b_axis.index())
+                    .ok_or(ImplicitArcError::ParameterOutOfRange)? = b_val;
                 if let Ok(boundary_eval) =
                     solve_monotone_point_dag(dag, left, right, b_axis, q_pred, cfg.newton_tol)
                 {
@@ -983,16 +1059,18 @@ pub fn march_procedural_arc(
         };
 
         let idx = axis.index();
-        let mut root_box = [[0.0; 2]; 4];
-        for k in 0..4 {
-            let lo = cur_on_axis.q[k].min(next_eval.q[k]);
-            let hi = cur_on_axis.q[k].max(next_eval.q[k]);
-            let pad = 0.05 * (hi - lo) + 1.0e-9;
-            root_box[k] = [lo - pad, hi + pad];
-        }
+        let root_box = build_chart_root_box(cur_on_axis.q, next_eval.q, 0.05, STEP_BOX_PAD);
+        let dom0 = *cur_on_axis
+            .q
+            .get(idx)
+            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
+        let dom1 = *next_eval
+            .q
+            .get(idx)
+            .ok_or(ImplicitArcError::ParameterOutOfRange)?;
         charts.push(ImplicitChart {
             free_axis: axis,
-            domain: [cur_on_axis.q[idx], next_eval.q[idx]],
+            domain: [dom0, dom1],
             start_q: cur_on_axis.q,
             end_q: next_eval.q,
             start_deriv: cur_on_axis.deriv_q,
@@ -1074,32 +1152,16 @@ pub fn shadow_compare_arc_midpoints(
 
 #[cfg(test)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use super::*;
     use crate::boolean::proc_geom::AnalyticSurface;
 
     #[test]
-    fn cylinder_sphere_intersection_native_closed_loop_and_zero_e1_disagreement() {
+    fn cylinder_sphere_intersection_native_closed_loop_and_zero_e1_disagreement(
+    ) -> Result<(), ImplicitArcError> {
+        const NEWTON_TOL: f64 = 1.0e-12; // H-3: unit test tol
+        const CHORD_TOL: f64 = 0.01;
+        const E1_GAP_TOL: f64 = 1.0e-11; // H-3: unit test tol
+        const RADIUS_TOL: f64 = 1.0e-9; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         // Vertical cylinder R = 3 centered at (1, 0, 0) intersecting sphere R = 5 at origin
         // (Viviani-like nonplanar spatial quartic loop!).
@@ -1124,27 +1186,26 @@ mod tests {
         let cfg = ProceduralMarchConfig {
             step_length: 0.6,
             max_steps: 64,
-            newton_tol: 1.0e-12,
+            newton_tol: NEWTON_TOL,
             left_domain: None,
             right_domain: None,
         };
-        let arc = march_procedural_arc(ArcId(1), &dag, cyl, sph, seed_q, 1.0, &cfg)
-            .must("march closed loop");
+        let arc = march_procedural_arc(ArcId(1), &dag, cyl, sph, seed_q, 1.0, &cfg)?;
         assert!(arc.is_closed_loop(), "expected native ClosedLoop");
 
         // Structural E1 check: left and right pcurves agree to <= 1e-11 everywhere!
-        let shadow = shadow_compare_arc_midpoints(&arc, &dag, 1.0e-12).must("shadow"); // H-3: unit test tol
+        let shadow = shadow_compare_arc_midpoints(&arc, &dag, NEWTON_TOL)?;
         assert!(
-            shadow.max_structural_gap < 1.0e-11,
+            shadow.max_structural_gap < E1_GAP_TOL,
             "E1 gap = {}",
             shadow.max_structural_gap
         );
 
         // Verify Tier-3 derived polyline stays within chord tolerance on sphere R=5.
-        let poly = arc.sample_polyline(&dag, 0.01, 1.0e-12).must("polyline"); // H-3: unit test tol
+        let poly = arc.sample_polyline(&dag, CHORD_TOL, NEWTON_TOL)?;
         assert!(poly.len() > arc.charts.len());
         for p in &poly {
-            assert!((norm(*p) - 5.0).abs() < 1.0e-9);
+            assert!((norm(*p) - 5.0).abs() < RADIUS_TOL);
         }
 
         // Plane x = 3 intersecting Sphere R = 5 -> circle y² + z² = 16 where ALL
@@ -1160,23 +1221,28 @@ mod tests {
         let circle_cfg = ProceduralMarchConfig {
             step_length: 1.0,
             max_steps: 48,
-            newton_tol: 1.0e-12,
+            newton_tol: NEWTON_TOL,
             left_domain: None,
             right_domain: None,
         };
         let circle =
-            march_procedural_arc(ArcId(10), &dag, pl_x, sph, seed_circle, 1.0, &circle_cfg)
-                .must("march axis-switching loop");
+            march_procedural_arc(ArcId(10), &dag, pl_x, sph, seed_circle, 1.0, &circle_cfg)?;
         assert!(circle.is_closed_loop());
         assert!(
             circle.axis_switches >= 4,
             "expected >= 4 MonotoneAxis switches around x=3 circle, got {}",
             circle.axis_switches
         );
+        Ok(())
     }
 
     #[test]
-    fn implicit_eval2_free_second_derivative_matches_finite_differences() {
+    fn implicit_eval2_free_second_derivative_matches_finite_differences(
+    ) -> Result<(), ImplicitArcError> {
+        const TEST_TOL: f64 = 1.0e-13; // H-3: unit test tol
+        const H_FD: f64 = 1.0e-5; // H-3: unit test fd step
+        const D2_TOL: f64 = 1.0e-7; // H-3: unit test tol
+        const ACCEL_TOL: f64 = 1.0e-6; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         let cyl = dag.add_analytic(AnalyticSurface::Cylinder {
             origin: [1.0, 0.0, 0.0],
@@ -1195,30 +1261,33 @@ mod tests {
             outward_radial: true,
         });
         let q0 = [0.4, 3.2, 0.3, 0.7];
-        let ev2 =
-            eval_monotone_jet2_dag(&dag, cyl, sph, MonotoneAxis::U0, q0, 1.0e-13).must("eval2"); // H-3: unit test tol
-        let h = 1.0e-5_f64;
+        let ev2 = eval_monotone_jet2_dag(&dag, cyl, sph, MonotoneAxis::U0, q0, TEST_TOL)?;
+        let h = H_FD;
         let mut qp = ev2.eval1.q;
         let mut qm = ev2.eval1.q;
         qp[0] += h;
         qm[0] -= h;
-        let ep = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qp, 1.0e-13).must("ep"); // H-3: unit test tol
-        let em = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qm, 1.0e-13).must("em"); // H-3: unit test tol
-        for k in 0..4 {
-            let fd = (ep.deriv_q[k] - em.deriv_q[k]) / (2.0 * h);
-            assert!(
-                (ev2.deriv2_q[k] - fd).abs() < 1.0e-7,
-                "k={k}: exact={} fd={}",
-                ev2.deriv2_q[k],
-                fd
-            );
+        let ep = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qp, TEST_TOL)?;
+        let em = solve_monotone_point_dag(&dag, cyl, sph, MonotoneAxis::U0, qm, TEST_TOL)?;
+        for (k, ((&dp, &dm), &d2)) in ep
+            .deriv_q
+            .iter()
+            .zip(em.deriv_q.iter())
+            .zip(ev2.deriv2_q.iter())
+            .enumerate()
+        {
+            let fd = (dp - dm) / (2.0 * h);
+            assert!((d2 - fd).abs() < D2_TOL, "k={k}: exact={d2} fd={fd}");
         }
         let fd_acc = scale(sub(ep.tangent, em.tangent), 0.5 / h);
-        assert!(norm(sub(ev2.accel, fd_acc)) < 1.0e-6);
+        assert!(norm(sub(ev2.accel, fd_acc)) < ACCEL_TOL);
+        Ok(())
     }
 
     #[test]
-    fn domain_containment_validation_detects_exit() {
+    fn domain_containment_validation_detects_exit() -> Result<(), ImplicitArcError> {
+        const NEWTON_TOL: f64 = 1.0e-12; // H-3: unit test tol
+        const DOMAIN_TOL: f64 = 1.0e-6; // H-3: unit test tol
         let mut dag = SurfaceDag::new();
         let pl = dag.add_analytic(AnalyticSurface::Plane {
             origin: [0.0, 0.0, 2.0],
@@ -1234,27 +1303,27 @@ mod tests {
             radius: 3.0,
             outward_radial: true,
         });
-        let dom_pl = DomainBox::new([-4.0, 4.0], [-4.0, 4.0]).must("dom");
-        let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 5.0]).must("dom");
+        let dom_pl = DomainBox::new([-4.0, 4.0], [-4.0, 4.0])?;
+        let dom_cyl = DomainBox::new([0.0, 1.5], [0.0, 5.0])?;
         let cfg = ProceduralMarchConfig {
             step_length: 0.5,
             max_steps: 20,
-            newton_tol: 1.0e-12,
+            newton_tol: NEWTON_TOL,
             left_domain: Some(dom_pl),
             right_domain: Some(dom_cyl),
         };
-        let arc = march_procedural_arc(ArcId(2), &dag, pl, cyl, [3.0, 0.0, 0.0, 2.0], 1.0, &cfg)
-            .must("march open");
+        let arc = march_procedural_arc(ArcId(2), &dag, pl, cyl, [3.0, 0.0, 0.0, 2.0], 1.0, &cfg)?;
         assert!(!arc.is_closed_loop());
         assert!(arc
-            .validate_containment(&dag, dom_pl, dom_cyl, 1.0e-6, 1.0e-12)
+            .validate_containment(&dag, dom_pl, dom_cyl, DOMAIN_TOL, NEWTON_TOL)
             .is_ok());
 
         // Tighter domain must cleanly trigger DomainContainmentViolation.
-        let tight_cyl = DomainBox::new([0.0, 0.5], [0.0, 5.0]).must("tight");
+        let tight_cyl = DomainBox::new([0.0, 0.5], [0.0, 5.0])?;
         assert!(matches!(
-            arc.validate_containment(&dag, dom_pl, tight_cyl, 1.0e-6, 1.0e-12),
+            arc.validate_containment(&dag, dom_pl, tight_cyl, DOMAIN_TOL, NEWTON_TOL),
             Err(ImplicitArcError::DomainContainmentViolation { side: 1, .. })
         ));
+        Ok(())
     }
 }
