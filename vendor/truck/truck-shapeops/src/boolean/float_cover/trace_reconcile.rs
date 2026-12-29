@@ -202,10 +202,7 @@ fn seed_groups_agree_members(
             if root_x == root_y || face_x != face_y || *root_x != root_a {
                 continue;
             }
-            let gap = ((model_x[0] - model_y[0]).powi(2)
-                + (model_x[1] - model_y[1]).powi(2)
-                + (model_x[2] - model_y[2]).powi(2))
-            .sqrt();
+            let gap = dist3(*model_x, *model_y);
             let partner_bound = incidence::InputUncertainty::from_tau_in(PARTNER_REALIZATION_BOUND)
                 .capped_by_feature(PARTNER_REALIZATION_BOUND, 1.0e-2) // H-3: bounded partner fraction
                 .max(incidence::ArithmeticBound::of_coords(&[*model_x, *model_y]).as_f64());
@@ -261,10 +258,7 @@ fn seed_groups_agree_members(
             let a = &seeds[ia];
             for &ib in members_b {
                 let b = &seeds[ib];
-                let d = ((a.model[0] - b.model[0]).powi(2)
-                    + (a.model[1] - b.model[1]).powi(2)
-                    + (a.model[2] - b.model[2]).powi(2))
-                .sqrt();
+                let d = dist3(a.model, b.model);
                 worst = worst.max(d);
                 if !incident_disagree {
                     for (fa, ua) in &a.uv_incident {
@@ -472,9 +466,10 @@ pub(super) fn seeds_at_one_edge_crossing(
         da[2] * db[0] - da[0] * db[2],
         da[0] * db[1] - da[1] * db[0],
     ];
-    let norm = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
-    let (la, lb) = (norm(da), norm(db));
-    if !(la > 0.0 && lb > 0.0) || norm(cross) < 1.0e-3 * la * lb {
+    const EDGE_SIN_TOL: f64 = 1.0e-3; // H-3: dimensionless edge collinearity threshold
+    let (la, lb) = (dist3([0.0; 3], da), dist3([0.0; 3], db));
+    let cross_len = dist3([0.0; 3], cross);
+    if la.is_nan() || lb.is_nan() || la <= 0.0 || lb <= 0.0 || cross_len < EDGE_SIN_TOL * la * lb {
         witness::event("cover", "seed_edges_parallel_no_crossing"); // @witness(cover.seed_edges_parallel_no_crossing)
         return false;
     }
@@ -505,8 +500,8 @@ pub(super) fn seeds_at_one_edge_crossing(
                 su.z * sv.x - su.x * sv.z,
                 su.x * sv.y - su.y * sv.x,
             ];
-            let nl = norm(n);
-            if !(nl > 0.0) {
+            let nl = dist3([0.0; 3], n);
+            if nl.is_nan() || nl <= 0.0 {
                 return false;
             }
             const TANGENT_SIN_TOL: f64 = 1.0e-3; // H-3: dimensionless curved-surface grazing-angle threshold
@@ -667,16 +662,21 @@ pub(super) fn exactly_planar_face(leaves: &[LeafSolid], face: (usize, u32)) -> b
     let mut lo = [f64::INFINITY; 3];
     let mut hi = [f64::NEG_INFINITY; 3];
     for p in &points {
-        for k in 0..3 {
-            lo[k] = lo[k].min(p[k]);
-            hi[k] = hi[k].max(p[k]);
+        for (lo_c, (hi_c, &p_c)) in lo.iter_mut().zip(hi.iter_mut().zip(p.iter())) {
+            *lo_c = lo_c.min(p_c);
+            *hi_c = hi_c.max(p_c);
         }
     }
-    let geom_extent = ((hi[0] - lo[0]).powi(2) + (hi[1] - lo[1]).powi(2) + (hi[2] - lo[2]).powi(2))
-        .sqrt()
-        .max(1.0e-12); // H-3: non-zero extent floor
+    let geom_extent = dist3(hi, lo).max(1.0e-12); // H-3: non-zero extent floor
     let arith_extent = incidence::ArithmeticBound::of_coords(&points).as_f64() / 1.0e-9; // H-3: dimensionless face_plane ratio
     support_audit::face_plane(leaves, face, geom_extent.max(arith_extent)).is_some()
+}
+
+fn loop_edges_usize(loop_: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
+    loop_
+        .iter()
+        .copied()
+        .zip(loop_.iter().copied().skip(1).chain(loop_.first().copied()))
 }
 
 /// Invariant K6 (proposition Â§9 R3, R8): every authored edge shared by two
@@ -728,9 +728,7 @@ pub(super) fn subdivision_census(
             continue;
         };
         let loop_ = authored.loop_().to_vec();
-        let n = loop_.len();
-        for i in 0..n {
-            let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+        for (a, b) in loop_edges_usize(&loop_) {
             let (lo, hi) = (a.min(b), a.max(b));
             let entry = splits
                 .entry((key.0, lo, hi))
@@ -745,13 +743,14 @@ pub(super) fn subdivision_census(
             };
             let d = [c_hi[0] - c_lo[0], c_hi[1] - c_lo[1]];
             let len2 = d[0] * d[0] + d[1] * d[1];
-            if !(len2 > 0.0) {
+            if len2.is_nan() || len2 <= 0.0 {
                 continue;
             }
+            const EDGE_T_MARGIN: f64 = 1.0e-9; // H-3: dimensionless strict edge parameter margin
             for arc in arcs {
                 for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
                     let t = ((uv[0] - c_lo[0]) * d[0] + (uv[1] - c_lo[1]) * d[1]) / len2;
-                    if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                    if t.is_nan() || t <= EDGE_T_MARGIN || t >= 1.0 - EDGE_T_MARGIN {
                         continue;
                     }
                     let foot = [c_lo[0] + t * d[0], c_lo[1] + t * d[1]];
@@ -818,7 +817,6 @@ pub(super) fn cross_leaf_missing_splits(
     type P = [f64; 3];
     let sub = |a: P, b: P| [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-    let dist = |a: P, b: P| dot(sub(a, b), sub(a, b)).sqrt();
     let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     // Split points of every authored edge on its own leaf's faces.
     let mut edge_points: BTreeMap<(usize, usize, usize), BTreeMap<u64, P>> = BTreeMap::new();
@@ -830,18 +828,17 @@ pub(super) fn cross_leaf_missing_splits(
             continue;
         };
         let loop_ = face.loop_().to_vec();
-        let n = loop_.len();
-        for i in 0..n {
-            let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+        for (a, b) in loop_edges_usize(&loop_) {
             let (lo, hi) = (a.min(b), a.max(b));
             let Some((c0, c1)) = chart_edge_corners(leaves, key, lo, hi, &mut cache) else {
                 continue;
             };
             let d = [c1[0] - c0[0], c1[1] - c0[1]];
             let len2 = d[0] * d[0] + d[1] * d[1];
-            if !(len2 > 0.0) {
+            if len2.is_nan() || len2 <= 0.0 {
                 continue;
             }
+            const EDGE_T_MARGIN: f64 = 1.0e-9; // H-3: dimensionless strict edge parameter margin
             for arc in arcs {
                 for ((id, uv), model) in arc
                     .ids
@@ -850,7 +847,7 @@ pub(super) fn cross_leaf_missing_splits(
                     .zip(arc.canonical.iter())
                 {
                     let t = ((uv[0] - c0[0]) * d[0] + (uv[1] - c0[1]) * d[1]) / len2;
-                    if !(t > 1.0e-9 && t < 1.0 - 1.0e-9) {
+                    if t.is_nan() || t <= EDGE_T_MARGIN || t >= 1.0 - EDGE_T_MARGIN {
                         continue;
                     }
                     let foot = [c0[0] + t * d[0], c0[1] + t * d[1]];
@@ -875,10 +872,12 @@ pub(super) fn cross_leaf_missing_splits(
             {
                 continue;
             }
-            let (p0, p1) = (arc.canonical[0], arc.canonical[arc.canonical.len() - 1]);
+            let (Some(&p0), Some(&p1)) = (arc.canonical.first(), arc.canonical.last()) else {
+                continue;
+            };
             let chord = sub(p1, p0);
             let chord2 = dot(chord, chord);
-            if !(chord2 > 0.0) {
+            if chord2.is_nan() || chord2 <= 0.0 {
                 continue;
             }
             let Some(leaf) = leaves.get(partner) else {
@@ -888,22 +887,19 @@ pub(super) fn cross_leaf_missing_splits(
             // The partner edge every point of the arc lies on.
             let mut along: Option<(usize, usize)> = None;
             'faces: for face in leaf.boundary().faces() {
-                let loop_ = face.loop_();
-                let n = loop_.len();
-                for i in 0..n {
-                    let (a, b) = (loop_[i], loop_[(i + 1) % n]);
+                for (a, b) in loop_edges_usize(face.loop_()) {
                     let (Some(&va), Some(&vb)) = (vertices.get(a), vertices.get(b)) else {
                         continue;
                     };
                     let e = sub(vb, va);
                     let e2 = dot(e, e);
-                    if !(e2 > 0.0) {
+                    if e2.is_nan() || e2 <= 0.0 {
                         continue;
                     }
                     let on = |x: &P| {
                         let t = dot(sub(*x, va), e) / e2;
                         (-1.0e-9..=1.0 + 1.0e-9).contains(&t)
-                            && dist(*x, [va[0] + t * e[0], va[1] + t * e[1], va[2] + t * e[2]])
+                            && dist3(*x, [va[0] + t * e[0], va[1] + t * e[1], va[2] + t * e[2]])
                                 <= 1.0e-6
                     };
                     if arc.canonical.iter().all(on) {
@@ -929,7 +925,11 @@ pub(super) fn cross_leaf_missing_splits(
                         .collect()
                 })
                 .unwrap_or_default();
-            let carried: BTreeSet<u64> = arc.ids[1..arc.ids.len() - 1].iter().copied().collect();
+            let carried: BTreeSet<u64> = arc
+                .ids
+                .get(1..arc.ids.len().saturating_sub(1))
+                .map(|mid| mid.iter().copied().collect())
+                .unwrap_or_default();
             let missing: Vec<(u64, P)> = expected
                 .into_iter()
                 .filter(|(id, _)| !carried.contains(id) && !arc.ids.contains(id))
@@ -972,7 +972,7 @@ pub(in crate::boolean) fn distinct_arc_ends(
         let (Some(a), Some(b)) = (model.get(&start), model.get(&end)) else {
             continue;
         };
-        let gap = ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt();
+        let gap = dist3(*a, *b);
         if gap > same_point(&[*a, *b]) {
             out.push((start, end));
         }
@@ -1034,10 +1034,7 @@ pub(in crate::boolean) fn seed_identities_with(
             if !a.uv_incident.iter().any(|(key, _)| *key == other_b) {
                 continue;
             }
-            let dx = a.model[0] - b.model[0];
-            let dy = a.model[1] - b.model[1];
-            let dz = a.model[2] - b.model[2];
-            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            let distance = dist3(a.model, b.model);
             witness::margin("cover.seed_corner", distance, tau_in); // @witness(cover.seed_corner)
             if distance > tau_in {
                 continue;
@@ -1183,10 +1180,7 @@ pub(in crate::boolean) fn seed_identities_with(
                 // different edge and different face: no shared feature.
                 return;
             }
-            let dx = a.model[0] - b.model[0];
-            let dy = a.model[1] - b.model[1];
-            let dz = a.model[2] - b.model[2];
-            let distance = (dx * dx + dy * dy + dz * dz).sqrt();
+            let distance = dist3(a.model, b.model);
             let upper = tau_in.max(incidence::exact_at(&[a.model, b.model]));
             if distance > upper {
                 return;
@@ -1308,9 +1302,8 @@ pub(in crate::boolean) fn seed_identities_with(
                 .map(|&idx| (seeds[idx].model[0], idx))
                 .collect();
             sorted.sort_by(|x, y| x.0.total_cmp(&y.0));
-            for i in 0..sorted.len() {
-                let (x_i, idx1) = sorted[i];
-                for &(x_j, idx2) in &sorted[i + 1..] {
+            for (i, &(x_i, idx1)) in sorted.iter().enumerate() {
+                for &(x_j, idx2) in sorted.iter().skip(i + 1) {
                     if x_j - x_i > sweep_pad {
                         break;
                     }
@@ -1324,7 +1317,7 @@ pub(in crate::boolean) fn seed_identities_with(
             }
         } else {
             for (position, &a_index) in members.iter().enumerate() {
-                for &b_index in &members[position + 1..] {
+                for &b_index in members.iter().skip(position + 1) {
                     consider_pair(a_index, b_index);
                 }
             }
@@ -1352,10 +1345,7 @@ pub(in crate::boolean) fn seed_identities_with(
                         };
                         for &other in list {
                             let b = &seeds[other];
-                            let gap = ((seed.model[0] - b.model[0]).powi(2)
-                                + (seed.model[1] - b.model[1]).powi(2)
-                                + (seed.model[2] - b.model[2]).powi(2))
-                            .sqrt();
+                            let gap = dist3(seed.model, b.model);
                             if gap > incidence::exact_at(&[seed.model, b.model]) {
                                 continue;
                             }
@@ -1421,9 +1411,7 @@ pub(in crate::boolean) fn seed_identities_with(
             if i != j {
                 let pa = seeds[i].model;
                 let pb = seeds[j].model;
-                let span =
-                    ((pa[0] - pb[0]).powi(2) + (pa[1] - pb[1]).powi(2) + (pa[2] - pb[2]).powi(2))
-                        .sqrt();
+                let span = dist3(pa, pb);
                 if force_cannot_link || span > 2.0 * same_point(&[pa, pb]) {
                     cannot[i].push(j);
                     cannot[j].push(i);
@@ -1476,10 +1464,7 @@ pub(in crate::boolean) fn seed_identities_with(
             for &m in &class_members[root_a] {
                 for &o in &class_members[root_b] {
                     let (p, q) = (seeds[m].model, seeds[o].model);
-                    diameter = diameter.max(
-                        ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2))
-                            .sqrt(),
-                    );
+                    diameter = diameter.max(dist3(p, q));
                     max_abs = max_abs.max(
                         p.iter()
                             .chain(q.iter())
@@ -7761,12 +7746,12 @@ pub(super) fn trace_face_arcs(
                     intervals.push((a_t, b_t));
                 }
             }
-            if intervals.is_empty() {
-                return false;
-            }
             intervals.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let (mut covered, mut cur_a, mut cur_b) = (0.0_f64, intervals[0].0, intervals[0].1);
-            for &(ia, ib) in &intervals[1..] {
+            let Some(&(mut cur_a, mut cur_b)) = intervals.first() else {
+                return false;
+            };
+            let mut covered = 0.0_f64;
+            for &(ia, ib) in intervals.iter().skip(1) {
                 if ia <= cur_b {
                     cur_b = cur_b.max(ib);
                 } else {
