@@ -170,7 +170,11 @@ impl RigidTransform {
     pub fn is_identity(&self) -> bool {
         let id = Self::IDENTITY;
         let t_ok = norm(sub(self.translation, id.translation)) <= 1.0e-14;
-        let r_ok = (0..3).all(|c| norm(sub(self.cols[c], id.cols[c])) <= 1.0e-14);
+        let r_ok = self
+            .cols
+            .iter()
+            .zip(id.cols.iter())
+            .all(|(&a, &b)| norm(sub(a, b)) <= 1.0e-14); // H-3: dimensionless rotation identity check
         t_ok && r_ok
     }
 
@@ -745,22 +749,27 @@ impl CubicCurve3 {
         let b1 = 3.0 * s2 * t;
         let b2 = 3.0 * s * t2;
         let b3 = t2 * t;
-        let mut p = [0.0; 3];
-        let mut d1 = [0.0; 3];
-        let mut d2 = [0.0; 3];
-        let mut d3 = [0.0; 3];
-        for k in 0..3 {
-            p[k] = b0 * p0[k] + b1 * p1[k] + b2 * p2[k] + b3 * p3[k];
-            let q0 = p1[k] - p0[k];
-            let q1 = p2[k] - p1[k];
-            let q2 = p3[k] - p2[k];
-            d1[k] = 3.0 * (s2 * q0 + 2.0 * s * t * q1 + t2 * q2);
+        let eval_coord = |c0: f64, c1: f64, c2: f64, c3: f64| -> (f64, f64, f64, f64) {
+            let pv = b0 * c0 + b1 * c1 + b2 * c2 + b3 * c3;
+            let q0 = c1 - c0;
+            let q1 = c2 - c1;
+            let q2 = c3 - c2;
+            let dv1 = 3.0 * (s2 * q0 + 2.0 * s * t * q1 + t2 * q2);
             let r0 = q1 - q0;
             let r1 = q2 - q1;
-            d2[k] = 6.0 * (s * r0 + t * r1);
-            d3[k] = 6.0 * (r1 - r0);
-        }
-        (p, d1, d2, d3)
+            let dv2 = 6.0 * (s * r0 + t * r1);
+            let dv3 = 6.0 * (r1 - r0);
+            (pv, dv1, dv2, dv3)
+        };
+        let (px, d1x, d2x, d3x) = eval_coord(p0[0], p1[0], p2[0], p3[0]);
+        let (py, d1y, d2y, d3y) = eval_coord(p0[1], p1[1], p2[1], p3[1]);
+        let (pz, d1z, d2z, d3z) = eval_coord(p0[2], p1[2], p2[2], p3[2]);
+        (
+            [px, py, pz],
+            [d1x, d1y, d1z],
+            [d2x, d2y, d2z],
+            [d3x, d3y, d3z],
+        )
     }
 
     /// Applies a rigid transform to all four control points.
@@ -1189,92 +1198,132 @@ fn bspline_basis_derivs3(
     count: usize,
     t: f64,
 ) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+    #[inline]
+    fn get1(v: &[f64], i: usize) -> f64 {
+        v.get(i).copied().unwrap_or(0.0)
+    }
+    #[inline]
+    fn set1(v: &mut [f64], i: usize, val: f64) {
+        if let Some(slot) = v.get_mut(i) {
+            *slot = val;
+        }
+    }
+    #[inline]
+    fn get2(grid: &[Vec<f64>], r: usize, c: usize) -> f64 {
+        grid.get(r)
+            .and_then(|row| row.get(c))
+            .copied()
+            .unwrap_or(0.0)
+    }
+    #[inline]
+    fn set2(grid: &mut [Vec<f64>], r: usize, c: usize, val: f64) {
+        if let Some(slot) = grid.get_mut(r).and_then(|row| row.get_mut(c)) {
+            *slot = val;
+        }
+    }
+
     let mut val = vec![0.0; count];
     let mut d1 = vec![0.0; count];
     let mut d2 = vec![0.0; count];
     let mut d3 = vec![0.0; count];
-    let tc = t.clamp(knots[p], knots[count]);
+    let tc = t.clamp(get1(knots, p), get1(knots, count));
     let mut span = p;
-    while span + 1 < count && knots[span + 1] <= tc {
+    while span + 1 < count && matches!(knots.get(span + 1), Some(&k) if k <= tc) {
         span += 1;
     }
     let m = p + 1;
     let mut ndu = vec![vec![0.0_f64; m]; m];
-    ndu[0][0] = 1.0;
+    set2(&mut ndu, 0, 0, 1.0);
     let mut left = vec![0.0_f64; m];
     let mut right = vec![0.0_f64; m];
     for j in 1..=p {
-        left[j] = tc - knots[span + 1 - j];
-        right[j] = knots[span + j] - tc;
+        let lj = tc - get1(knots, span + 1 - j);
+        let rj = get1(knots, span + j) - tc;
+        set1(&mut left, j, lj);
+        set1(&mut right, j, rj);
         let mut saved = 0.0;
         for r in 0..j {
-            ndu[j][r] = right[r + 1] + left[j - r];
-            let temp = if ndu[j][r] != 0.0 {
-                ndu[r][j - 1] / ndu[j][r]
+            let ndu_jr = get1(&right, r + 1) + get1(&left, j - r);
+            set2(&mut ndu, j, r, ndu_jr);
+            let temp = if ndu_jr != 0.0 {
+                get2(&ndu, r, j - 1) / ndu_jr
             } else {
                 0.0
             };
-            ndu[r][j] = saved + right[r + 1] * temp;
-            saved = left[j - r] * temp;
+            set2(&mut ndu, r, j, saved + get1(&right, r + 1) * temp);
+            saved = get1(&left, j - r) * temp;
         }
-        ndu[j][j] = saved;
+        set2(&mut ndu, j, j, saved);
     }
     let max_k = 3.min(p);
     let mut ders = vec![vec![0.0_f64; m]; 4];
     for j in 0..=p {
-        ders[0][j] = ndu[j][p];
+        set2(&mut ders, 0, j, get2(&ndu, j, p));
     }
-    let mut a = [vec![0.0_f64; m], vec![0.0_f64; m]];
+    let mut a_prev = vec![0.0_f64; m];
+    let mut a_curr = vec![0.0_f64; m];
     for r in 0..=p {
-        let mut s1 = 0usize;
-        let mut s2 = 1usize;
-        a[0][0] = 1.0;
+        set1(&mut a_prev, 0, 1.0);
         for k in 1..=max_k {
             let mut d = 0.0;
             let rk = r as isize - k as isize;
             let pk = (p - k) as isize;
             if r >= k {
-                let denom = ndu[(pk + 1) as usize][rk as usize];
-                a[s2][0] = if denom != 0.0 { a[s1][0] / denom } else { 0.0 };
-                d = a[s2][0] * ndu[rk as usize][pk as usize];
+                let rk_u = rk as usize;
+                let pk_u = pk as usize;
+                let denom = get2(&ndu, (pk + 1) as usize, rk_u);
+                let val_0 = if denom != 0.0 {
+                    get1(&a_prev, 0) / denom
+                } else {
+                    0.0
+                };
+                set1(&mut a_curr, 0, val_0);
+                d = val_0 * get2(&ndu, rk_u, pk_u);
             }
             let j1 = if rk >= -1 { 1usize } else { (-rk) as usize };
             let j2 = if (r as isize - 1) <= pk { k - 1 } else { p - r };
             for j in j1..=j2 {
-                let denom = ndu[(pk + 1) as usize][(rk + j as isize) as usize];
-                a[s2][j] = if denom != 0.0 {
-                    (a[s1][j] - a[s1][j - 1]) / denom
+                let rk_j = (rk + j as isize) as usize;
+                let pk_u = pk as usize;
+                let denom = get2(&ndu, (pk + 1) as usize, rk_j);
+                let val_j = if denom != 0.0 {
+                    (get1(&a_prev, j) - get1(&a_prev, j - 1)) / denom
                 } else {
                     0.0
                 };
-                d += a[s2][j] * ndu[(rk + j as isize) as usize][pk as usize];
+                set1(&mut a_curr, j, val_j);
+                d += val_j * get2(&ndu, rk_j, pk_u);
             }
             if (r as isize) <= pk {
-                let denom = ndu[(pk + 1) as usize][r];
-                a[s2][k] = if denom != 0.0 {
-                    -a[s1][k - 1] / denom
+                let pk_u = pk as usize;
+                let denom = get2(&ndu, (pk + 1) as usize, r);
+                let val_k = if denom != 0.0 {
+                    -get1(&a_prev, k - 1) / denom
                 } else {
                     0.0
                 };
-                d += a[s2][k] * ndu[r][pk as usize];
+                set1(&mut a_curr, k, val_k);
+                d += val_k * get2(&ndu, r, pk_u);
             }
-            ders[k][r] = d;
-            std::mem::swap(&mut s1, &mut s2);
+            set2(&mut ders, k, r, d);
+            std::mem::swap(&mut a_prev, &mut a_curr);
         }
     }
     let mut r_fac = p as f64;
     for k in 1..=max_k {
         for j in 0..=p {
-            ders[k][j] *= r_fac;
+            if let Some(slot) = ders.get_mut(k).and_then(|row| row.get_mut(j)) {
+                *slot *= r_fac;
+            }
         }
         r_fac *= p.saturating_sub(k) as f64;
     }
     for j in 0..=p {
         let idx = span - p + j;
-        val[idx] = ders[0][j];
-        d1[idx] = ders[1][j];
-        d2[idx] = ders[2][j];
-        d3[idx] = ders[3][j];
+        set1(&mut val, idx, get2(&ders, 0, j));
+        set1(&mut d1, idx, get2(&ders, 1, j));
+        set1(&mut d2, idx, get2(&ders, 2, j));
+        set1(&mut d3, idx, get2(&ders, 3, j));
     }
     (val, d1, d2, d3)
 }
@@ -1299,33 +1348,47 @@ pub fn eval_rational_jet3(net: &RationalNet, uv: [f64; 2]) -> Result<SurfaceJet3
     // Accumulate homogeneous derivatives A^{(a,b)} and W^{(a,b)} for a+b <= 3.
     let mut a = [[[0.0_f64; 3]; 4]; 4];
     let mut w = [[0.0_f64; 4]; 4];
-    let bu = [&bu0, &bu1, &bu2, &bu3];
-    let bv = [&bv0, &bv1, &bv2, &bv3];
     let pts = net.points();
     let wts = net.weights();
     for j in 0..cv {
-        let bv_j = [bv[0][j], bv[1][j], bv[2][j], bv[3][j]];
+        let bv_j = [
+            bv0.get(j).copied().unwrap_or(0.0),
+            bv1.get(j).copied().unwrap_or(0.0),
+            bv2.get(j).copied().unwrap_or(0.0),
+            bv3.get(j).copied().unwrap_or(0.0),
+        ];
         if bv_j.iter().all(|&x| x == 0.0) {
             continue;
         }
         for i in 0..cu {
-            let bu_i = [bu[0][i], bu[1][i], bu[2][i], bu[3][i]];
+            let bu_i = [
+                bu0.get(i).copied().unwrap_or(0.0),
+                bu1.get(i).copied().unwrap_or(0.0),
+                bu2.get(i).copied().unwrap_or(0.0),
+                bu3.get(i).copied().unwrap_or(0.0),
+            ];
             if bu_i.iter().all(|&x| x == 0.0) {
                 continue;
             }
             let idx = i + cu * j;
-            let wt = wts[idx];
-            let pt = pts[idx];
-            for du_o in 0..=3 {
-                for dv_o in 0..=(3 - du_o) {
-                    let c = bu_i[du_o] * bv_j[dv_o] * wt;
+            let wt = wts.get(idx).copied().unwrap_or(0.0);
+            let pt = pts.get(idx).copied().unwrap_or([0.0; 3]);
+            for (du_o, (w_row, a_row)) in w.iter_mut().zip(a.iter_mut()).enumerate() {
+                let bu_val = bu_i.get(du_o).copied().unwrap_or(0.0);
+                for (dv_o, (w_cell, a_cell)) in w_row
+                    .iter_mut()
+                    .zip(a_row.iter_mut())
+                    .take(4 - du_o)
+                    .enumerate()
+                {
+                    let c = bu_val * bv_j.get(dv_o).copied().unwrap_or(0.0) * wt;
                     if c == 0.0 {
                         continue;
                     }
-                    w[du_o][dv_o] += c;
-                    a[du_o][dv_o][0] += c * pt[0];
-                    a[du_o][dv_o][1] += c * pt[1];
-                    a[du_o][dv_o][2] += c * pt[2];
+                    *w_cell += c;
+                    a_cell[0] += c * pt[0];
+                    a_cell[1] += c * pt[1];
+                    a_cell[2] += c * pt[2];
                 }
             }
         }
@@ -1347,19 +1410,29 @@ pub fn eval_rational_jet3(net: &RationalNet, uv: [f64; 2]) -> Result<SurfaceJet3
     for total in 0..=3 {
         for p in 0..=total {
             let q = total - p;
-            let mut acc = a[p][q];
+            let mut acc = a.get(p).and_then(|r| r.get(q)).copied().unwrap_or([0.0; 3]);
             for i in 0..=p {
                 for j in 0..=q {
                     if i == 0 && j == 0 {
                         continue;
                     }
-                    let coeff = bin[p][i] * bin[q][j] * w[i][j];
-                    for k in 0..3 {
-                        acc[k] -= coeff * s[p - i][q - j][k];
-                    }
+                    let bp = bin.get(p).and_then(|r| r.get(i)).copied().unwrap_or(0.0);
+                    let bq = bin.get(q).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                    let wij = w.get(i).and_then(|r| r.get(j)).copied().unwrap_or(0.0);
+                    let coeff = bp * bq * wij;
+                    let s_ij = s
+                        .get(p - i)
+                        .and_then(|r| r.get(q - j))
+                        .copied()
+                        .unwrap_or([0.0; 3]);
+                    acc[0] -= coeff * s_ij[0];
+                    acc[1] -= coeff * s_ij[1];
+                    acc[2] -= coeff * s_ij[2];
                 }
             }
-            s[p][q] = scale(acc, inv);
+            if let Some(cell) = s.get_mut(p).and_then(|r| r.get_mut(q)) {
+                *cell = scale(acc, inv);
+            }
         }
     }
 
@@ -1510,7 +1583,9 @@ impl DeflatedNumerator {
         let mut acc = [0.0; 3];
         for (i, &bi) in bu.iter().enumerate() {
             for (j, &bj) in bv.iter().enumerate() {
-                let c = self.coeffs[i * width + j];
+                let Some(&c) = self.coeffs.get(i * width + j) else {
+                    continue;
+                };
                 let w = bi * bj;
                 acc[0] += w * c[0];
                 acc[1] += w * c[1];
@@ -1583,42 +1658,44 @@ fn binom(n: usize, k: usize) -> f64 {
 
 fn bernstein_basis(degree: usize, t: f64) -> Vec<f64> {
     let mut b = vec![0.0; degree + 1];
-    b[0] = 1.0;
+    if let Some(b0) = b.first_mut() {
+        *b0 = 1.0;
+    }
     let s = 1.0 - t;
     for j in 1..=degree {
         let mut saved = 0.0;
         for k in 0..j {
-            let temp = b[k];
-            b[k] = saved + s * temp;
+            let temp = b.get(k).copied().unwrap_or(0.0);
+            if let Some(slot) = b.get_mut(k) {
+                *slot = saved + s * temp;
+            }
             saved = t * temp;
         }
-        b[j] = saved;
+        if let Some(slot) = b.get_mut(j) {
+            *slot = saved;
+        }
     }
     b
 }
 
 fn vec_column_is_zero(net: &[Vec<[f64; 3]>], j: usize) -> bool {
-    net.iter().all(|row| {
-        let e = row[j];
-        e[0] == 0.0 && e[1] == 0.0 && e[2] == 0.0
-    })
+    net.iter()
+        .all(|row| matches!(row.get(j), Some(&e) if e[0] == 0.0 && e[1] == 0.0 && e[2] == 0.0))
 }
 
 fn elevate_v_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
     let m = net.len();
-    let n = net[0].len() - 1;
+    let n = net.first().map_or(0, |r| r.len().saturating_sub(1));
     let mut out = vec![vec![[0.0, 0.0, 0.0]; n + 2]; m];
-    for i in 0..m {
-        for j in 0..=n + 1 {
+    for (src_row, dst_row) in net.iter().zip(out.iter_mut()) {
+        for (j, slot) in dst_row.iter_mut().enumerate() {
             let s = j as f64 / (n + 1) as f64;
             if j == 0 {
-                out[i][j] = net[i][0];
+                *slot = src_row.first().copied().unwrap_or([0.0; 3]);
             } else if j == n + 1 {
-                out[i][j] = net[i][n];
-            } else {
-                let lo = net[i][j - 1];
-                let hi = net[i][j];
-                out[i][j] = [
+                *slot = src_row.get(n).copied().unwrap_or([0.0; 3]);
+            } else if let (Some(&lo), Some(&hi)) = (src_row.get(j - 1), src_row.get(j)) {
+                *slot = [
                     s * lo[0] + (1.0 - s) * hi[0],
                     s * lo[1] + (1.0 - s) * hi[1],
                     s * lo[2] + (1.0 - s) * hi[2],
@@ -1631,17 +1708,17 @@ fn elevate_v_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
 
 fn elevate_v_scalar(net: &[Vec<f64>]) -> ScalarNet {
     let m = net.len();
-    let n = net[0].len() - 1;
+    let n = net.first().map_or(0, |r| r.len().saturating_sub(1));
     let mut out = vec![vec![0.0; n + 2]; m];
-    for i in 0..m {
-        for j in 0..=n + 1 {
+    for (src_row, dst_row) in net.iter().zip(out.iter_mut()) {
+        for (j, slot) in dst_row.iter_mut().enumerate() {
             let s = j as f64 / (n + 1) as f64;
             if j == 0 {
-                out[i][j] = net[i][0];
+                *slot = src_row.first().copied().unwrap_or(0.0);
             } else if j == n + 1 {
-                out[i][j] = net[i][n];
-            } else {
-                out[i][j] = s * net[i][j - 1] + (1.0 - s) * net[i][j];
+                *slot = src_row.get(n).copied().unwrap_or(0.0);
+            } else if let (Some(&lo), Some(&hi)) = (src_row.get(j - 1), src_row.get(j)) {
+                *slot = s * lo + (1.0 - s) * hi;
             }
         }
     }
@@ -1651,8 +1728,9 @@ fn elevate_v_scalar(net: &[Vec<f64>]) -> ScalarNet {
 fn reduce_weight_exact(weights: &[Vec<f64>]) -> ScalarNet {
     let mut w = weights.to_vec();
     loop {
+        let n_cols = w.first().map_or(0, Vec::len);
         let cols_eq =
-            w[0].len() > 1 && (1..w[0].len()).all(|j| (0..w.len()).all(|i| w[i][j] == w[i][0]));
+            n_cols > 1 && (1..n_cols).all(|j| w.iter().all(|row| row.get(j) == row.first()));
         if !cols_eq {
             break;
         }
@@ -1660,34 +1738,42 @@ fn reduce_weight_exact(weights: &[Vec<f64>]) -> ScalarNet {
             row.truncate(1);
         }
     }
-    if w.len() > 1 && (1..w.len()).all(|i| w[i] == w[0]) {
-        w.truncate(1);
+    if let Some(first) = w.first() {
+        if w.len() > 1 && w.iter().skip(1).all(|row| row == first) {
+            w.truncate(1);
+        }
     }
     w
 }
 
 fn diff_v_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
-    let n = net[0].len() - 1;
+    let n = net.first().map_or(0, |r| r.len().saturating_sub(1));
     if n == 0 {
         return Vec::new();
     }
     let s = n as f64;
     net.iter()
-        .map(|row| (0..n).map(|j| scale(sub(row[j + 1], row[j]), s)).collect())
+        .map(|row| {
+            row.iter()
+                .zip(row.iter().skip(1))
+                .map(|(&lo, &hi)| scale(sub(hi, lo), s))
+                .collect()
+        })
         .collect()
 }
 
 fn diff_u_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
-    let m = net.len() - 1;
+    let m = net.len().saturating_sub(1);
     if m == 0 {
         return Vec::new();
     }
     let s = m as f64;
-    (0..m)
-        .map(|i| {
-            net[i]
+    net.iter()
+        .zip(net.iter().skip(1))
+        .map(|(lo_row, hi_row)| {
+            lo_row
                 .iter()
-                .zip(net[i + 1].iter())
+                .zip(hi_row.iter())
                 .map(|(&lo, &hi)| scale(sub(hi, lo), s))
                 .collect()
         })
@@ -1695,28 +1781,35 @@ fn diff_u_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
 }
 
 fn diff_v_scalar(weights: &[Vec<f64>]) -> ScalarNet {
-    let n = weights[0].len() - 1;
+    let n = weights.first().map_or(0, |r| r.len().saturating_sub(1));
     if n == 0 {
         return Vec::new();
     }
     let s = n as f64;
     weights
         .iter()
-        .map(|row| (0..n).map(|j| s * (row[j + 1] - row[j])).collect())
+        .map(|row| {
+            row.iter()
+                .zip(row.iter().skip(1))
+                .map(|(&lo, &hi)| s * (hi - lo))
+                .collect()
+        })
         .collect()
 }
 
 fn diff_u_scalar(weights: &[Vec<f64>]) -> ScalarNet {
-    let m = weights.len() - 1;
+    let m = weights.len().saturating_sub(1);
     if m == 0 {
         return Vec::new();
     }
     let s = m as f64;
-    (0..m)
-        .map(|i| {
-            weights[i]
+    weights
+        .iter()
+        .zip(weights.iter().skip(1))
+        .map(|(lo_row, hi_row)| {
+            lo_row
                 .iter()
-                .zip(weights[i + 1].iter())
+                .zip(hi_row.iter())
                 .map(|(&lo, &hi)| s * (hi - lo))
                 .collect()
         })
@@ -1724,22 +1817,25 @@ fn diff_u_scalar(weights: &[Vec<f64>]) -> ScalarNet {
 }
 
 fn vec_times_vec_cross(a: &[Vec<[f64; 3]>], b: &[Vec<[f64; 3]>]) -> VecNet {
-    let (ma, na) = (a.len() - 1, a[0].len() - 1);
-    let (mb, nb) = (b.len() - 1, b[0].len() - 1);
+    let ma = a.len().saturating_sub(1);
+    let na = a.first().map_or(0, |r| r.len().saturating_sub(1));
+    let mb = b.len().saturating_sub(1);
+    let nb = b.first().map_or(0, |r| r.len().saturating_sub(1));
     let (m, n) = (ma + mb, na + nb);
     let mut out = vec![vec![[0.0, 0.0, 0.0]; n + 1]; m + 1];
-    for i1 in 0..=ma {
-        for i2 in 0..=mb {
+    for (i1, row_a) in a.iter().enumerate() {
+        for (i2, row_b) in b.iter().enumerate() {
             let wu = binom(ma, i1) * binom(mb, i2) / binom(m, i1 + i2);
-            for j1 in 0..=na {
-                for j2 in 0..=nb {
+            for (j1, &va) in row_a.iter().enumerate() {
+                for (j2, &vb) in row_b.iter().enumerate() {
                     let wv = binom(na, j1) * binom(nb, j2) / binom(n, j1 + j2);
-                    let c = cross(a[i1][j1], b[i2][j2]);
-                    let o = &mut out[i1 + i2][j1 + j2];
-                    let w = wu * wv;
-                    o[0] += w * c[0];
-                    o[1] += w * c[1];
-                    o[2] += w * c[2];
+                    let c = cross(va, vb);
+                    if let Some(o) = out.get_mut(i1 + i2).and_then(|r| r.get_mut(j1 + j2)) {
+                        let w = wu * wv;
+                        o[0] += w * c[0];
+                        o[1] += w * c[1];
+                        o[2] += w * c[2];
+                    }
                 }
             }
         }
@@ -1748,22 +1844,24 @@ fn vec_times_vec_cross(a: &[Vec<[f64; 3]>], b: &[Vec<[f64; 3]>]) -> VecNet {
 }
 
 fn scalar_times_vec(a: &[Vec<f64>], b: &[Vec<[f64; 3]>]) -> VecNet {
-    let (ma, na) = (a.len() - 1, a[0].len() - 1);
-    let (mb, nb) = (b.len() - 1, b[0].len() - 1);
+    let ma = a.len().saturating_sub(1);
+    let na = a.first().map_or(0, |r| r.len().saturating_sub(1));
+    let mb = b.len().saturating_sub(1);
+    let nb = b.first().map_or(0, |r| r.len().saturating_sub(1));
     let (m, n) = (ma + mb, na + nb);
     let mut out = vec![vec![[0.0, 0.0, 0.0]; n + 1]; m + 1];
-    for i1 in 0..=ma {
-        for i2 in 0..=mb {
+    for (i1, row_a) in a.iter().enumerate() {
+        for (i2, row_b) in b.iter().enumerate() {
             let wu = binom(ma, i1) * binom(mb, i2) / binom(m, i1 + i2);
-            for j1 in 0..=na {
-                for j2 in 0..=nb {
+            for (j1, &sa) in row_a.iter().enumerate() {
+                for (j2, &eb) in row_b.iter().enumerate() {
                     let wv = binom(na, j1) * binom(nb, j2) / binom(n, j1 + j2);
-                    let w = wu * wv * a[i1][j1];
-                    let e = b[i2][j2];
-                    let o = &mut out[i1 + i2][j1 + j2];
-                    o[0] += w * e[0];
-                    o[1] += w * e[1];
-                    o[2] += w * e[2];
+                    let w = wu * wv * sa;
+                    if let Some(o) = out.get_mut(i1 + i2).and_then(|r| r.get_mut(j1 + j2)) {
+                        o[0] += w * eb[0];
+                        o[1] += w * eb[1];
+                        o[2] += w * eb[2];
+                    }
                 }
             }
         }
@@ -1808,7 +1906,7 @@ fn assemble_normal_numerator(numerator: &[Vec<[f64; 3]>], weights: &[Vec<f64>]) 
         let term = scalar_times_vec(&wu, &cross_a_v);
         m = vec_net_sub(&m, &term);
     }
-    if weights[0].len() > 1 {
+    if matches!(weights.first(), Some(r) if r.len() > 1) {
         let wv = diff_v_scalar(weights);
         let cross_u_a = vec_times_vec_cross(&au, numerator);
         let term = scalar_times_vec(&wv, &cross_u_a);
@@ -1820,8 +1918,8 @@ fn assemble_normal_numerator(numerator: &[Vec<[f64; 3]>], weights: &[Vec<f64>]) 
 fn deflate_v_boundary(m: &[Vec<[f64; 3]>], at_max: bool) -> (usize, VecNet) {
     let mut g = m.to_vec();
     let mut multiplicity = 0usize;
-    while g[0].len() > 1 {
-        let n = g[0].len() - 1;
+    while matches!(g.first(), Some(r) if r.len() > 1) {
+        let n = g.first().map_or(0, |r| r.len().saturating_sub(1));
         let slice = if at_max { n } else { 0 };
         if !vec_column_is_zero(&g, slice) {
             break;
@@ -1831,12 +1929,16 @@ fn deflate_v_boundary(m: &[Vec<[f64; 3]>], at_max: bool) -> (usize, VecNet) {
             .iter()
             .map(|row| {
                 if at_max {
-                    (0..n)
-                        .map(|k| scale(row[k], s_n / (n - k) as f64))
+                    row.iter()
+                        .take(n)
+                        .enumerate()
+                        .map(|(k, &v)| scale(v, s_n / (n - k) as f64))
                         .collect()
                 } else {
-                    (0..n)
-                        .map(|k| scale(row[k + 1], s_n / (k + 1) as f64))
+                    row.iter()
+                        .skip(1)
+                        .enumerate()
+                        .map(|(k, &v)| scale(v, s_n / (k + 1) as f64))
                         .collect()
                 }
             })
@@ -1848,11 +1950,13 @@ fn deflate_v_boundary(m: &[Vec<[f64; 3]>], at_max: bool) -> (usize, VecNet) {
 
 fn transpose_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
     let rows = net.len();
-    let cols = net[0].len();
+    let cols = net.first().map_or(0, Vec::len);
     let mut out = vec![vec![[0.0; 3]; rows]; cols];
     for (i, row) in net.iter().enumerate() {
         for (j, &val) in row.iter().enumerate() {
-            out[j][i] = val;
+            if let Some(slot) = out.get_mut(j).and_then(|r| r.get_mut(i)) {
+                *slot = val;
+            }
         }
     }
     out
@@ -1860,11 +1964,13 @@ fn transpose_vec(net: &[Vec<[f64; 3]>]) -> VecNet {
 
 fn transpose_scalar(net: &[Vec<f64>]) -> ScalarNet {
     let rows = net.len();
-    let cols = net[0].len();
+    let cols = net.first().map_or(0, Vec::len);
     let mut out = vec![vec![0.0; rows]; cols];
     for (i, row) in net.iter().enumerate() {
         for (j, &val) in row.iter().enumerate() {
-            out[j][i] = val;
+            if let Some(slot) = out.get_mut(j).and_then(|r| r.get_mut(i)) {
+                *slot = val;
+            }
         }
     }
     out
@@ -1875,13 +1981,22 @@ fn deflate_along_v(
     weights: &ScalarNet,
     at_max: bool,
 ) -> Result<([f64; 3], usize, VecNet), ProcGeomRefusal> {
-    let cols = numerator[0].len();
-    let slice = if at_max { cols - 1 } else { 0 };
-    let w0 = weights[0][slice];
+    let cols = numerator.first().map_or(0, Vec::len);
+    let slice = if at_max { cols.saturating_sub(1) } else { 0 };
+    let w0 = weights
+        .first()
+        .and_then(|r| r.get(slice))
+        .copied()
+        .unwrap_or(0.0);
     if !(w0.abs() > 0.0 && w0.is_finite()) {
         return Err(ProcGeomRefusal::DegenerateEvaluation);
     }
-    let p = scale(numerator[0][slice], 1.0 / w0);
+    let n0 = numerator
+        .first()
+        .and_then(|r| r.get(slice))
+        .copied()
+        .unwrap_or([0.0; 3]);
+    let p = scale(n0, 1.0 / w0);
     let recentered = recenter_numerator(numerator, weights, p);
     if !vec_column_is_zero(&recentered, slice) {
         return Err(ProcGeomRefusal::BoundaryNotExactCollapse);
@@ -1918,12 +2033,13 @@ fn rational_net_to_bezier_grids(net: &RationalNet) -> Result<(VecNet, ScalarNet)
     let wts = net.weights();
     let mut num = vec![vec![[0.0; 3]; cv]; cu];
     let mut w = vec![vec![0.0; cv]; cu];
-    for i in 0..cu {
-        for j in 0..cv {
+    for (i, (w_row, num_row)) in w.iter_mut().zip(num.iter_mut()).enumerate() {
+        for (j, (w_cell, num_cell)) in w_row.iter_mut().zip(num_row.iter_mut()).enumerate() {
             let idx = i + cu * j;
-            let wt = wts[idx];
-            w[i][j] = wt;
-            num[i][j] = scale(pts[idx], wt);
+            let wt = wts.get(idx).copied().unwrap_or(0.0);
+            let pt = pts.get(idx).copied().unwrap_or([0.0; 3]);
+            *w_cell = wt;
+            *num_cell = scale(pt, wt);
         }
     }
     Ok((num, w))
@@ -1960,8 +2076,12 @@ pub fn deflate_rational_net(
             (p, mult, qt)
         }
     };
-    let degree = (quotient_grid.len() - 1, quotient_grid[0].len() - 1);
-    let mut coeffs = Vec::with_capacity(quotient_grid.len() * quotient_grid[0].len());
+    let q_cols = quotient_grid.first().map_or(0, Vec::len);
+    let degree = (
+        quotient_grid.len().saturating_sub(1),
+        q_cols.saturating_sub(1),
+    );
+    let mut coeffs = Vec::with_capacity(quotient_grid.len() * q_cols);
     for row in &quotient_grid {
         coeffs.extend_from_slice(row);
     }
@@ -2022,15 +2142,15 @@ pub fn classify_rational_regularity(net: &RationalNet) -> ChartRegularity {
                     unit_normals.push(u_dir);
                 }
             }
-            if unit_normals.is_empty() {
+            let Some(&first_un) = unit_normals.first() else {
                 return ChartRegularity::Singular {
                     side: Some(side),
                     reason: SingularityKind::NonHemisphereQuotient,
                 };
-            }
+            };
             // Compute max pairwise angular spread from the mean limit normal
             // via the chord-angle formula (avoids acos cancellation near 0).
-            let mean_dir = normalize(sum).unwrap_or(unit_normals[0]);
+            let mean_dir = normalize(sum).unwrap_or(first_un);
             let mut max_angle = 0.0_f64;
             for &un in &unit_normals {
                 let half_chord = (0.5 * norm(sub(mean_dir, un))).clamp(0.0, 1.0);
@@ -2131,32 +2251,38 @@ pub fn seam_identified_nets(
     ];
     let extract = |num: &VecNet, w: &ScalarNet, side: PatchSide| -> (Vec<[f64; 3]>, Vec<f64>) {
         match side {
-            PatchSide::UMin => (num[0].clone(), w[0].clone()),
-            PatchSide::UMax => (num[num.len() - 1].clone(), w[w.len() - 1].clone()),
+            PatchSide::UMin => (
+                num.first().cloned().unwrap_or_default(),
+                w.first().cloned().unwrap_or_default(),
+            ),
+            PatchSide::UMax => (
+                num.last().cloned().unwrap_or_default(),
+                w.last().cloned().unwrap_or_default(),
+            ),
             PatchSide::VMin => (
-                (0..num.len()).map(|i| num[i][0]).collect(),
-                (0..w.len()).map(|i| w[i][0]).collect(),
+                num.iter().filter_map(|r| r.first().copied()).collect(),
+                w.iter().filter_map(|r| r.first().copied()).collect(),
             ),
             PatchSide::VMax => {
-                let j = num[0].len() - 1;
+                let j = num.first().map_or(0, |r| r.len().saturating_sub(1));
                 (
-                    (0..num.len()).map(|i| num[i][j]).collect(),
-                    (0..w.len()).map(|i| w[i][j]).collect(),
+                    num.iter().filter_map(|r| r.get(j).copied()).collect(),
+                    w.iter().filter_map(|r| r.get(j).copied()).collect(),
                 )
             }
         }
     };
     let curve_prod = |num: &[[f64; 3]], weights: &[f64]| -> Vec<[f64; 3]> {
-        let d = num.len() - 1;
+        let d = num.len().saturating_sub(1);
         let mut out = vec![[0.0; 3]; 2 * d + 1];
-        for i in 0..=d {
-            for j in 0..=d {
-                let coeff = binom(d, i) * binom(d, j) / binom(2 * d, i + j) * weights[j];
-                let e = num[i];
-                let o = &mut out[i + j];
-                o[0] += coeff * e[0];
-                o[1] += coeff * e[1];
-                o[2] += coeff * e[2];
+        for (i, &e) in num.iter().enumerate() {
+            for (j, &wj) in weights.iter().enumerate() {
+                let coeff = binom(d, i) * binom(d, j) / binom(2 * d, i + j) * wj;
+                if let Some(o) = out.get_mut(i + j) {
+                    o[0] += coeff * e[0];
+                    o[1] += coeff * e[1];
+                    o[2] += coeff * e[2];
+                }
             }
         }
         out
@@ -2164,11 +2290,14 @@ pub fn seam_identified_nets(
     let elevate_to = |num: &[[f64; 3]], w: &[f64], target: usize| -> (Vec<[f64; 3]>, Vec<f64>) {
         let mut nv = vec![num.to_vec()];
         let mut wv = vec![w.to_vec()];
-        while nv[0].len() - 1 < target {
+        while nv.first().map_or(0, |r| r.len().saturating_sub(1)) < target {
             nv = elevate_v_vec(&nv);
             wv = elevate_v_scalar(&wv);
         }
-        (nv.remove(0), wv.remove(0))
+        (
+            nv.into_iter().next().unwrap_or_default(),
+            wv.into_iter().next().unwrap_or_default(),
+        )
     };
 
     for sa in sides {
@@ -2838,9 +2967,9 @@ fn build_chart_entry(
             let sv = iv as f64 / n_grid as f64;
             let v = domain.v[0] + sv * (domain.v[1] - domain.v[0]);
             let j1 = dag.eval_jet1(surface, [u, v])?;
-            for k in 0..3 {
-                mn[k] = mn[k].min(j1.p[k]);
-                mx[k] = mx[k].max(j1.p[k]);
+            for ((mn_k, mx_k), &pk) in mn.iter_mut().zip(mx.iter_mut()).zip(j1.p.iter()) {
+                *mn_k = mn_k.min(pk);
+                *mx_k = mx_k.max(pk);
             }
             n_sum = add(n_sum, j1.normal);
             normals.push(j1.normal);
@@ -2878,10 +3007,10 @@ fn build_chart_entry(
     }
 
     // Pad AABB conservatively by e0.
-    let pad = e0 * 1.1 + 1.0e-12;
-    for k in 0..3 {
-        mn[k] -= pad;
-        mx[k] += pad;
+    let pad = e0 * 1.1 + 1.0e-12; // H-3: bounding box epsilon padding
+    for (mn_k, mx_k) in mn.iter_mut().zip(mx.iter_mut()) {
+        *mn_k -= pad;
+        *mx_k += pad;
     }
 
     let normal_cone = normalize(n_sum).map(|axis| {
@@ -2952,14 +3081,14 @@ mod tests {
         let z_v = [0.0, 1.0, 1.0];
         let mut pts = Vec::with_capacity(9);
         let mut wts = Vec::with_capacity(9);
-        for j in 0..3 {
-            for i in 0..3 {
+        for (&rho_j, &z_j) in rho_v.iter().zip(z_v.iter()) {
+            for (&w_i, &xy_i) in w_u.iter().zip(xy_u.iter()) {
                 pts.push([
-                    radius * rho_v[j] * xy_u[i][0],
-                    radius * rho_v[j] * xy_u[i][1],
-                    radius * z_v[j],
+                    radius * rho_j * xy_i[0],
+                    radius * rho_j * xy_i[1],
+                    radius * z_j,
                 ]);
-                wts.push(w_u[i]);
+                wts.push(w_i);
             }
         }
         RationalNet::from_parts(
@@ -2982,13 +3111,13 @@ mod tests {
         let mut pts = Vec::with_capacity(6);
         let mut wts = Vec::with_capacity(6);
         // j = 0: base circle at z = 0; j = 1: exact apex (0, 0, height).
-        for i in 0..3 {
-            pts.push([radius * xy_u[i][0], radius * xy_u[i][1], 0.0]);
-            wts.push(w_u[i]);
+        for (&w_i, &xy_i) in w_u.iter().zip(xy_u.iter()) {
+            pts.push([radius * xy_i[0], radius * xy_i[1], 0.0]);
+            wts.push(w_i);
         }
-        for i in 0..3 {
+        for &w_i in &w_u {
             pts.push([0.0, 0.0, height]);
-            wts.push(w_u[i]);
+            wts.push(w_i);
         }
         RationalNet::from_parts(
             2,
@@ -3153,31 +3282,52 @@ mod tests {
         let j2_um = dag.eval_jet2(rat, [uv[0] - h, uv[1]]).must("um");
         let s_up = AuxNormalSystem::eval(&j2_up, n);
         let s_um = AuxNormalSystem::eval(&j2_um, n);
-        for row in 0..3 {
-            let fd = (s_up.residual[row] - s_um.residual[row]) / (2.0 * h);
-            assert!((sys.jacobian[row][0] - fd).abs() < 1.0e-7);
+        for ((jac_row, &up_r), &um_r) in sys
+            .jacobian
+            .iter()
+            .zip(s_up.residual.iter())
+            .zip(s_um.residual.iter())
+        {
+            let fd = (up_r - um_r) / (2.0 * h);
+            assert!((jac_row[0] - fd).abs() < 1.0e-7); // H-3: test FD tolerance
         }
 
         let j2_vp = dag.eval_jet2(rat, [uv[0], uv[1] + h]).must("vp");
         let j2_vm = dag.eval_jet2(rat, [uv[0], uv[1] - h]).must("vm");
         let s_vp = AuxNormalSystem::eval(&j2_vp, n);
         let s_vm = AuxNormalSystem::eval(&j2_vm, n);
-        for row in 0..3 {
-            let fd = (s_vp.residual[row] - s_vm.residual[row]) / (2.0 * h);
-            assert!((sys.jacobian[row][1] - fd).abs() < 1.0e-7);
+        for ((jac_row, &vp_r), &vm_r) in sys
+            .jacobian
+            .iter()
+            .zip(s_vp.residual.iter())
+            .zip(s_vm.residual.iter())
+        {
+            let fd = (vp_r - vm_r) / (2.0 * h);
+            assert!((jac_row[1] - fd).abs() < 1.0e-7); // H-3: test FD tolerance
         }
 
         // Check ∂/∂n_k columns.
-        for k in 0..3 {
+        for (k, &n_k) in n.iter().enumerate() {
             let mut np = n;
             let mut nm = n;
-            np[k] += h;
-            nm[k] -= h;
+            if let Some(slot) = np.get_mut(k) {
+                *slot = n_k + h;
+            }
+            if let Some(slot) = nm.get_mut(k) {
+                *slot = n_k - h;
+            }
             let sp = AuxNormalSystem::eval(&j2, np);
             let sm = AuxNormalSystem::eval(&j2, nm);
-            for row in 0..3 {
-                let fd = (sp.residual[row] - sm.residual[row]) / (2.0 * h);
-                assert!((sys.jacobian[row][2 + k] - fd).abs() < 1.0e-8);
+            for ((jac_row, &sp_r), &sm_r) in sys
+                .jacobian
+                .iter()
+                .zip(sp.residual.iter())
+                .zip(sm.residual.iter())
+            {
+                let fd = (sp_r - sm_r) / (2.0 * h);
+                if let Some(&jac_entry) = jac_row.get(2 + k) {
+                    assert!((jac_entry - fd).abs() < 1.0e-8); // H-3: test FD tolerance
+                }
             }
         }
     }
