@@ -39,6 +39,27 @@ pub(super) struct Obligation {
     pub(super) replaces: bool,
 }
 
+fn enqueue_later(
+    candidates: &[usize],
+    obligations: &[Obligation],
+    arc: &FaceArc,
+    current: usize,
+    ordinal: Option<usize>,
+    pending: &mut std::collections::BTreeSet<usize>,
+) {
+    for &later in candidates {
+        let Some(later_ob) = obligations.get(later) else {
+            continue;
+        };
+        if later != current
+            && !arc.ids.contains(&later_ob.id)
+            && later_ob.curve.is_none_or(|curve| Some(curve) == ordinal)
+        {
+            pending.insert(later);
+        }
+    }
+}
+
 /// Inserts every obligation into every copy carrying its segment. Within one
 /// segment the points go in order of `t`; a point stated on a segment that an
 /// earlier obligation already split goes into the run between the segment's
@@ -77,35 +98,44 @@ pub(super) fn close(
                 .flatten()
                 .copied()
                 .filter(|&index| {
-                    obligations[index]
-                        .curve
-                        .is_none_or(|curve| Some(curve) == ordinal)
+                    obligations.get(index).is_some_and(|obligation| {
+                        obligation.curve.is_none_or(|curve| Some(curve) == ordinal)
+                    })
                 })
                 .collect();
             let mut added: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
             while let Some(current) = pending.pop_first() {
-                let obligation = &obligations[current];
+                let Some(obligation) = obligations.get(current) else {
+                    continue;
+                };
                 let (from, to) = (obligation.from, obligation.to);
                 if arc.ids.contains(&obligation.id) {
                     continue;
                 }
                 if obligation.replaces {
-                    let ends = (0..arc.ids.len()).find_map(|i| {
-                        let other = match arc.ids[i] {
+                    let ends = arc.ids.iter().enumerate().find_map(|(i, &id)| {
+                        let other = match id {
                             id if id == from => to,
                             id if id == to => from,
                             _ => return None,
                         };
-                        let j = (i + 2..arc.ids.len()).find(|&j| arc.ids[j] == other)?;
+                        let j = arc
+                            .ids
+                            .iter()
+                            .enumerate()
+                            .skip(i + 2)
+                            .find_map(|(j, &jid)| (jid == other).then_some(j))?;
                         Some((i, j))
                     });
                     let Some((lo, hi)) = ends else {
                         continue;
                     };
                     let uv = obligation.uv.get(face).copied().unwrap_or_else(|| {
-                        let (a, b) = (arc.points[lo], arc.points[hi]);
+                        let (Some(&a), Some(&b)) = (arc.points.get(lo), arc.points.get(hi)) else {
+                            return [0.0, 0.0];
+                        };
                         let frac = if (0.0..=1.0).contains(&obligation.t) {
-                            if arc.ids[lo] == from {
+                            if arc.ids.get(lo).copied() == Some(from) {
                                 obligation.t
                             } else {
                                 1.0 - obligation.t
@@ -121,45 +151,46 @@ pub(super) fn close(
                     super::witness::event("cover", "subdivision_replaced"); // @witness(cover.subdivision_replaced)
                     added.insert(obligation.id);
                     inserted += 1;
-                    for &later in by_id.get(&obligation.id).into_iter().flatten() {
-                        if later != current
-                            && !arc.ids.contains(&obligations[later].id)
-                            && obligations[later]
-                                .curve
-                                .is_none_or(|curve| Some(curve) == ordinal)
-                        {
-                            pending.insert(later);
-                        }
-                    }
+                    enqueue_later(
+                        by_id.get(&obligation.id).map(Vec::as_slice).unwrap_or(&[]),
+                        obligations,
+                        arc,
+                        current,
+                        ordinal,
+                        &mut pending,
+                    );
                     continue;
                 }
-                let direct = (0..arc.ids.len().saturating_sub(1)).find(|&index| {
-                    (arc.ids[index] == from && arc.ids[index + 1] == to)
-                        || (arc.ids[index] == to && arc.ids[index + 1] == from)
-                });
+                let direct = arc.ids.windows(2).position(
+                    |w| matches!(*w, [a, b] if (a == from && b == to) || (a == to && b == from)),
+                );
                 let run = direct.map(|segment| (segment, segment + 1)).or_else(|| {
-                    (0..arc.ids.len()).find_map(|i| {
-                        if arc.ids[i] != from && arc.ids[i] != to {
+                    arc.ids.iter().enumerate().find_map(|(i, &id)| {
+                        if id != from && id != to {
                             return None;
                         }
-                        let other = if arc.ids[i] == from { to } else { from };
-                        let mut j = i + 1;
-                        while j < arc.ids.len() && added.contains(&arc.ids[j]) {
-                            j += 1;
-                        }
-                        (j < arc.ids.len() && j > i + 1 && arc.ids[j] == other).then_some((i, j))
+                        let other = if id == from { to } else { from };
+                        let (j, &end_id) = arc
+                            .ids
+                            .iter()
+                            .enumerate()
+                            .skip(i + 1)
+                            .find(|(_, &candidate)| !added.contains(&candidate))?;
+                        (j > i + 1 && end_id == other).then_some((i, j))
                     })
                 });
                 let Some((lo, hi)) = run else {
                     continue;
                 };
                 // A reversed copy runs the segment the other way.
-                let t = if arc.ids[lo] == from {
+                let t = if arc.ids.get(lo).copied() == Some(from) {
                     obligation.t
                 } else {
                     1.0 - obligation.t
                 };
-                let (a, b) = (arc.points[lo], arc.points[hi]);
+                let (Some(&a), Some(&b)) = (arc.points.get(lo), arc.points.get(hi)) else {
+                    continue;
+                };
                 let uv = obligation
                     .uv
                     .get(face)
@@ -171,7 +202,9 @@ pub(super) fn close(
                 let length2 = (dx * dx + dy * dy).max(f64::MIN_POSITIVE);
                 let mut at = lo + 1;
                 while at < hi {
-                    let p = arc.points[at];
+                    let Some(&p) = arc.points.get(at) else {
+                        break;
+                    };
                     let s = ((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2;
                     if s > t {
                         break;
@@ -186,16 +219,14 @@ pub(super) fn close(
                 arc.canonical.insert(at, obligation.model);
                 added.insert(obligation.id);
                 inserted += 1;
-                for &later in by_id.get(&obligation.id).into_iter().flatten() {
-                    if later != current
-                        && !arc.ids.contains(&obligations[later].id)
-                        && obligations[later]
-                            .curve
-                            .is_none_or(|curve| Some(curve) == ordinal)
-                    {
-                        pending.insert(later);
-                    }
-                }
+                enqueue_later(
+                    by_id.get(&obligation.id).map(Vec::as_slice).unwrap_or(&[]),
+                    obligations,
+                    arc,
+                    current,
+                    ordinal,
+                    &mut pending,
+                );
             }
         }
     }
@@ -239,13 +270,18 @@ pub(super) fn arc_copies_disagree(
                 if x == y {
                     continue;
                 }
-                let shared: Vec<usize> = (0..a.len()).filter(|&k| b.contains(&a[k])).collect();
+                let shared: Vec<usize> = a
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(k, id)| b.contains(id).then_some(k))
+                    .collect();
                 let (Some(&first), Some(&last)) = (shared.first(), shared.last()) else {
                     continue;
                 };
                 extra.extend(
-                    a[first..=last]
-                        .iter()
+                    a.get(first..=last)
+                        .into_iter()
+                        .flatten()
                         .filter(|id| !b.contains(id))
                         .map(|id| (*face, *id)),
                 );

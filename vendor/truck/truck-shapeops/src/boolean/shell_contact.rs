@@ -70,9 +70,7 @@ pub(super) fn separate_faces(
         .collect();
     let mut component_vertices: BTreeMap<usize, BTreeSet<usize>> = BTreeMap::new();
     for (face, rings) in faces.iter().enumerate() {
-        let Some(&owner) = owners.get(face) else {
-            return None;
-        };
+        let &owner = owners.get(face)?;
         component_vertices
             .entry(owner)
             .or_default()
@@ -85,9 +83,7 @@ pub(super) fn separate_faces(
     for (&edge, list) in uses.iter().filter(|(_, list)| list.len() > 2) {
         let mut pieces: BTreeMap<usize, Uses> = BTreeMap::new();
         for &(face, forward) in list {
-            let Some(&owner) = owners.get(face) else {
-                return None;
-            };
+            let &owner = owners.get(face)?;
             pieces.entry(owner).or_default().push((face, forward));
         }
         if pieces.values().any(|list| {
@@ -134,16 +130,12 @@ pub(super) fn separate_faces(
     let mut points = Vec::new();
     let mut out = Vec::with_capacity(faces.len());
     for (face, rings) in faces.iter().enumerate() {
-        let Some(&owner) = owners.get(face) else {
-            return None;
-        };
+        let &owner = owners.get(face)?;
         let mut new_rings = Vec::with_capacity(rings.len());
         for old in rings {
             let mut new = Vec::with_capacity(old.len());
             for &vertex in *old {
-                let Some(&pt) = vertices.get(vertex) else {
-                    return None;
-                };
+                let &pt = vertices.get(vertex)?;
                 let index = *indices.entry((owner, vertex)).or_insert_with(|| {
                     let index = points.len();
                     points.push(pt);

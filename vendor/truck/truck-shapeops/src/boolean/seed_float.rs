@@ -23,6 +23,25 @@ use super::witness;
 /// One point in the part-local frame.
 type Point = [f64; 3];
 
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
+fn closed_triples<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T, T)> + '_ {
+    let prev = slice
+        .last()
+        .copied()
+        .into_iter()
+        .chain(slice.iter().copied());
+    let next = slice.iter().copied().cycle().skip(1);
+    prev.zip(slice.iter().copied())
+        .zip(next)
+        .map(|((a, b), c)| (a, b, c))
+}
+
 /// The fixed cap on point-test attempts per unseeded component (H-3).
 const MAX_FLOAT_SEED_TRIALS: usize = 16; // H-3: fixed attempt cap
 
@@ -47,24 +66,18 @@ pub(crate) fn choose_seed(
     chosen: Option<usize>,
     component: &[usize],
     fragments: &Fragments,
-    other: Option<&LeafSolid>,
+    leaves: &[LeafSolid],
     owner: usize,
     component_no: usize,
-    owner_leaf: Option<&LeafSolid>,
     other_index: usize,
 ) -> Option<(usize, bool, bool)> {
     if let Some(fragment) = chosen {
         return Some((fragment, false, true));
     }
-    let seed = component_seed(component, fragments, other?, owner_leaf).or_else(|| {
-        on_boundary_seed(
-            component,
-            fragments,
-            other?,
-            owner_leaf?,
-            owner,
-            other_index,
-        )
+    let other = leaves.get(other_index)?;
+    let owner_leaf = leaves.get(owner);
+    let seed = component_seed(component, fragments, other, owner_leaf).or_else(|| {
+        on_boundary_seed(component, fragments, other, owner_leaf?, owner, other_index)
     })?;
     eprintln!(
         "G-3A R4 float_seed: leaf={owner} other={other_index} component={component_no} fragment={} sample={:?} answer={} attempts={} rejected={} grade=FloatDecided",
@@ -191,8 +204,7 @@ fn on_boundary_seed(
         };
         // Newell normal of the outer sub-loop.
         let mut normal = [0.0f64; 3];
-        for (position, &index) in outer.iter().enumerate() {
-            let next = outer[(position + 1) % outer.len()];
+        for (index, next) in closed_pairs(outer) {
             let (Some(a), Some(b)) = (
                 geometry.vertices().get(index),
                 geometry.vertices().get(next),
@@ -204,7 +216,7 @@ fn on_boundary_seed(
             normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
         }
         let length = (normal[0].powi(2) + normal[1].powi(2) + normal[2].powi(2)).sqrt();
-        if !(length > 0.0) {
+        if length.is_nan() || length <= 0.0 {
             continue;
         }
         let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
@@ -235,6 +247,7 @@ fn on_boundary_seed(
 /// - That point outside `other`: the faces face the same way (or only touch).
 ///   The face is inside the grown other exactly when `owner < other_index`,
 ///   so a union keeps one copy and an intersection keeps one copy.
+///
 /// Returns `(inside, probe point)`, or `None` when a probe is undecided.
 ///
 /// This convention (by grown index) and the signature rule's coincident
@@ -296,11 +309,9 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
             return false;
         }
         loops.iter().all(|lp| {
-            (0..lp.len()).all(|k| {
-                match (vertices.get(lp[k]), vertices.get(lp[(k + 1) % lp.len()])) {
-                    (Some(&a), Some(&b)) => point_segment_distance(p, a, b) > band,
-                    _ => true,
-                }
+            closed_pairs(lp).all(|(ia, ib)| match (vertices.get(ia), vertices.get(ib)) {
+                (Some(&a), Some(&b)) => point_segment_distance(p, a, b) > band,
+                _ => true,
             })
         })
     };
@@ -331,12 +342,11 @@ pub(crate) fn fragment_sample_point(geometry: &FragmentGeometry) -> Option<Point
     // outside it: hypercar glazing fragment 1966 on face 1:748, isolated by
     // blocked cells, had no sample and stayed undetermined): the centroid
     // of an ear triangle of the outer loop that lies inside the fragment.
-    let n = outer.len();
-    for i in 0..n {
+    for (ia, ib, ic) in closed_triples(outer) {
         let (a, b, c) = (
-            geometry.vertices().get(outer[(i + n - 1) % n])?,
-            geometry.vertices().get(outer[i])?,
-            geometry.vertices().get(outer[(i + 1) % n])?,
+            geometry.vertices().get(ia)?,
+            geometry.vertices().get(ib)?,
+            geometry.vertices().get(ic)?,
         );
         // Skip zero-area / collinear ear triples so the sample never lands on a
         // boundary edge (where a coincident check against another leaf would
@@ -473,17 +483,18 @@ fn uv_interior_sample(
         if !super::incidence::uv_in_polygon(outer, pt) {
             return None;
         }
-        if loops_uv[1..]
-            .iter()
+        if loops_uv
+            .get(1..)
+            .into_iter()
+            .flatten()
             .any(|hole| super::incidence::uv_in_polygon(hole, pt))
         {
             return None;
         }
         let mut min_d = f64::INFINITY;
         for ring in loops_uv {
-            let m = ring.len();
-            for k in 0..m {
-                let d = super::float_cover::point_segment_gap_uv(pt, ring[k], ring[(k + 1) % m]);
+            for (a, b) in closed_pairs(ring) {
+                let d = super::float_cover::point_segment_gap_uv(pt, a, b);
                 if d <= uv_tol {
                     return None;
                 }
@@ -512,7 +523,7 @@ fn uv_interior_sample(
                 .all(|s| *s == super::nary::CellSegmentSource::FaceBoundary)
         {
             let authored = super::float_cover::authored_loop_uv(owner_leaf, reference)?;
-            if authored.len() != geometry.loops()[0].len() {
+            if authored.len() != geometry.loops().first().map_or(0, Vec::len) {
                 return None;
             }
             vec![authored]
@@ -529,17 +540,15 @@ fn uv_interior_sample(
         outer.iter().map(|p| p[0]).sum::<f64>() / n as f64,
         outer.iter().map(|p| p[1]).sum::<f64>() / n as f64,
     ]);
-    for i in 0..n {
-        let a = outer[(i + n - 1) % n];
-        let b = outer[i];
-        let d = outer[(i + 1) % n];
+    for (a, b, d) in closed_triples(outer) {
         candidates.push([(a[0] + b[0] + d[0]) / 3.0, (a[1] + b[1] + d[1]) / 3.0]);
     }
     let base = candidates.len().min(64);
     for i in 0..base {
         for j in i + 1..base {
-            let (p, q) = (candidates[i], candidates[j]);
-            candidates.push([0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])]);
+            if let (Some(&p), Some(&q)) = (candidates.get(i), candidates.get(j)) {
+                candidates.push([0.5 * (p[0] + q[0]), 0.5 * (p[1] + q[1])]);
+            }
         }
     }
     let mut best: Option<(f64, [f64; 2])> = None;
@@ -573,17 +582,13 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
     let mut sum = [0.0; 3];
     for index in outer {
         let p = vertices.get(*index)?;
-        for k in 0..3 {
-            sum[k] += p[k];
+        for (total, value) in sum.iter_mut().zip(p.iter()) {
+            *total += value;
         }
     }
     candidates.push([sum[0] / n as f64, sum[1] / n as f64, sum[2] / n as f64]);
-    for i in 0..n {
-        let (a, b, c) = (
-            vertices.get(outer[(i + n - 1) % n])?,
-            vertices.get(outer[i])?,
-            vertices.get(outer[(i + 1) % n])?,
-        );
+    for (ia, ib, ic) in closed_triples(outer) {
+        let (a, b, c) = (vertices.get(ia)?, vertices.get(ib)?, vertices.get(ic)?);
         candidates.push([
             (a[0] + b[0] + c[0]) / 3.0,
             (a[1] + b[1] + c[1]) / 3.0,
@@ -593,12 +598,13 @@ pub(crate) fn most_interior_sample(geometry: &FragmentGeometry) -> Option<Point>
     let base = candidates.len().min(64);
     for i in 0..base {
         for j in i + 1..base {
-            let (p, q) = (candidates[i], candidates[j]);
-            candidates.push([
-                0.5 * (p[0] + q[0]),
-                0.5 * (p[1] + q[1]),
-                0.5 * (p[2] + q[2]),
-            ]);
+            if let (Some(&p), Some(&q)) = (candidates.get(i), candidates.get(j)) {
+                candidates.push([
+                    0.5 * (p[0] + q[0]),
+                    0.5 * (p[1] + q[1]),
+                    0.5 * (p[2] + q[2]),
+                ]);
+            }
         }
     }
     let band = super::incidence::exact_at(vertices);
