@@ -293,7 +293,10 @@ impl Bernstein2D {
     /// Reads coefficient `(i, j)`.
     #[inline]
     pub fn get(&self, i: usize, j: usize) -> f64 {
-        self.coeffs[i * (self.dv + 1) + j]
+        self.coeffs
+            .get(i * (self.dv + 1) + j)
+            .copied()
+            .unwrap_or(0.0)
     }
 
     /// Convex-hull minimum and maximum coefficient `(min, max)`.
@@ -363,10 +366,13 @@ impl Bernstein2D {
         let bv1 = binomial_row(self.dv);
         let bv2 = binomial_row(other.dv);
         let bv_out = binomial_row(dv);
-        for i1 in 0..=self.du {
-            for i2 in 0..=other.du {
+        for (i1, &w_bu1) in bu1.iter().enumerate() {
+            for (i2, &w_bu2) in bu2.iter().enumerate() {
                 let ku = i1 + i2;
-                let wu = (bu1[i1] * bu2[i2]) / bu_out[ku];
+                let Some(&w_bu_out) = bu_out.get(ku) else {
+                    continue;
+                };
+                let wu = (w_bu1 * w_bu2) / w_bu_out;
                 for j1 in 0..=self.dv {
                     let a = self.get(i1, j1);
                     if a == 0.0 {
@@ -379,8 +385,15 @@ impl Bernstein2D {
                             continue;
                         }
                         let kv = j1 + j2;
-                        let wv = (bv1[j1] * bv2[j2]) / bv_out[kv];
-                        out[ku * (dv + 1) + kv] += awu * b * wv;
+                        let (Some(&w_bv1), Some(&w_bv2), Some(&w_bv_out)) =
+                            (bv1.get(j1), bv2.get(j2), bv_out.get(kv))
+                        else {
+                            continue;
+                        };
+                        let wv = (w_bv1 * w_bv2) / w_bv_out;
+                        if let Some(slot) = out.get_mut(ku * (dv + 1) + kv) {
+                            *slot += awu * b * wv;
+                        }
                     }
                 }
             }
@@ -399,9 +412,9 @@ impl Bernstein2D {
         }
         let d = self.du as f64;
         let mut coeffs = vec![0.0_f64; self.du * (self.dv + 1)];
-        for i in 0..self.du {
-            for j in 0..=self.dv {
-                coeffs[i * (self.dv + 1) + j] = d * (self.get(i + 1, j) - self.get(i, j));
+        for (i, row) in coeffs.chunks_exact_mut(self.dv + 1).enumerate() {
+            for (j, slot) in row.iter_mut().enumerate() {
+                *slot = d * (self.get(i + 1, j) - self.get(i, j));
             }
         }
         Self {
@@ -418,9 +431,9 @@ impl Bernstein2D {
         }
         let d = self.dv as f64;
         let mut coeffs = vec![0.0_f64; (self.du + 1) * self.dv];
-        for i in 0..=self.du {
-            for j in 0..self.dv {
-                coeffs[i * self.dv + j] = d * (self.get(i, j + 1) - self.get(i, j));
+        for (i, row) in coeffs.chunks_exact_mut(self.dv).enumerate() {
+            for (j, slot) in row.iter_mut().enumerate() {
+                *slot = d * (self.get(i, j + 1) - self.get(i, j));
             }
         }
         Self {
@@ -434,9 +447,8 @@ impl Bernstein2D {
     pub fn eval(&self, xi: f64, eta: f64) -> f64 {
         let mut col = Vec::with_capacity(self.du + 1);
         let mut row_buf = vec![0.0_f64; self.dv + 1];
-        for i in 0..=self.du {
-            let start = i * (self.dv + 1);
-            row_buf.copy_from_slice(&self.coeffs[start..start + self.dv + 1]);
+        for row in self.coeffs.chunks_exact(self.dv + 1) {
+            row_buf.copy_from_slice(row);
             col.push(de_casteljau_1d(&mut row_buf, eta));
         }
         de_casteljau_1d(&mut col, xi)
@@ -450,13 +462,17 @@ impl Bernstein2D {
         let mut right = vec![0.0_f64; mu * mv];
         let mut work = vec![0.0_f64; mu];
         for j in 0..mv {
-            for i in 0..mu {
-                work[i] = self.get(i, j);
+            for (i, slot) in work.iter_mut().enumerate() {
+                *slot = self.get(i, j);
             }
             let (l_col, r_col) = de_casteljau_split_half(&work);
-            for i in 0..mu {
-                left[i * mv + j] = l_col[i];
-                right[i * mv + j] = r_col[i];
+            for (i, (&lc, &rc)) in l_col.iter().zip(r_col.iter()).enumerate() {
+                if let Some(slot) = left.get_mut(i * mv + j) {
+                    *slot = lc;
+                }
+                if let Some(slot) = right.get_mut(i * mv + j) {
+                    *slot = rc;
+                }
             }
         }
         (
@@ -479,11 +495,15 @@ impl Bernstein2D {
         let mv = self.dv + 1;
         let mut bot = vec![0.0_f64; mu * mv];
         let mut top = vec![0.0_f64; mu * mv];
-        for i in 0..mu {
-            let start = i * mv;
-            let (l_row, r_row) = de_casteljau_split_half(&self.coeffs[start..start + mv]);
-            bot[start..start + mv].copy_from_slice(&l_row);
-            top[start..start + mv].copy_from_slice(&r_row);
+        for ((src, bot_row), top_row) in self
+            .coeffs
+            .chunks_exact(mv)
+            .zip(bot.chunks_exact_mut(mv))
+            .zip(top.chunks_exact_mut(mv))
+        {
+            let (l_row, r_row) = de_casteljau_split_half(src);
+            bot_row.copy_from_slice(&l_row);
+            top_row.copy_from_slice(&r_row);
         }
         (
             Self {
@@ -548,10 +568,7 @@ pub fn compose_implicit_bernstein(
     implicit: &ImplicitSurface,
 ) -> Option<ScalarBernsteinSpan> {
     let mu = grid.len();
-    if mu == 0 {
-        return None;
-    }
-    let mv = grid[0].len();
+    let mv = grid.first()?.len();
     if mv == 0 || grid.iter().any(|r| r.len() != mv) {
         return None;
     }
@@ -977,9 +994,13 @@ fn correct_scalar_2d<S: ParametricSurface3D>(
     let mut v = uv_hint[1];
     for _ in 0..16 {
         let ders = surface.ders(1, u, v);
-        let p = [ders[0][0].x, ders[0][0].y, ders[0][0].z];
-        let su = [ders[1][0].x, ders[1][0].y, ders[1][0].z];
-        let sv = [ders[0][1].x, ders[0][1].y, ders[0][1].z];
+        let mut rows = ders.slice_iter();
+        let (Some(&[p_vec, sv_vec, ..]), Some(&[su_vec, ..])) = (rows.next(), rows.next()) else {
+            return None;
+        };
+        let p = [p_vec.x, p_vec.y, p_vec.z];
+        let su = [su_vec.x, su_vec.y, su_vec.z];
+        let sv = [sv_vec.x, sv_vec.y, sv_vec.z];
         let (f, grad_f) = implicit.eval_and_grad(p);
         let plane = dot(sub(p, anchor_3d), tangent_3d);
         let g_norm = norm(grad_f);
@@ -1036,9 +1057,13 @@ fn scalar_tangent_and_sin<S: ParametricSurface3D>(
     uv: [f64; 2],
 ) -> Option<(Vector3, f64, [f64; 3], [f64; 3])> {
     let ders = surface.ders(1, uv[0], uv[1]);
-    let p = [ders[0][0].x, ders[0][0].y, ders[0][0].z];
-    let su = [ders[1][0].x, ders[1][0].y, ders[1][0].z];
-    let sv = [ders[0][1].x, ders[0][1].y, ders[0][1].z];
+    let mut rows = ders.slice_iter();
+    let (Some(&[p_vec, sv_vec, ..]), Some(&[su_vec, ..])) = (rows.next(), rows.next()) else {
+        return None;
+    };
+    let p = [p_vec.x, p_vec.y, p_vec.z];
+    let su = [su_vec.x, su_vec.y, su_vec.z];
+    let sv = [sv_vec.x, sv_vec.y, sv_vec.z];
     let n0_raw = cross(su, sv);
     let n0_len = norm(n0_raw);
     let tan_scale = norm(su) * norm(sv);
@@ -1445,9 +1470,12 @@ where
 }
 
 fn binomial_row(n: usize) -> Vec<f64> {
-    let mut row = vec![1.0_f64; n + 1];
+    let mut row = Vec::with_capacity(n + 1);
+    let mut prev = 1.0_f64;
+    row.push(prev);
     for k in 1..=n {
-        row[k] = row[k - 1] * ((n + 1 - k) as f64) / (k as f64);
+        prev = prev * ((n + 1 - k) as f64) / (k as f64);
+        row.push(prev);
     }
     row
 }
@@ -1460,10 +1488,15 @@ fn de_casteljau_1d(pts: &mut [f64], t: f64) -> f64 {
     let omt = 1.0 - t;
     for r in 1..n {
         for i in 0..(n - r) {
-            pts[i] = omt * pts[i] + t * pts[i + 1];
+            let (Some(&a), Some(&b)) = (pts.get(i), pts.get(i + 1)) else {
+                continue;
+            };
+            if let Some(slot) = pts.get_mut(i) {
+                *slot = omt * a + t * b;
+            }
         }
     }
-    pts[0]
+    pts.first().copied().unwrap_or(0.0)
 }
 
 fn de_casteljau_split_half(pts: &[f64]) -> (Vec<f64>, Vec<f64>) {
@@ -1471,14 +1504,27 @@ fn de_casteljau_split_half(pts: &[f64]) -> (Vec<f64>, Vec<f64>) {
     let mut work = pts.to_vec();
     let mut left = Vec::with_capacity(n);
     let mut right = vec![0.0_f64; n];
-    left.push(work[0]);
-    right[n - 1] = work[n - 1];
+    if let Some(&first) = work.first() {
+        left.push(first);
+    }
+    if let (Some(slot), Some(&last)) = (right.get_mut(n - 1), work.get(n - 1)) {
+        *slot = last;
+    }
     for r in 1..n {
         for i in 0..(n - r) {
-            work[i] = 0.5 * (work[i] + work[i + 1]);
+            let (Some(&a), Some(&b)) = (work.get(i), work.get(i + 1)) else {
+                continue;
+            };
+            if let Some(slot) = work.get_mut(i) {
+                *slot = 0.5 * (a + b);
+            }
         }
-        left.push(work[0]);
-        right[n - 1 - r] = work[n - 1 - r];
+        if let Some(&first) = work.first() {
+            left.push(first);
+        }
+        if let (Some(slot), Some(&val)) = (right.get_mut(n - 1 - r), work.get(n - 1 - r)) {
+            *slot = val;
+        }
     }
     (left, right)
 }
@@ -1491,31 +1537,7 @@ mod tests {
     use truck_base::cgmath64::{Point3, Vector3, Vector4};
     use truck_geometry::prelude::{BSplineSurface, KnotVec, NurbsSurface, ParametricSurface};
 
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn make_dome_net() -> RationalNet {
+    fn make_dome_net() -> Result<RationalNet, String> {
         // Biquadratic bump z = 2 * 4 u(1-u) * 4 v(1-v) over [-2, 2]^2 (max z = 2 at center).
         let knots = vec![0.0, 0.0, 0.0, 1.0, 1.0, 1.0];
         let mut points = Vec::new();
@@ -1523,9 +1545,10 @@ mod tests {
         let xs = [-2.0, 0.0, 2.0];
         let ys = [-2.0, 0.0, 2.0];
         let zs = [[0.0, 0.0, 0.0], [0.0, 8.0, 0.0], [0.0, 0.0, 0.0]];
-        for j in 0..3 {
-            for i in 0..3 {
-                points.push([xs[i], ys[j], zs[i][j]]);
+        for (j, &y) in ys.iter().enumerate() {
+            for (&x, zs_row) in xs.iter().zip(zs.iter()) {
+                let &z = zs_row.get(j).ok_or("dome z index")?;
+                points.push([x, y, z]);
                 weights.push(1.0);
             }
         }
@@ -1538,10 +1561,10 @@ mod tests {
             weights,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .must("valid dome net")
+        .ok_or_else(|| "valid dome net".to_string())
     }
 
-    fn make_multispan_wave_net() -> RationalNet {
+    fn make_multispan_wave_net() -> Result<RationalNet, String> {
         // 3x3 span biquadratic B-spline surface (5x5 control points).
         let knots = vec![0.0, 0.0, 0.0, 1.0 / 3.0, 2.0 / 3.0, 1.0, 1.0, 1.0];
         let mut points = Vec::new();
@@ -1565,16 +1588,17 @@ mod tests {
             weights,
             vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         )
-        .must("valid wave net")
+        .ok_or_else(|| "valid wave net".to_string())
     }
 
     #[test]
-    fn bernstein_composition_matches_exact_homogenized_implicit_for_all_five_types() {
-        let net = make_multispan_wave_net();
-        let ext = SeparableExtractor::from_net(&net).must("extractor");
-        let (grid, all_pos) = ext.extract_net_span_fp(&net, 1, 1).must("span (1,1)");
+    fn bernstein_composition_matches_exact_homogenized_implicit_for_all_five_types(
+    ) -> Result<(), String> {
+        let net = make_multispan_wave_net()?;
+        let ext = SeparableExtractor::from_net(&net).ok_or("extractor")?;
+        let (grid, all_pos) = ext.extract_net_span_fp(&net, 1, 1).ok_or("span (1,1)")?;
         assert!(all_pos);
-        let ((u0, u1), (v0, v1)) = ext.span_bounds(1, 1).must("bounds");
+        let ((u0, u1), (v0, v1)) = ext.span_bounds(1, 1).ok_or("bounds")?;
 
         let implicits = [
             ImplicitSurface::Plane {
@@ -1604,7 +1628,7 @@ mod tests {
         ];
 
         for imp in &implicits {
-            let span = compose_implicit_bernstein(&grid, imp).must("compose");
+            let span = compose_implicit_bernstein(&grid, imp).ok_or("compose")?;
             assert_eq!(span.g.du, 2 * imp.degree());
             assert_eq!(span.g.dv, 2 * imp.degree());
             for a in 0..=4 {
@@ -1613,15 +1637,17 @@ mod tests {
                     let eta = b as f64 / 4.0;
                     // Evaluate W(xi, eta) and P(u, v) directly.
                     let mut w_bern = Bernstein2D::zeros(2, 2);
-                    for i in 0..=2 {
-                        for j in 0..=2 {
-                            w_bern.coeffs[i * 3 + j] = grid[i][j][3];
+                    for (i, grid_row) in grid.iter().enumerate() {
+                        for (j, cell) in grid_row.iter().enumerate() {
+                            if let Some(slot) = w_bern.coeffs.get_mut(i * 3 + j) {
+                                *slot = cell[3];
+                            }
                         }
                     }
                     let w_val = w_bern.eval(xi, eta);
                     let u = u0 + xi * (u1 - u0);
                     let v = v0 + eta * (v1 - v0);
-                    let p = net.eval_uv([u, v]).must("eval");
+                    let p = net.eval_uv([u, v]).ok_or("eval")?;
                     let expected = w_val.powi(imp.degree() as i32) * imp.eval(p);
                     let got = span.g.eval(xi, eta);
                     let err = (got - expected).abs();
@@ -1632,13 +1658,14 @@ mod tests {
                 }
             }
         }
+        Ok(())
     }
 
     #[test]
-    fn cone_extraneous_nappe_is_excluded_by_valid_sheet_hull() {
-        let net = make_dome_net();
-        let ext = SeparableExtractor::from_net(&net).must("extractor");
-        let (grid, _) = ext.extract_net_span_fp(&net, 0, 0).must("span");
+    fn cone_extraneous_nappe_is_excluded_by_valid_sheet_hull() -> Result<(), String> {
+        let net = make_dome_net()?;
+        let ext = SeparableExtractor::from_net(&net).ok_or("extractor")?;
+        let (grid, _) = ext.extract_net_span_fp(&net, 0, 0).ok_or("span")?;
         // Cone with apex at z = +5 pointing +Z: valid nappe is z >= 5, while
         // the dome lives in z in [0, 2] (it only intersects the negative nappe).
         let cone = ImplicitSurface::Cone {
@@ -1646,23 +1673,24 @@ mod tests {
             axis: [0.0, 0.0, 1.0],
             half_angle: 0.6,
         };
-        let span = compose_implicit_bernstein(&grid, &cone).must("compose");
+        let span = compose_implicit_bernstein(&grid, &cone).ok_or("compose")?;
         assert!(
             span.is_disjoint(0.0),
             "span lying strictly in extraneous cone nappe must be culled"
         );
+        Ok(())
     }
 
     #[test]
-    fn interior_closed_loop_and_critical_zero_discovered_on_dome() {
-        let net = make_dome_net();
+    fn interior_closed_loop_and_critical_zero_discovered_on_dome() -> Result<(), String> {
+        let net = make_dome_net()?;
         // Plane z = 1.0 slices the dome (max z = 2.0 at (0.5, 0.5)) in an interior closed loop!
         let plane = ImplicitSurface::Plane {
             origin: [0.0, 0.0, 1.0],
             normal: [0.0, 0.0, 1.0],
         };
         let (active, culled, seeds) =
-            analyze_net_against_implicit(&net, &plane, 10).must("analyze");
+            analyze_net_against_implicit(&net, &plane, 10).ok_or("analyze")?;
         assert_eq!(active, 1);
         assert_eq!(culled, 0);
         assert!(
@@ -1670,7 +1698,7 @@ mod tests {
             "closed loop should produce top/bottom G_u=0 extrema, got {seeds:?}"
         );
         for s in &seeds {
-            let p = net.eval_uv(s.uv).must("eval");
+            let p = net.eval_uv(s.uv).ok_or("eval")?;
             assert!(
                 (p[2] - 1.0).abs() <= 1.0e-7,
                 "seed z should be 1.0, got {}",
@@ -1684,7 +1712,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (_, _, crit_seeds) =
-            analyze_net_against_implicit(&net, &tangent_plane, 10).must("analyze tangent");
+            analyze_net_against_implicit(&net, &tangent_plane, 10).ok_or("analyze tangent")?;
         assert!(
             crit_seeds.iter().any(|s| s.is_critical
                 && (s.uv[0] - 0.5).abs() < 1e-4
@@ -1699,7 +1727,7 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (_, _, seeds_mid) =
-            analyze_net_against_implicit(&net, &mid_plane, 10).must("analyze mid");
+            analyze_net_against_implicit(&net, &mid_plane, 10).ok_or("analyze mid")?;
         assert!(seeds_mid.is_empty());
 
         // Plane z = 9.0 is strictly above the Bernstein control hull [0, 8] -> culled immediately.
@@ -1708,22 +1736,26 @@ mod tests {
             normal: [0.0, 0.0, 1.0],
         };
         let (active_hi, culled_hi, seeds_hi) =
-            analyze_net_against_implicit(&net, &high_plane, 10).must("analyze high");
+            analyze_net_against_implicit(&net, &high_plane, 10).ok_or("analyze high")?;
         assert_eq!(active_hi, 0);
         assert_eq!(culled_hi, 1);
         assert!(seeds_hi.is_empty());
+        Ok(())
     }
 
     #[test]
-    fn scalar_march_matches_general_4d_march_on_plane_cut_dome() {
+    fn scalar_march_matches_general_4d_march_on_plane_cut_dome() -> Result<(), String> {
         let knots = KnotVec::bezier_knot(2);
         let xs = [-2.0, 0.0, 2.0];
         let ys = [-2.0, 0.0, 2.0];
         let zs = [[0.0, 0.0, 0.0], [0.0, 8.0, 0.0], [0.0, 0.0, 0.0]];
-        let ctrl: Vec<Vec<Vector4>> = (0..3)
-            .map(|i| {
-                (0..3)
-                    .map(|j| Vector4::new(xs[i], ys[j], zs[i][j], 1.0))
+        let ctrl: Vec<Vec<Vector4>> = xs
+            .iter()
+            .zip(zs.iter())
+            .map(|(&x, zs_row)| {
+                ys.iter()
+                    .zip(zs_row.iter())
+                    .map(|(&y, &z)| Vector4::new(x, y, z, 1.0))
                     .collect()
             })
             .collect();
@@ -1752,7 +1784,7 @@ mod tests {
         let p_start = dome.subs(u_start, 0.5);
         assert!((p_start.z - 1.0).abs() < 1e-12);
         let partner_uv = |p: Point3| Some([(p.x + 3.0) / 6.0, (p.y + 3.0) / 6.0]);
-        let start_p_uv = partner_uv(p_start).must("start uv");
+        let start_p_uv = partner_uv(p_start).ok_or("start uv")?;
 
         let cfg = MarchStepConfig::adaptive(6.0, 8.0, [1.0, 1.0], [1.0, 1.0]);
         let inside = |uv: [f64; 2]| (0.0..=1.0).contains(&uv[0]) && (0.0..=1.0).contains(&uv[1]);
@@ -1785,34 +1817,44 @@ mod tests {
             assert!((on_dome.z - 1.0).abs() < 1.0e-9);
             assert!((on_dome - on_plane).magnitude() < 1.0e-9);
         }
+        Ok(())
     }
 
     #[test]
-    fn separable_extraction_caches_univariate_ops_across_2d_grid() {
-        let net = make_multispan_wave_net();
-        let ext = SeparableExtractor::from_net(&net).must("ext");
+    fn separable_extraction_caches_univariate_ops_across_2d_grid() -> Result<(), String> {
+        let net = make_multispan_wave_net()?;
+        let ext = SeparableExtractor::from_net(&net).ok_or("ext")?;
         assert_eq!(ext.span_counts(), (3, 3));
         assert_eq!(ext.computed_fp_op_counts(), (0, 0));
         // Extract all 9 spans: should compute only 3 u-ops and 3 v-ops!
         for iu in 0..3 {
             for iv in 0..3 {
-                let (grid, all_pos) = ext.extract_net_span_fp(&net, iu, iv).must("span");
+                let (grid, all_pos) = ext.extract_net_span_fp(&net, iu, iv).ok_or("span")?;
                 assert!(all_pos);
-                let ((u0, u1), (v0, v1)) = ext.span_bounds(iu, iv).must("bounds");
+                let ((u0, u1), (v0, v1)) = ext.span_bounds(iu, iv).ok_or("bounds")?;
                 let u_mid = 0.5 * (u0 + u1);
                 let v_mid = 0.5 * (v0 + v1);
-                let expected = net.eval_uv([u_mid, v_mid]).must("eval");
+                let expected = net.eval_uv([u_mid, v_mid]).ok_or("eval")?;
                 // Evaluate extracted Bezier grid at (0.5, 0.5).
                 let mut bx = Bernstein2D::zeros(2, 2);
                 let mut by = Bernstein2D::zeros(2, 2);
                 let mut bz = Bernstein2D::zeros(2, 2);
                 let mut bw = Bernstein2D::zeros(2, 2);
-                for i in 0..=2 {
-                    for j in 0..=2 {
-                        bx.coeffs[i * 3 + j] = grid[i][j][0];
-                        by.coeffs[i * 3 + j] = grid[i][j][1];
-                        bz.coeffs[i * 3 + j] = grid[i][j][2];
-                        bw.coeffs[i * 3 + j] = grid[i][j][3];
+                for (i, grid_row) in grid.iter().enumerate() {
+                    for (j, cell) in grid_row.iter().enumerate() {
+                        let idx = i * 3 + j;
+                        if let Some(slot) = bx.coeffs.get_mut(idx) {
+                            *slot = cell[0];
+                        }
+                        if let Some(slot) = by.coeffs.get_mut(idx) {
+                            *slot = cell[1];
+                        }
+                        if let Some(slot) = bz.coeffs.get_mut(idx) {
+                            *slot = cell[2];
+                        }
+                        if let Some(slot) = bw.coeffs.get_mut(idx) {
+                            *slot = cell[3];
+                        }
                     }
                 }
                 let w = bw.eval(0.5, 0.5);
@@ -1821,34 +1863,50 @@ mod tests {
                     by.eval(0.5, 0.5) / w,
                     bz.eval(0.5, 0.5) / w,
                 ];
-                for k in 0..3 {
-                    assert!(
-                        (got[k] - expected[k]).abs() < 1.0e-12,
-                        "span ({iu},{iv}) coord {k} mismatch"
-                    );
+                for (k, (&g, &e)) in got.iter().zip(expected.iter()).enumerate() {
+                    let tol = 1.0e-12; // H-3: unit-test rational eval agreement
+                    assert!((g - e).abs() < tol, "span ({iu},{iv}) coord {k} mismatch");
                 }
             }
         }
         assert_eq!(ext.computed_fp_op_counts(), (3, 3));
+        Ok(())
     }
 
     #[test]
-    fn rational_net_eval_jet2_matches_finite_differences() {
-        let net = make_multispan_wave_net();
+    fn rational_net_eval_jet2_matches_finite_differences() -> Result<(), String> {
+        let net = make_multispan_wave_net()?;
         let uv = [0.43, 0.61];
-        let jet = net.eval_jet2_uv(uv).must("jet2");
+        let jet = net.eval_jet2_uv(uv).ok_or("jet2")?;
         let h = 1.0e-5;
-        let (_, du_p, dv_p) = net.eval_jet_uv([uv[0] + h, uv[1]]).must("du+");
-        let (_, du_m, dv_m) = net.eval_jet_uv([uv[0] - h, uv[1]]).must("du-");
-        let (_, _, dv_vp) = net.eval_jet_uv([uv[0], uv[1] + h]).must("dv+");
-        let (_, _, dv_vm) = net.eval_jet_uv([uv[0], uv[1] - h]).must("dv-");
+        let (_, du_p, dv_p) = net.eval_jet_uv([uv[0] + h, uv[1]]).ok_or("du+")?;
+        let (_, du_m, dv_m) = net.eval_jet_uv([uv[0] - h, uv[1]]).ok_or("du-")?;
+        let (_, _, dv_vp) = net.eval_jet_uv([uv[0], uv[1] + h]).ok_or("dv+")?;
+        let (_, _, dv_vm) = net.eval_jet_uv([uv[0], uv[1] - h]).ok_or("dv-")?;
         for k in 0..3 {
-            let fd_uu = (du_p[k] - du_m[k]) / (2.0 * h);
-            let fd_uv = (dv_p[k] - dv_m[k]) / (2.0 * h);
-            let fd_vv = (dv_vp[k] - dv_vm[k]) / (2.0 * h);
-            assert!((jet.duu[k] - fd_uu).abs() < 1.0e-6, "duu[{k}] mismatch");
-            assert!((jet.duv[k] - fd_uv).abs() < 1.0e-6, "duv[{k}] mismatch");
-            assert!((jet.dvv[k] - fd_vv).abs() < 1.0e-6, "dvv[{k}] mismatch");
+            let (Some(&dup), Some(&dum), Some(&dvp), Some(&dvm), Some(&dvvp), Some(&dvvm)) = (
+                du_p.get(k),
+                du_m.get(k),
+                dv_p.get(k),
+                dv_m.get(k),
+                dv_vp.get(k),
+                dv_vm.get(k),
+            ) else {
+                return Err("missing derivative component".to_string());
+            };
+            let fd_uu = (dup - dum) / (2.0 * h);
+            let fd_uv = (dvp - dvm) / (2.0 * h);
+            let fd_vv = (dvvp - dvvm) / (2.0 * h);
+            let (Some(&juu), Some(&juv), Some(&jvv)) =
+                (jet.duu.get(k), jet.duv.get(k), jet.dvv.get(k))
+            else {
+                return Err("missing jet2 component".to_string());
+            };
+            let fd_tol = 1.0e-6; // H-3: finite-difference jet2 test bound
+            assert!((juu - fd_uu).abs() < fd_tol, "duu[{k}] mismatch");
+            assert!((juv - fd_uv).abs() < fd_tol, "duv[{k}] mismatch");
+            assert!((jvv - fd_vv).abs() < fd_tol, "dvv[{k}] mismatch");
         }
+        Ok(())
     }
 }
