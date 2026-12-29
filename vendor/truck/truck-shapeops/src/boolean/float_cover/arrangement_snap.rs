@@ -66,9 +66,11 @@ impl DcelVertexIndex {
         }
         let mut order: Vec<usize> = (0..vertices.len()).collect();
         order.sort_by(|&left, &right| {
-            vertices[left][0]
-                .total_cmp(&vertices[right][0])
-                .then_with(|| vertices[left][1].total_cmp(&vertices[right][1]))
+            let l_pt = vertices.get(left).copied().unwrap_or([0.0, 0.0]);
+            let r_pt = vertices.get(right).copied().unwrap_or([0.0, 0.0]);
+            l_pt[0]
+                .total_cmp(&r_pt[0])
+                .then_with(|| l_pt[1].total_cmp(&r_pt[1]))
                 .then(left.cmp(&right))
         });
         Self { order, cells: None }
@@ -94,7 +96,9 @@ impl DcelVertexIndex {
                         continue;
                     };
                     for &index in bucket {
-                        let candidate = vertices[index];
+                        let Some(&candidate) = vertices.get(index) else {
+                            continue;
+                        };
                         let dx = candidate[0] - uv[0];
                         let dy = candidate[1] - uv[1];
                         if dx.abs() > window || dy.abs() > window {
@@ -119,13 +123,21 @@ impl DcelVertexIndex {
         }
         let start = self
             .order
-            .partition_point(|&index| vertices[index][0] < uv[0] - window);
+            .partition_point(|&index| vertices.get(index).is_some_and(|v| v[0] < uv[0] - window));
         let end = start
-            + self.order[start..].partition_point(|&index| vertices[index][0] <= uv[0] + window);
+            + self
+                .order
+                .get(start..)
+                .unwrap_or(&[])
+                .partition_point(|&index| {
+                    vertices.get(index).is_some_and(|v| v[0] <= uv[0] + window)
+                });
         let mut checked = 0usize;
         let mut best: Option<(usize, f64)> = None;
-        for &index in &self.order[start..end] {
-            let candidate = vertices[index];
+        for &index in self.order.get(start..end).unwrap_or(&[]) {
+            let Some(&candidate) = vertices.get(index) else {
+                continue;
+            };
             let dy = candidate[1] - uv[1];
             if dy.abs() > window {
                 continue;
@@ -244,15 +256,18 @@ fn canonical_vertices_vec(
                 continue;
             };
             if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, *uv, &mut margins) {
-                if out[vertex].is_none() {
-                    out[vertex] = Some((identity, coordinate));
+                let Some(slot) = out.get_mut(vertex) else {
+                    continue;
+                };
+                if slot.is_none() {
+                    *slot = Some((identity, coordinate));
                     named_count += 1;
                 }
-                let second = out[vertex].is_some_and(|existing| existing.0 != identity);
+                let second = slot.is_some_and(|existing| existing.0 != identity);
                 witness::event_if("cover", "vertex_second_identity", second);
                 // @witness(cover.vertex_second_identity)
                 if second && diag::on("LOOK_IDENTITY_COLLISION") {
-                    let existing = out[vertex].unwrap_or((0, [0.0; 3]));
+                    let existing = slot.unwrap_or((0, [0.0; 3]));
                     let place = certificate
                         .dcel
                         .vertices
@@ -260,8 +275,11 @@ fn canonical_vertices_vec(
                         .copied()
                         .unwrap_or([f64::NAN; 2]);
                     let duv = (place[0] - uv[0]).hypot(place[1] - uv[1]);
-                    let dmodel = (0..3)
-                        .map(|axis| (existing.1[axis] - coordinate[axis]).powi(2))
+                    let dmodel = existing
+                        .1
+                        .iter()
+                        .zip(coordinate.iter())
+                        .map(|(&a, &b)| (a - b).powi(2))
                         .sum::<f64>()
                         .sqrt();
                     eprintln!(
@@ -283,15 +301,18 @@ fn canonical_vertices_vec(
     }
     for &(uv, identity, coordinate) in split_records {
         if let Some(vertex) = dcel_index.find(&certificate.dcel.vertices, uv, &mut margins) {
-            if out[vertex].is_none() {
-                out[vertex] = Some((identity, coordinate));
+            let Some(slot) = out.get_mut(vertex) else {
+                continue;
+            };
+            if slot.is_none() {
+                *slot = Some((identity, coordinate));
                 named_count += 1;
             }
-            let second = out[vertex].is_some_and(|existing| existing.0 != identity);
+            let second = slot.is_some_and(|existing| existing.0 != identity);
             witness::event_if("cover", "vertex_second_identity", second);
             // @witness(cover.vertex_second_identity)
             if second && diag::on("LOOK_IDENTITY_COLLISION") {
-                let existing = out[vertex].unwrap_or((0, [0.0; 3]));
+                let existing = slot.unwrap_or((0, [0.0; 3]));
                 let place = certificate
                     .dcel
                     .vertices
@@ -299,8 +320,11 @@ fn canonical_vertices_vec(
                     .copied()
                     .unwrap_or([f64::NAN; 2]);
                 let duv = (place[0] - uv[0]).hypot(place[1] - uv[1]);
-                let dmodel = (0..3)
-                    .map(|axis| (existing.1[axis] - coordinate[axis]).powi(2))
+                let dmodel = existing
+                    .1
+                    .iter()
+                    .zip(coordinate.iter())
+                    .map(|(&a, &b)| (a - b).powi(2))
                     .sum::<f64>()
                     .sqrt();
                 eprintln!(
@@ -333,10 +357,12 @@ fn canonical_vertices_vec(
                     // one coordinate (gridcaps flush unions).
                     let (identity, position) = authored_lookup(&bits3(*coordinate))
                         .unwrap_or((vertex as u64, *coordinate));
-                    if out[dcel].is_none() {
-                        named_count += 1;
+                    if let Some(slot) = out.get_mut(dcel) {
+                        if slot.is_none() {
+                            named_count += 1;
+                        }
+                        *slot = Some((identity, position));
                     }
-                    out[dcel] = Some((identity, position));
                 } else {
                     witness::event("cover", "authored_vertex_missed"); // @witness(cover.authored_vertex_missed)
                 }
@@ -902,12 +928,23 @@ fn remap_float_cell_resolved(
                 witness::event("cover", "cell_edge_without_id"); // @witness(cover.cell_edge_without_id)
                 continue;
             };
+            let Some(&vertex_pt) = vertices.get(from) else {
+                continue;
+            };
+            let cell_uv = if keep_uvs {
+                let Some(&uv) = cell_uvs.get(from) else {
+                    continue;
+                };
+                Some(uv)
+            } else {
+                None
+            };
             let position = *position_of.entry(id).or_insert_with(|| {
                 let index = rebuilt_ids.len();
                 rebuilt_ids.push(id);
-                rebuilt_vertices.push(vertices[from]);
-                if keep_uvs {
-                    rebuilt_uvs.push(cell_uvs[from]);
+                rebuilt_vertices.push(vertex_pt);
+                if let Some(uv) = cell_uv {
+                    rebuilt_uvs.push(uv);
                 }
                 index
             });
@@ -1230,7 +1267,10 @@ fn float_cover_inner(
     crossed.sort_unstable();
     report.faces = crossed.len();
     for &(leaf, face) in &replaced_faces {
-        match face_surface(&leaves[leaf], FaceRef::new(leaf, face)) {
+        let Some(leaf_solid) = leaves.get(leaf) else {
+            continue;
+        };
+        match face_surface(leaf_solid, FaceRef::new(leaf, face)) {
             Ok(converted) => {
                 report.converted_faces += 1;
                 surfaces.insert((leaf, face), converted.surface);
@@ -1660,9 +1700,13 @@ fn float_cover_inner(
             let mut local_run = item.base_run;
             for polyline in &item.polylines {
                 if polyline.is_border_split() {
-                    let uv = polyline.points[0];
-                    let id = polyline.ids[0];
-                    let model = polyline.canonical[0];
+                    let (Some(&uv), Some(&id), Some(&model)) = (
+                        polyline.points.first(),
+                        polyline.ids.first(),
+                        polyline.canonical.first(),
+                    ) else {
+                        continue;
+                    };
                     let (dist_to_ring, foot) = ring_index.nearest(uv);
                     let placed = if dist_to_ring <= POINT_TOL {
                         Some(uv)
@@ -1691,10 +1735,15 @@ fn float_cover_inner(
                     vec![nary::LeafSet::new(); face_arc.points.len().saturating_sub(1)];
                 if !face_arc.also.is_empty() && ids.len() == face_arc.points.len() {
                     for (seg_idx, w) in ids.windows(2).enumerate() {
-                        let pair = (w[0].min(w[1]), w[0].max(w[1]));
+                        let &[w0, w1] = w else {
+                            continue;
+                        };
+                        let pair = (w0.min(w1), w0.max(w1));
                         for &(also_pair, leaf_also) in &face_arc.also {
                             if also_pair == pair {
-                                seg_also[seg_idx].insert(leaf_also);
+                                if let Some(slot) = seg_also.get_mut(seg_idx) {
+                                    slot.insert(leaf_also);
+                                }
                             }
                         }
                     }
@@ -2072,13 +2121,15 @@ fn float_cover_inner(
         assemble_ns += res.assemble_ns;
         post_ns += res.post_ns;
         lift_ns += res.lift_ns;
-        for i in 0..5 {
-            part_ns[i] += res.part_ns[i];
+        for (dst, &src) in part_ns.iter_mut().zip(res.part_ns.iter()) {
+            *dst += src;
         }
         if let Some((cat, spent, arc_count)) = res.category {
-            face_categories[cat].0 += 1;
-            face_categories[cat].1 += spent;
-            face_categories[cat].2 += arc_count;
+            if let Some(slot) = face_categories.get_mut(cat) {
+                slot.0 += 1;
+                slot.1 += spent;
+                slot.2 += arc_count;
+            }
         }
         if res.slowest.0 > slowest.0 {
             slowest = res.slowest;
@@ -2099,8 +2150,9 @@ fn float_cover_inner(
     }
     if diag::on("LOOK_TABLE_TIMING") {
         let take = |index: usize| {
-            crate::face_arrangement::DCEL_SPLIT_NS[index]
-                .swap(0, std::sync::atomic::Ordering::Relaxed)
+            crate::face_arrangement::DCEL_SPLIT_NS
+                .get(index)
+                .map_or(0, |slot| slot.swap(0, std::sync::atomic::Ordering::Relaxed))
         };
         let ms = |index: usize| take(index) as f64 * 1e-6;
         eprintln!(
@@ -2153,9 +2205,11 @@ fn float_cover_inner(
         report.leaf_max_area = *areas.last().unwrap_or(first);
         let middle = areas.len() / 2;
         report.leaf_median_area = if areas.len() % 2 == 0 && middle > 0 {
-            0.5 * (areas[middle - 1] + areas[middle])
+            let lo = areas.get(middle - 1).copied().unwrap_or(0.0);
+            let hi = areas.get(middle).copied().unwrap_or(0.0);
+            0.5 * (lo + hi)
         } else {
-            areas[middle]
+            areas.get(middle).copied().unwrap_or(0.0)
         };
         report.leaves_below_tau_in_squared =
             areas.iter().filter(|area| **area < tau_in * tau_in).count();

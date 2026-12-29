@@ -650,29 +650,46 @@ fn arc_param(phi: f64, theta: f64) -> f64 {
 
 /// Cox-de Boor basis of all `count` functions of degree `p` at `t`.
 fn basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
+    let Some(&last) = knots.last() else {
+        return Vec::new();
+    };
     let mut n = vec![0.0; knots.len() - 1];
-    let last = knots[knots.len() - 1];
     for (i, slot) in n.iter_mut().enumerate() {
+        let (Some(&k0), Some(&k1)) = (knots.get(i), knots.get(i + 1)) else {
+            continue;
+        };
         let inside = if t >= last {
-            knots[i] < last && knots[i + 1] >= last
+            k0 < last && k1 >= last
         } else {
-            knots[i] <= t && t < knots[i + 1]
+            k0 <= t && t < k1
         };
         *slot = if inside { 1.0 } else { 0.0 };
     }
     for k in 1..=p {
-        for i in 0..knots.len() - 1 - k {
-            let left = if knots[i + k] > knots[i] {
-                (t - knots[i]) / (knots[i + k] - knots[i]) * n[i]
+        for i in 0..knots.len().saturating_sub(1 + k) {
+            let (Some(&ki), Some(&ki1), Some(&kik), Some(&kik1), Some(&ni), Some(&ni1)) = (
+                knots.get(i),
+                knots.get(i + 1),
+                knots.get(i + k),
+                knots.get(i + k + 1),
+                n.get(i),
+                n.get(i + 1),
+            ) else {
+                continue;
+            };
+            let left = if kik > ki {
+                (t - ki) / (kik - ki) * ni
             } else {
                 0.0
             };
-            let right = if knots[i + k + 1] > knots[i + 1] {
-                (knots[i + k + 1] - t) / (knots[i + k + 1] - knots[i + 1]) * n[i + 1]
+            let right = if kik1 > ki1 {
+                (kik1 - t) / (kik1 - ki1) * ni1
             } else {
                 0.0
             };
-            n[i] = left + right;
+            if let Some(slot) = n.get_mut(i) {
+                *slot = left + right;
+            }
         }
     }
     n.truncate(count);
@@ -684,34 +701,56 @@ fn basis(knots: &[f64], p: usize, count: usize, t: f64) -> Vec<f64> {
 fn solve_dense(mut a: Vec<Vec<f64>>, mut b: Vec<Vec<f64>>) -> Option<Vec<Vec<f64>>> {
     let n = a.len();
     for col in 0..n {
-        let piv = (col..n).max_by(|&i, &j| a[i][col].abs().total_cmp(&a[j][col].abs()))?;
-        if a[piv][col].abs() < 1.0e-12 {
+        let piv = (col..n).max_by(|&i, &j| {
+            let ai = a.get(i).and_then(|r| r.get(col)).copied().unwrap_or(0.0);
+            let aj = a.get(j).and_then(|r| r.get(col)).copied().unwrap_or(0.0);
+            ai.abs().total_cmp(&aj.abs())
+        })?;
+        const PIVOT_FLOOR: f64 = 1.0e-12; // H-3: dimensionless linear pivot guard
+        if a.get(piv)?.get(col)?.abs() < PIVOT_FLOOR {
             return None;
         }
         a.swap(col, piv);
         b.swap(col, piv);
-        for row in col + 1..n {
-            let f = a[row][col] / a[col][col];
+        let (a_head, a_tail) = a.split_at_mut(col + 1);
+        let a_col_row = a_head.get(col).map(Vec::as_slice).unwrap_or(&[]);
+        let a_pivot = *a_col_row.get(col)?;
+        let (b_head, b_tail) = b.split_at_mut(col + 1);
+        let b_col_row = b_head.get(col).map(Vec::as_slice).unwrap_or(&[]);
+        for (a_row, b_row) in a_tail.iter_mut().zip(b_tail.iter_mut()) {
+            let f = a_row.get(col).copied().unwrap_or(0.0) / a_pivot;
             if f == 0.0 {
                 continue;
             }
-            for k in col..n {
-                a[row][k] -= f * a[col][k];
+            for (ak, &ack) in a_row
+                .get_mut(col..)
+                .into_iter()
+                .flatten()
+                .zip(a_col_row.get(col..).into_iter().flatten())
+            {
+                *ak -= f * ack;
             }
-            for k in 0..b[row].len() {
-                b[row][k] -= f * b[col][k];
+            for (bk, &bck) in b_row.iter_mut().zip(b_col_row.iter()) {
+                *bk -= f * bck;
             }
         }
     }
     let m = b.first().map_or(0, Vec::len);
     let mut x = vec![vec![0.0; m]; n];
     for row in (0..n).rev() {
+        let a_row = a.get(row).map(Vec::as_slice).unwrap_or(&[]);
+        let a_diag = *a_row.get(row)?;
+        let b_row = b.get(row).map(Vec::as_slice).unwrap_or(&[]);
         for k in 0..m {
-            let mut s = b[row][k];
+            let mut s = b_row.get(k).copied().unwrap_or(0.0);
             for j in row + 1..n {
-                s -= a[row][j] * x[j][k];
+                let a_rj = a_row.get(j).copied().unwrap_or(0.0);
+                let x_jk = x.get(j).and_then(|r| r.get(k)).copied().unwrap_or(0.0);
+                s -= a_rj * x_jk;
             }
-            x[row][k] = s / a[row][row];
+            if let Some(slot) = x.get_mut(row).and_then(|r| r.get_mut(k)) {
+                *slot = s / a_diag;
+            }
         }
     }
     Some(x)
@@ -721,25 +760,32 @@ fn solve_dense(mut a: Vec<Vec<f64>>, mut b: Vec<Vec<f64>>) -> Option<Vec<Vec<f64
 /// loop) and the station parameters.
 fn canal_net(arcs: &[[[f64; 4]; 3]], centers: &[[f64; 3]]) -> Option<(RationalNet, Vec<f64>)> {
     let m = arcs.len();
-    if m < 2 {
+    if m < 2 || centers.len() < m {
         return None;
     }
     let p = (m - 1).min(3);
     let mut params = vec![0.0; m];
-    for k in 1..m {
-        params[k] = params[k - 1] + norm(sub(centers[k], centers[k - 1]));
+    let mut prev_p = 0.0;
+    for (slot, pair) in params.iter_mut().skip(1).zip(centers.windows(2)) {
+        if let &[c0, c1] = pair {
+            prev_p += norm(sub(c1, c0));
+            *slot = prev_p;
+        }
     }
-    let total = params[m - 1];
+    let total = *params.last()?;
     if total <= 0.0 {
         return None;
     }
     for v in &mut params {
         *v /= total;
     }
-    params[m - 1] = 1.0;
+    if let Some(last) = params.last_mut() {
+        *last = 1.0;
+    }
     let mut knots = vec![0.0; p + 1];
     for j in 1..m - p {
-        knots.push(params[j..j + p].iter().sum::<f64>() / p as f64);
+        let sum = params.get(j..j + p).map_or(0.0, |s| s.iter().sum::<f64>());
+        knots.push(sum / p as f64);
     }
     knots.extend(std::iter::repeat_n(1.0, p + 1));
     let a: Vec<Vec<f64>> = params.iter().map(|&t| basis(&knots, p, m, t)).collect();
@@ -751,12 +797,17 @@ fn canal_net(arcs: &[[[f64; 4]; 3]], centers: &[[f64; 3]]) -> Option<(RationalNe
     let mut points = Vec::with_capacity(3 * m);
     let mut weights = Vec::with_capacity(3 * m);
     for row in &ctrl {
-        for i in 0..3 {
-            let w = row[4 * i + 3];
+        if row.len() != 12 {
+            return None;
+        }
+        for chunk in row.chunks_exact(4) {
+            let &[x, y, z, w] = chunk else {
+                continue;
+            };
             if !(w > 1.0e-9) {
                 return None;
             }
-            points.push([row[4 * i] / w, row[4 * i + 1] / w, row[4 * i + 2] / w]);
+            points.push([x / w, y / w, z / w]);
             weights.push(w);
         }
     }
@@ -947,10 +998,14 @@ fn splice_shared_edges(
     let mut out_v = Vec::with_capacity(m);
     let mut out_uv = loop_uv.map(|_| Vec::with_capacity(m));
     for i in 0..m {
-        let (x, y) = (loop_v[i], loop_v[(i + 1) % m]);
+        let (Some(&x), Some(&y)) = (loop_v.get(i), loop_v.get((i + 1) % m)) else {
+            continue;
+        };
         out_v.push(x);
         if let (Some(uv), Some(out)) = (loop_uv, out_uv.as_mut()) {
-            out.push(uv[i]);
+            if let Some(&u) = uv.get(i) {
+                out.push(u);
+            }
         }
         let run: Vec<(usize, EdgeSample)> = match (inserts.get(&(x, y)), inserts.get(&(y, x))) {
             (Some(s), _) => s.clone(),
@@ -983,10 +1038,15 @@ fn support_chart(
         }
         (0..m).find_map(|i| {
             let j = (i + 1) % m;
-            if spec.outer[i] == x && spec.outer[j] == y {
-                Some((uv[i], uv[j], net))
-            } else if spec.outer[i] == y && spec.outer[j] == x {
-                Some((uv[j], uv[i], net))
+            let (Some(&ox), Some(&oy), Some(&ux), Some(&uy)) =
+                (spec.outer.get(i), spec.outer.get(j), uv.get(i), uv.get(j))
+            else {
+                return None;
+            };
+            if ox == x && oy == y {
+                Some((ux, uy, net))
+            } else if ox == y && oy == x {
+                Some((uy, ux, net))
             } else {
                 None
             }
@@ -1023,7 +1083,9 @@ fn with_net(carrier: &FaceCarrier, new: RationalNet) -> FaceCarrier {
 fn inside_loop_uv(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
     let n = poly.len();
     let on_side = (0..n).any(|i| {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (Some(&a), Some(&b)) = (poly.get(i), poly.get((i + 1) % n)) else {
+            return false;
+        };
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let len2 = dx * dx + dy * dy;
         let t = if len2 > 0.0 {
@@ -1039,7 +1101,9 @@ fn inside_loop_uv(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
     }
     let mut inside = false;
     for i in 0..n {
-        let (a, b) = (poly[i], poly[(i + 1) % n]);
+        let (Some(&a), Some(&b)) = (poly.get(i), poly.get((i + 1) % n)) else {
+            continue;
+        };
         if (a[1] > p[1]) != (b[1] > p[1]) {
             let x = a[0] + (p[1] - a[1]) * (b[0] - a[0]) / (b[1] - a[1]);
             if p[0] < x {
@@ -1053,10 +1117,8 @@ fn inside_loop_uv(poly: &[[f64; 2]], p: [f64; 2]) -> bool {
 fn signed_area(poly: &[[f64; 2]]) -> f64 {
     let n = poly.len();
     (0..n)
-        .map(|i| {
-            let (a, b) = (poly[i], poly[(i + 1) % n]);
-            a[0] * b[1] - b[0] * a[1]
-        })
+        .filter_map(|i| poly.get(i).zip(poly.get((i + 1) % n)))
+        .map(|(&a, &b)| a[0] * b[1] - b[0] * a[1])
         .sum::<f64>()
         * 0.5
 }
@@ -1073,11 +1135,17 @@ fn segments_cross(a: [f64; 2], b: [f64; 2], c: [f64; 2], d: [f64; 2]) -> bool {
 fn self_intersects(poly: &[[f64; 2]]) -> bool {
     let n = poly.len();
     for i in 0..n {
+        let (Some(&a), Some(&b)) = (poly.get(i), poly.get((i + 1) % n)) else {
+            continue;
+        };
         for j in i + 2..n {
             if i == 0 && j == n - 1 {
                 continue;
             }
-            if segments_cross(poly[i], poly[(i + 1) % n], poly[j], poly[(j + 1) % n]) {
+            let (Some(&c), Some(&d)) = (poly.get(j), poly.get((j + 1) % n)) else {
+                continue;
+            };
+            if segments_cross(a, b, c, d) {
                 return true;
             }
         }
@@ -2332,29 +2400,38 @@ pub(crate) fn certify_station(
     let (_, gb) = fb.value_grad(guess)?;
     let y = inverse3([ga, gb, t])?;
     let dx = iv_sub3(x, c);
+    let j_cols = [
+        [j_x[0][0], j_x[1][0], j_x[2][0]],
+        [j_x[0][1], j_x[1][1], j_x[2][1]],
+        [j_x[0][2], j_x[1][2], j_x[2][2]],
+    ];
     let mut k = [Iv::point(0.0); 3];
-    for i in 0..3 {
+    for (i, ((k_slot, y_row), &c_i)) in k.iter_mut().zip(y.iter()).zip(c.iter()).enumerate() {
         // (Y F(c~))_i
         let mut yf = Iv::point(0.0);
-        for j in 0..3 {
-            yf = yf.add(Iv::point(y[i][j]).mul(f_c[j]));
+        for (&y_ij, &fc_j) in y_row.iter().zip(f_c.iter()) {
+            yf = yf.add(Iv::point(y_ij).mul(fc_j));
         }
         // ((I - Y J(X)) (X - c~))_i
         let mut acc = Iv::point(0.0);
-        for col in 0..3 {
+        for (col, (j_col, &dx_col)) in j_cols.iter().zip(dx.iter()).enumerate() {
             let mut yj = Iv::point(0.0);
-            for j in 0..3 {
-                yj = yj.add(Iv::point(y[i][j]).mul(j_x[j][col]));
+            for (&y_ij, &j_jc) in y_row.iter().zip(j_col.iter()) {
+                yj = yj.add(Iv::point(y_ij).mul(j_jc));
             }
             let m = Iv::point(if i == col { 1.0 } else { 0.0 }).sub(yj);
-            acc = acc.add(m.mul(dx[col]));
+            acc = acc.add(m.mul(dx_col));
         }
-        k[i] = c[i].sub(yf).add(acc);
+        *k_slot = c_i.sub(yf).add(acc);
     }
     if !k.iter().all(|e| e.finite()) {
         return None;
     }
-    if !(0..3).all(|i| k[i].lo > x[i].lo && k[i].hi < x[i].hi) {
+    if !k
+        .iter()
+        .zip(x.iter())
+        .all(|(ki, xi)| ki.lo > xi.lo && ki.hi < xi.hi)
+    {
         return None;
     }
     // Springs s = c - d grad f(c) over the certified box.
