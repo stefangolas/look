@@ -95,9 +95,17 @@ pub(super) fn promote_group_vertices(
 ) {
     for faces in plane_overlay::multi_leaf_group_faces(leaves) {
         for (leaf, face) in faces {
-            for &vertex in leaves[leaf].boundary().faces()[face as usize].loop_() {
+            let Some(face_data) = leaves
+                .get(leaf)
+                .and_then(|l| l.boundary().faces().get(face as usize))
+            else {
+                continue;
+            };
+            for &vertex in face_data.loop_() {
                 let key = (leaf, vertex);
-                let id = ids[&key];
+                let Some(&id) = ids.get(&key) else {
+                    continue;
+                };
                 if !super::nassemble::is_shared_identity(id) {
                     ids.insert(key, 0x7600_0000_0000_0000 | id);
                 }
@@ -150,21 +158,36 @@ impl Plan {
             // (promote_group_vertices), so the plan and the whole-face cells
             // name one identity.
             for &(leaf, face) in &faces {
-                for &vertex in leaves[leaf].boundary().faces()[face as usize].loop_() {
+                let Some(face_data) = leaves
+                    .get(leaf)
+                    .and_then(|l| l.boundary().faces().get(face as usize))
+                else {
+                    continue;
+                };
+                for &vertex in face_data.loop_() {
                     let key = (leaf, vertex);
-                    let id = table.vertex_ids[&key];
+                    let (Some(&id), Some(&pt), Some(grade)) = (
+                        table.vertex_ids.get(&key),
+                        table.vertex_points.get(&key),
+                        table.vertex_grades.get(&key),
+                    ) else {
+                        continue;
+                    };
                     if point_ids.insert(id) {
-                        let pt = table.vertex_points[&key];
                         points.push(Node {
                             id,
                             point: pt,
-                            grade: table.vertex_grades[&key].clone(),
+                            grade: grade.clone(),
                         });
                     }
                 }
             }
             let lift = |p: [f64; 2]| -> Point {
-                std::array::from_fn(|i| group.origin[i] + p[0] * group.e1[i] + p[1] * group.e2[i])
+                [
+                    group.origin[0] + p[0] * group.e1[0] + p[1] * group.e2[0],
+                    group.origin[1] + p[0] * group.e1[1] + p[1] * group.e2[1],
+                    group.origin[2] + p[0] * group.e1[2] + p[1] * group.e2[2],
+                ]
             };
             // Spatial hash over `points` with cell >= max `on(&[p, q])` in the
             // group so any point within `on(&[node.point, p])` lies in the
@@ -194,7 +217,10 @@ impl Plan {
                                     point_grid.get(&[c[0] + dx, c[1] + dy, c[2] + dz])
                                 {
                                     for &idx in bucket {
-                                        let q = points[idx].point;
+                                        let Some(node) = points.get(idx) else {
+                                            continue;
+                                        };
+                                        let q = node.point;
                                         if gap(q, p) <= on(&[q, p]) {
                                             return true;
                                         }
@@ -229,16 +255,24 @@ impl Plan {
             // restrictions of the imprint end at the same point and identity.
             let mut edges = BTreeMap::<Edge, ([f64; 2], [f64; 2])>::new();
             for &(leaf, face) in &faces {
-                let boundary = leaves[leaf].boundary();
-                let ring = boundary.faces()[face as usize].loop_();
+                let Some(leaf_solid) = leaves.get(leaf) else {
+                    continue;
+                };
+                let boundary = leaf_solid.boundary();
+                let Some(face_data) = boundary.faces().get(face as usize) else {
+                    continue;
+                };
+                let ring = face_data.loop_();
                 for (&a, &b) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                     let (a, b) = (a.min(b), a.max(b));
-                    edges.entry((leaf, a, b)).or_insert_with(|| {
-                        (
-                            group.project(boundary.vertices()[a]),
-                            group.project(boundary.vertices()[b]),
-                        )
-                    });
+                    let (Some(&va), Some(&vb)) =
+                        (boundary.vertices().get(a), boundary.vertices().get(b))
+                    else {
+                        continue;
+                    };
+                    edges
+                        .entry((leaf, a, b))
+                        .or_insert_with(|| (group.project(va), group.project(vb)));
                 }
             }
             // A curved support's chord is not the edge (audit 2026-11-22 item
@@ -292,21 +326,27 @@ impl Plan {
                     let hi = edge_sweep.partition_point(|e| e.0 <= sx1);
                     edge_hits.clear();
                     for j in (0..hi).rev() {
-                        let (_, ex1, pmax, idx) = edge_sweep[j];
+                        let Some(&(_, ex1, pmax, idx)) = edge_sweep.get(j) else {
+                            break;
+                        };
                         if pmax < sx0 {
                             break;
                         }
                         if ex1 < sx0 {
                             continue;
                         }
-                        let (edge, _, _, bb) = straight_edges[idx];
+                        let Some(&(edge, _, _, bb)) = straight_edges.get(idx) else {
+                            continue;
+                        };
                         if edge.0 != region.leaf && sy0 <= bb[3] && bb[1] <= sy1 {
                             edge_hits.push(idx);
                         }
                     }
                     edge_hits.sort_unstable();
                     for &idx in &edge_hits {
-                        let (edge, a, b, _) = straight_edges[idx];
+                        let Some(&(edge, a, b, _)) = straight_edges.get(idx) else {
+                            continue;
+                        };
                         let s = [b[0] - a[0], b[1] - a[1]];
                         let w = [a[0] - side.a[0], a[1] - side.a[1]];
                         let d = cross(r, s);
@@ -352,7 +392,9 @@ impl Plan {
             let mut first_model_by_id: std::collections::HashMap<u64, Point> =
                 std::collections::HashMap::new();
             for (seed, &p) in &table.models {
-                let id = table.ids[seed];
+                let Some(&id) = table.ids.get(seed) else {
+                    continue;
+                };
                 first_model_by_id.entry(id).or_insert(p);
                 models_by_x.push((p[0], id, p));
             }
@@ -367,7 +409,7 @@ impl Plan {
                 .as_f64();
                 let lo_i = models_by_x.partition_point(|m| m.0 < node.point[0] - tol_x);
                 let mut seeds: BTreeSet<u64> = BTreeSet::new();
-                for &(mx, sid, mp) in &models_by_x[lo_i..] {
+                for &(mx, sid, mp) in models_by_x.get(lo_i..).unwrap_or(&[]) {
                     if mx > node.point[0] + tol_x {
                         break;
                     }
@@ -395,7 +437,7 @@ impl Plan {
                 let seed_join = super::incidence::exact_at(&[node.point]).max(on(&[node.point]));
                 let lo_j = models_by_x.partition_point(|m| m.0 < node.point[0] - seed_join);
                 let mut near: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
-                for &(mx, sid, mp) in &models_by_x[lo_j..] {
+                for &(mx, sid, mp) in models_by_x.get(lo_j..).unwrap_or(&[]) {
                     if mx > node.point[0] + seed_join {
                         break;
                     }
@@ -475,7 +517,7 @@ impl Plan {
             let seed_nodes: BTreeMap<u64, Point> = table
                 .models
                 .iter()
-                .map(|(seed, point)| (table.ids[seed], *point))
+                .filter_map(|(seed, point)| table.ids.get(seed).map(|&id| (id, *point)))
                 .collect();
             let seed_ids_set: std::collections::HashSet<u64> = seed_nodes.keys().copied().collect();
             let all_candidates: Vec<(u64, Point)> = points
@@ -504,7 +546,7 @@ impl Plan {
                 };
                 let ab = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
                 let length = ab[0] * ab[0] + ab[1] * ab[1] + ab[2] * ab[2];
-                if !(length > 0.0) {
+                if length.is_nan() || length <= 0.0 {
                     continue;
                 }
                 let mut list: Vec<(f64, u64, Point)> = Vec::new();
@@ -570,10 +612,8 @@ impl Plan {
                     let mut hi3 = [f64::NEG_INFINITY; 3];
                     for &(p0, p1) in &pieces {
                         for q in [lift(p0), lift(p1)] {
-                            for k in 0..3 {
-                                lo3[k] = lo3[k].min(q[k]);
-                                hi3[k] = hi3[k].max(q[k]);
-                            }
+                            lo3 = [lo3[0].min(q[0]), lo3[1].min(q[1]), lo3[2].min(q[2])];
+                            hi3 = [hi3[0].max(q[0]), hi3[1].max(q[1]), hi3[2].max(q[2])];
                         }
                     }
                     let pad = super::incidence::BroadPhasePad::from_band_and_arith(
@@ -601,11 +641,13 @@ impl Plan {
                 cand_hits.clear();
                 if let Some((elo, ehi)) = edge_box {
                     let lo_i = cand_by_x.partition_point(|c| c.0 < elo[0]);
-                    for &(cx, cidx) in &cand_by_x[lo_i..] {
+                    for &(cx, cidx) in cand_by_x.get(lo_i..).unwrap_or(&[]) {
                         if cx > ehi[0] {
                             break;
                         }
-                        let pt = all_candidates[cidx].1;
+                        let Some(&(_, pt)) = all_candidates.get(cidx) else {
+                            continue;
+                        };
                         if pt[1] >= elo[1] && pt[1] <= ehi[1] && pt[2] >= elo[2] && pt[2] <= ehi[2]
                         {
                             cand_hits.push(cidx);
@@ -616,7 +658,9 @@ impl Plan {
                     cand_hits.extend(0..all_candidates.len());
                 }
                 for &cidx in &cand_hits {
-                    let (id, point) = all_candidates[cidx];
+                    let Some(&(id, point)) = all_candidates.get(cidx) else {
+                        continue;
+                    };
                     if let Some(curve) = &curve {
                         let projection = curve.project(point);
                         let admit = if curved {
@@ -843,11 +887,13 @@ impl Plan {
         .as_f64();
         let lo = group.by_x.partition_point(|&(x, _)| x < point[0] - tol_x);
         let mut first: Option<&Node> = None;
-        for &(x, idx) in &group.by_x[lo..] {
+        for &(x, idx) in group.by_x.get(lo..).unwrap_or(&[]) {
             if x > point[0] + tol_x {
                 break;
             }
-            let n = &group.nodes[idx];
+            let Some(n) = group.nodes.get(idx) else {
+                continue;
+            };
             if gap(n.point, point) <= on(&[n.point, point]) {
                 match first {
                     None => first = Some(n),
@@ -870,7 +916,11 @@ impl Plan {
         end: (u64, [f64; 2], Point),
     ) -> FaceArc {
         let mut nodes = vec![(0.0, start), (1.0, end)];
-        let d: Point = std::array::from_fn(|i| end.2[i] - start.2[i]);
+        let d: Point = [
+            end.2[0] - start.2[0],
+            end.2[1] - start.2[1],
+            end.2[2] - start.2[2],
+        ];
         let dd: f64 = d.iter().map(|x| x * x).sum();
         if dd > 0.0 {
             if let Some(group) = self.nodes.get(&host) {
@@ -886,11 +936,13 @@ impl Plan {
                 let z_lo = start.2[2].min(end.2[2]) - pad;
                 let z_hi = start.2[2].max(end.2[2]) + pad;
                 let lo = group.by_x.partition_point(|&(x, _)| x < x_lo);
-                for &(x, idx) in &group.by_x[lo..] {
+                for &(x, idx) in group.by_x.get(lo..).unwrap_or(&[]) {
                     if x > x_hi {
                         break;
                     }
-                    let node = &group.nodes[idx];
+                    let Some(node) = group.nodes.get(idx) else {
+                        continue;
+                    };
                     if node.point[1] < y_lo
                         || node.point[1] > y_hi
                         || node.point[2] < z_lo
@@ -898,14 +950,22 @@ impl Plan {
                     {
                         continue;
                     }
-                    let t: f64 = (0..3)
-                        .map(|i| (node.point[i] - start.2[i]) * d[i])
-                        .sum::<f64>()
+                    let t: f64 = [
+                        (node.point[0] - start.2[0]) * d[0],
+                        (node.point[1] - start.2[1]) * d[1],
+                        (node.point[2] - start.2[2]) * d[2],
+                    ]
+                    .into_iter()
+                    .sum::<f64>()
                         / dd;
                     if !(1e-9..1.0 - 1e-9).contains(&t) {
                         continue;
                     }
-                    let foot = std::array::from_fn(|i| start.2[i] + t * d[i]);
+                    let foot = [
+                        start.2[0] + t * d[0],
+                        start.2[1] + t * d[1],
+                        start.2[2] + t * d[2],
+                    ];
                     if gap(foot, node.point) <= on(&[foot, node.point]) {
                         if let Some(uv) = self.chart_uv(owned, leaves, host, node.id, node.point) {
                             nodes.push((t, (node.id, uv, node.point)));
