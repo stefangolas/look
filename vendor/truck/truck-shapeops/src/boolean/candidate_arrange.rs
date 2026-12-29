@@ -35,6 +35,37 @@ use super::result_table::{
     add, cross, dot, neg, norm, normalize, scale, sub, FaceCarrier, FaceId, ResultTable,
 };
 
+fn closed_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
+    slice
+        .iter()
+        .copied()
+        .zip(slice.iter().copied().cycle().skip(1))
+}
+
+fn closed_triples_prev<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T, T)> + '_ {
+    let prev = slice
+        .last()
+        .copied()
+        .into_iter()
+        .chain(slice.iter().copied());
+    let next = slice.iter().copied().cycle().skip(1);
+    prev.zip(slice.iter().copied())
+        .zip(next)
+        .map(|((a, b), c)| (a, b, c))
+}
+
+fn extend_aabb(target: &mut ([f64; 3], [f64; 3]), box2: ([f64; 3], [f64; 3])) {
+    for ((lo, hi), (&o_lo, &o_hi)) in target
+        .0
+        .iter_mut()
+        .zip(target.1.iter_mut())
+        .zip(box2.0.iter().zip(box2.1.iter()))
+    {
+        *lo = lo.min(o_lo);
+        *hi = hi.max(o_hi);
+    }
+}
+
 /// Stable index of one candidate sheet inside an arrangement.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SheetId(pub u32);
@@ -341,28 +372,33 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
 
     // 1. Collect all 2-D imprint segments onto every sheet from every other overlapping sheet.
     let mut imprints: Vec<Vec<([f64; 2], [f64; 2])>> = vec![Vec::new(); sheets.len()];
+    const AABB_GAP_RATIO: f64 = 1.0e-5; // H-3
     for i in 0..sheets.len() {
         for j in (i + 1)..sheets.len() {
-            if aabb_aabb_distance(aabbs[i], aabbs[j]) > 1.0e-5 * scale_ref {
+            let (Some(&ai), Some(&aj)) = (aabbs.get(i), aabbs.get(j)) else {
+                continue;
+            };
+            if aabb_aabb_distance(ai, aj) > AABB_GAP_RATIO * scale_ref {
                 continue;
             }
-            let si = &sheets[i];
-            let sj = &sheets[j];
+            let (Some(si), Some(sj)) = (sheets.get(i), sheets.get(j)) else {
+                continue;
+            };
             let c_norm = cross(si.normal, sj.normal);
             let sin_ang = norm(c_norm);
             if sin_ang <= 1.0e-9 {
                 // Parallel planes: if coplanar, imprint each sheet's edges onto the other.
                 let dist = dot(sub(sj.origin, si.origin), si.normal).abs();
                 if dist <= 1.0e-6 * scale_ref {
-                    for k in 0..sj.polygon.len() {
-                        let a = si.to_2d(sj.polygon[k]);
-                        let b = si.to_2d(sj.polygon[(k + 1) % sj.polygon.len()]);
-                        imprints[i].push((a, b));
+                    if let Some(imp_i) = imprints.get_mut(i) {
+                        for (pa, pb) in closed_pairs(&sj.polygon) {
+                            imp_i.push((si.to_2d(pa), si.to_2d(pb)));
+                        }
                     }
-                    for k in 0..si.polygon.len() {
-                        let a = sj.to_2d(si.polygon[k]);
-                        let b = sj.to_2d(si.polygon[(k + 1) % si.polygon.len()]);
-                        imprints[j].push((a, b));
+                    if let Some(imp_j) = imprints.get_mut(j) {
+                        for (pa, pb) in closed_pairs(&si.polygon) {
+                            imp_j.push((sj.to_2d(pa), sj.to_2d(pb)));
+                        }
                     }
                 }
             } else {
@@ -380,8 +416,12 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
                             if hi - lo > tol {
                                 let pa = add(line_pt, scale(dir, lo));
                                 let pb = add(line_pt, scale(dir, hi));
-                                imprints[i].push((si.to_2d(pa), si.to_2d(pb)));
-                                imprints[j].push((sj.to_2d(pa), sj.to_2d(pb)));
+                                if let Some(imp_i) = imprints.get_mut(i) {
+                                    imp_i.push((si.to_2d(pa), si.to_2d(pb)));
+                                }
+                                if let Some(imp_j) = imprints.get_mut(j) {
+                                    imp_j.push((sj.to_2d(pa), sj.to_2d(pb)));
+                                }
                             }
                         }
                     }
@@ -403,7 +443,8 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
 
     for (idx, sheet) in sheets.iter().enumerate() {
         let poly_2d: Vec<[f64; 2]> = sheet.polygon.iter().map(|&p| sheet.to_2d(p)).collect();
-        let subfaces = arrange_2d_polygon_with_imprints(&poly_2d, &imprints[idx], tol);
+        let sheet_imprints = imprints.get(idx).map(Vec::as_slice).unwrap_or(&[]);
+        let subfaces = arrange_2d_polygon_with_imprints(&poly_2d, sheet_imprints, tol);
         total_subfaces += subfaces.len();
 
         for sf in subfaces {
@@ -512,10 +553,7 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
     // Audit undirected edge incidence: every edge must have count == 2 (1 fwd, 1 rev).
     let mut edge_uses: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
     for (fi, lp) in loops.iter().enumerate() {
-        let n = lp.len();
-        for k in 0..n {
-            let a = lp[k];
-            let b = lp[(k + 1) % n];
+        for (a, b) in closed_pairs(lp) {
             let (key, fwd) = if a < b {
                 ((a, b), true)
             } else {
@@ -538,15 +576,19 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
         if uses.len() == 1 {
             open_edges += 1;
             if open_sample.len() < 6 {
-                open_sample.push(format!("{:?}->{:?}", vertices[a], vertices[b]));
+                if let (Some(va), Some(vb)) = (vertices.get(a), vertices.get(b)) {
+                    open_sample.push(format!("{va:?}->{vb:?}"));
+                }
             }
-        } else if uses[0].1 == uses[1].1 {
-            return Err(ArrangementError::CriticalNonManifold {
-                detail: format!(
-                    "inconsistent orientation on edge ({a}, {b}) between faces {} and {}",
-                    uses[0].0, uses[1].0
-                ),
-            });
+        } else if let (Some(u0), Some(u1)) = (uses.first(), uses.get(1)) {
+            if u0.1 == u1.1 {
+                return Err(ArrangementError::CriticalNonManifold {
+                    detail: format!(
+                        "inconsistent orientation on edge ({a}, {b}) between faces {} and {}",
+                        u0.0, u1.0
+                    ),
+                });
+            }
         }
     }
     if open_edges > 0 {
@@ -561,7 +603,9 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
     let mut vert_faces: Vec<Vec<usize>> = vec![Vec::new(); vertices.len()];
     for (fi, lp) in loops.iter().enumerate() {
         for &v in lp {
-            vert_faces[v].push(fi);
+            if let Some(list) = vert_faces.get_mut(v) {
+                list.push(fi);
+            }
         }
     }
     for (v, inc) in vert_faces.iter().enumerate() {
@@ -570,14 +614,16 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
         }
         // BFS over faces incident to v, moving across edges incident to v.
         let mut seen = BTreeSet::new();
-        let mut stack = vec![inc[0]];
-        seen.insert(inc[0]);
+        let Some(&first_f) = inc.first() else {
+            continue;
+        };
+        let mut stack = vec![first_f];
+        seen.insert(first_f);
         while let Some(fi) = stack.pop() {
-            let lp = &loops[fi];
-            let n = lp.len();
-            for k in 0..n {
-                let a = lp[k];
-                let b = lp[(k + 1) % n];
+            let Some(lp) = loops.get(fi) else {
+                continue;
+            };
+            for (a, b) in closed_pairs(lp) {
                 if a == v || b == v {
                     let key = if a < b { (a, b) } else { (b, a) };
                     if let Some(uses) = edge_uses.get(&key) {
@@ -605,23 +651,27 @@ pub fn arrange_candidate_sheets<S: RegionSelector>(
     let mut comp_seen = vec![false; loops.len()];
     let mut shell_components = 0usize;
     for start in 0..loops.len() {
-        if comp_seen[start] {
+        if comp_seen.get(start).copied().unwrap_or(true) {
             continue;
         }
         shell_components += 1;
         let mut q = vec![start];
-        comp_seen[start] = true;
+        if let Some(slot) = comp_seen.get_mut(start) {
+            *slot = true;
+        }
         while let Some(fi) = q.pop() {
-            let lp = &loops[fi];
-            for k in 0..lp.len() {
-                let a = lp[k];
-                let b = lp[(k + 1) % lp.len()];
+            let Some(lp) = loops.get(fi) else {
+                continue;
+            };
+            for (a, b) in closed_pairs(lp) {
                 let key = if a < b { (a, b) } else { (b, a) };
                 if let Some(uses) = edge_uses.get(&key) {
                     for &(other, _) in uses {
-                        if !comp_seen[other] {
-                            comp_seen[other] = true;
-                            q.push(other);
+                        if let Some(slot) = comp_seen.get_mut(other) {
+                            if !*slot {
+                                *slot = true;
+                                q.push(other);
+                            }
                         }
                     }
                 }
@@ -888,10 +938,7 @@ pub fn global_shell_solid_with_join(
             let segs = arc_segments.max(2);
             let mut edge_faces: BTreeMap<(usize, usize), Vec<(usize, bool)>> = BTreeMap::new();
             for (fi, f) in src_faces.iter().enumerate() {
-                let n = f.outer.len();
-                for k in 0..n {
-                    let a = f.outer[k];
-                    let b = f.outer[(k + 1) % n];
+                for (a, b) in closed_pairs(&f.outer) {
                     let (key, fwd) = if a < b {
                         ((a, b), true)
                     } else {
@@ -904,17 +951,24 @@ pub fn global_shell_solid_with_join(
                 if inc.len() != 2 {
                     continue;
                 }
-                let (fa, fa_fwd) = inc[0];
-                let (fb, _) = inc[1];
+                let (Some(&(fa, fa_fwd)), Some(&(fb, _))) = (inc.first(), inc.get(1)) else {
+                    continue;
+                };
+                let (Some(face_a), Some(face_b)) = (src_faces.get(fa), src_faces.get(fb)) else {
+                    continue;
+                };
                 let (FaceCarrier::Plane { normal: na, .. }, FaceCarrier::Plane { normal: nb, .. }) =
-                    (&src_faces[fa].carrier, &src_faces[fb].carrier)
+                    (&face_a.carrier, &face_b.carrier)
                 else {
                     continue;
                 };
+                let (Some(vert_a), Some(vert_b)) = (src_verts.get(va), src_verts.get(vb)) else {
+                    continue;
+                };
                 let e_dir = if fa_fwd {
-                    sub(src_verts[vb].point, src_verts[va].point)
+                    sub(vert_b.point, vert_a.point)
                 } else {
-                    sub(src_verts[va].point, src_verts[vb].point)
+                    sub(vert_a.point, vert_b.point)
                 };
                 let Some(e_hat) = normalize(e_dir) else {
                     continue;
@@ -933,7 +987,7 @@ pub fn global_shell_solid_with_join(
                 if theta <= 1.0e-6 {
                     continue;
                 }
-                let pa = src_verts[va].point;
+                let pa = vert_a.point;
                 for s in 1..segs {
                     let frac = (s as f64) / (segs as f64);
                     // Slerp between na and nb across the normal cone sector.
@@ -976,21 +1030,22 @@ fn point_triangle_linf_distance(p: [f64; 3], a: [f64; 3], b: [f64; 3], c: [f64; 
     let mut best = linf(a).min(linf(b)).min(linf(c));
     // Exact 1-D L_inf minimization along each edge: min_t max_k |u_k + t v_k|
     // occurs at endpoints or pairwise breakpoints where |u_i + t v_i| == |u_j + t v_j|.
+    const EDGE_DIR_EPS: f64 = 1.0e-15; // H-3
     for (p0, p1) in [(a, b), (b, c), (c, a)] {
         let u = sub(p0, p);
         let v = sub(p1, p0);
-        for k in 0..3 {
-            if v[k].abs() > 1.0e-15 {
-                let t = (-u[k] / v[k]).clamp(0.0, 1.0);
+        for (&uk, &vk) in u.iter().zip(v.iter()) {
+            if vk.abs() > EDGE_DIR_EPS {
+                let t = (-uk / vk).clamp(0.0, 1.0);
                 best = best.min(linf(add(p0, scale(v, t))));
             }
         }
-        for i in 0..3 {
-            for j in (i + 1)..3 {
+        for (i, (&ui, &vi)) in u.iter().zip(v.iter()).enumerate() {
+            for (&uj, &vj) in u.iter().zip(v.iter()).skip(i + 1) {
                 for sign in [-1.0_f64, 1.0] {
-                    let denom = v[i] - sign * v[j];
-                    if denom.abs() > 1.0e-15 {
-                        let t = (sign * u[j] - u[i]) / denom;
+                    let denom = vi - sign * vj;
+                    if denom.abs() > EDGE_DIR_EPS {
+                        let t = (sign * uj - ui) / denom;
                         if (0.0..=1.0).contains(&t) {
                             best = best.min(linf(add(p0, scale(v, t))));
                         }
@@ -1126,11 +1181,8 @@ fn clip_line_to_sheet(
     let p0 = sheet.to_2d(line_pt);
     let d2 = [dot(dir, sheet.u_axis), dot(dir, sheet.v_axis)];
     let poly: Vec<[f64; 2]> = sheet.polygon.iter().map(|&p| sheet.to_2d(p)).collect();
-    let n = poly.len();
     let mut ts: Vec<f64> = Vec::new();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
+    for (a, b) in closed_pairs(&poly) {
         let e = [b[0] - a[0], b[1] - a[1]];
         let denom = cross2(d2, e);
         let diff = [a[0] - p0[0], a[1] - p0[1]];
@@ -1177,10 +1229,7 @@ fn arrange_2d_polygon_with_imprints(
     imprints: &[([f64; 2], [f64; 2])],
     tol: f64,
 ) -> Vec<Vec<[f64; 2]>> {
-    let mut raw_segs: Vec<([f64; 2], [f64; 2])> = Vec::new();
-    for i in 0..outer.len() {
-        raw_segs.push((outer[i], outer[(i + 1) % outer.len()]));
-    }
+    let mut raw_segs: Vec<([f64; 2], [f64; 2])> = closed_pairs(outer).collect();
     for &(a, b) in imprints {
         if dist2(a, b) > tol {
             raw_segs.push((a, b));
@@ -1191,14 +1240,18 @@ fn arrange_2d_polygon_with_imprints(
     let m = raw_segs.len();
     let mut split_params: Vec<Vec<f64>> = vec![vec![0.0, 1.0]; m];
     for i in 0..m {
-        let (a0, a1) = raw_segs[i];
+        let Some(&(a0, a1)) = raw_segs.get(i) else {
+            continue;
+        };
         let da = [a1[0] - a0[0], a1[1] - a0[1]];
         let la2 = da[0] * da[0] + da[1] * da[1];
         if la2 <= tol * tol {
             continue;
         }
         for j in (i + 1)..m {
-            let (b0, b1) = raw_segs[j];
+            let Some(&(b0, b1)) = raw_segs.get(j) else {
+                continue;
+            };
             let db = [b1[0] - b0[0], b1[1] - b0[1]];
             let lb2 = db[0] * db[0] + db[1] * db[1];
             if lb2 <= tol * tol {
@@ -1212,13 +1265,17 @@ fn arrange_2d_polygon_with_imprints(
                     for &pt in &[b0, b1] {
                         let t = ((pt[0] - a0[0]) * da[0] + (pt[1] - a0[1]) * da[1]) / la2;
                         if t > -1.0e-7 && t < 1.0 + 1.0e-7 {
-                            split_params[i].push(t.clamp(0.0, 1.0));
+                            if let Some(sp) = split_params.get_mut(i) {
+                                sp.push(t.clamp(0.0, 1.0));
+                            }
                         }
                     }
                     for &pt in &[a0, a1] {
                         let s = ((pt[0] - b0[0]) * db[0] + (pt[1] - b0[1]) * db[1]) / lb2;
                         if s > -1.0e-7 && s < 1.0 + 1.0e-7 {
-                            split_params[j].push(s.clamp(0.0, 1.0));
+                            if let Some(sp) = split_params.get_mut(j) {
+                                sp.push(s.clamp(0.0, 1.0));
+                            }
                         }
                     }
                 }
@@ -1226,8 +1283,12 @@ fn arrange_2d_polygon_with_imprints(
                 let t = cross2(diff, db) / denom;
                 let s = cross2(diff, da) / denom;
                 if (-1.0e-7..=1.0 + 1.0e-7).contains(&t) && (-1.0e-7..=1.0 + 1.0e-7).contains(&s) {
-                    split_params[i].push(t.clamp(0.0, 1.0));
-                    split_params[j].push(s.clamp(0.0, 1.0));
+                    if let Some(sp) = split_params.get_mut(i) {
+                        sp.push(t.clamp(0.0, 1.0));
+                    }
+                    if let Some(sp) = split_params.get_mut(j) {
+                        sp.push(s.clamp(0.0, 1.0));
+                    }
                 }
             }
         }
@@ -1249,20 +1310,21 @@ fn arrange_2d_polygon_with_imprints(
     let mut edges: BTreeSet<(usize, usize)> = BTreeSet::new();
     for (i, mut ts) in split_params.into_iter().enumerate() {
         ts.sort_by(|a, b| a.total_cmp(b));
-        let (a0, a1) = raw_segs[i];
+        let Some(&(a0, a1)) = raw_segs.get(i) else {
+            continue;
+        };
         let mut prev_v: Option<usize> = None;
         for t in ts {
             let p = [a0[0] + t * (a1[0] - a0[0]), a0[1] + t * (a1[1] - a0[1])];
             let vi = intern(&mut verts, p);
             if let Some(u) = prev_v {
                 if u != vi {
-                    let mid = [
-                        0.5 * (verts[u][0] + verts[vi][0]),
-                        0.5 * (verts[u][1] + verts[vi][1]),
-                    ];
-                    if point_in_poly_2d_inclusive(mid, outer, 10.0 * tol) {
-                        let key = if u < vi { (u, vi) } else { (vi, u) };
-                        edges.insert(key);
+                    if let (Some(&vu), Some(&vvi)) = (verts.get(u), verts.get(vi)) {
+                        let mid = [0.5 * (vu[0] + vvi[0]), 0.5 * (vu[1] + vvi[1])];
+                        if point_in_poly_2d_inclusive(mid, outer, 10.0 * tol) {
+                            let key = if u < vi { (u, vi) } else { (vi, u) };
+                            edges.insert(key);
+                        }
                     }
                 }
             }
@@ -1274,11 +1336,17 @@ fn arrange_2d_polygon_with_imprints(
     loop {
         let mut deg = vec![0usize; verts.len()];
         for &(u, v) in &edges {
-            deg[u] += 1;
-            deg[v] += 1;
+            if let Some(d) = deg.get_mut(u) {
+                *d += 1;
+            }
+            if let Some(d) = deg.get_mut(v) {
+                *d += 1;
+            }
         }
         let before = edges.len();
-        edges.retain(|&(u, v)| deg[u] >= 2 && deg[v] >= 2);
+        edges.retain(|&(u, v)| {
+            deg.get(u).copied().unwrap_or(0) >= 2 && deg.get(v).copied().unwrap_or(0) >= 2
+        });
         if edges.len() == before {
             break;
         }
@@ -1294,16 +1362,26 @@ fn arrange_2d_polygon_with_imprints(
     for &(u, v) in &edges {
         let he_fwd = half_edges.len();
         half_edges.push((u, v));
-        outgoing[u].push(he_fwd);
+        if let Some(list) = outgoing.get_mut(u) {
+            list.push(he_fwd);
+        }
         let he_rev = half_edges.len();
         half_edges.push((v, u));
-        outgoing[v].push(he_rev);
+        if let Some(list) = outgoing.get_mut(v) {
+            list.push(he_rev);
+        }
     }
     for (u, list) in outgoing.iter_mut().enumerate() {
-        let pu = verts[u];
+        let Some(&pu) = verts.get(u) else {
+            continue;
+        };
         list.sort_by(|&a, &b| {
-            let va = verts[half_edges[a].1];
-            let vb = verts[half_edges[b].1];
+            let (Some(&va), Some(&vb)) = (
+                half_edges.get(a).and_then(|he| verts.get(he.1)),
+                half_edges.get(b).and_then(|he| verts.get(he.1)),
+            ) else {
+                return std::cmp::Ordering::Equal;
+            };
             let ang_a = (va[1] - pu[1]).atan2(va[0] - pu[0]);
             let ang_b = (vb[1] - pu[1]).atan2(vb[0] - pu[0]);
             ang_a.total_cmp(&ang_b)
@@ -1313,25 +1391,37 @@ fn arrange_2d_polygon_with_imprints(
     let mut visited = vec![false; half_edges.len()];
     let mut faces: Vec<Vec<[f64; 2]>> = Vec::new();
     for start_he in 0..half_edges.len() {
-        if visited[start_he] {
+        if visited.get(start_he).copied().unwrap_or(true) {
             continue;
         }
         let mut cycle_verts: Vec<[f64; 2]> = Vec::new();
         let mut cur = start_he;
         let mut steps = 0usize;
-        while !visited[cur] && steps <= half_edges.len() {
-            visited[cur] = true;
-            let (u, v) = half_edges[cur];
-            cycle_verts.push(verts[u]);
+        while visited.get(cur).copied() == Some(false) && steps <= half_edges.len() {
+            if let Some(slot) = visited.get_mut(cur) {
+                *slot = true;
+            }
+            let Some(&(u, v)) = half_edges.get(cur) else {
+                break;
+            };
+            let Some(&vert_u) = verts.get(u) else {
+                break;
+            };
+            cycle_verts.push(vert_u);
             // Twin of cur is cur ^ 1 (from v to u). Next half-edge for a CCW face
             // is the one IMMEDIATELY BEFORE twin in v's CCW outgoing list!
             let twin = cur ^ 1;
-            let list = &outgoing[v];
+            let Some(list) = outgoing.get(v) else {
+                break;
+            };
             let Some(pos) = list.iter().position(|&he| he == twin) else {
                 break;
             };
             let next_pos = if pos == 0 { list.len() - 1 } else { pos - 1 };
-            cur = list[next_pos];
+            let Some(&next_he) = list.get(next_pos) else {
+                break;
+            };
+            cur = next_he;
             steps += 1;
         }
         if cur == start_he && cycle_verts.len() >= 3 {
@@ -1352,13 +1442,11 @@ fn split_t_junctions(verts: &[[f64; 3]], loops: Vec<Vec<usize>>, tol: f64) -> Ve
     let mut out = Vec::with_capacity(loops.len());
     for lp in loops {
         let mut new_lp = Vec::with_capacity(lp.len());
-        let n = lp.len();
-        for k in 0..n {
-            let a = lp[k];
-            let b = lp[(k + 1) % n];
+        for (a, b) in closed_pairs(&lp) {
             new_lp.push(a);
-            let pa = verts[a];
-            let pb = verts[b];
+            let (Some(&pa), Some(&pb)) = (verts.get(a), verts.get(b)) else {
+                continue;
+            };
             let ab = sub(pb, pa);
             let ab2 = dot(ab, ab);
             if ab2 <= tol * tol {
@@ -1394,12 +1482,13 @@ fn planar_net_for_loop(loop_idx: &[usize], verts: &[[f64; 3]]) -> Option<Rationa
     if loop_idx.len() < 3 {
         return None;
     }
-    let pts: Vec<[f64; 3]> = loop_idx.iter().map(|&i| verts[i]).collect();
-    let origin = pts[0];
+    let pts: Vec<[f64; 3]> = loop_idx
+        .iter()
+        .filter_map(|&i| verts.get(i).copied())
+        .collect();
+    let &origin = pts.first()?;
     let mut normal = [0.0_f64; 3];
-    for i in 0..pts.len() {
-        let a = pts[i];
-        let b = pts[(i + 1) % pts.len()];
+    for (a, b) in closed_pairs(&pts) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
@@ -1467,19 +1556,14 @@ fn dist2(a: [f64; 2], b: [f64; 2]) -> f64 {
 
 fn signed_area_2d(poly: &[[f64; 2]]) -> f64 {
     let mut a = 0.0_f64;
-    for i in 0..poly.len() {
-        let p = poly[i];
-        let q = poly[(i + 1) % poly.len()];
+    for (p, q) in closed_pairs(poly) {
         a += p[0] * q[1] - p[1] * q[0];
     }
     0.5 * a
 }
 
 fn point_in_poly_2d_inclusive(p: [f64; 2], poly: &[[f64; 2]], tol: f64) -> bool {
-    let n = poly.len();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
+    for (a, b) in closed_pairs(poly) {
         if dist_point_seg_2d(p, a, b) <= tol {
             return true;
         }
@@ -1489,10 +1573,7 @@ fn point_in_poly_2d_inclusive(p: [f64; 2], poly: &[[f64; 2]], tol: f64) -> bool 
 
 fn point_in_poly_2d_strict(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
     let mut inside = false;
-    let n = poly.len();
-    for i in 0..n {
-        let a = poly[i];
-        let b = poly[(i + 1) % n];
+    for (a, b) in closed_pairs(poly) {
         if ((a[1] > p[1]) != (b[1] > p[1]))
             && (p[0] < (b[0] - a[0]) * (p[1] - a[1]) / (b[1] - a[1]) + a[0])
         {
@@ -1522,8 +1603,8 @@ fn interior_sample_point_2d(poly: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     }
     let boundary_dist = |p: [f64; 2]| -> f64 {
         let mut best = f64::INFINITY;
-        for i in 0..n {
-            best = best.min(dist_point_seg_2d(p, poly[i], poly[(i + 1) % n]));
+        for (a, b) in closed_pairs(poly) {
+            best = best.min(dist_point_seg_2d(p, a, b));
         }
         best
     };
@@ -1544,10 +1625,7 @@ fn interior_sample_point_2d(poly: &[[f64; 2]]) -> Option<([f64; 2], f64)> {
     // Concave fallback: search ear triangle centroids and pick the deepest interior point.
     let mut best_pt = None;
     let mut best_d = 0.0_f64;
-    for i in 0..n {
-        let prev = poly[(i + n - 1) % n];
-        let cur = poly[i];
-        let next = poly[(i + 1) % n];
+    for (prev, cur, next) in closed_triples_prev(poly) {
         if cross2(
             [cur[0] - prev[0], cur[1] - prev[1]],
             [next[0] - cur[0], next[1] - cur[1]],
@@ -1647,10 +1725,7 @@ pub mod curved {
         ) {
             let pad = gap_margin.max(0.0);
             for &ov in overflow_boxes {
-                for k in 0..3 {
-                    self.affected_region.0[k] = self.affected_region.0[k].min(ov.0[k]);
-                    self.affected_region.1[k] = self.affected_region.1[k].max(ov.1[k]);
-                }
+                super::extend_aabb(&mut self.affected_region, ov);
             }
             loop {
                 let mut newly_added = Vec::new();
@@ -1695,10 +1770,7 @@ pub mod curved {
                 for (fid, aabb) in newly_added {
                     if self.untouched_faces.remove(&fid) {
                         self.affected_faces.insert(fid);
-                        for k in 0..3 {
-                            self.affected_region.0[k] = self.affected_region.0[k].min(aabb.0[k]);
-                            self.affected_region.1[k] = self.affected_region.1[k].max(aabb.1[k]);
-                        }
+                        super::extend_aabb(&mut self.affected_region, aabb);
                     }
                 }
             }
