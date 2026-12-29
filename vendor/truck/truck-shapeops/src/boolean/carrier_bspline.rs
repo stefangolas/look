@@ -172,8 +172,16 @@ fn bernstein_derivative(degree: usize, t: f64) -> Vec<f64> {
     let scale = degree as f64;
     (0..=degree)
         .map(|i| {
-            let left = if i == 0 { 0.0 } else { lower[i - 1] };
-            let right = if i == degree { 0.0 } else { lower[i] };
+            let left = if i == 0 {
+                0.0
+            } else {
+                lower.get(i - 1).copied().unwrap_or(0.0)
+            };
+            let right = if i == degree {
+                0.0
+            } else {
+                lower.get(i).copied().unwrap_or(0.0)
+            };
             scale * (left - right)
         })
         .collect()
@@ -184,19 +192,19 @@ fn bernstein_interval(degree: usize, t: Iv) -> Vec<Iv> {
     if degree == 0 {
         return vec![[1.0, 1.0]];
     }
-    let mut basis = vec![[0.0, 0.0]; degree + 1];
-    for i in 0..=degree {
-        let coefficient = binomial(degree, i);
-        let mut term = [coefficient, coefficient];
-        for _ in 0..i {
-            term = iv_mul(term, t);
-        }
-        for _ in 0..(degree - i) {
-            term = iv_mul(term, iv_sub([1.0, 1.0], t));
-        }
-        basis[i] = term;
-    }
-    basis
+    (0..=degree)
+        .map(|i| {
+            let coefficient = binomial(degree, i);
+            let mut term = [coefficient, coefficient];
+            for _ in 0..i {
+                term = iv_mul(term, t);
+            }
+            for _ in 0..(degree - i) {
+                term = iv_mul(term, iv_sub([1.0, 1.0], t));
+            }
+            term
+        })
+        .collect()
 }
 
 /// The derivative of the interval Bernstein basis over `t`.
@@ -208,8 +216,16 @@ fn bernstein_interval_derivative(degree: usize, t: Iv) -> Vec<Iv> {
     let scale = degree as f64;
     (0..=degree)
         .map(|i| {
-            let left = if i == 0 { [0.0, 0.0] } else { lower[i - 1] };
-            let right = if i == degree { [0.0, 0.0] } else { lower[i] };
+            let left = if i == 0 {
+                [0.0, 0.0]
+            } else {
+                lower.get(i - 1).copied().unwrap_or([0.0, 0.0])
+            };
+            let right = if i == degree {
+                [0.0, 0.0]
+            } else {
+                lower.get(i).copied().unwrap_or([0.0, 0.0])
+            };
             let coefficient = [scale, scale];
             iv_mul(coefficient, iv_sub(left, right))
         })
@@ -389,22 +405,35 @@ impl RationalPatch {
         let mut weight = 0.0;
         let mut weight_u = 0.0;
         let mut weight_v = 0.0;
-        for j in 0..=self.degree_v {
-            for i in 0..=self.degree_u {
+        for (j, (&bv, &dv)) in basis_v
+            .iter()
+            .zip(derivative_v.iter())
+            .take(self.degree_v + 1)
+            .enumerate()
+        {
+            for (i, (&bu, &du)) in basis_u
+                .iter()
+                .zip(derivative_u.iter())
+                .take(self.degree_u + 1)
+                .enumerate()
+            {
                 let index = i + (self.degree_u + 1) * j;
-                let point = self.points[index];
-                let coefficient = self.weights[index];
-                let bu = basis_u[i];
-                let bv = basis_v[j];
-                let du = derivative_u[i];
-                let dv = derivative_v[j];
+                let (Some(&point), Some(&coefficient)) =
+                    (self.points.get(index), self.weights.get(index))
+                else {
+                    continue;
+                };
                 weight += coefficient * bu * bv;
                 weight_u += coefficient * du * bv;
                 weight_v += coefficient * bu * dv;
-                for axis in 0..3 {
-                    value[axis] += coefficient * point[axis] * bu * bv;
-                    value_u[axis] += coefficient * point[axis] * du * bv;
-                    value_v[axis] += coefficient * point[axis] * bu * dv;
+                for ((val, (val_u, val_v)), &pt_c) in value
+                    .iter_mut()
+                    .zip(value_u.iter_mut().zip(value_v.iter_mut()))
+                    .zip(point.iter())
+                {
+                    *val += coefficient * pt_c * bu * bv;
+                    *val_u += coefficient * pt_c * du * bv;
+                    *val_v += coefficient * pt_c * bu * dv;
                 }
             }
         }
@@ -462,8 +491,8 @@ impl RationalPatch {
             let point = *self.points.get(index)?;
             let weight = *self.weights.get(index)?;
             denominator.push(weight);
-            for coordinate in 0..3 {
-                numerator[coordinate].push(weight * point[coordinate]);
+            for (num_vec, &coord) in numerator.iter_mut().zip(point.iter()) {
+                num_vec.push(weight * coord);
             }
         }
         Some((numerator, denominator))
@@ -491,9 +520,11 @@ impl RationalPatch {
                 let mut low = [f64::INFINITY; 3];
                 let mut high = [f64::NEG_INFINITY; 3];
                 for point in &net {
-                    for axis in 0..3 {
-                        low[axis] = low[axis].min(point[axis][0]);
-                        high[axis] = high[axis].max(point[axis][1]);
+                    for ((lo, hi), &coord_iv) in
+                        low.iter_mut().zip(high.iter_mut()).zip(point.iter())
+                    {
+                        *lo = lo.min(coord_iv[0]);
+                        *hi = hi.max(coord_iv[1]);
                     }
                 }
                 return Ok([low, high]);
@@ -513,14 +544,14 @@ impl RationalPatch {
         let mut low = [f64::INFINITY; 3];
         let mut high = [f64::NEG_INFINITY; 3];
         for point in &net {
-            for axis in 0..3 {
-                low[axis] = low[axis].min(point[axis]);
-                high[axis] = high[axis].max(point[axis]);
+            for ((lo, hi), &coord) in low.iter_mut().zip(high.iter_mut()).zip(point.iter()) {
+                *lo = lo.min(coord);
+                *hi = hi.max(coord);
             }
         }
-        for axis in 0..3 {
-            low[axis] = low[axis].next_down();
-            high[axis] = high[axis].next_up();
+        for (lo, hi) in low.iter_mut().zip(high.iter_mut()) {
+            *lo = lo.next_down();
+            *hi = hi.next_up();
         }
         Ok([low, high])
     }
@@ -593,14 +624,9 @@ impl RationalPatch {
         for j in 0..cols {
             for i in 0..rows {
                 if let Some(point) = net.get(i + (self.degree_u + 1) * j) {
-                    for component in 0..4 {
-                        if let Some(row) = values
-                            .get_mut(component)
-                            .and_then(|matrix| matrix.get_mut(i))
-                        {
-                            if let Some(slot) = row.get_mut(j) {
-                                *slot = point[component];
-                            }
+                    for (matrix, &val) in values.iter_mut().zip(point.iter()) {
+                        if let Some(slot) = matrix.get_mut(i).and_then(|row| row.get_mut(j)) {
+                            *slot = val;
                         }
                     }
                 }
@@ -628,12 +654,12 @@ impl RationalPatch {
                     return None;
                 }
                 let mut point = [[0.0, 0.0]; 3];
-                for axis in 0..3 {
-                    let value = iv_div(*values.get(axis)?.get(i)?.get(j)?, weight)?;
+                for (dst, mat) in point.iter_mut().zip(values.iter()) {
+                    let value = iv_div(*mat.get(i)?.get(j)?, weight)?;
                     if !iv_finite(value) {
                         return None;
                     }
-                    point[axis] = value;
+                    *dst = value;
                 }
                 points.push(point);
             }
@@ -685,8 +711,8 @@ impl RationalPatch {
         let degree_v = surface.vdegree();
         let bezier = |knots: &truck_geometry::prelude::KnotVec, degree: usize| {
             knots.len() == 2 * (degree + 1)
-                && (0..=degree).all(|index| knots[index] == 0.0)
-                && (degree + 1..2 * (degree + 1)).all(|index| knots[index] == 1.0)
+                && knots.iter().take(degree + 1).all(|&k| k == 0.0)
+                && knots.iter().skip(degree + 1).all(|&k| k == 1.0)
         };
         if !bezier(knots_u, degree_u) || !bezier(knots_v, degree_v) {
             return None;
@@ -724,14 +750,14 @@ impl RationalPatch {
                 if !(weight[0] > 0.0) || !iv_finite(weight) {
                     return None;
                 }
-                for axis in 0..3 {
-                    let coefficient = *values.get(axis)?.get(i)?.get(j)?;
+                for ((lo, hi), mat) in low.iter_mut().zip(high.iter_mut()).zip(values.iter()) {
+                    let coefficient = *mat.get(i)?.get(j)?;
                     let value = iv_div(coefficient, weight)?;
                     if !iv_finite(value) {
                         return None;
                     }
-                    low[axis] = low[axis].min(value[0]);
-                    high[axis] = high[axis].max(value[1]);
+                    *lo = lo.min(value[0]);
+                    *hi = hi.max(value[1]);
                 }
             }
         }
@@ -808,24 +834,28 @@ impl RationalPatch {
         let mut weight = [0.0, 0.0];
         let mut weight_u = [0.0, 0.0];
         let mut weight_v = [0.0, 0.0];
-        for j in 0..=self.degree_v {
-            for i in 0..=self.degree_u {
+        for (j, (&bv, &dv)) in basis_v.iter().zip(derivative_v.iter()).enumerate() {
+            for (i, (&bu, &du)) in basis_u.iter().zip(derivative_u.iter()).enumerate() {
                 let index = i + (self.degree_u + 1) * j;
-                let point = self.points[index];
-                let coefficient = [self.weights[index], self.weights[index]];
-                let bu = basis_u[i];
-                let bv = basis_v[j];
-                let du = derivative_u[i];
-                let dv = derivative_v[j];
+                let (Some(&point), Some(&raw_weight)) =
+                    (self.points.get(index), self.weights.get(index))
+                else {
+                    continue;
+                };
+                let coefficient = [raw_weight, raw_weight];
                 weight = iv_add(weight, iv_mul(coefficient, iv_mul(bu, bv)));
                 weight_u = iv_add(weight_u, iv_mul(coefficient, iv_mul(du, bv)));
                 weight_v = iv_add(weight_v, iv_mul(coefficient, iv_mul(bu, dv)));
-                for axis in 0..3 {
-                    let coordinate = [point[axis], point[axis]];
+                for ((val, (val_u, val_v)), &pt_c) in value
+                    .iter_mut()
+                    .zip(value_u.iter_mut().zip(value_v.iter_mut()))
+                    .zip(point.iter())
+                {
+                    let coordinate = [pt_c, pt_c];
                     let homogeneous = iv_mul(coefficient, coordinate);
-                    value[axis] = iv_add(value[axis], iv_mul(homogeneous, iv_mul(bu, bv)));
-                    value_u[axis] = iv_add(value_u[axis], iv_mul(homogeneous, iv_mul(du, bv)));
-                    value_v[axis] = iv_add(value_v[axis], iv_mul(homogeneous, iv_mul(bu, dv)));
+                    *val = iv_add(*val, iv_mul(homogeneous, iv_mul(bu, bv)));
+                    *val_u = iv_add(*val_u, iv_mul(homogeneous, iv_mul(du, bv)));
+                    *val_v = iv_add(*val_v, iv_mul(homogeneous, iv_mul(bu, dv)));
                 }
             }
         }
@@ -848,16 +878,16 @@ impl RationalPatch {
             du: [[0.0, 0.0]; 3],
             dv: [[0.0, 0.0]; 3],
         };
-        for axis in 0..3 {
-            result.value[axis] = iv_div(value[axis], weight)?;
-            result.du[axis] = iv_div(
-                iv_sub(iv_mul(value_u[axis], weight), iv_mul(value[axis], weight_u)),
-                square,
-            )?;
-            result.dv[axis] = iv_div(
-                iv_sub(iv_mul(value_v[axis], weight), iv_mul(value[axis], weight_v)),
-                square,
-            )?;
+        for (((dst_v, dst_du), dst_dv), (&val, (&val_u, &val_v))) in result
+            .value
+            .iter_mut()
+            .zip(result.du.iter_mut())
+            .zip(result.dv.iter_mut())
+            .zip(value.iter().zip(value_u.iter().zip(value_v.iter())))
+        {
+            *dst_v = iv_div(val, weight)?;
+            *dst_du = iv_div(iv_sub(iv_mul(val_u, weight), iv_mul(val, weight_u)), square)?;
+            *dst_dv = iv_div(iv_sub(iv_mul(val_v, weight), iv_mul(val, weight_v)), square)?;
         }
         let finite = result
             .value
@@ -888,11 +918,11 @@ fn split_u(
             .collect();
         let mut left_column = vec![([0.0; 3], 0.0); degree_u + 1];
         let mut right_column = vec![([0.0; 3], 0.0); degree_u + 1];
-        if let Some(first) = column.first().copied() {
-            left_column[0] = first;
+        if let (Some(first), Some(slot)) = (column.first().copied(), left_column.first_mut()) {
+            *slot = first;
         }
-        if let Some(last) = column.last().copied() {
-            right_column[degree_u] = last;
+        if let (Some(last), Some(slot)) = (column.last().copied(), right_column.get_mut(degree_u)) {
+            *slot = last;
         }
         for level in 1..=degree_u {
             let count = degree_u + 1 - level;
@@ -940,11 +970,11 @@ fn split_v(
             .collect();
         let mut left_column = vec![([0.0; 3], 0.0); degree_v + 1];
         let mut right_column = vec![([0.0; 3], 0.0); degree_v + 1];
-        if let Some(first) = column.first().copied() {
-            left_column[0] = first;
+        if let (Some(first), Some(slot)) = (column.first().copied(), left_column.first_mut()) {
+            *slot = first;
         }
-        if let Some(last) = column.last().copied() {
-            right_column[degree_v] = last;
+        if let (Some(last), Some(slot)) = (column.last().copied(), right_column.get_mut(degree_v)) {
+            *slot = last;
         }
         for level in 1..=degree_v {
             let count = degree_v + 1 - level;
@@ -1026,11 +1056,11 @@ fn split_u_interval(
             .collect();
         let mut left_column = vec![[[0.0, 0.0]; 4]; degree_u + 1];
         let mut right_column = vec![[[0.0, 0.0]; 4]; degree_u + 1];
-        if let Some(first) = column.first().copied() {
-            left_column[0] = first;
+        if let (Some(first), Some(slot)) = (column.first().copied(), left_column.first_mut()) {
+            *slot = first;
         }
-        if let Some(last) = column.last().copied() {
-            right_column[degree_u] = last;
+        if let (Some(last), Some(slot)) = (column.last().copied(), right_column.get_mut(degree_u)) {
+            *slot = last;
         }
         for level in 1..=degree_u {
             let count = degree_u + 1 - level;
@@ -1079,11 +1109,11 @@ fn split_v_interval(
             .collect();
         let mut left_column = vec![[[0.0, 0.0]; 4]; degree_v + 1];
         let mut right_column = vec![[[0.0, 0.0]; 4]; degree_v + 1];
-        if let Some(first) = column.first().copied() {
-            left_column[0] = first;
+        if let (Some(first), Some(slot)) = (column.first().copied(), left_column.first_mut()) {
+            *slot = first;
         }
-        if let Some(last) = column.last().copied() {
-            right_column[degree_v] = last;
+        if let (Some(last), Some(slot)) = (column.last().copied(), right_column.get_mut(degree_v)) {
+            *slot = last;
         }
         for level in 1..=degree_v {
             let count = degree_v + 1 - level;
@@ -1257,24 +1287,35 @@ fn seam_patch(leaf: &LeafSolid, face: FaceRef) -> Result<RationalPatch, Cause> {
         })?;
         corners.push(point);
     }
-    let points = vec![corners[0], corners[1], corners[3], corners[2]];
+    let &[c0, c1, c2, c3] = corners.as_slice() else {
+        return Err(uncertifiable(
+            RefusalKind::NotBuilt {
+                link: CARRIER_LINK.to_string(),
+            },
+            Backing::NotBuilt,
+            "the seam carries no control net for a non-quad spline face",
+        ));
+    };
+    let points = vec![c0, c1, c3, c2];
     RationalPatch::new(points, vec![1.0; 4], 1, 1)
 }
 
 /// Inverts a `3 x 3` matrix by Gaussian elimination with partial pivoting.
 fn invert3(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
     let mut augmented = [[0.0; 6]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            augmented[row][column] = matrix[row][column];
+    for (row, (aug_row, mat_row)) in augmented.iter_mut().zip(matrix.iter()).enumerate() {
+        aug_row[0] = mat_row[0];
+        aug_row[1] = mat_row[1];
+        aug_row[2] = mat_row[2];
+        if let Some(slot) = aug_row.get_mut(3 + row) {
+            *slot = 1.0;
         }
-        augmented[row][3 + row] = 1.0;
     }
     for column in 0..3 {
         let mut pivot = column;
-        let mut best = augmented[column][column].abs();
-        for row in (column + 1)..3 {
-            let value = augmented[row][column].abs();
+        let mut best = augmented.get(column).and_then(|r| r.get(column))?.abs();
+        for (row, aug_row) in augmented.iter().enumerate().skip(column + 1) {
+            let value = aug_row.get(column)?.abs();
             if value > best {
                 best = value;
                 pivot = row;
@@ -1286,25 +1327,26 @@ fn invert3(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
         if pivot != column {
             augmented.swap(pivot, column);
         }
-        let scale = augmented[column][column];
-        for entry in 0..6 {
-            augmented[column][entry] /= scale;
+        let scale = *augmented.get(column).and_then(|r| r.get(column))?;
+        if let Some(piv_row) = augmented.get_mut(column) {
+            for entry in piv_row.iter_mut() {
+                *entry /= scale;
+            }
         }
-        for row in 0..3 {
+        let piv_copy = *augmented.get(column)?;
+        for (row, aug_row) in augmented.iter_mut().enumerate() {
             if row == column {
                 continue;
             }
-            let factor = augmented[row][column];
-            for entry in 0..6 {
-                augmented[row][entry] -= factor * augmented[column][entry];
+            let factor = *aug_row.get(column)?;
+            for (dst, &src) in aug_row.iter_mut().zip(piv_copy.iter()) {
+                *dst -= factor * src;
             }
         }
     }
     let mut inverse = [[0.0; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            inverse[row][column] = augmented[row][3 + column];
-        }
+    for (inv_row, aug_row) in inverse.iter_mut().zip(augmented.iter()) {
+        *inv_row = [aug_row[3], aug_row[4], aug_row[5]];
     }
     Some(inverse)
 }
@@ -1313,9 +1355,8 @@ fn invert3(matrix: [[f64; 3]; 3]) -> Option<[[f64; 3]; 3]> {
 fn solve3(matrix: [[f64; 3]; 3], rhs: [f64; 3]) -> Option<[f64; 3]> {
     let inverse = invert3(matrix)?;
     let mut solution = [0.0; 3];
-    for row in 0..3 {
-        solution[row] =
-            inverse[row][0] * rhs[0] + inverse[row][1] * rhs[1] + inverse[row][2] * rhs[2];
+    for (dst, inv_row) in solution.iter_mut().zip(inverse.iter()) {
+        *dst = inv_row[0] * rhs[0] + inv_row[1] * rhs[1] + inv_row[2] * rhs[2];
     }
     Some(solution)
 }
@@ -1344,10 +1385,14 @@ fn same_verified_root(a: &VerifiedRoot, b: &VerifiedRoot) -> bool {
         return false;
     }
     let in_box = |box_root: &VerifiedRoot, point_root: &VerifiedRoot| {
-        (0..3).all(|slot| {
-            let c = point_root.center[slot].clamp(0.0, 1.0);
-            box_root.variables[slot][0] <= c && c <= box_root.variables[slot][1]
-        })
+        point_root
+            .center
+            .iter()
+            .zip(box_root.variables.iter())
+            .all(|(&pt, &var)| {
+                let c = pt.clamp(0.0, 1.0);
+                var[0] <= c && c <= var[1]
+            })
     };
     in_box(a, b) || in_box(b, a)
 }
@@ -1365,12 +1410,19 @@ fn interval_jacobian(
     let right_jet = right.interval_jet(s, t)?;
     let mut jacobian = [[[0.0, 0.0]; 4]; 3];
     let mut value = [[0.0, 0.0]; 3];
-    for axis in 0..3 {
-        jacobian[axis][0] = left_jet.du[axis];
-        jacobian[axis][1] = left_jet.dv[axis];
-        jacobian[axis][2] = iv_neg(right_jet.du[axis]);
-        jacobian[axis][3] = iv_neg(right_jet.dv[axis]);
-        value[axis] = iv_sub(left_jet.value[axis], right_jet.value[axis]);
+    for ((jac_row, val_slot), ((&l_val, &r_val), ((&l_u, &l_v), (&r_u, &r_v)))) in
+        jacobian.iter_mut().zip(value.iter_mut()).zip(
+            left_jet.value.iter().zip(right_jet.value.iter()).zip(
+                left_jet
+                    .du
+                    .iter()
+                    .zip(left_jet.dv.iter())
+                    .zip(right_jet.du.iter().zip(right_jet.dv.iter())),
+            ),
+        )
+    {
+        *jac_row = [l_u, l_v, iv_neg(r_u), iv_neg(r_v)];
+        *val_slot = iv_sub(l_val, r_val);
     }
     Some((jacobian, value))
 }
@@ -1404,15 +1456,17 @@ fn det3_interval(matrix: [[Iv; 3]; 3]) -> Iv {
 /// The interval matrix `I - Y * J`.
 fn krawczyk_defect(y: [[f64; 3]; 3], jacobian: [[Iv; 3]; 3]) -> [[Iv; 3]; 3] {
     let mut defect = [[[0.0, 0.0]; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
+    for (row, (def_row, y_row)) in defect.iter_mut().zip(y.iter()).enumerate() {
+        for (column, dst) in def_row.iter_mut().enumerate() {
             let mut sum = [0.0, 0.0];
-            for k in 0..3 {
-                let coefficient = [y[row][k], y[row][k]];
-                sum = iv_add(sum, iv_mul(coefficient, jacobian[k][column]));
+            for (&yk, jac_k) in y_row.iter().zip(jacobian.iter()) {
+                let coefficient = [yk, yk];
+                if let Some(&j_kc) = jac_k.get(column) {
+                    sum = iv_add(sum, iv_mul(coefficient, j_kc));
+                }
             }
             let identity = if row == column { 1.0 } else { 0.0 };
-            defect[row][column] = iv_sub([identity, identity], sum);
+            *dst = iv_sub([identity, identity], sum);
         }
     }
     defect
@@ -1420,74 +1474,74 @@ fn krawczyk_defect(y: [[f64; 3]; 3], jacobian: [[Iv; 3]; 3]) -> [[Iv; 3]; 3] {
 
 /// The largest row sum of the sup norm of a `3 x 3` interval matrix.
 fn contraction_norm(matrix: [[Iv; 3]; 3]) -> f64 {
-    let mut norm: f64 = 0.0;
-    for row in 0..3 {
-        let mut sum = 0.0;
-        for column in 0..3 {
-            sum += iv_sup(matrix[row][column]);
-        }
-        norm = norm.max(sum);
-    }
-    norm
+    matrix
+        .iter()
+        .map(|row| row.iter().map(|&entry| iv_sup(entry)).sum::<f64>())
+        .fold(0.0_f64, f64::max)
 }
 
 /// The interval matrix-vector product.
 fn mat_vec(matrix: [[Iv; 3]; 3], vector: [Iv; 3]) -> [Iv; 3] {
     let mut product = [[0.0, 0.0]; 3];
-    for row in 0..3 {
+    for (dst, mat_row) in product.iter_mut().zip(matrix.iter()) {
         let mut sum = [0.0, 0.0];
-        for column in 0..3 {
-            sum = iv_add(sum, iv_mul(matrix[row][column], vector[column]));
+        for (&m, &v) in mat_row.iter().zip(vector.iter()) {
+            sum = iv_add(sum, iv_mul(m, v));
         }
-        product[row] = sum;
+        *dst = sum;
     }
     product
 }
 
 /// The three parameter indices left after fixing `fixed`.
 fn variable_indices(fixed: usize) -> [usize; 3] {
-    let mut variables = [0usize; 3];
-    let mut slot = 0;
-    for index in 0..4 {
-        if index != fixed {
-            variables[slot] = index;
-            slot += 1;
+    match fixed {
+        0 => [1, 2, 3],
+        1 => [0, 2, 3],
+        2 => [0, 1, 3],
+        _ => [0, 1, 2],
+    }
+}
+
+/// Scatters three values and one fixed coordinate into a 4-parameter array.
+fn scatter_4<T: Copy>(values: [T; 3], fixed: usize, fixed_value: T, zero: T) -> [T; 4] {
+    let mut parameters = [zero; 4];
+    let variables = variable_indices(fixed);
+    for (&idx, &val) in variables.iter().zip(values.iter()) {
+        if let Some(slot) = parameters.get_mut(idx) {
+            *slot = val;
         }
     }
-    variables
+    if let Some(slot) = parameters.get_mut(fixed) {
+        *slot = fixed_value;
+    }
+    parameters
+}
+
+/// Extracts the `3 x 3` column minor of `jacobian4` indexed by `variables`.
+fn extract_jacobian3(jacobian4: [[Iv; 4]; 3], variables: [usize; 3]) -> Option<[[Iv; 3]; 3]> {
+    let [v0, v1, v2] = variables;
+    let pick = |row: &[Iv; 4]| Some([*row.get(v0)?, *row.get(v1)?, *row.get(v2)?]);
+    Some([
+        pick(&jacobian4[0])?,
+        pick(&jacobian4[1])?,
+        pick(&jacobian4[2])?,
+    ])
 }
 
 /// Scatters three variable intervals around one fixed parameter value.
 fn scatter_interval(values: [Iv; 3], fixed: usize, fixed_value: f64) -> [Iv; 4] {
-    let mut parameters = [[0.0, 0.0]; 4];
-    let variables = variable_indices(fixed);
-    for slot in 0..3 {
-        parameters[variables[slot]] = values[slot];
-    }
-    parameters[fixed] = [fixed_value, fixed_value];
-    parameters
+    scatter_4(values, fixed, [fixed_value, fixed_value], [0.0, 0.0])
 }
 
 /// Scatters three variable intervals around one fixed parameter interval.
 fn scatter_box(values: [Iv; 3], fixed: usize, fixed_interval: Iv) -> [Iv; 4] {
-    let mut parameters = [[0.0, 0.0]; 4];
-    let variables = variable_indices(fixed);
-    for slot in 0..3 {
-        parameters[variables[slot]] = values[slot];
-    }
-    parameters[fixed] = fixed_interval;
-    parameters
+    scatter_4(values, fixed, fixed_interval, [0.0, 0.0])
 }
 
 /// Scatters three variable values around one fixed parameter value.
 fn scatter_point(values: [f64; 3], fixed: usize, fixed_value: f64) -> [f64; 4] {
-    let mut parameters = [0.0; 4];
-    let variables = variable_indices(fixed);
-    for slot in 0..3 {
-        parameters[variables[slot]] = values[slot];
-    }
-    parameters[fixed] = fixed_value;
-    parameters
+    scatter_4(values, fixed, fixed_value, 0.0)
 }
 
 /// The pair residual and its four parameter-derivative columns at a point.
@@ -1526,13 +1580,13 @@ fn verify_root(
     let variables = variable_indices(fixed);
     let radius = 1.0e-5;
     let mut boxes = [[0.0, 0.0]; 3];
-    for slot in 0..3 {
-        let low = (candidate[slot] - radius).max(0.0);
-        let high = (candidate[slot] + radius).min(1.0);
+    for (box_slot, &cand) in boxes.iter_mut().zip(candidate.iter()) {
+        let low = (cand - radius).max(0.0);
+        let high = (cand + radius).min(1.0);
         if low > high {
             return None;
         }
-        boxes[slot] = [low, high];
+        *box_slot = [low, high];
     }
     let q = scatter_point(candidate, fixed, fixed_value);
     let interval_parameters = scatter_interval(boxes, fixed, fixed_value);
@@ -1545,29 +1599,8 @@ fn verify_root(
         interval_parameters[2],
         interval_parameters[3],
     )?;
-    let mut jacobian3 = [[[0.0, 0.0]; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            jacobian3[row][column] = jacobian4[row][variables[column]];
-        }
-    }
-    let midpoint = [
-        [
-            iv_center(jacobian3[0][0]),
-            iv_center(jacobian3[0][1]),
-            iv_center(jacobian3[0][2]),
-        ],
-        [
-            iv_center(jacobian3[1][0]),
-            iv_center(jacobian3[1][1]),
-            iv_center(jacobian3[1][2]),
-        ],
-        [
-            iv_center(jacobian3[2][0]),
-            iv_center(jacobian3[2][1]),
-            iv_center(jacobian3[2][2]),
-        ],
-    ];
+    let jacobian3 = extract_jacobian3(jacobian4, variables)?;
+    let midpoint = jacobian3.map(|row| row.map(iv_center));
     let y = invert3(midpoint)?;
     let defect = krawczyk_defect(y, jacobian3);
     let contraction = contraction_norm(defect);
@@ -1575,28 +1608,29 @@ fn verify_root(
         return None;
     }
     let mut offset = [[0.0, 0.0]; 3];
-    for slot in 0..3 {
-        offset[slot] = iv_sub(boxes[slot], [candidate[slot], candidate[slot]]);
+    for ((off_slot, &box_v), &cand) in offset.iter_mut().zip(boxes.iter()).zip(candidate.iter()) {
+        *off_slot = iv_sub(box_v, [cand, cand]);
     }
     let correction = mat_vec(defect, offset);
     let (candidate_residual, _) = pair_point(left, right, q)?;
     let mut image = [[0.0, 0.0]; 3];
-    for row in 0..3 {
+    for ((img_slot, (y_row, &cand)), &corr) in image
+        .iter_mut()
+        .zip(y.iter().zip(candidate.iter()))
+        .zip(correction.iter())
+    {
         let mut applied = [0.0, 0.0];
-        for column in 0..3 {
-            let coefficient = [y[row][column], y[row][column]];
-            applied = iv_add(
-                applied,
-                iv_mul(
-                    coefficient,
-                    [candidate_residual[column], candidate_residual[column]],
-                ),
-            );
+        for (&yk, &res_k) in y_row.iter().zip(candidate_residual.iter()) {
+            applied = iv_add(applied, iv_mul([yk, yk], [res_k, res_k]));
         }
-        let start = [candidate[row], candidate[row]];
-        image[row] = iv_add(iv_sub(start, applied), correction[row]);
+        let start = [cand, cand];
+        *img_slot = iv_add(iv_sub(start, applied), corr);
     }
-    if !(0..3).all(|slot| iv_inside(image[slot], boxes[slot])) {
+    if !image
+        .iter()
+        .zip(boxes.iter())
+        .all(|(&img, &b)| iv_inside(img, b))
+    {
         return None;
     }
     // The fixed-parameter system's `3 x 3` Jacobian is the transversality
@@ -1608,9 +1642,9 @@ fn verify_root(
     // Choose the world axis the contact curve is steepest in; that axis is a
     // valid transverse projection for the chart.
     let fixed_column = [
-        jacobian4[0][fixed],
-        jacobian4[1][fixed],
-        jacobian4[2][fixed],
+        *jacobian4[0].get(fixed)?,
+        *jacobian4[1].get(fixed)?,
+        *jacobian4[2].get(fixed)?,
     ];
     let parameters = solve3(
         midpoint,
@@ -1620,11 +1654,7 @@ fn verify_root(
             -iv_center(fixed_column[2]),
         ],
     )?;
-    let mut tangent_parameters = [0.0; 4];
-    tangent_parameters[fixed] = 1.0;
-    for slot in 0..3 {
-        tangent_parameters[variables[slot]] = parameters[slot];
-    }
+    let tangent_parameters = scatter_4(parameters, fixed, 1.0, 0.0);
     let (_, left_u_at, left_v_at) = left.jet(q[0], q[1]).ok()?;
     let world_tangent = [
         left_u_at[0] * tangent_parameters[0] + left_v_at[0] * tangent_parameters[1],
@@ -1633,17 +1663,17 @@ fn verify_root(
     ];
     let mut projection = 0u8;
     let mut steepest = world_tangent[0].abs();
-    for axis in 1..3 {
-        if world_tangent[axis].abs() > steepest {
-            steepest = world_tangent[axis].abs();
+    for (axis, &comp) in world_tangent.iter().enumerate().skip(1) {
+        if comp.abs() > steepest {
+            steepest = comp.abs();
             projection = axis as u8;
         }
     }
     let point = left.eval(q[0], q[1]).ok()?;
     let enclosure = left.enclose(q[0], q[0], q[1], q[1]).ok()?;
     let mut world_radius: f64 = 0.0;
-    for axis in 0..3 {
-        world_radius = world_radius.max(0.5 * (enclosure[1][axis] - enclosure[0][axis]));
+    for (&lo, &hi) in enclosure[0].iter().zip(enclosure[1].iter()) {
+        world_radius = world_radius.max(0.5 * (hi - lo));
     }
     world_radius = world_radius.max(radius);
     let witness = UniquenessWitness::certified(point, [world_radius; 3], contraction)?;
@@ -1679,22 +1709,15 @@ fn newton_seed(
         if !residual.iter().all(|value| value.is_finite()) {
             return None;
         }
+        let [v0, v1, v2] = variables;
+        let (Some(&c0), Some(&c1), Some(&c2)) = (columns.get(v0), columns.get(v1), columns.get(v2))
+        else {
+            return None;
+        };
         let jacobian = [
-            [
-                columns[variables[0]][0],
-                columns[variables[1]][0],
-                columns[variables[2]][0],
-            ],
-            [
-                columns[variables[0]][1],
-                columns[variables[1]][1],
-                columns[variables[2]][1],
-            ],
-            [
-                columns[variables[0]][2],
-                columns[variables[1]][2],
-                columns[variables[2]][2],
-            ],
+            [c0[0], c1[0], c2[0]],
+            [c0[1], c1[1], c2[1]],
+            [c0[2], c1[2], c2[2]],
         ];
         let step = solve3(jacobian, [-residual[0], -residual[1], -residual[2]])?;
         current = [
@@ -1736,29 +1759,8 @@ fn uniform_root(
     let variables = variable_indices(fixed);
     let full = scatter_box(verified.variables, fixed, tau);
     let (jacobian4, _) = interval_jacobian(left, right, full[0], full[1], full[2], full[3])?;
-    let mut jacobian3 = [[[0.0, 0.0]; 3]; 3];
-    for row in 0..3 {
-        for column in 0..3 {
-            jacobian3[row][column] = jacobian4[row][variables[column]];
-        }
-    }
-    let midpoint = [
-        [
-            iv_center(jacobian3[0][0]),
-            iv_center(jacobian3[0][1]),
-            iv_center(jacobian3[0][2]),
-        ],
-        [
-            iv_center(jacobian3[1][0]),
-            iv_center(jacobian3[1][1]),
-            iv_center(jacobian3[1][2]),
-        ],
-        [
-            iv_center(jacobian3[2][0]),
-            iv_center(jacobian3[2][1]),
-            iv_center(jacobian3[2][2]),
-        ],
-    ];
+    let jacobian3 = extract_jacobian3(jacobian4, variables)?;
+    let midpoint = jacobian3.map(|row| row.map(iv_center));
     let inverse = invert3(midpoint)?;
     let defect = krawczyk_defect(inverse, jacobian3);
     let contraction = contraction_norm(defect);
@@ -1767,11 +1769,7 @@ fn uniform_root(
     }
     // The residual must be at the centre, not over the variable box: the
     // Krawczyk mean-value form already accounts for the variable offset.
-    let mut center_parameters = [[0.0, 0.0]; 4];
-    for slot in 0..3 {
-        center_parameters[variables[slot]] = [verified.center[slot], verified.center[slot]];
-    }
-    center_parameters[fixed] = tau;
+    let center_parameters = scatter_4(verified.center.map(|c| [c, c]), fixed, tau, [0.0, 0.0]);
     let (_, residual4) = interval_jacobian(
         left,
         right,
@@ -1782,24 +1780,32 @@ fn uniform_root(
     )?;
     let residual = residual4;
     let mut offset = [[0.0, 0.0]; 3];
-    for slot in 0..3 {
-        offset[slot] = iv_sub(
-            verified.variables[slot],
-            [verified.center[slot], verified.center[slot]],
-        );
+    for ((off_slot, &var_iv), &center_v) in offset
+        .iter_mut()
+        .zip(verified.variables.iter())
+        .zip(verified.center.iter())
+    {
+        *off_slot = iv_sub(var_iv, [center_v, center_v]);
     }
     let correction = mat_vec(defect, offset);
     let mut image = [[0.0, 0.0]; 3];
-    for row in 0..3 {
+    for ((img_slot, (inv_row, &center_v)), &corr) in image
+        .iter_mut()
+        .zip(inverse.iter().zip(verified.center.iter()))
+        .zip(correction.iter())
+    {
         let mut applied = [0.0, 0.0];
-        for column in 0..3 {
-            let coefficient = [inverse[row][column], inverse[row][column]];
-            applied = iv_add(applied, iv_mul(coefficient, residual[column]));
+        for (&inv_k, &res_k) in inv_row.iter().zip(residual.iter()) {
+            applied = iv_add(applied, iv_mul([inv_k, inv_k], res_k));
         }
-        let start = [verified.center[row], verified.center[row]];
-        image[row] = iv_add(iv_sub(start, applied), correction[row]);
+        let start = [center_v, center_v];
+        *img_slot = iv_add(iv_sub(start, applied), corr);
     }
-    if !(0..3).all(|slot| iv_inside(image[slot], verified.variables[slot])) {
+    if !image
+        .iter()
+        .zip(verified.variables.iter())
+        .all(|(&img, &var)| iv_inside(img, var))
+    {
         return None;
     }
     let determinant = det3_interval(jacobian3);
@@ -1922,13 +1928,14 @@ fn subdivision_separates_within(
             let mut low = [f64::INFINITY; 3];
             let mut high = [f64::NEG_INFINITY; 3];
             for point in net {
-                for axis in 0..3 {
-                    low[axis] = low[axis].min(point[axis][0]);
-                    high[axis] = high[axis].max(point[axis][1]);
+                for ((lo, hi), &coord_iv) in low.iter_mut().zip(high.iter_mut()).zip(point.iter()) {
+                    *lo = lo.min(coord_iv[0]);
+                    *hi = hi.max(coord_iv[1]);
                 }
             }
-            (0..3)
-                .map(|axis| high[axis] - low[axis])
+            low.iter()
+                .zip(high.iter())
+                .map(|(&lo, &hi)| hi - lo)
                 .fold(0.0_f64, f64::max)
         };
         let split = |cell: Cell| -> [Cell; 4] {
@@ -1977,8 +1984,8 @@ fn corner_normal(corners: [[f64; 3]; 4]) -> [f64; 3] {
 fn centroid(corners: [[f64; 3]; 4]) -> [f64; 3] {
     let mut sum = [0.0; 3];
     for corner in corners {
-        for axis in 0..3 {
-            sum[axis] += 0.25 * corner[axis];
+        for (dst, &coord) in sum.iter_mut().zip(corner.iter()) {
+            *dst += 0.25 * coord;
         }
     }
     sum
@@ -1991,8 +1998,8 @@ fn project(net: &[[Iv; 3]], direction: [f64; 3]) -> Option<Iv> {
     let mut high = f64::NEG_INFINITY;
     for point in net {
         let mut sum: Iv = [0.0, 0.0];
-        for axis in 0..3 {
-            sum = iv_add(sum, iv_mul([direction[axis], direction[axis]], point[axis]));
+        for (&d, &pt_iv) in direction.iter().zip(point.iter()) {
+            sum = iv_add(sum, iv_mul([d, d], pt_iv));
         }
         if !iv_finite(sum) {
             return None;
@@ -2078,9 +2085,11 @@ fn certify_intersection_with(
         right_box[0],
         right_box[1],
     ]);
-    let disjoint = (0..3).any(|axis| {
-        left_box[1][axis] + pad < right_box[0][axis] || right_box[1][axis] + pad < left_box[0][axis]
-    });
+    let disjoint = left_box[0]
+        .iter()
+        .zip(left_box[1].iter())
+        .zip(right_box[0].iter().zip(right_box[1].iter()))
+        .any(|((&l0, &l1), (&r0, &r1))| l1 + pad < r0 || r1 + pad < l0);
     if disjoint {
         return Ok(CertifiedTraceChain::from_charts(Vec::new()));
     }
@@ -2341,11 +2350,8 @@ impl PairExclusionSystem {
             .right
             .interval_euclidean_hull([cell[2][0], cell[2][1]], [cell[3][0], cell[3][1]])?;
         let mut best: Option<(f64, (f64, f64))> = None;
-        for axis in 0..3 {
-            let component = iv_sub(
-                [left[axis][0], left[axis][1]],
-                [right[axis][0], right[axis][1]],
-            );
+        for (&l_axis, &r_axis) in left.iter().zip(right.iter()) {
+            let component = iv_sub(l_axis, r_axis);
             let margin = if component[0] > 0.0 {
                 component[0]
             } else if component[1] < 0.0 {
@@ -2381,78 +2387,77 @@ impl PairExclusionSystem {
         ];
         let (residual, columns) = pair_point(&self.left, &self.right, midpoint)?;
         let mut point_jacobian = [[0.0; 4]; 3];
-        for row in 0..3 {
-            for column in 0..4 {
-                point_jacobian[row][column] = columns[column][row];
+        for (row, pj_row) in point_jacobian.iter_mut().enumerate() {
+            for (pj_slot, col) in pj_row.iter_mut().zip(columns.iter()) {
+                *pj_slot = *col.get(row)?;
             }
         }
         // The minimum-norm right inverse `A = J^T (J J^T)^-1` at the midpoint.
         // It uses every parameter column, so the wrap is tighter than a
         // three-column inverse that discards one parameter.
         let mut gram = [[0.0; 3]; 3];
-        for row in 0..3 {
-            for column in 0..3 {
+        for (gram_row, pj_r) in gram.iter_mut().zip(point_jacobian.iter()) {
+            for (gram_slot, pj_c) in gram_row.iter_mut().zip(point_jacobian.iter()) {
                 let mut sum = 0.0;
-                for parameter in 0..4 {
-                    sum += point_jacobian[row][parameter] * point_jacobian[column][parameter];
+                for (&a, &b) in pj_r.iter().zip(pj_c.iter()) {
+                    sum += a * b;
                 }
-                gram[row][column] = sum;
+                *gram_slot = sum;
             }
         }
         let Some(gram_inverse) = invert3(gram) else {
             return None;
         };
         let mut preconditioner = [[0.0; 3]; 4];
-        for parameter in 0..4 {
-            for row in 0..3 {
+        for (parameter, pre_row) in preconditioner.iter_mut().enumerate() {
+            for (row, pre_slot) in pre_row.iter_mut().enumerate() {
                 let mut sum = 0.0;
-                for column in 0..3 {
-                    sum += point_jacobian[column][parameter] * gram_inverse[column][row];
+                for (pj_col, gi_row) in point_jacobian.iter().zip(gram_inverse.iter()) {
+                    sum += *pj_col.get(parameter)? * *gi_row.get(row)?;
                 }
-                preconditioner[parameter][row] = sum;
+                *pre_slot = sum;
             }
         }
         {
             let mut defect = [[[0.0, 0.0]; 4]; 4];
-            for row in 0..4 {
-                for column in 0..4 {
+            for (row, (def_row, pre_row)) in
+                defect.iter_mut().zip(preconditioner.iter()).enumerate()
+            {
+                for (column, def_slot) in def_row.iter_mut().enumerate() {
                     let mut sum = [0.0, 0.0];
-                    for k in 0..3 {
-                        sum = iv_add(
-                            sum,
-                            iv_mul(
-                                [preconditioner[row][k], preconditioner[row][k]],
-                                jacobian[k][column],
-                            ),
-                        );
+                    for (&pk, jac_k) in pre_row.iter().zip(jacobian.iter()) {
+                        let Some(&j_kc) = jac_k.get(column) else {
+                            continue;
+                        };
+                        sum = iv_add(sum, iv_mul([pk, pk], j_kc));
                     }
                     let identity = if row == column { 1.0 } else { 0.0 };
-                    defect[row][column] = iv_sub([identity, identity], sum);
+                    *def_slot = iv_sub([identity, identity], sum);
                 }
             }
             let mut image = [[0.0, 0.0]; 4];
-            for row in 0..4 {
+            for ((img_slot, (pre_row, def_row)), &mid_r) in image
+                .iter_mut()
+                .zip(preconditioner.iter().zip(defect.iter()))
+                .zip(midpoint.iter())
+            {
                 let mut applied = [0.0, 0.0];
-                for k in 0..3 {
-                    applied = iv_add(
-                        applied,
-                        iv_mul(
-                            [preconditioner[row][k], preconditioner[row][k]],
-                            [residual[k], residual[k]],
-                        ),
-                    );
+                for (&pk, &res_k) in pre_row.iter().zip(residual.iter()) {
+                    applied = iv_add(applied, iv_mul([pk, pk], [res_k, res_k]));
                 }
                 let mut correction = [0.0, 0.0];
-                for column in 0..4 {
-                    let offset = iv_sub(cell[column], [midpoint[column], midpoint[column]]);
-                    correction = iv_add(correction, iv_mul(defect[row][column], offset));
+                for (&d_rc, (&c_col, &mid_c)) in
+                    def_row.iter().zip(cell.iter().zip(midpoint.iter()))
+                {
+                    let offset = iv_sub(c_col, [mid_c, mid_c]);
+                    correction = iv_add(correction, iv_mul(d_rc, offset));
                 }
-                image[row] = iv_add(iv_sub([midpoint[row], midpoint[row]], applied), correction);
+                *img_slot = iv_add(iv_sub([mid_r, mid_r], applied), correction);
             }
-            for axis in 0..4 {
-                let disjoint = image[axis][1] < cell[axis][0] || image[axis][0] > cell[axis][1];
+            for (&img_a, &cell_a) in image.iter().zip(cell.iter()) {
+                let disjoint = img_a[1] < cell_a[0] || img_a[0] > cell_a[1];
                 if disjoint {
-                    let difference = iv_sub(image[axis], cell[axis]);
+                    let difference = iv_sub(img_a, cell_a);
                     if let Some(witness) =
                         ComponentWitness::interval(vec![(difference[0], difference[1])])
                     {
@@ -2473,17 +2478,9 @@ impl PairExclusionSystem {
             return false;
         };
         for excluded in 0..4 {
-            let variables: Vec<usize> = (0..4).filter(|&index| index != excluded).collect();
-            let (Some(&first), Some(&second), Some(&third)) =
-                (variables.first(), variables.get(1), variables.get(2))
-            else {
+            let Some(minor) = extract_jacobian3(jacobian, variable_indices(excluded)) else {
                 continue;
             };
-            let minor = [
-                [jacobian[0][first], jacobian[0][second], jacobian[0][third]],
-                [jacobian[1][first], jacobian[1][second], jacobian[1][third]],
-                [jacobian[2][first], jacobian[2][second], jacobian[2][third]],
-            ];
             if !iv_contains_zero(det3_interval(minor)) {
                 return false;
             }
@@ -2582,7 +2579,10 @@ mod tests {
         let plain = quad_boundary(true)?;
         let vertices = plain.vertices().to_vec();
         let face = plain.faces().first().or_fail("face 0")?;
-        let corner = |index: usize| vertices[face.loop_()[index]];
+        let corner = |index: usize| -> Result<[f64; 3], String> {
+            let &vi = face.loop_().get(index).or_fail("face corner loop index")?;
+            vertices.get(vi).copied().or_fail("face corner vertex")
+        };
         let mid = |a: [f64; 3], b: [f64; 3]| {
             [
                 0.5 * (a[0] + b[0]),
@@ -2590,7 +2590,7 @@ mod tests {
                 0.5 * (a[2] + b[2]),
             ]
         };
-        let (c0, c1, c2, c3) = (corner(0), corner(1), corner(2), corner(3));
+        let (c0, c1, c2, c3) = (corner(0)?, corner(1)?, corner(2)?, corner(3)?);
         let net = RationalNet::from_parts(
             2,
             2,
@@ -2700,9 +2700,9 @@ mod tests {
         for u in [0.25, 0.5, 0.75] {
             for v in [0.25, 0.5, 0.75] {
                 let point = carrier.eval(&leaf, face, [u, v]).or_fail("sample")?;
-                for axis in 0..3 {
-                    assert!(point[axis] >= box_[0][axis]);
-                    assert!(point[axis] <= box_[1][axis]);
+                for ((&pt_c, &lo), &hi) in point.iter().zip(box_[0].iter()).zip(box_[1].iter()) {
+                    assert!(pt_c >= lo);
+                    assert!(pt_c <= hi);
                 }
             }
         }
@@ -2738,24 +2738,31 @@ mod tests {
                 .or_fail("the interval restriction evaluates")?;
             let mut low = [f64::INFINITY; 3];
             let mut high = [f64::NEG_INFINITY; 3];
-            for (i, row) in values[0].iter().enumerate() {
-                for (j, _) in row.iter().enumerate() {
-                    let weight = values[3][i][j];
+            let row_x = values.first().or_fail("x channel missing")?;
+            let row_w = values.get(3).or_fail("w channel missing")?;
+            for (i, (rx, rw)) in row_x.iter().zip(row_w.iter()).enumerate() {
+                for (j, _) in rx.iter().enumerate() {
+                    let weight = *rw.get(j).or_fail("w weight missing")?;
                     assert!(weight[0] > 0.0);
-                    for axis in 0..3 {
-                        let value =
-                            iv_div(values[axis][i][j], weight).or_fail("the weight is positive")?;
-                        low[axis] = low[axis].min(value[0]);
-                        high[axis] = high[axis].max(value[1]);
+                    for ((lo, hi), mat) in low.iter_mut().zip(high.iter_mut()).zip(values.iter()) {
+                        let num = *mat
+                            .get(i)
+                            .and_then(|r| r.get(j))
+                            .or_fail("channel value missing")?;
+                        let value = iv_div(num, weight).or_fail("the weight is positive")?;
+                        *lo = lo.min(value[0]);
+                        *hi = hi.max(value[1]);
                     }
                 }
             }
             for uu in [u[0], 0.5 * (u[0] + u[1]), u[1]] {
                 for vv in [v[0], 0.5 * (v[0] + v[1]), v[1]] {
                     let point = patch.eval(uu, vv).or_fail("the patch evaluates")?;
-                    for axis in 0..3 {
+                    for (axis, ((&pt_c, &lo), &hi)) in
+                        point.iter().zip(low.iter()).zip(high.iter()).enumerate()
+                    {
                         assert!(
-                            low[axis] <= point[axis] && point[axis] <= high[axis],
+                            lo <= pt_c && pt_c <= hi,
                             "axis {axis} value {point:?} escapes the hull [{low:?}, {high:?}] \
                              at (u, v)=({uu}, {vv}) for cell {u:?} x {v:?}"
                         );
@@ -2831,9 +2838,9 @@ mod tests {
     #[test]
     fn a_non_spline_face_still_carries_the_not_built_link() -> Result<(), String> {
         let leaf = quad_leaf(false)?;
-        let cause = BSplineCarrier
-            .eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5])
-            .expect_err("a line face is not this carrier's input");
+        let Err(cause) = BSplineCarrier.eval(&leaf, FaceRef::new(0, 0), [0.5, 0.5]) else {
+            return Err("a line face is not this carrier's input".into());
+        };
         assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
         assert_eq!(cause.backing(), Backing::NotBuilt);
         Ok(())
@@ -2931,19 +2938,23 @@ mod tests {
     }
 
     #[test]
-    fn rational_admission_refuses_a_denominator_zero() {
+    fn rational_admission_refuses_a_denominator_zero() -> Result<(), String> {
         let points = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
             [0.0, 1.0, 0.0],
             [1.0, 1.0, 0.0],
         ];
-        let cause = RationalPatch::new(points.clone(), vec![1.0, -1.0, 1.0, -1.0], 1, 1)
-            .expect_err("a sign change is a denominator zero");
+        let Err(cause) = RationalPatch::new(points.clone(), vec![1.0, -1.0, 1.0, -1.0], 1, 1)
+        else {
+            return Err("a sign change is a denominator zero".into());
+        };
         assert_eq!(cause.kind(), RefusalKind::WeightDegenerate);
-        let cause = RationalPatch::new(points, vec![0.0; 4], 1, 1)
-            .expect_err("the zero denominator is the obstruction");
+        let Err(cause) = RationalPatch::new(points, vec![0.0; 4], 1, 1) else {
+            return Err("the zero denominator is the obstruction".into());
+        };
         assert_eq!(cause.kind(), RefusalKind::WeightDegenerate);
+        Ok(())
     }
     /// The stack Bernstein bases equal the Vec bases bit for bit at every
     /// degree the stack path covers.
@@ -2959,17 +2970,14 @@ mod tests {
                 bernstein_derivative_fill(degree, t, &mut scratch, &mut derivative);
                 let want = bernstein(degree, t);
                 let want_derivative = bernstein_derivative(degree, t);
-                for i in 0..=degree {
-                    assert_eq!(
-                        basis[i].to_bits(),
-                        want[i].to_bits(),
-                        "basis {degree} {t} {i}"
-                    );
-                    assert_eq!(
-                        derivative[i].to_bits(),
-                        want_derivative[i].to_bits(),
-                        "derivative {degree} {t} {i}"
-                    );
+                for (i, ((&b, &w), (&d, &wd))) in basis
+                    .iter()
+                    .zip(want.iter())
+                    .zip(derivative.iter().zip(want_derivative.iter()))
+                    .enumerate()
+                {
+                    assert_eq!(b.to_bits(), w.to_bits(), "basis {degree} {t} {i}");
+                    assert_eq!(d.to_bits(), wd.to_bits(), "derivative {degree} {t} {i}");
                 }
             }
         }
@@ -3002,9 +3010,11 @@ mod tests {
         let high = sheet([0.5, 1.5, 1.5, 2.5])?;
         let low_box = low.enclose(0.0, 1.0, 0.0, 1.0).or_fail("box")?;
         let high_box = high.enclose(0.0, 1.0, 0.0, 1.0).or_fail("box")?;
-        assert!((0..3)
-            .all(|axis| low_box[0][axis] <= high_box[1][axis]
-                && high_box[0][axis] <= low_box[1][axis]));
+        assert!(low_box[0]
+            .iter()
+            .zip(low_box[1].iter())
+            .zip(high_box[0].iter().zip(high_box[1].iter()))
+            .all(|((&l0, &l1), (&h0, &h1))| l0 <= h1 && h0 <= l1));
         assert!(subdivision_separates(&low, &high));
         assert!(subdivision_separates(&high, &low));
 
@@ -3021,7 +3031,8 @@ mod tests {
     }
 
     #[test]
-    fn certify_intersection_deduplicates_ulp_converged_roots_inside_uniqueness_box() {
+    fn certify_intersection_deduplicates_ulp_converged_roots_inside_uniqueness_box(
+    ) -> Result<(), String> {
         let mut l0 = [
             [0.0, 0.4, 0.0],
             [0.3, 0.33, 0.04],
@@ -3036,22 +3047,21 @@ mod tests {
             [1.05, 0.55, 0.05],
         ];
         let mut r1 = r0.map(|p| [p[0], p[1] + 0.05, p[2] + 0.95]);
-        let patch = |row0: &[[f64; 3]; 4], row1: &[[f64; 3]; 4]| {
+        let patch = |row0: &[[f64; 3]; 4], row1: &[[f64; 3]; 4]| -> Result<RationalPatch, String> {
             let mut pts = Vec::with_capacity(8);
             pts.extend_from_slice(row0);
             pts.extend_from_slice(row1);
-            RationalPatch::new(pts, vec![1.0; 8], 3, 1)
-                .unwrap_or_else(|e| panic!("cubic-linear patch admits: {e:?}"))
+            RationalPatch::new(pts, vec![1.0; 8], 3, 1).or_fail("cubic-linear patch admits")
         };
-        let left = patch(&l0, &l1);
-        let right = patch(&r0, &r1);
+        let left = patch(&l0, &l1)?;
+        let right = patch(&r0, &r1)?;
         let chain = certify_intersection_with(&left, &right, true, true)
-            .unwrap_or_else(|e| panic!("curved crossing certifies: {e:?}"));
+            .or_fail("curved crossing certifies")?;
         assert_eq!(chain.len(), 1, "one unique zero on u=1, not ULP duplicates");
         assert_eq!(chain.graph_cell_count(), 1);
         for cell in chain.cells() {
             crate::boolean::cert_check::check_graph_cell(cell)
-                .unwrap_or_else(|e| panic!("unique graph cell passes check_graph: {e:?}"));
+                .or_fail("unique graph cell passes check_graph")?;
         }
 
         // Mirror Y and reverse both u and s directions (matching +-Y loft band symmetry).
@@ -3060,11 +3070,12 @@ mod tests {
         r0.reverse();
         r1.reverse();
         let mirror_row = |row: &[[f64; 3]; 4]| row.map(|p| [p[0], -p[1], p[2]]);
-        let left_m = patch(&mirror_row(&l0), &mirror_row(&l1));
-        let right_m = patch(&mirror_row(&r0), &mirror_row(&r1));
+        let left_m = patch(&mirror_row(&l0), &mirror_row(&l1))?;
+        let right_m = patch(&mirror_row(&r0), &mirror_row(&r1))?;
         let chain_m = certify_intersection_with(&left_m, &right_m, true, true)
-            .unwrap_or_else(|e| panic!("mirrored curved crossing certifies: {e:?}"));
+            .or_fail("mirrored curved crossing certifies")?;
         assert_eq!(chain_m.len(), chain.len());
         assert_eq!(chain_m.graph_cell_count(), chain.graph_cell_count());
+        Ok(())
     }
 }
