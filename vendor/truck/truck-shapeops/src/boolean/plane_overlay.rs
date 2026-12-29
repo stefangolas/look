@@ -342,7 +342,9 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
                             continue;
                         };
                         for &gi in candidates {
-                            let (other_normal, other_offset, _) = &group_planes[gi];
+                            let Some((other_normal, other_offset, _)) = group_planes.get(gi) else {
+                                continue;
+                            };
                             let parallel = normal[0] * other_normal[0]
                                 + normal[1] * other_normal[1]
                                 + normal[2] * other_normal[2];
@@ -361,8 +363,8 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
                 }
             }
         }
-        if let Some(gi) = matched {
-            group_planes[gi].2.push(key);
+        if let Some(slot) = matched.and_then(|gi| group_planes.get_mut(gi)) {
+            slot.2.push(key);
         } else {
             let gi = group_planes.len();
             group_planes.push((normal, offset, vec![key]));
@@ -390,17 +392,29 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
         };
         let mut parent: Vec<usize> = (0..leaves_here.len()).collect();
         fn root(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
+            while let Some(&p) = parent.get(i) {
+                if p == i {
+                    break;
+                }
+                let gp = parent.get(p).copied().unwrap_or(p);
+                if let Some(slot) = parent.get_mut(i) {
+                    *slot = gp;
+                }
+                i = gp;
             }
             i
         }
         for a in 0..leaves_here.len() {
             for b in a + 1..leaves_here.len() {
-                if super::interact::leaves_interact(leaves_here[a], leaves_here[b]) {
+                let (Some(&la), Some(&lb)) = (leaves_here.get(a), leaves_here.get(b)) else {
+                    continue;
+                };
+                if super::interact::leaves_interact(la, lb) {
                     let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
-                    parent[ra.max(rb)] = ra.min(rb);
+                    let (lo_r, hi_r) = (ra.min(rb), ra.max(rb));
+                    if let Some(slot) = parent.get_mut(hi_r) {
+                        *slot = lo_r;
+                    }
                 }
             }
         }
@@ -443,8 +457,9 @@ pub(super) fn multi_leaf_group_faces(leaves: &[LeafSolid]) -> Vec<Vec<(usize, u3
             let loop_ = face.loop_();
             let count = loop_.len();
             for i in 0..count {
-                let a = loop_[i];
-                let b = loop_[(i + 1) % count];
+                let (Some(&a), Some(&b)) = (loop_.get(i), loop_.get((i + 1) % count)) else {
+                    continue;
+                };
                 *edge_counts
                     .entry((leaf_index, a.min(b), a.max(b)))
                     .or_default() += 1;
@@ -463,8 +478,9 @@ pub(super) fn multi_leaf_group_faces(leaves: &[LeafSolid]) -> Vec<Vec<(usize, u3
             let loop_ = face.loop_();
             let count = loop_.len();
             for i in 0..count {
-                let a = loop_[i];
-                let b = loop_[(i + 1) % count];
+                let (Some(&a), Some(&b)) = (loop_.get(i), loop_.get((i + 1) % count)) else {
+                    continue;
+                };
                 let (lo, hi) = (a.min(b), a.max(b));
                 if edge_counts.get(&(leaf_index, lo, hi)).copied().unwrap_or(0) == 2 {
                     continue;
@@ -545,8 +561,9 @@ fn build_group(
         let loop_ = face.loop_();
         let count = loop_.len();
         for index in 0..count {
-            let a = loop_[index];
-            let b = loop_[(index + 1) % count];
+            let (Some(&a), Some(&b)) = (loop_.get(index), loop_.get((index + 1) % count)) else {
+                continue;
+            };
             let (lo, hi) = (a.min(b), a.max(b));
             edge_faces
                 .entry((leaf_index, lo, hi))
@@ -562,23 +579,33 @@ fn build_group(
         .map(|(index, face)| (*face, index))
         .collect();
     fn root(parent: &mut [usize], mut i: usize) -> usize {
-        while parent[i] != i {
-            parent[i] = parent[parent[i]];
-            i = parent[i];
+        while let Some(&p) = parent.get(i) {
+            if p == i {
+                break;
+            }
+            let gp = parent.get(p).copied().unwrap_or(p);
+            if let Some(slot) = parent.get_mut(i) {
+                *slot = gp;
+            }
+            i = gp;
         }
         i
     }
     for consumers in edge_faces.values() {
-        if consumers.len() != 2 || consumers[0].0 != consumers[1].0 {
+        let &[c0, c1] = consumers.as_slice() else {
+            continue;
+        };
+        if c0.0 != c1.0 {
             continue;
         }
-        let (Some(&a), Some(&b)) = (index_of.get(&consumers[0]), index_of.get(&consumers[1]))
-        else {
+        let (Some(&a), Some(&b)) = (index_of.get(&c0), index_of.get(&c1)) else {
             continue;
         };
         let (ra, rb) = (root(&mut parent, a), root(&mut parent, b));
         if ra != rb {
-            parent[ra] = rb;
+            if let Some(slot) = parent.get_mut(ra) {
+                *slot = rb;
+            }
             stats.interior_edges += 1;
         }
     }
@@ -590,7 +617,9 @@ fn build_group(
     let mut refused: Option<Refusal> = None;
     let mut regions = Vec::with_capacity(components.len());
     for component in components.values() {
-        let leaf = component[0].0;
+        let Some(&(leaf, _)) = component.first() else {
+            continue;
+        };
         let mut sides = Vec::new();
         for &(leaf_index, face_index) in component {
             let key = (leaf_index, face_index);
@@ -604,8 +633,10 @@ fn build_group(
             let loop_ = face.loop_();
             let count = loop_.len();
             for index in 0..count {
-                let a = loop_[index];
-                let b = loop_[(index + 1) % count];
+                let (Some(&a), Some(&b)) = (loop_.get(index), loop_.get((index + 1) % count))
+                else {
+                    continue;
+                };
                 let (lo, hi) = (a.min(b), a.max(b));
                 let consumers = edge_faces.get(&(leaf_index, lo, hi));
                 let boundary = consumers.map(|list| list.len()).unwrap_or(0) != 2;
@@ -644,12 +675,15 @@ fn build_group(
                     stats.curved_sides += 1;
                     stats.samples += n.saturating_sub(1);
                     for i in 0..n {
+                        let (Some(&pt_a), Some(&pt_b)) = (points.get(i), points.get(i + 1)) else {
+                            continue;
+                        };
                         sides.push(Side {
                             face: key,
                             edge: (leaf_index, lo, hi),
                             from: a,
-                            a: frame_of(points[i]),
-                            b: frame_of(points[i + 1]),
+                            a: frame_of(pt_a),
+                            b: frame_of(pt_b),
                             breaks: Vec::new(),
                             classes: Vec::new(),
                             ends: [name(i), name(i + 1)],
@@ -827,19 +861,23 @@ fn frame(
         };
         let mut lower: Vec<(f64, f64, usize)> = Vec::new();
         for &pt in &pts2d {
-            while lower.len() >= 2
-                && cross2(lower[lower.len() - 2], lower[lower.len() - 1], pt) < 0.0
-            {
-                lower.pop();
+            while let [.., a, b] = lower.as_slice() {
+                if cross2(*a, *b, pt) < 0.0 {
+                    lower.pop();
+                } else {
+                    break;
+                }
             }
             lower.push(pt);
         }
         let mut upper: Vec<(f64, f64, usize)> = Vec::new();
         for &pt in pts2d.iter().rev() {
-            while upper.len() >= 2
-                && cross2(upper[upper.len() - 2], upper[upper.len() - 1], pt) < 0.0
-            {
-                upper.pop();
+            while let [.., a, b] = upper.as_slice() {
+                if cross2(*a, *b, pt) < 0.0 {
+                    upper.pop();
+                } else {
+                    break;
+                }
             }
             upper.push(pt);
         }
@@ -849,9 +887,13 @@ fn frame(
         hull.sort_unstable();
         hull.dedup();
         for (hi_idx, &i) in hull.iter().enumerate() {
-            let a = points[i];
+            let Some(&a) = points.get(i) else {
+                continue;
+            };
             for &j in hull.iter().skip(hi_idx + 1) {
-                let b = points[j];
+                let Some(&b) = points.get(j) else {
+                    continue;
+                };
                 let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
                 let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
                 if len2 > best.1 {
@@ -904,16 +946,18 @@ pub(super) fn side_is_straight(
         return None;
     }
     let index = (0..count).find(|&i| {
-        let (a, b) = (loop_[i], loop_[(i + 1) % count]);
+        let (Some(&a), Some(&b)) = (loop_.get(i), loop_.get((i + 1) % count)) else {
+            return false;
+        };
         (a == lo && b == hi) || (a == hi && b == lo)
     })?;
     // Follow the loop direction: the uv parameter runs from loop_[index] to
     // loop_[index + 1], which may be (hi, lo). Ordering the chord by the
     // sorted pair compared t against 1 - t on every hi->lo side and refused
     // straight spans as curved (the gridcaps fan caps).
-    let (ka, kb) = (loop_[index], loop_[(index + 1) % count]);
-    let uv0 = uvs[index];
-    let uv1 = uvs[(index + 1) % count];
+    let (ka, kb) = (*loop_.get(index)?, *loop_.get((index + 1) % count)?);
+    let uv0 = *uvs.get(index)?;
+    let uv1 = *uvs.get((index + 1) % count)?;
     let vertices = leaves
         .get(key.0)
         .and_then(|leaf| leaf.boundary().vertices().get(ka));
@@ -993,7 +1037,10 @@ pub(super) fn adaptive_samples(
         let mut fine = true;
         for k in 0..n {
             let mid = f((k as f64 + 0.5) / n as f64)?;
-            if off(mid, points[k], points[k + 1]) > tol {
+            let (Some(&pk), Some(&pk1)) = (points.get(k), points.get(k + 1)) else {
+                return None;
+            };
+            if off(mid, pk, pk1) > tol {
                 fine = false;
                 break;
             }
@@ -1024,11 +1071,13 @@ fn side_samples(
         return None;
     }
     let index = (0..count).find(|&i| {
-        let (a, b) = (loop_[i], loop_[(i + 1) % count]);
+        let (Some(&a), Some(&b)) = (loop_.get(i), loop_.get((i + 1) % count)) else {
+            return false;
+        };
         (a == lo && b == hi) || (a == hi && b == lo)
     })?;
-    let (ka, kb) = (loop_[index], loop_[(index + 1) % count]);
-    let (uv0, uv1) = (uvs[index], uvs[(index + 1) % count]);
+    let (ka, kb) = (*loop_.get(index)?, *loop_.get((index + 1) % count)?);
+    let (uv0, uv1) = (*uvs.get(index)?, *uvs.get((index + 1) % count)?);
     let vertices = leaves.get(key.0)?.boundary().vertices();
     let (pa, pb) = (*vertices.get(ka)?, *vertices.get(kb)?);
     let f = |t: f64| {
@@ -1040,9 +1089,12 @@ fn side_samples(
     };
     let curve_tol = super::incidence::coplanar_curve_tol(&[pa, pb]);
     let mut points = adaptive_samples(&f, curve_tol, 512)?;
-    let n = points.len() - 1;
-    points[0] = pa;
-    points[n] = pb;
+    if let Some(first) = points.first_mut() {
+        *first = pa;
+    }
+    if let Some(last) = points.last_mut() {
+        *last = pb;
+    }
     Some(points)
 }
 
@@ -1074,7 +1126,9 @@ fn edge_curve_agreement_inner(
         for (face_index, face) in boundary.faces().iter().enumerate() {
             let loop_ = face.loop_();
             for i in 0..loop_.len() {
-                let (a, b) = (loop_[i], loop_[(i + 1) % loop_.len()]);
+                let (Some(&a), Some(&b)) = (loop_.get(i), loop_.get((i + 1) % loop_.len())) else {
+                    continue;
+                };
                 edges
                     .entry((a.min(b), a.max(b)))
                     .or_default()
@@ -1090,8 +1144,8 @@ fn edge_curve_agreement_inner(
             if uvs.len() != loop_.len() {
                 return None;
             }
-            let (mut uv0, mut uv1) = (uvs[side], uvs[(side + 1) % uvs.len()]);
-            if loop_[side] != lo {
+            let (mut uv0, mut uv1) = (*uvs.get(side)?, *uvs.get((side + 1) % uvs.len())?);
+            if *loop_.get(side)? != lo {
                 std::mem::swap(&mut uv0, &mut uv1);
             }
             eval_net(
@@ -1101,7 +1155,7 @@ fn edge_curve_agreement_inner(
             )
         };
         for (&(lo, hi), users) in &edges {
-            let [(fa, sa), (fb, sb)] = users[..] else {
+            let &[(fa, sa), (fb, sb)] = users.as_slice() else {
                 continue;
             };
             let (Some(pa), Some(pb)) = (vertices.get(lo), vertices.get(hi)) else {
@@ -1144,8 +1198,12 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
     let (du, dv) = net.degrees();
     let unit = |degree: usize, knots: &[f64]| {
         knots.len() == 2 * (degree + 1)
-            && knots[..=degree].iter().all(|knot| *knot == 0.0)
-            && knots[degree + 1..].iter().all(|knot| *knot == 1.0)
+            && knots
+                .get(..=degree)
+                .is_some_and(|prefix| prefix.iter().all(|knot| *knot == 0.0))
+            && knots
+                .get(degree + 1..)
+                .is_some_and(|suffix| suffix.iter().all(|knot| *knot == 1.0))
     };
     if !unit(du, net.knots_u()) || !unit(dv, net.knots_v()) {
         if !u.is_finite() || !v.is_finite() {
@@ -1178,26 +1236,42 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
     // de Casteljau in u per v-row, then in v.
     let mut rows: Vec<[f64; 4]> = Vec::with_capacity(cv);
     for j in 0..cv {
-        let mut row: Vec<[f64; 4]> = (0..cu).map(|i| homogeneous[i + cu * j]).collect();
+        let mut row: Vec<[f64; 4]> = homogeneous.get(cu * j..cu * (j + 1))?.to_vec();
         for level in (0..du).rev() {
             for k in 0..=level {
-                for axis in 0..4 {
-                    row[k][axis] = (1.0 - u) * row[k][axis] + u * row[k + 1][axis];
+                let (Some(&rk), Some(&rk1)) = (row.get(k), row.get(k + 1)) else {
+                    return None;
+                };
+                if let Some(slot) = row.get_mut(k) {
+                    *slot = [
+                        (1.0 - u) * rk[0] + u * rk1[0],
+                        (1.0 - u) * rk[1] + u * rk1[1],
+                        (1.0 - u) * rk[2] + u * rk1[2],
+                        (1.0 - u) * rk[3] + u * rk1[3],
+                    ];
                 }
             }
         }
-        rows.push(row[0]);
+        rows.push(*row.first()?);
     }
     let mut column = rows;
     for level in (0..dv).rev() {
         for k in 0..=level {
-            for axis in 0..4 {
-                column[k][axis] = (1.0 - v) * column[k][axis] + v * column[k + 1][axis];
+            let (Some(&ck), Some(&ck1)) = (column.get(k), column.get(k + 1)) else {
+                return None;
+            };
+            if let Some(slot) = column.get_mut(k) {
+                *slot = [
+                    (1.0 - v) * ck[0] + v * ck1[0],
+                    (1.0 - v) * ck[1] + v * ck1[1],
+                    (1.0 - v) * ck[2] + v * ck1[2],
+                    (1.0 - v) * ck[3] + v * ck1[3],
+                ];
             }
         }
     }
-    let result = column[0];
-    if !(result[3].abs() > 0.0) {
+    let result = *column.first()?;
+    if result[3].is_nan() || result[3].abs() <= 0.0 {
         return None;
     }
     let point = [
@@ -1250,20 +1324,36 @@ fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Sta
     }
     let mut hits: Vec<usize> = Vec::new();
     for a_region in 0..regions.len() {
-        let rb_a = region_boxes[a_region];
+        let Some(&rb_a) = region_boxes.get(a_region) else {
+            continue;
+        };
         for b_region in a_region + 1..regions.len() {
-            if regions[a_region].leaf == regions[b_region].leaf {
+            let (Some(reg_a), Some(reg_b), Some(&rb_b)) = (
+                regions.get(a_region),
+                regions.get(b_region),
+                region_boxes.get(b_region),
+            ) else {
+                continue;
+            };
+            if reg_a.leaf == reg_b.leaf {
                 continue;
             }
-            let rb_b = region_boxes[b_region];
             if rb_a[0] > rb_b[2] || rb_b[0] > rb_a[2] || rb_a[1] > rb_b[3] || rb_b[1] > rb_a[3] {
                 continue;
             }
-            let a_len = regions[a_region].sides.len();
-            let b_len = regions[b_region].sides.len();
+            let a_len = reg_a.sides.len();
+            let b_len = reg_b.sides.len();
+            let Some(a_sboxes) = side_boxes.get(a_region) else {
+                continue;
+            };
+            let Some(b_sboxes) = side_boxes.get(b_region) else {
+                continue;
+            };
             if a_len * b_len <= 256 {
                 for a_side in 0..a_len {
-                    let sb_a = side_boxes[a_region][a_side];
+                    let Some(&sb_a) = a_sboxes.get(a_side) else {
+                        continue;
+                    };
                     if sb_a[0] > rb_b[2]
                         || rb_b[0] > sb_a[2]
                         || sb_a[1] > rb_b[3]
@@ -1272,7 +1362,9 @@ fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Sta
                         continue;
                     }
                     for b_side in 0..b_len {
-                        let sb_b = side_boxes[b_region][b_side];
+                        let Some(&sb_b) = b_sboxes.get(b_side) else {
+                            continue;
+                        };
                         if sb_a[0] > sb_b[2]
                             || sb_b[0] > sb_a[2]
                             || sb_a[1] > sb_b[3]
@@ -1295,10 +1387,13 @@ fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Sta
                     }
                 }
             } else {
-                let b_sorted = &sorted_sides[b_region];
-                let b_sboxes = &side_boxes[b_region];
+                let Some(b_sorted) = sorted_sides.get(b_region) else {
+                    continue;
+                };
                 for a_side in 0..a_len {
-                    let sb_a = side_boxes[a_region][a_side];
+                    let Some(&sb_a) = a_sboxes.get(a_side) else {
+                        continue;
+                    };
                     if sb_a[0] > rb_b[2]
                         || rb_b[0] > sb_a[2]
                         || sb_a[1] > rb_b[3]
@@ -1309,14 +1404,18 @@ fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Sta
                     let hi = b_sorted.partition_point(|e| e.0 <= sb_a[2]);
                     hits.clear();
                     for j in (0..hi).rev() {
-                        let (bx0, bx1, pmax, b_side) = b_sorted[j];
+                        let Some(&(bx0, bx1, pmax, b_side)) = b_sorted.get(j) else {
+                            break;
+                        };
                         if pmax < sb_a[0] {
                             break;
                         }
                         if bx1 < sb_a[0] || bx0 > sb_a[2] {
                             continue;
                         }
-                        let sb_b = b_sboxes[b_side];
+                        let Some(&sb_b) = b_sboxes.get(b_side) else {
+                            continue;
+                        };
                         if sb_a[1] <= sb_b[3] && sb_b[1] <= sb_a[3] {
                             hits.push(b_side);
                         }
@@ -1407,8 +1506,12 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
     } = ctx;
     let band = *band;
     let regions = *regions;
-    let a = &regions[a_region].sides[a_side];
-    let b = &regions[b_region].sides[b_side];
+    let (Some(a), Some(b)) = (
+        regions.get(a_region).and_then(|r| r.sides.get(a_side)),
+        regions.get(b_region).and_then(|r| r.sides.get(b_side)),
+    ) else {
+        return;
+    };
     let r = [a.b[0] - a.a[0], a.b[1] - a.a[1]];
     let s = [b.b[0] - b.a[0], b.b[1] - b.a[1]];
     let r2 = r[0] * r[0] + r[1] * r[1];
@@ -1453,8 +1556,8 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
         } else if ta && tb {
             // Shared endpoint: one identity for both sides (stage 1: the
             // lower vertex; the table unifies cross-leaf vertices later).
-            let a_name = a.ends[if t <= 0.5 { 0 } else { 1 }];
-            let b_name = b.ends[if u <= 0.5 { 0 } else { 1 }];
+            let a_name = if t <= 0.5 { a.ends[0] } else { a.ends[1] };
+            let b_name = if u <= 0.5 { b.ends[0] } else { b.ends[1] };
             let name = a_name.min(b_name);
             let a_end = usize::from(t > 0.5);
             let b_end = usize::from(u > 0.5);
@@ -1463,7 +1566,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
             events.push_touch(point);
             stats.touches += 1;
         } else if ta {
-            let name = a.ends[if t <= 0.5 { 0 } else { 1 }];
+            let name = if t <= 0.5 { a.ends[0] } else { a.ends[1] };
             inserts
                 .entry((b_region, b_side))
                 .or_default()
@@ -1471,7 +1574,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
             events.push_touch(point);
             stats.touches += 1;
         } else {
-            let name = b.ends[if u <= 0.5 { 0 } else { 1 }];
+            let name = if u <= 0.5 { b.ends[0] } else { b.ends[1] };
             inserts
                 .entry((a_region, a_side))
                 .or_default()
@@ -1500,8 +1603,8 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
         return;
     }
     // Endpoints shared within rounding take one identity on both sides.
-    let a_end = |which: usize| a.ends[if which == 0 { 0 } else { 1 }];
-    let b_end = |which: usize| b.ends[if which == 0 { 0 } else { 1 }];
+    let a_end = |which: usize| if which == 0 { a.ends[0] } else { a.ends[1] };
+    let b_end = |which: usize| if which == 0 { b.ends[0] } else { b.ends[1] };
     let mut share = |a_end_index: usize, b_end_index: usize| {
         let name = a_end(a_end_index).min(b_end(b_end_index));
         for (region, side, end) in [
@@ -1620,9 +1723,15 @@ fn resolve_names(
         // The local stand-in for the table's S9a union.
         let mut parent: Vec<usize> = (0..names.len()).collect();
         fn root(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
+            while let Some(&p) = parent.get(i) {
+                if p == i {
+                    break;
+                }
+                let gp = parent.get(p).copied().unwrap_or(p);
+                if let Some(slot) = parent.get_mut(i) {
+                    *slot = gp;
+                }
+                i = gp;
             }
             i
         }
@@ -1634,7 +1743,9 @@ fn resolve_names(
         let cell = band.max(1.0e-12); // H-3: non-zero hash cell floor
         let mut grid: BTreeMap<[i64; 2], Vec<usize>> = BTreeMap::new();
         for &index in &vertices {
-            let point = points[&names[index]];
+            let Some(&point) = names.get(index).and_then(|name| points.get(name)) else {
+                continue;
+            };
             let key = [
                 (point[0] / cell).floor() as i64,
                 (point[1] / cell).floor() as i64,
@@ -1642,10 +1753,15 @@ fn resolve_names(
             grid.entry(key).or_default().push(index);
         }
         for &index in &vertices {
-            let Name::Vertex { leaf, .. } = names[index] else {
+            let Some(&name) = names.get(index) else {
                 continue;
             };
-            let point = points[&names[index]];
+            let Name::Vertex { leaf, .. } = name else {
+                continue;
+            };
+            let Some(&point) = points.get(&name) else {
+                continue;
+            };
             let key = [
                 (point[0] / cell).floor() as i64,
                 (point[1] / cell).floor() as i64,
@@ -1659,24 +1775,29 @@ fn resolve_names(
                         if other <= index {
                             continue;
                         }
+                        let Some(&other_name) = names.get(other) else {
+                            continue;
+                        };
                         let Name::Vertex {
                             leaf: other_leaf, ..
-                        } = names[other]
+                        } = other_name
                         else {
                             continue;
                         };
                         if other_leaf == leaf {
                             continue;
                         }
-                        let gap = {
-                            let q = points[&names[other]];
-                            ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt()
+                        let Some(&q) = points.get(&other_name) else {
+                            continue;
                         };
+                        let gap = ((point[0] - q[0]).powi(2) + (point[1] - q[1]).powi(2)).sqrt();
                         if gap <= band {
                             let (left, right) =
                                 (root(&mut parent, index), root(&mut parent, other));
                             if left != right {
-                                parent[left] = right;
+                                if let Some(slot) = parent.get_mut(left) {
+                                    *slot = right;
+                                }
                             }
                         }
                     }
@@ -1693,6 +1814,9 @@ fn resolve_names(
         ordered.sort_by_key(|(first, _)| *first);
         let mut shared_ordinal = 0u64;
         for (_, members) in ordered {
+            let Some(&first_member) = members.first() else {
+                continue;
+            };
             let all_vertices = members
                 .iter()
                 .all(|name| matches!(name, Name::Vertex { .. }));
@@ -1708,10 +1832,10 @@ fn resolve_names(
                     .iter()
                     .find(|name| matches!(name, Name::Crossing { .. } | Name::Sample { .. }))
                     .copied()
-                    .unwrap_or(members[0]);
+                    .unwrap_or(first_member);
                 crossing_id(crossing)
             } else if leaves.len() <= 1 {
-                let Name::Vertex { leaf, vertex } = members[0] else {
+                let Name::Vertex { leaf, vertex } = first_member else {
                     continue;
                 };
                 ((leaf as u64) << 32) | vertex as u64
@@ -1729,7 +1853,9 @@ fn resolve_names(
     let mut class_of_name: BTreeMap<Name, u64> = BTreeMap::new();
     let mut classes: Vec<Class> = Vec::new();
     for (id, members) in &by_id {
-        let point = points[&members[0]];
+        let Some(&point) = members.first().and_then(|first| points.get(first)) else {
+            continue;
+        };
         for name in members {
             class_of_name.insert(*name, *id);
         }
@@ -1744,7 +1870,7 @@ fn resolve_names(
             side.classes = side
                 .breaks
                 .iter()
-                .map(|item| class_of_name[&item.name])
+                .filter_map(|item| class_of_name.get(&item.name).copied())
                 .collect();
         }
     }
@@ -1784,10 +1910,15 @@ fn resolve_names(
                         continue;
                     };
                     for &(b_region, b_side) in bucket {
-                        if b_region <= a_region || regions[b_region].leaf == region.leaf {
+                        let Some(b_reg) = regions.get(b_region) else {
+                            continue;
+                        };
+                        if b_region <= a_region || b_reg.leaf == region.leaf {
                             continue;
                         }
-                        let b = &regions[b_region].sides[b_side];
+                        let Some(b) = b_reg.sides.get(b_side) else {
+                            continue;
+                        };
                         let forward = same(a.a, b.a) && same(a.b, b.b);
                         let reversed = same(a.a, b.b) && same(a.b, b.a);
                         if !forward && !reversed {
@@ -1853,32 +1984,7 @@ mod tests {
     use crate::boolean::nary::{CarrierClass, LeafBoundary, LeafSolid};
 
     /// An axis-aligned box leaf from two corners.
-
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
-    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+    fn box_leaf(leaf: u64, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
         let corners = [
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -1904,23 +2010,24 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("the test box is closed and oriented");
-        LeafSolid::from_boundary(leaf, boundary)
+        .ok_or("the test box is closed and oriented")?;
+        Ok(LeafSolid::from_boundary(leaf, boundary))
     }
 
     /// A straight segment needs no interior sample.
     #[test]
-    fn adaptive_samples_keep_a_line_whole() {
+    fn adaptive_samples_keep_a_line_whole() -> Result<(), String> {
         let f = |t: f64| Some([t * 10.0, 2.0 * t, 0.0]);
         let curve_tol = crate::boolean::incidence::coplanar_curve_tol(&[]);
-        let points = adaptive_samples(&f, curve_tol, 512).must("a line samples");
+        let points = adaptive_samples(&f, curve_tol, 512).ok_or("a line samples")?;
         assert_eq!(points.len(), 2);
+        Ok(())
     }
 
     /// A circular arc is sampled until every chord's sagitta is within the
     /// tolerance, and no finer than one doubling past it.
     #[test]
-    fn adaptive_samples_bound_a_circular_sagitta() {
+    fn adaptive_samples_bound_a_circular_sagitta() -> Result<(), String> {
         let radius = 50.0f64;
         let sweep = 1.0f64; // radians
         let f = |t: f64| {
@@ -1928,12 +2035,13 @@ mod tests {
             Some([radius * angle.cos(), radius * angle.sin(), 0.0])
         };
         let curve_tol = crate::boolean::incidence::coplanar_curve_tol(&[]);
-        let points = adaptive_samples(&f, curve_tol, 512).must("an arc samples");
+        let points = adaptive_samples(&f, curve_tol, 512).ok_or("an arc samples")?;
         let n = points.len() - 1;
         let sagitta = |segments: usize| radius * (1.0 - (sweep / (2.0 * segments as f64)).cos());
         assert!(sagitta(n) <= curve_tol, "n={n} sagitta={}", sagitta(n));
         assert!(sagitta(n / 2) > curve_tol, "n={n} is finer than needed");
         assert!(n.is_power_of_two());
+        Ok(())
     }
 
     /// Past the segment cap the sampler refuses rather than coarsen.
@@ -1945,17 +2053,17 @@ mod tests {
 
     /// Two partial-overlap squares in one plane: two crossings, one per pair.
     #[test]
-    fn two_partial_squares_cross_twice() {
+    fn two_partial_squares_cross_twice() -> Result<(), String> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
-            box_leaf(1, [1.0, 1.0, 1.0], [3.0, 3.0, 2.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
+            box_leaf(1, [1.0, 1.0, 1.0], [3.0, 3.0, 2.0])?,
         ];
         let overlay = build(&leaves);
         let group = overlay
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .must("one two-leaf plane group");
+            .ok_or("one two-leaf plane group")?;
         assert_eq!(
             group.events.len(),
             2,
@@ -1976,22 +2084,23 @@ mod tests {
         assert!(regions
             .iter()
             .any(|region| region.sides.iter().any(|side| side.breaks.len() > 2)));
+        Ok(())
     }
 
     /// An identical square: no crossings, the overlap is a stretch on every
     /// side; the two regions agree on their four corner identities.
     #[test]
-    fn identical_squares_share_corners() {
+    fn identical_squares_share_corners() -> Result<(), String> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
-            box_leaf(1, [0.0, 0.0, 1.0], [2.0, 2.0, 2.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
+            box_leaf(1, [0.0, 0.0, 1.0], [2.0, 2.0, 2.0])?,
         ];
         let overlay = build(&leaves);
         let group = overlay
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .must("one two-leaf plane group");
+            .ok_or("one two-leaf plane group")?;
         assert_eq!(
             group
                 .events
@@ -2032,7 +2141,7 @@ mod tests {
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .must("one two-leaf plane group with the table");
+            .ok_or("one two-leaf plane group with the table")?;
         assert_eq!(group.coincident_pairs, 4);
         assert_eq!(group.coincident_disagree, 0);
         // The corner references the table put in one cross-leaf class carry
@@ -2045,52 +2154,54 @@ mod tests {
                 .any(|class| class.id >= VERTEX_CLASS_BASE),
             "the table's shared id is used"
         );
+        Ok(())
     }
 
     /// A nested square has no events and containment reads true.
     #[test]
-    fn a_nested_square_is_inside_and_event_free() {
+    fn a_nested_square_is_inside_and_event_free() -> Result<(), String> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [4.0, 4.0, 1.0]),
-            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [4.0, 4.0, 1.0])?,
+            box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0])?,
         ];
         let overlay = build(&leaves);
         let group = overlay
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .must("one two-leaf plane group");
+            .ok_or("one two-leaf plane group")?;
         assert!(group.events.is_empty(), "{:?}", group.events);
         let outer = group
             .regions
             .iter()
             .find(|region| region.faces.iter().any(|face| face.0 == 0))
-            .must("the outer region");
+            .ok_or("the outer region")?;
         let inner = group
             .regions
             .iter()
             .find(|region| region.faces.iter().any(|face| face.0 == 1))
-            .must("the inner region");
+            .ok_or("the inner region")?;
         assert!(outer.contains(group.project([1.5, 1.5, 1.0])));
         assert!(inner.contains(group.project([1.5, 1.5, 1.0])));
         assert!(!inner.contains(group.project([0.5, 0.5, 1.0])));
         assert!(!outer.contains(group.project([5.0, 5.0, 1.0])));
+        Ok(())
     }
 
     /// A T-junction: the neighbour's vertex splits this side at exactly one
     /// point.
     #[test]
-    fn a_t_junction_splits_the_hit_side() {
+    fn a_t_junction_splits_the_hit_side() -> Result<(), String> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0]),
-            box_leaf(1, [1.0, 2.0, 1.0], [3.0, 3.0, 2.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
+            box_leaf(1, [1.0, 2.0, 1.0], [3.0, 3.0, 2.0])?,
         ];
         let overlay = build(&leaves);
         let group = overlay
             .groups
             .iter()
             .find(|group| group.regions.len() == 2 && group.refused.is_none())
-            .must("one two-leaf plane group");
+            .ok_or("one two-leaf plane group")?;
         let hit = group
             .regions
             .iter()
@@ -2098,13 +2209,14 @@ mod tests {
             .filter(|side| side.breaks.len() > 2)
             .count();
         assert!(hit >= 1, "one side carries the T-junction: {:?}", group);
+        Ok(())
     }
 
     #[test]
-    fn coplanar_faces_straddling_quantization_boundary_group_together() {
+    fn coplanar_faces_straddling_quantization_boundary_group_together() -> Result<(), String> {
         let leaves = vec![
-            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 0.00049999999]),
-            box_leaf(1, [0.5, 0.5, 0.00050000001], [1.5, 1.5, 1.0]),
+            box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 0.00049999999])?,
+            box_leaf(1, [0.5, 0.5, 0.00050000001], [1.5, 1.5, 1.0])?,
         ];
         let overlay = build(&leaves);
         let grouped = overlay
@@ -2115,17 +2227,18 @@ mod tests {
             grouped,
             "coplanar faces 2e-11 apart across z=0.0005 must land in one plane group"
         );
+        Ok(())
     }
 
     #[test]
-    fn t15_plane_overlay_separates_1e6_gap_at_far_translation() {
+    fn t15_plane_overlay_separates_1e6_gap_at_far_translation() -> Result<(), String> {
         let far = [1234.5678, -2345.6789, 3456.7891];
-        let a = box_leaf(0, far, [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0]);
+        let a = box_leaf(0, far, [far[0] + 10.0, far[1] + 10.0, far[2] + 10.0])?;
         let b_sep = box_leaf(
             1,
             [far[0] + 2.0, far[1] + 2.0, far[2] + 10.0 + 1.0e-6], // H-3: test gap
             [far[0] + 8.0, far[1] + 8.0, far[2] + 14.0],
-        );
+        )?;
         let overlay_sep = build(&[a.clone(), b_sep]);
         assert!(
             !overlay_sep.groups.iter().any(|g| g.regions.len() >= 2),
@@ -2135,7 +2248,7 @@ mod tests {
             1,
             [far[0] + 2.0, far[1] + 2.0, far[2] + 10.0],
             [far[0] + 8.0, far[1] + 8.0, far[2] + 14.0],
-        );
+        )?;
         let overlay_exact = build(&[a, b_exact]);
         assert!(
             overlay_exact
@@ -2144,5 +2257,6 @@ mod tests {
                 .any(|g| g.regions.len() >= 2 && g.refused.is_none()),
             "exact coplanar faces at FAR must still group together"
         );
+        Ok(())
     }
 }
