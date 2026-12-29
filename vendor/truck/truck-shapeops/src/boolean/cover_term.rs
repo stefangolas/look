@@ -302,12 +302,12 @@ type P3 = [f64; 3];
 
 /// The membership vote of a face sample lying on leaf `other`'s boundary:
 /// - back to back with it: one step off the face to the outside of its own
-///   leaf (`seed_float::on_boundary_inside`) lands inside `other` (`Some(true)`);
+///     leaf (`seed_float::on_boundary_inside`) lands inside `other` (`Some(true)`);
 /// - same-facing coplanar whole face strictly contained in `other`'s boundary:
-///   outside probe is outside `other`, opposite (inward) probe is inside
-///   `other`, every corner of the planar convex face lies on `other`'s
-///   boundary, and no non-coplanar face of `other` cuts its interior; R4's
-///   coincident-face rule then selects the single lowest-index copy.
+///     outside probe is outside `other`, opposite (inward) probe is inside
+///     `other`, every corner of the planar convex face lies on `other`'s
+///     boundary, and no non-coplanar face of `other` cuts its interior; R4's
+///     coincident-face rule then selects the single lowest-index copy.
 /// `None` when the sample is not on the boundary, the face is degenerate, or a
 /// probe is undecided.
 fn on_boundary_vote(
@@ -331,7 +331,7 @@ fn on_boundary_vote(
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
     }
     let length = dot(normal, normal).sqrt();
-    if !(length > 0.0) {
+    if length.is_nan() || length <= 0.0 {
         return None;
     }
     let unit = [normal[0] / length, normal[1] / length, normal[2] / length];
@@ -365,9 +365,7 @@ fn on_boundary_vote(
             let other_faces = other_leaf.boundary().faces().len();
             for other_face in 0..other_faces {
                 let key = (other, other_face as u32);
-                let Some((_, nb, ob)) = planar_convex(leaves, key) else {
-                    return None;
-                };
+                let (_, nb, ob) = planar_convex(leaves, key)?;
                 let parallel = dot(na, nb).abs() >= 1.0 - 1.0e-6;
                 let same_plane = parallel
                     && ((dot(na, nb) >= 0.0 && (oa - ob).abs() <= 1.0e-6)
@@ -387,6 +385,16 @@ fn on_boundary_vote(
     }
 }
 
+fn closed_edges_3d(points: &[P3]) -> impl Iterator<Item = (P3, P3)> + '_ {
+    points.iter().copied().zip(
+        points
+            .iter()
+            .copied()
+            .skip(1)
+            .chain(points.first().copied()),
+    )
+}
+
 /// An authored face as a planar convex polygon (to rounding, 1e-6 mm), with
 /// its unit normal and plane offset; `None` otherwise.
 fn planar_convex(leaves: &[LeafSolid], key: (usize, u32)) -> Option<(Vec<P3>, P3, f64)> {
@@ -402,27 +410,26 @@ fn planar_convex(leaves: &[LeafSolid], key: (usize, u32)) -> Option<(Vec<P3>, P3
         return None;
     }
     let mut n = [0.0f64; 3];
-    for i in 0..points.len() {
-        let (p, q) = (points[i], points[(i + 1) % points.len()]);
+    for (p, q) in closed_edges_3d(&points) {
         n[0] += (p[1] - q[1]) * (p[2] + q[2]);
         n[1] += (p[2] - q[2]) * (p[0] + q[0]);
         n[2] += (p[0] - q[0]) * (p[1] + q[1]);
     }
     let length = dot(n, n).sqrt();
-    if !(length > 0.0) {
+    if length.is_nan() || length <= 0.0 {
         return None;
     }
     let n = [n[0] / length, n[1] / length, n[2] / length];
-    let offset = dot(n, points[0]);
+    let p0 = points.first().copied()?;
+    let offset = dot(n, p0);
     if points.iter().any(|p| (dot(n, *p) - offset).abs() > 1.0e-6) {
         return None;
     }
     // Convex: every turn has the same sense as the normal.
-    let k = points.len();
-    let convex = (0..k).all(|i| {
-        let (a, b, c) = (points[i], points[(i + 1) % k], points[(i + 2) % k]);
-        dot(cross(sub(b, a), sub(c, b)), n) >= -1.0e-12
-    });
+    const CONVEX_TURN_EPS: f64 = -1.0e-12; // H-3: dimensionless planar convexity turn floor
+    let convex = closed_edges_3d(&points)
+        .zip(points.iter().copied().cycle().skip(2))
+        .all(|((a, b), c)| dot(cross(sub(b, a), sub(c, b)), n) >= CONVEX_TURN_EPS);
     convex.then_some((points, n, offset))
 }
 
@@ -446,9 +453,7 @@ fn cross(a: P3, b: P3) -> P3 {
 /// planar polygon (the line lies in the polygon's plane), or `None` if empty.
 fn line_interval(points: &[P3], normal: P3, origin: P3, dir: P3) -> Option<(f64, f64)> {
     let (mut lo, mut hi) = (f64::NEG_INFINITY, f64::INFINITY);
-    let k = points.len();
-    for i in 0..k {
-        let (a, b) = (points[i], points[(i + 1) % k]);
+    for (a, b) in closed_edges_3d(points) {
         let inward = cross(normal, sub(b, a));
         let num = dot(inward, sub(origin, a));
         let den = dot(inward, dir);
@@ -493,14 +498,11 @@ fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) 
         }
         // Overlap area: clip pb against pa (both convex, in pa's plane).
         let mut poly = pb.clone();
-        let k = pa.len();
-        for i in 0..k {
-            let (p, q) = (pa[i], pa[(i + 1) % k]);
+        for (p, q) in closed_edges_3d(&pa) {
             let inward = cross(na, sub(q, p));
             let side = |x: P3| dot(inward, sub(x, p));
             let mut next = Vec::new();
-            for j in 0..poly.len() {
-                let (s, e) = (poly[j], poly[(j + 1) % poly.len()]);
+            for (s, e) in closed_edges_3d(&poly) {
                 let (ds, de) = (side(s), side(e));
                 if ds >= 0.0 {
                     next.push(s);
@@ -520,8 +522,8 @@ fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) 
             }
         }
         let mut area = [0.0f64; 3];
-        for j in 0..poly.len() {
-            let c = cross(poly[j], poly[(j + 1) % poly.len()]);
+        for (p, q) in closed_edges_3d(&poly) {
+            let c = cross(p, q);
             area = [area[0] + c[0], area[1] + c[1], area[2] + c[2]];
         }
         return dot(area, na).abs() / 2.0 <= 1.0e-9;
@@ -561,12 +563,10 @@ fn zero_measure_contact(leaves: &[LeafSolid], a: (usize, u32), b: (usize, u32)) 
                 origin[1] + middle * dir[1],
                 origin[2] + middle * dir[2],
             ];
-            let k = pa.len();
-            (0..k).any(|i| {
-                let (p, q) = (pa[i], pa[(i + 1) % k]);
+            closed_edges_3d(&pa).any(|(p, q)| {
                 let e = sub(q, p);
                 let e2 = dot(e, e);
-                if !(e2 > 0.0) {
+                if e2.is_nan() || e2 <= 0.0 {
                     return false;
                 }
                 let t = (dot(sub(point, p), e) / e2).clamp(0.0, 1.0);
@@ -604,7 +604,7 @@ fn one_sided_touch(leaves: &[LeafSolid], a: (usize, u32), other: usize) -> bool 
             }
             // A curved face with positive weights lies in the convex hull of
             // its control points, so their side bounds the face's side.
-            None => match leaf.boundary().faces()[face].net() {
+            None => match leaf.boundary().faces().get(face).and_then(|f| f.net()) {
                 Some(net) if net.weights().iter().all(|w| *w > 0.0) => net.points().to_vec(),
                 _ => return false,
             },

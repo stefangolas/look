@@ -65,7 +65,10 @@ impl RoiMask {
         let Some([klo, khi]) = self.kept_box else {
             return false;
         };
-        (0..3).any(|k| hi[k] + pad < klo[k] || khi[k] + pad < lo[k])
+        lo.into_iter()
+            .zip(hi)
+            .zip(klo.into_iter().zip(khi))
+            .any(|((l, h), (kl, kh))| h + pad < kl || kh + pad < l)
     }
 
     /// Whether a 3D point `p` is strictly outside `kept_box` padded by `pad`.
@@ -73,7 +76,9 @@ impl RoiMask {
         let Some([klo, khi]) = self.kept_box else {
             return false;
         };
-        (0..3).any(|k| p[k] + pad < klo[k] || p[k] - pad > khi[k])
+        p.into_iter()
+            .zip(klo.into_iter().zip(khi))
+            .any(|(pk, (kl, kh))| pk + pad < kl || pk - pad > kh)
     }
 
     /// The number of pruned faces.
@@ -113,7 +118,10 @@ fn apart(a: [[f64; 3]; 2], b: [[f64; 3]; 2]) -> bool {
             .flatten()
             .fold(0.0_f64, |acc, v| acc.max(v.abs()));
     let pad = 1.0e-9 * scale;
-    (0..3).any(|k| a[1][k] + pad < b[0][k] || b[1][k] + pad < a[0][k])
+    a[0].into_iter()
+        .zip(a[1])
+        .zip(b[0].into_iter().zip(b[1]))
+        .any(|((a0, a1), (b0, b1))| a1 + pad < b0 || b1 + pad < a0)
 }
 
 /// The result of whole-leaf region-of-interest pruning: the surviving leaves
@@ -158,7 +166,10 @@ pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
                     "absorbed_inscribed_sphere_pruned",
                     (cur_map.len().saturating_sub(kept_local.len())) as u64,
                 ); // @witness(roi.absorbed_inscribed_sphere_pruned)
-                cur_map = kept_local.into_iter().map(|i| cur_map[i]).collect();
+                cur_map = kept_local
+                    .into_iter()
+                    .filter_map(|i| cur_map.get(i).copied())
+                    .collect();
                 cur_f = next_f;
             }
         }
@@ -175,7 +186,7 @@ pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
         }
         let mut falses = BTreeSet::new();
         for (local, &orig) in cur_map.iter().enumerate() {
-            let Some(bounds) = boxes[orig] else {
+            let Some(Some(bounds)) = boxes.get(orig).copied() else {
                 continue;
             };
             if implied
@@ -189,7 +200,10 @@ pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
             break;
         }
         let (next_f, kept_local) = cur_f.prune_false(&falses)?;
-        let next_map: Vec<usize> = kept_local.into_iter().map(|i| cur_map[i]).collect();
+        let next_map: Vec<usize> = kept_local
+            .into_iter()
+            .filter_map(|i| cur_map.get(i).copied())
+            .collect();
         if next_map.len() == cur_map.len() {
             break;
         }
@@ -200,7 +214,10 @@ pub fn prune_leaves(f: &BoolFn, leaves: &[LeafSolid]) -> Option<PrunedLeaves> {
     if dropped == 0 {
         return None;
     }
-    let kept_leaves = cur_map.into_iter().map(|i| leaves[i].clone()).collect();
+    let kept_leaves = cur_map
+        .into_iter()
+        .filter_map(|i| leaves.get(i).cloned())
+        .collect();
     Some(PrunedLeaves {
         leaves: kept_leaves,
         f: cur_f,
