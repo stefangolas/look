@@ -556,6 +556,10 @@ impl Side {
     }
 }
 
+type FaceKeyTuple = (usize, u32);
+type FaceKeySet = std::collections::BTreeSet<FaceKeyTuple>;
+type OverlayNodeMap = BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>;
+
 /// Why an edge has no curve.
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum EdgeRefusal {
@@ -1996,10 +2000,11 @@ pub(super) fn split_census(
     let mut misaligned = 0usize;
     // along-edge runs: [as built, final]
     let mut runs = [0usize; 2];
+    type SupportListKey = (EdgeKey, Option<FaceKeyTuple>);
     let mut lists = |arcs_by_face: &BTreeMap<(usize, u32), Vec<super::float_cover::FaceArc>>,
                      per_face: bool|
-     -> BTreeMap<(EdgeKey, Option<(usize, u32)>), SupportList> {
-        let mut out: BTreeMap<(EdgeKey, Option<(usize, u32)>), SupportList> = BTreeMap::new();
+     -> BTreeMap<SupportListKey, SupportList> {
+        let mut out: BTreeMap<SupportListKey, SupportList> = BTreeMap::new();
         for (face, arcs) in arcs_by_face {
             let Some(region) = incidence.region(*face) else {
                 continue;
@@ -3192,12 +3197,9 @@ pub(super) type EdgeHints = BTreeMap<(EdgeKey, (usize, u32)), Vec<(f64, [f64; 2]
 pub(super) fn runs_and_hints(
     incidence: &Incidence,
     arcs: &[super::float_trace::TraceArc],
-) -> (
-    BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>>,
-    EdgeHints,
-) {
+) -> (BTreeMap<EdgeKey, FaceKeySet>, EdgeHints) {
     super::witness::event("ran", "run_hints"); // @witness(ran.run_hints)
-    let mut runs: BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>> = BTreeMap::new();
+    let mut runs: BTreeMap<EdgeKey, FaceKeySet> = BTreeMap::new();
     let mut hints: EdgeHints = BTreeMap::new();
     for arc in arcs {
         for (face, points, host, host_points) in [
@@ -3312,8 +3314,8 @@ impl EdgeLists {
         seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
         vertex_ids: &BTreeMap<(usize, usize), u64>,
         vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
-        sampled: &BTreeMap<EdgeKey, std::collections::BTreeSet<(usize, u32)>>,
-        overlay_nodes: Option<&BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>>,
+        sampled: &BTreeMap<EdgeKey, FaceKeySet>,
+        overlay_nodes: Option<&OverlayNodeMap>,
         hints: Option<&EdgeHints>,
         at_vertex: Option<&BTreeMap<u64, u64>>,
     ) -> Self {
@@ -3650,7 +3652,8 @@ impl EdgeLists {
         // other faces need interior points; one set for all of them).
         // Every edge's samples are independent: computed on worker threads,
         // consumed below in edge order (the lists are as a serial loop makes).
-        let work: Vec<(usize, &EdgeKey, &std::collections::BTreeSet<(usize, u32)>)> = sampled
+        type SampledEdgeWork<'a> = (usize, &'a EdgeKey, &'a FaceKeySet);
+        let work: Vec<SampledEdgeWork<'_>> = sampled
             .iter()
             .enumerate()
             .map(|(ordinal, (key, host_faces))| (ordinal, key, host_faces))
@@ -3664,14 +3667,15 @@ impl EdgeLists {
                     return Some((Vec::new(), 0, 0.0));
                 }
             }
-            let (hosts, host_hints): (Vec<&FaceRegion>, Vec<&[(f64, [f64; 2])]>) = host_faces
+            type HostHintsPair<'a> = (Vec<&'a FaceRegion>, Vec<&'a [(f64, [f64; 2])]>);
+            let empty_hints: &[(f64, [f64; 2])] = &[];
+            let (hosts, host_hints): HostHintsPair<'_> = host_faces
                 .iter()
                 .filter_map(|face| {
                     let region = incidence.region(*face)?;
                     let h = hints
                         .and_then(|h| h.get(&(*key, *face)))
-                        .map(Vec::as_slice)
-                        .unwrap_or(&[]);
+                        .map_or(empty_hints, Vec::as_slice);
                     Some((region, h))
                 })
                 .unzip();
@@ -4708,7 +4712,8 @@ pub(super) fn compare_own_copies(
     // arrangement's own test). The band version (LOOK_PAIR_BY_BAND=1) also
     // counts grazes no face splits at.
     let by_band = crate::boolean::diag::on("LOOK_PAIR_BY_BAND");
-    let mut on: BTreeMap<(usize, (usize, u32)), BTreeMap<u64, (f64, [f64; 3])>> = BTreeMap::new();
+    type EdgeFacePointMap = BTreeMap<(usize, FaceKeyTuple), BTreeMap<u64, (f64, [f64; 3])>>;
+    let mut on: EdgeFacePointMap = BTreeMap::new();
     for (face, arcs) in out {
         let region = incidence.region(*face);
         for arc in arcs {
@@ -5391,15 +5396,15 @@ pub(super) fn complete_foreign_runs(
     lap("runs");
     let band_of = |p: [f64; 3]| band_at(p);
     // per copy (face, arc index): the runs to apply, each with its uvs
-    let mut plans: BTreeMap<
-        ((usize, u32), usize),
-        Vec<(usize, usize, Vec<([f64; 2], u64, [f64; 3])>)>,
-    > = BTreeMap::new();
+    type ArcRunPlan = (usize, usize, Vec<([f64; 2], u64, [f64; 3])>);
+    type ArcRunPlanMap = BTreeMap<(FaceKeyTuple, usize), Vec<ArcRunPlan>>;
+    let mut plans: ArcRunPlanMap = BTreeMap::new();
     let (mut replaced, mut left) = (0usize, 0usize);
     // The copies of each trace arc, in face order then arc order (the order a
     // scan of every arc of every face visits them), found once: a scan per
     // run was runs x arcs.
-    let mut copies_of: BTreeMap<usize, Vec<((usize, u32), usize)>> = BTreeMap::new();
+    type OrdinalCopyVec = Vec<(FaceKeyTuple, usize)>;
+    let mut copies_of: BTreeMap<usize, OrdinalCopyVec> = BTreeMap::new();
     for (face, arcs) in out.iter() {
         for (arc_index, arc) in arcs.iter().enumerate() {
             if let Some((ordinal, _)) = arc.origin {
@@ -5672,8 +5677,8 @@ pub(super) fn table_point_rules(
         }
     }
     // (B) edge rule: arc ends on an own edge join its list
-    let face_entries: Vec<(&(usize, u32), &Vec<super::float_cover::FaceArc>)> =
-        out.iter().collect();
+    type FaceArcEntry<'a> = (&'a FaceKeyTuple, &'a Vec<super::float_cover::FaceArc>);
+    let face_entries: Vec<FaceArcEntry<'_>> = out.iter().collect();
     let rule_b_per_face = super::contact::par_map(&face_entries, |&(face, arcs)| {
         super::witness::capture(|| {
             let mut local_adds: Vec<(EdgeKey, EdgePoint, f64, Evidence)> = Vec::new();
