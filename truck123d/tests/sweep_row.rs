@@ -10,8 +10,8 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 use truck_epistemics::realize::{
-    Backing, Cause, ClaimVerdict, Evidence, NodeId, Refusal, RefusalKind, Stage, stage_run,
-    stage_trace,
+    Backing, Cause, ClaimVerdict, Evidence, LocalCause, NodeId, Refusal, RefusalKind, Stage,
+    stage_run, stage_trace,
 };
 use truck_shapeops::boolean::nary::LeafBoundary;
 use truck_shapeops::boolean::nassemble::triangulate_leaf_face;
@@ -511,7 +511,7 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
             &NodeId::new([7u8; 32]),
             &(),
             |_| {
-                Err::<(), _>(Cause::Local {
+                Err::<(), _>(Cause::Local(Box::new(LocalCause {
                     backing: Backing::Inconclusive,
                     kind: RefusalKind::ClassificationParity,
                     leaves: Vec::new(),
@@ -522,7 +522,7 @@ fn m017_outcome_checker_rejects_unexpected_refusals() {
                         ..Evidence::default()
                     },
                     partial: None,
-                })
+                })))
             },
             |_, _| ClaimVerdict::Proven(()),
         )

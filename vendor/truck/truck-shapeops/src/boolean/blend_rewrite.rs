@@ -27,7 +27,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use super::geomap::dist3;
 use super::nary::RationalNet;
@@ -3145,7 +3145,7 @@ pub(crate) fn blend_refusal(detail: &str) -> Cause {
         .outcome("refused")
         .text(|| detail.to_string())
         .emit();
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
@@ -3154,7 +3154,7 @@ pub(crate) fn blend_refusal(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 #[cfg(test)]

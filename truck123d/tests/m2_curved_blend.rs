@@ -131,8 +131,8 @@ fn probe_curved_edge_tables() {
 
 fn detail(c: &truck_epistemics::realize::Cause) -> String {
     match c {
-        truck_epistemics::realize::Cause::Local { evidence, .. } => {
-            format!("{:?}", evidence.residual)
+        truck_epistemics::realize::Cause::Local(local) => {
+            format!("{:?}", local.evidence.residual)
         }
         other => format!("{other:?}"),
     }

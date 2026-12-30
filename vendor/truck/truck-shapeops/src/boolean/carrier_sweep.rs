@@ -36,7 +36,7 @@
 //! index out of range) keep the typed `NotBuilt { link: "R2-contact" }`
 //! refusal; the shim's blanket sweep refusal is gone.
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use super::{
     not_built, Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict, FaceIncidencePair,
@@ -257,7 +257,7 @@ fn patch_from_parts(points: &[Vec3], carriers: &[CarrierClass]) -> Result<Patch,
 
 /// A typed local cause with evidence naming the failed predicate.
 fn cause(backing: Backing, kind: RefusalKind, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing,
         kind,
         leaves: Vec::new(),
@@ -267,7 +267,7 @@ fn cause(backing: Backing, kind: RefusalKind, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// A provable local failure (non-finite input, degenerate chart, ...).

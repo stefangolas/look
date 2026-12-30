@@ -24,7 +24,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use truck_epistemics::realize::{AuthoredFaceId, Backing, Cause, Evidence, NodeId, RefusalKind};
+use truck_epistemics::realize::{
+    AuthoredFaceId, Backing, Cause, Evidence, LocalCause, NodeId, RefusalKind,
+};
 use truck_epistemics::P2Grade;
 
 use super::boolfn::Signature;
@@ -505,7 +507,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
 /// landed R3 refusal carrier (`ClassificationParity`, `Inconclusive`,
 /// `R3-split`) and adds the itemized contract detail.
 fn r3_contract_cause(predicate: &str, causes: Vec<String>) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::ClassificationParity,
         leaves: Vec::new(),
@@ -516,7 +518,7 @@ fn r3_contract_cause(predicate: &str, causes: Vec<String>) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The landed exclusion-cause vocabulary of a cover-completeness refusal. The
@@ -684,7 +686,7 @@ fn incomplete_cover(
         .join(" ");
     causes.push(format!("exclusion_counts {per_class}"));
     causes.push(format!("cover_tier={}", tier_label(cover.tier())));
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::ClassificationParity,
         leaves: leaves_carried,
@@ -695,7 +697,7 @@ fn incomplete_cover(
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The incident-leaf indicator `I(F)` of a fragment on `leaf`: the single bit

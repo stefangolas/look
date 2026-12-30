@@ -26,7 +26,7 @@
 use std::collections::HashMap;
 
 use truck_epistemics::realize::{
-    Backing, Cause, CauseInfo, ClaimVerdict, Evidence, Reason, RefusalKind, Violation,
+    Backing, Cause, CauseInfo, ClaimVerdict, Evidence, LocalCause, Reason, RefusalKind, Violation,
 };
 
 use crate::csg::{Placement, Recipe};
@@ -2124,7 +2124,7 @@ fn cone_contains(bottom_radius: f64, top_radius: f64, height: f64, p: P3) -> boo
 
 /// A Disproven refusal: the recipe is provably not realizable as authored.
 pub(crate) fn refuse(kind: RefusalKind, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Disproven,
         kind,
         leaves: Vec::new(),
@@ -2133,13 +2133,13 @@ pub(crate) fn refuse(kind: RefusalKind, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// An Inconclusive refusal: a certificate could not be established (the input
 /// is not provably good or bad).
 pub(crate) fn inconclusive(kind: RefusalKind, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind,
         leaves: Vec::new(),
@@ -2148,12 +2148,12 @@ pub(crate) fn inconclusive(kind: RefusalKind, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// An honest NotBuilt refusal naming the owning map link.
 pub(crate) fn refuse_not_built(detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::Budget,
         leaves: Vec::new(),
@@ -2162,7 +2162,7 @@ pub(crate) fn refuse_not_built(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// Builds one leaf solid (T0/T1). The `LeafSolid` witness is the content digest
@@ -3050,9 +3050,9 @@ mod tests {
         // (the corruption class that produced a misleading Disproven).
         let bowtie = [(0.0, 0.0), (2.0, 2.0), (2.0, 0.0), (0.0, 2.0)];
         match earclip_checked(&bowtie) {
-            Err(Cause::Local { backing, kind, .. }) => {
-                assert_eq!(backing, Backing::Inconclusive);
-                assert_eq!(kind, RefusalKind::Conditioning);
+            Err(Cause::Local(local)) => {
+                assert_eq!(local.backing, Backing::Inconclusive);
+                assert_eq!(local.kind, RefusalKind::Conditioning);
             }
             other => panic!("a self-intersecting cap must refuse typed: {other:?}"),
         }
