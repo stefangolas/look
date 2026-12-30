@@ -740,7 +740,9 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                 // chord sag, so the exact surface band suffices.
                 let other_extent = enclosure_extent(&enclosures, other);
                 let exact_band = super::incidence::ExactBand::from_span(other_extent)
-                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(&[sample]));
+                    .with_arithmetic(super::incidence::ArithmeticBound::of_coords(
+                        std::slice::from_ref(&sample),
+                    ));
                 let both_planar = planar_leaves.get(*owner).copied().unwrap_or(false)
                     && planar_leaves.get(other).copied().unwrap_or(false);
                 let (thin_tol, clearance) = if both_planar {
@@ -1022,7 +1024,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                     let extent = enclosure_extent(&enclosures, other);
                     let tier2_clearance = tier2_clearance(
                         extent,
-                        super::incidence::ArithmeticBound::of_coords(&[sample]),
+                        super::incidence::ArithmeticBound::of_coords(std::slice::from_ref(&sample)),
                         planar_leaves.get(*owner).copied().unwrap_or(false)
                             && planar_leaves.get(other).copied().unwrap_or(false),
                     );
@@ -1347,7 +1349,7 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                                 k.label(),
                                 c.0,
                                 c.1,
-                                also_flips.get(&(owner, c.0.min(c.1), c.0.max(c.1))).map(|set| set.iter().collect::<Vec<_>>()).unwrap_or_default()
+                                also_flips.get(&(owner, c.0.min(c.1), c.0.max(c.1))).map_or_default(|set| set.iter().collect::<Vec<_>>())
                             ))
                             .collect::<Vec<_>>())
                     );
@@ -1855,8 +1857,9 @@ fn enclosure_extent(enclosures: &[Option<[[f64; 3]; 2]>], leaf: usize) -> f64 {
         .get(leaf)
         .copied()
         .flatten()
-        .map(|[lo, hi]| (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2]))
-        .unwrap_or(1.0)
+        .map_or(1.0, |[lo, hi]| {
+            (hi[0] - lo[0]).max(hi[1] - lo[1]).max(hi[2] - lo[2])
+        })
 }
 
 /// Strict axis-aligned separation: every point of one box is outside the other.
