@@ -706,8 +706,7 @@ fn fit_profile_line(profile: &[(f64, f64)]) -> Option<(f64, f64, f64)> {
 }
 
 fn circle_profile(profile: &[(f64, f64)]) -> Result<(f64, f64, f64, f64), Cause> {
-    let flat: Vec<(f64, f64)> = profile.iter().map(|(rho, t)| (*rho, *t)).collect();
-    fit_circle_2d(&flat).ok_or_else(|| unsupported("the revolution profile has no circle fit"))
+    fit_circle_2d(profile).ok_or_else(|| unsupported("the revolution profile has no circle fit"))
 }
 
 impl RevSurface {
@@ -1392,7 +1391,7 @@ fn line_in_polygon(
         }
     }
     hits.sort_by(f64::total_cmp);
-    if hits.len() % 2 == 1 {
+    if !hits.len().is_multiple_of(2) {
         // A grazing vertex hit: answer the whole hull of the hits, so the
         // caller never proves a miss from an ambiguous count.
         return match (hits.first(), hits.last()) {
