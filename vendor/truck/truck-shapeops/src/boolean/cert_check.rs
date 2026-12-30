@@ -2960,9 +2960,9 @@ struct CheckDart {
     next: usize,
 }
 
-fn recompute_cycles(
-    certificate: &FaceArrangementCertificate,
-) -> Result<(Vec<usize>, Vec<Vec<usize>>), String> {
+type CyclePartition = (Vec<usize>, Vec<Vec<usize>>);
+
+fn recompute_cycles(certificate: &FaceArrangementCertificate) -> Result<CyclePartition, String> {
     let dcel = &certificate.dcel;
     let mut darts: Vec<CheckDart> = Vec::with_capacity(dcel.edges.len() * 2);
     for edge in &dcel.edges {
@@ -3836,7 +3836,10 @@ mod tests {
     fn chart(incidences: usize) -> Result<RegularChart, String> {
         let rows = (0..incidences)
             .filter_map(|index| {
-                BoundaryIncidence::at((index % 3) as u8, if index % 2 == 0 { -1 } else { 1 })
+                BoundaryIncidence::at(
+                    (index % 3) as u8,
+                    if index.is_multiple_of(2) { -1 } else { 1 },
+                )
             })
             .collect();
         RegularChart::from_parts(0, (0.5, 1.5), witness()?, rows)
@@ -4135,8 +4138,9 @@ mod tests {
         .ok_or_else(|| "the exclusion witness admits".to_string())?;
         assert_eq!(
             check_exclude(&witness)
-                .map_err(|err| format!("the lower bound recomputes: {err:?}"))?,
-            0.1
+                .map_err(|err| format!("the lower bound recomputes: {err:?}"))?
+                .to_bits(),
+            0.1f64.to_bits()
         );
 
         let tampered = NonzeroWitness::from_parts(
