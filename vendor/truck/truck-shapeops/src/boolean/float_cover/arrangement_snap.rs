@@ -2208,7 +2208,7 @@ fn float_cover_inner(
         report.leaf_min_area = *first;
         report.leaf_max_area = *areas.last().unwrap_or(first);
         let middle = areas.len() / 2;
-        report.leaf_median_area = if areas.len() % 2 == 0 && middle > 0 {
+        report.leaf_median_area = if areas.len().is_multiple_of(2) && middle > 0 {
             let lo = areas.get(middle - 1).copied().unwrap_or(0.0);
             let hi = areas.get(middle).copied().unwrap_or(0.0);
             0.5 * (lo + hi)
