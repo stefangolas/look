@@ -3538,10 +3538,7 @@ mod tests {
                 ProjectedTrace::new(2, vec![[0.0, 1.0], [2.0, 1.0]], false, 1.0e-9),
             ],
         };
-        assert_eq!(
-            build(&projection).expect_err("a coincident pair is not a simple crossing"),
-            ArrangementRefusal::TangentCrossing
-        );
+        assert_eq!(build(&projection), Err(ArrangementRefusal::TangentCrossing));
     }
 
     #[test]
@@ -3693,8 +3690,8 @@ mod tests {
         let again = project_chain(&chain, [0, 1]).must("the second march")?;
         assert_eq!(projection, again, "the march is deterministic");
         assert_eq!(
-            project_chain(&chain, [1, 1]).expect_err("equal axes refuse"),
-            MarchRefusal::InvalidAxes
+            project_chain(&chain, [1, 1]),
+            Err(MarchRefusal::InvalidAxes)
         );
         Ok(())
     }
