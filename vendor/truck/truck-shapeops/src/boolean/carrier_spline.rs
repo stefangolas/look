@@ -379,9 +379,9 @@ pub struct ComputationalSpan {
     /// Conservative separating oriented slab from the local B-spline support hull.
     pub(crate) slab: Option<FaceSlab>,
     /// Lazily extracted FP Bézier grid + stack evaluator for this span only.
-    fp_cache: Arc<OnceLock<Option<ExtractedFpSpan>>>,
+    fp_cache: LazyFpSpanCache,
     /// Lazily extracted outward-rounded `inari::Interval` Bézier grid (`P_exact ∈ [P]`).
-    iv_cache: Arc<OnceLock<Option<IntervalGrid>>>,
+    iv_cache: LazyIvGridCache,
 }
 
 impl ComputationalSpan {
@@ -482,6 +482,12 @@ pub struct ExtractionOpIv {
     pub weights: Vec<Interval>,
 }
 
+type LazyFpSpanCache = Arc<OnceLock<Option<ExtractedFpSpan>>>;
+type LazyIvGridCache = Arc<OnceLock<Option<IntervalGrid>>>;
+type ExtractionOpFpList = Arc<Vec<OnceLock<Option<ExtractionOpFp>>>>;
+type ExtractionOpIvList = Arc<Vec<OnceLock<Option<ExtractionOpIv>>>>;
+type LazySpanIndexCache = Arc<OnceLock<Option<Arc<SpanIndex>>>>;
+
 /// Reusable lazy separable Bézier extractor (`B = E_u P E_v^T`, Prop. 1.4)
 /// caching univariate extraction operators `E_u[iu]` and `E_v[iv]` separately
 /// from materialized 2-D patches.
@@ -493,10 +499,10 @@ pub struct SeparableExtractor {
     knots_v: Vec<f64>,
     u_spans: Vec<(usize, f64, f64)>,
     v_spans: Vec<(usize, f64, f64)>,
-    u_ops_fp: Arc<Vec<OnceLock<Option<ExtractionOpFp>>>>,
-    v_ops_fp: Arc<Vec<OnceLock<Option<ExtractionOpFp>>>>,
-    u_ops_iv: Arc<Vec<OnceLock<Option<ExtractionOpIv>>>>,
-    v_ops_iv: Arc<Vec<OnceLock<Option<ExtractionOpIv>>>>,
+    u_ops_fp: ExtractionOpFpList,
+    v_ops_fp: ExtractionOpFpList,
+    u_ops_iv: ExtractionOpIvList,
+    v_ops_iv: ExtractionOpIvList,
 }
 
 impl SeparableExtractor {
@@ -1688,7 +1694,7 @@ pub struct SplineCarrier {
     /// Periodic quotient rank (`Rank0` for open lofts; `Rank1`/`Rank2` in M4).
     pub deck_rank: DeckRank,
     /// Lazily built B-spline support-hull Span-BVH + lazy per-span Bézier cache.
-    span_index: Arc<OnceLock<Option<Arc<SpanIndex>>>>,
+    span_index: LazySpanIndexCache,
     /// Lazily evaluated cheap carrier injectivity certificate (§7).
     injectivity: Arc<OnceLock<InjectivityCert>>,
 }
@@ -3098,6 +3104,8 @@ fn restrict_interval_grid(
     Some(out)
 }
 
+type IntervalJet1Bounds = ([Interval; 3], [Interval; 3], [Interval; 3]);
+
 /// Dependency-free Bernstein convex-hull enclosure of `(S, ∂S/∂u, ∂S/∂v)` over
 /// `[s0, s1] × [t0, t1] ⊆ [0, 1]^2` via exact derivative Bézier nets and
 /// endpoint-only de Casteljau restriction.
@@ -3109,7 +3117,7 @@ fn enclose_interval_jet1_on_grid(
     t1: Interval,
     du_iv: Interval,
     dv_iv: Interval,
-) -> Option<([Interval; 3], [Interval; 3], [Interval; 3])> {
+) -> Option<IntervalJet1Bounds> {
     let sub_h = restrict_interval_grid(grid, s0, s1, t0, t1)?;
     let (value, w) = hull_rational_grid(&sub_h)?;
 
