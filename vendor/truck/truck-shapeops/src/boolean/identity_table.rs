@@ -25,6 +25,19 @@ use super::float_cover::{distinct_arc_ends, seed_identities_with, SeedConformity
 use super::float_trace::{SeedId, TraceOutcome};
 use super::nary::LeafSolid;
 
+pub(super) type VertexClassMaps = (
+    BTreeMap<(usize, usize), u64>,
+    BTreeMap<(usize, usize), [f64; 3]>,
+);
+type MemoVertexClasses = ((u64, u64), std::rc::Rc<VertexClassMaps>);
+type VertexSeedInverseMaps = (
+    BTreeMap<u64, Vec<(usize, usize)>>,
+    BTreeMap<u64, Vec<SeedId>>,
+);
+type FacePlaceMap = BTreeMap<((usize, u32), u64), [f64; 2]>;
+type OriginFaceCopyMap = BTreeMap<usize, Vec<((usize, u32), Vec<u64>)>>;
+type FaceEdgePairSet = BTreeMap<(usize, u32), std::collections::BTreeSet<(u64, u64)>>;
+
 /// One evaluation's partition of seed references into point classes.
 #[derive(Debug, Clone, Default)]
 pub(super) struct IdentityTable {
@@ -366,18 +379,9 @@ pub(super) fn authored_vertex_identities(leaves: &[LeafSolid]) -> BTreeMap<(usiz
 /// time paid the promotion (incidence, curve grid, face index), 4x per run.
 /// Memoised by the leaves' content keys (thread-local), one answer for every
 /// reader.
-pub(super) fn authored_vertex_classes(
-    leaves: &[LeafSolid],
-) -> (
-    BTreeMap<(usize, usize), u64>,
-    BTreeMap<(usize, usize), [f64; 3]>,
-) {
-    type Classes = (
-        BTreeMap<(usize, usize), u64>,
-        BTreeMap<(usize, usize), [f64; 3]>,
-    );
+pub(super) fn authored_vertex_classes(leaves: &[LeafSolid]) -> VertexClassMaps {
     thread_local! {
-        static MEMO: std::cell::RefCell<Option<((u64, u64), std::rc::Rc<Classes>)>> = const { std::cell::RefCell::new(None) };
+        static MEMO: std::cell::RefCell<Option<MemoVertexClasses>> = const { std::cell::RefCell::new(None) };
     }
     let key = (
         super::membership::leaf_set_key(leaves),
@@ -396,12 +400,7 @@ pub(super) fn authored_vertex_classes(
     (*computed).clone()
 }
 
-fn compute_authored_vertex_classes(
-    leaves: &[LeafSolid],
-) -> (
-    BTreeMap<(usize, usize), u64>,
-    BTreeMap<(usize, usize), [f64; 3]>,
-) {
+fn compute_authored_vertex_classes(leaves: &[LeafSolid]) -> VertexClassMaps {
     // R6 validates each edge-connected shell, so point identity can be
     // shared without conflating shells.
     let (mut ids, points) = authored_vertex_classes_with(leaves);
@@ -489,10 +488,7 @@ fn seed_vertex_renames_with_own_models(
     // the face the seed was solved against), within the band; otherwise only
     // on exact coincidence. Built lazily so passes without near-vertex seeds
     // avoid allocating the full vertex/seed inverse maps.
-    let inverse_maps: std::cell::OnceCell<(
-        BTreeMap<u64, Vec<(usize, usize)>>,
-        BTreeMap<u64, Vec<SeedId>>,
-    )> = std::cell::OnceCell::new();
+    let inverse_maps: std::cell::OnceCell<VertexSeedInverseMaps> = std::cell::OnceCell::new();
     let get_maps = || {
         inverse_maps.get_or_init(|| {
             let mut keys_of: BTreeMap<u64, Vec<(usize, usize)>> = BTreeMap::new();
@@ -528,7 +524,7 @@ fn seed_vertex_renames_with_own_models(
             super::witness::event("identity", "seed_vertex_reason_off"); // @witness(identity.seed_vertex_reason_off)
             (false, true)
         }
-        _ => {
+        None | Some(super::enclosure::Decision::Unresolved { .. }) => {
             super::witness::event("identity", "seed_vertex_reason_unresolved"); // @witness(identity.seed_vertex_reason_unresolved)
             (true, false)
         }
@@ -655,8 +651,7 @@ fn seed_vertex_renames_with_own_models(
         let surf_uv = |p: [f64; 3], hint: Option<[f64; 2]>| -> [f64; 2] {
             let target = Point3::new(p[0], p[1], p[2]);
             surf.search_nearest_parameter(target, hint.map(|h| (h[0], h[1])), 50)
-                .map(|(u, v)| [u, v])
-                .unwrap_or_else(|| region.project(p, hint).uv)
+                .map_or_else(|| region.project(p, hint).uv, |(u, v)| [u, v])
         };
         let p_seed = curve.eval(t_seed);
         let f_uv = surf_uv(p_seed, None);
@@ -968,12 +963,7 @@ fn seed_vertex_renames_with_own_models(
 }
 
 /// [`authored_vertex_classes`] without the memo and the promotions.
-pub(super) fn authored_vertex_classes_with(
-    leaves: &[LeafSolid],
-) -> (
-    BTreeMap<(usize, usize), u64>,
-    BTreeMap<(usize, usize), [f64; 3]>,
-) {
+pub(super) fn authored_vertex_classes_with(leaves: &[LeafSolid]) -> VertexClassMaps {
     let mut vertices: Vec<(usize, usize, [f64; 3])> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (vertex, point) in leaf.boundary().vertices().iter().enumerate() {
@@ -1205,10 +1195,10 @@ pub(super) fn check_invariants<'a>(
     use super::nassemble::{LOCAL_ID_BASE, SHARED_ARC_BASE, SHARED_ID_BASE};
     let classes: std::collections::BTreeSet<u64> = table.ids.values().copied().collect();
     let mut counts = InvariantCounts::default();
-    let mut places: BTreeMap<((usize, u32), u64), [f64; 2]> = BTreeMap::new();
+    let mut places: FacePlaceMap = BTreeMap::new();
     let mut two_places: std::collections::BTreeSet<((usize, u32), u64)> =
         std::collections::BTreeSet::new();
-    let mut copies: BTreeMap<usize, Vec<((usize, u32), Vec<u64>)>> = BTreeMap::new();
+    let mut copies: OriginFaceCopyMap = BTreeMap::new();
     let mut seen_minted: std::collections::BTreeSet<u64> = std::collections::BTreeSet::new();
     for arc in arcs {
         for (id, uv) in arc.ids.iter().zip(arc.points.iter()) {
@@ -1260,8 +1250,7 @@ pub(super) fn check_invariants<'a>(
     // face the pieces are joined as a set of consecutive id pairs, and the
     // two faces' sets must agree.
     for (origin, list) in &copies {
-        let mut per_face: BTreeMap<(usize, u32), std::collections::BTreeSet<(u64, u64)>> =
-            BTreeMap::new();
+        let mut per_face: FaceEdgePairSet = BTreeMap::new();
         for (face, ids) in list {
             let set = per_face.entry(*face).or_default();
             for pair in ids.windows(2) {
