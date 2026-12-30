@@ -5154,16 +5154,19 @@ pub(super) fn trace_face_arcs(
         arc_tick("settle_snap");
         let mut left_points = arc.left_points.clone();
         let mut right_points = arc.right_points.clone();
+        let settle_tables = seed_uv::SettleSeedTables {
+            seed_ids: &seed_ids,
+            owned: &owned,
+            seed_models: &seed_models,
+            surfaces,
+        };
         if let Some(start) = arc.start {
             if let Some(first) = left_points.first_mut() {
                 if !seed_uv::settle_seed_endpoint(
                     arc.pair.0,
                     start,
                     first,
-                    &seed_ids,
-                    &owned,
-                    &seed_models,
-                    surfaces,
+                    &settle_tables,
                     conformity,
                 ) {
                     snap_arc_endpoint(
@@ -5182,10 +5185,7 @@ pub(super) fn trace_face_arcs(
                     arc.pair.1,
                     start,
                     first,
-                    &seed_ids,
-                    &owned,
-                    &seed_models,
-                    surfaces,
+                    &settle_tables,
                     conformity,
                 ) {
                     snap_arc_endpoint(
@@ -5202,16 +5202,8 @@ pub(super) fn trace_face_arcs(
         }
         if let Some(end) = arc.end {
             if let Some(last) = left_points.last_mut() {
-                if !seed_uv::settle_seed_endpoint(
-                    arc.pair.0,
-                    end,
-                    last,
-                    &seed_ids,
-                    &owned,
-                    &seed_models,
-                    surfaces,
-                    conformity,
-                ) {
+                if !seed_uv::settle_seed_endpoint(arc.pair.0, end, last, &settle_tables, conformity)
+                {
                     snap_arc_endpoint(
                         leaves,
                         arc.pair.0,
@@ -5224,16 +5216,8 @@ pub(super) fn trace_face_arcs(
                 }
             }
             if let Some(last) = right_points.last_mut() {
-                if !seed_uv::settle_seed_endpoint(
-                    arc.pair.1,
-                    end,
-                    last,
-                    &seed_ids,
-                    &owned,
-                    &seed_models,
-                    surfaces,
-                    conformity,
-                ) {
+                if !seed_uv::settle_seed_endpoint(arc.pair.1, end, last, &settle_tables, conformity)
+                {
                     snap_arc_endpoint(
                         leaves,
                         arc.pair.1,
