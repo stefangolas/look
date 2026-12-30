@@ -1130,19 +1130,23 @@ pub(crate) struct FaceSlab {
     pub(crate) scale: f64,
 }
 
+type AnalyticCacheCell = std::sync::Arc<
+    std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>,
+>;
+type SlabCacheCell = std::sync::Arc<std::sync::OnceLock<Vec<Option<FaceSlab>>>>;
+type SpanIndexCacheCell = std::sync::Arc<
+    std::sync::OnceLock<Vec<Option<std::sync::Arc<super::carrier_spline::SpanIndex>>>>,
+>;
+
 /// Purely derived, lazily populated caches on an immutable [`LeafBoundary`].
 /// Transparent to equality so two boundaries with identical geometry compare equal.
 #[derive(Clone, Default)]
 struct BoundaryCache {
     has_spline: bool,
     has_uncarried_spline: bool,
-    analytic: std::sync::Arc<
-        std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>,
-    >,
-    slabs: std::sync::Arc<std::sync::OnceLock<Vec<Option<FaceSlab>>>>,
-    span_indices: std::sync::Arc<
-        std::sync::OnceLock<Vec<Option<std::sync::Arc<super::carrier_spline::SpanIndex>>>>,
-    >,
+    analytic: AnalyticCacheCell,
+    slabs: SlabCacheCell,
+    span_indices: SpanIndexCacheCell,
 }
 
 impl fmt::Debug for BoundaryCache {
@@ -1180,6 +1184,9 @@ pub struct LeafBoundary {
     cache: BoundaryCache,
 }
 
+type NetFaceSpec = (Vec<usize>, Vec<CarrierClass>, Option<RationalNet>);
+type GradedCellGeom = (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>);
+
 impl LeafBoundary {
     /// The producer-only constructor (R1 `build_leaf`, from its authored `K`).
     ///
@@ -1208,10 +1215,7 @@ impl LeafBoundary {
     /// loop: its `loop_uv` list has one parameter pair per loop vertex. All
     /// other admission rules are those of [`LeafBoundary::from_parts`].
     #[doc(hidden)]
-    pub fn from_parts_with_nets(
-        vertices: Vec<[f64; 3]>,
-        faces: Vec<(Vec<usize>, Vec<CarrierClass>, Option<RationalNet>)>,
-    ) -> Option<Self> {
+    pub fn from_parts_with_nets(vertices: Vec<[f64; 3]>, faces: Vec<NetFaceSpec>) -> Option<Self> {
         let inputs = faces
             .into_iter()
             .map(|(loop_, carriers, net)| LeafFaceInput {
@@ -3267,7 +3271,7 @@ impl RegularLeaf {
     #[doc(hidden)]
     pub fn certified_with_cell(
         key: (usize, u32, u8),
-        geom: (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        geom: GradedCellGeom,
         meta: (RegularChart, CellSide, Vec<CellSegment>),
     ) -> Option<Self> {
         Self::with_grade(key, geom, meta, P2Grade::Certified, 0.0)
@@ -3281,7 +3285,7 @@ impl RegularLeaf {
     #[doc(hidden)]
     pub fn graded_with_cell(
         key: (usize, u32, u8),
-        geom: (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        geom: GradedCellGeom,
         meta: (RegularChart, CellSide, Vec<CellSegment>),
         grade: P2Grade,
         measure: f64,
@@ -3294,7 +3298,7 @@ impl RegularLeaf {
 
     fn with_grade(
         (leaf, face, param): (usize, u32, u8),
-        (vertices, loops, ids): (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>),
+        (vertices, loops, ids): GradedCellGeom,
         (chart, side, segments): (RegularChart, CellSide, Vec<CellSegment>),
         grade: P2Grade,
         measure: f64,
