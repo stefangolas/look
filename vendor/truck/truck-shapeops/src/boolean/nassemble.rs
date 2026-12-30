@@ -134,10 +134,8 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
         let mut centroid = [0.0f64; 3];
         let mut weight = 0.0f64;
         if let Some(&o) = outer.first().and_then(|&v| vertices.get(v)) {
-            for pair in outer.get(1..).unwrap_or(&[]).windows(2) {
-                let [i0, i1] = *pair else {
-                    continue;
-                };
+            let tail = outer.get(1..).unwrap_or(&[]);
+            for (&i0, &i1) in tail.iter().zip(tail.iter().skip(1)) {
                 let (Some(&p), Some(&q)) = (vertices.get(i0), vertices.get(i1)) else {
                     continue;
                 };
@@ -227,10 +225,7 @@ pub fn dump_signatures(signatures: &Signatures) {
             .collect()
     };
     let mut text = String::new();
-    for index in 0..signatures.len() {
-        let Some(signature) = signatures.get(index) else {
-            continue;
-        };
+    for (index, signature) in signatures.iter().enumerate() {
         text.push_str(&format!(
             "{{\"i\":{index},\"minus\":\"{}\",\"plus\":\"{}\"}}
 ",
@@ -1937,12 +1932,7 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         total_holes += face.holes().len();
         let mut keys = Vec::new();
         for loop_ in face.all_loops() {
-            let count = loop_.len();
-            for step in 0..count {
-                let (Some(&from), Some(&to)) = (loop_.get(step), loop_.get((step + 1) % count))
-                else {
-                    continue;
-                };
+            for (&from, &to) in loop_.iter().zip(loop_.iter().cycle().skip(1)) {
                 let key = if from <= to { (from, to) } else { (to, from) };
                 let entry = edge_uses.entry(key).or_insert((0, 0, 0, BTreeSet::new()));
                 entry.0 += 1;
@@ -3024,7 +3014,7 @@ fn bridge_holes_and_triangulate(
             }
             let t = (m_pt[1] - a[1]) / (b[1] - a[1]);
             let ix = a[0] + t * (b[0] - a[0]);
-            if ix >= m_pt[0] && ix < best_ix {
+            if (m_pt[0]..best_ix).contains(&ix) {
                 best_ix = ix;
                 best_edge = Some((mi, (mi + 1) % mn));
             }
