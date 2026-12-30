@@ -943,7 +943,7 @@ fn valid_knots(knots: &[f64], degree: usize) -> bool {
     let Some(&high) = knots.get(high_idx) else {
         return false;
     };
-    if !(high > low) {
+    if !high.gt(&low) {
         return false;
     }
     knots
