@@ -280,6 +280,8 @@ pub fn nary_assemble_with_leaves(
 /// 4.9 % of its chord; a missing face would be a wide triangle).
 const CURVED_TJ_SAG: f64 = 0.05;
 
+type FaceLoopRings = (Vec<usize>, Vec<Vec<usize>>);
+
 fn nary_assemble_inner(
     leaves: Option<&[LeafSolid]>,
     fragments: &Fragments,
@@ -296,7 +298,6 @@ fn nary_assemble_inner(
     let weld_started = std::time::Instant::now();
     let mut indices: std::collections::HashMap<(Option<usize>, u64), usize> =
         std::collections::HashMap::new();
-    type FaceLoopRings = (Vec<usize>, Vec<Vec<usize>>);
     let mut vertices: Vec<[f64; 3]> = Vec::new();
     let mut faces: Vec<FaceLoopRings> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
@@ -660,7 +661,7 @@ fn nary_assemble_inner(
         }
         flags
     };
-    let make_face_inputs = |list: &[(Vec<usize>, Vec<Vec<usize>>)]| -> Vec<LeafFaceInput> {
+    let make_face_inputs = |list: &[FaceLoopRings]| -> Vec<LeafFaceInput> {
         list.iter()
             .map(|(outer, holes)| LeafFaceInput {
                 carriers: assembled_carriers(outer.len()),
@@ -1867,8 +1868,8 @@ pub fn realize_survey(
             ));
         }
     }
-    survey.skin_volume = leaves.first().map(leaf_volume).unwrap_or(0.0);
-    survey.cavity_volume = leaves.get(1).map(leaf_volume).unwrap_or(0.0);
+    survey.skin_volume = leaves.first().map_or(0.0, leaf_volume);
+    survey.cavity_volume = leaves.get(1).map_or(0.0, leaf_volume);
     survey
 }
 
@@ -1970,7 +1971,7 @@ fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
         }
         index
     }
-    for (_, (_, _, _, incident)) in &edge_uses {
+    for (_, _, _, incident) in edge_uses.values() {
         let mut iter = incident.iter().copied();
         let Some(first) = iter.next() else {
             continue;
