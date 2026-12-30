@@ -3647,7 +3647,8 @@ impl EdgeLists {
             }
         }
         lap("vertices");
-        let mut slowest: Vec<(f64, EdgeKey, usize, usize, bool)> = Vec::new();
+        type SlowestEdgeEntry = (f64, EdgeKey, usize, usize, bool);
+        let mut slowest: Vec<SlowestEdgeEntry> = Vec::new();
         // Curve samples of every edge a traced arc runs along (its copies on
         // other faces need interior points; one set for all of them).
         // Every edge's samples are independent: computed on worker threads,
@@ -6989,7 +6990,8 @@ mod tests {
 
     #[test]
     fn first_least_sample_picks_the_sample_min_by_picks() -> Result<(), String> {
-        let gaps: Vec<Box<dyn Fn(f64) -> f64>> = vec![
+        type GapFn<'a> = Box<dyn Fn(f64) -> f64 + 'a>;
+        let gaps: Vec<GapFn<'_>> = vec![
             Box::new(|t: f64| (t - 0.3).powi(2)),
             Box::new(|t: f64| ((t * 7.0).sin() + 1.0).floor()), // ties
             Box::new(|t: f64| if t > 0.5 { f64::NAN } else { 1.0 - t }),
@@ -7491,7 +7493,10 @@ mod tests {
         lists.renames.insert(a, (b, [1.0; 3]));
         assert_eq!(lists.renamed(a), None, "the lowest id keeps its name");
         assert_eq!(lists.renamed(b).map(|r| r.0), Some(a));
-        assert_eq!(lists.renamed(b).map(|r| r.1), Some([0.0; 3]));
+        assert_eq!(
+            lists.renamed(b).map(|r| r.1.map(f64::to_bits)),
+            Some([0.0_f64; 3].map(f64::to_bits))
+        );
     }
 
     #[test]
@@ -7716,7 +7721,7 @@ mod tests {
         // beyond the lo end (angle < 0): the nearest point is the end itself
         let p = [0.0, 50.0, -10.0];
         let projection = project_on_side(&surface, [0.0, 0.0], [1.0, 0.0], p, &eval);
-        assert_eq!(projection.t, 0.0);
+        assert_eq!(projection.t.to_bits(), 0.0_f64.to_bits());
         assert!((projection.gap - 10.0).abs() < 1.0e-12);
     }
 
@@ -7760,8 +7765,8 @@ mod tests {
         list.insert(mk(0.2, 2.0), 1.0e-6);
         assert_eq!(list.insert(mk(0.5000001, 5.0 + 1.0e-7), 1.0e-6), 1);
         list.insert(mk(0.9, 9.0), 1.0e-6);
-        let ts: Vec<f64> = list.points().iter().map(|p| p.t()).collect();
-        assert_eq!(ts, vec![0.2, 0.5, 0.9]);
+        let ts: Vec<u64> = list.points().iter().map(|p| p.t().to_bits()).collect();
+        assert_eq!(ts, [0.2_f64, 0.5, 0.9].map(f64::to_bits));
     }
 
     #[test]
@@ -7860,8 +7865,14 @@ mod tests {
             encloser: std::sync::OnceLock::new(),
             boxed: std::sync::OnceLock::new(),
         };
-        assert_eq!(curve.uv_on_side(0, 1, 0.5), Some([0.0, 0.5]));
-        assert_eq!(curve.uv_on_side(0, 3, 0.5), Some([1.0, 0.5]));
+        assert_eq!(
+            curve.uv_on_side(0, 1, 0.5).map(|uv| uv.map(f64::to_bits)),
+            Some([0.0_f64, 0.5].map(f64::to_bits))
+        );
+        assert_eq!(
+            curve.uv_on_side(0, 3, 0.5).map(|uv| uv.map(f64::to_bits)),
+            Some([1.0_f64, 0.5].map(f64::to_bits))
+        );
     }
 
     #[test]
@@ -8066,7 +8077,7 @@ mod tests {
         let a_zero = ArithmeticBound::of_coords(&[[0.0, 0.0, 0.0]]);
         let a_1e3 = ArithmeticBound::of_coords(&[[1.0e3, 0.0, 0.0]]);
         let a_1e6 = ArithmeticBound::of_coords(&[[1.0e6, 0.0, 0.0]]);
-        assert_eq!(a_zero.as_f64(), 0.0);
+        assert_eq!(a_zero.as_f64().to_bits(), 0.0_f64.to_bits());
         assert!(a_1e3.as_f64() > 1.0e-12 && a_1e3.as_f64() < 1.0e-9); // H-3: test arith bound
         assert!(a_1e6.as_f64() > 1.0e-9 && a_1e6.as_f64() < 1.0e-6); // H-3: test arith bound
 
