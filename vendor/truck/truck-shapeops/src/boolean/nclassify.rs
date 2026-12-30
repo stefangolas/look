@@ -773,12 +773,10 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                         .copied()
                         .flatten()
                         .is_none_or(|[lo, hi]| {
-                            sample[0] >= lo[0] - clearance
-                                && sample[0] <= hi[0] + clearance
-                                && sample[1] >= lo[1] - clearance
-                                && sample[1] <= hi[1] + clearance
-                                && sample[2] >= lo[2] - clearance
-                                && sample[2] <= hi[2] + clearance
+                            sample
+                                .iter()
+                                .zip(lo.iter().zip(hi.iter()))
+                                .all(|(&s, (&l, &h))| (l - clearance..=h + clearance).contains(&s))
                         });
                 if near_leaf_box && super::membership::on_surface(sample, leaf, clearance) {
                     crate::boolean::witness::event("r4", "direct_fallback_near_voted"); // @witness(r4.direct_fallback_near_voted)
@@ -1039,12 +1037,12 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                             .copied()
                             .flatten()
                             .is_none_or(|[lo, hi]| {
-                                sample[0] >= lo[0] - tier2_clearance
-                                    && sample[0] <= hi[0] + tier2_clearance
-                                    && sample[1] >= lo[1] - tier2_clearance
-                                    && sample[1] <= hi[1] + tier2_clearance
-                                    && sample[2] >= lo[2] - tier2_clearance
-                                    && sample[2] <= hi[2] + tier2_clearance
+                                sample
+                                    .iter()
+                                    .zip(lo.iter().zip(hi.iter()))
+                                    .all(|(&s, (&l, &h))| {
+                                        (l - tier2_clearance..=h + tier2_clearance).contains(&s)
+                                    })
                             });
                     if near_box && super::membership::on_surface(sample, leaf, tier2_clearance) {
                         continue;
@@ -1861,7 +1859,11 @@ fn enclosure_extent(enclosures: &[Option<[[f64; 3]; 2]>], leaf: usize) -> f64 {
 
 /// Strict axis-aligned separation: every point of one box is outside the other.
 pub(crate) fn disjoint_enclosures(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> bool {
-    (0..3).any(|axis| left[1][axis] < right[0][axis] || left[0][axis] > right[1][axis])
+    left[1]
+        .iter()
+        .zip(left[0].iter())
+        .zip(right[0].iter().zip(right[1].iter()))
+        .any(|((&l_hi, &l_lo), (&r_lo, &r_hi))| l_hi < r_lo || l_lo > r_hi)
 }
 
 /// The connected components of every leaf's fragment graph, in ascending
@@ -2085,9 +2087,7 @@ fn fragment_pieces(fragments: &Fragments) -> BTreeMap<(usize, u32), usize> {
 /// surface-kind branch), but a projected point is preferred.
 fn interior_seed(leaf: &LeafSolid, geometry: &FragmentGeometry) -> Option<Point> {
     let vertices = geometry.vertices();
-    let Some(outer) = geometry.loops().first() else {
-        return None;
-    };
+    let outer = geometry.loops().first()?;
     let points: Vec<Point> = outer
         .iter()
         .filter_map(|index| vertices.get(*index).copied())
@@ -2213,13 +2213,7 @@ fn point_in_loop(seed: Point, vertices: &[[f64; 3]], loop_: &[usize]) -> bool {
     };
     let seed2 = project(seed);
     let mut inside = false;
-    let count = points.len();
-    for index in 0..count {
-        let (Some(&current), Some(&next)) = (points.get(index), points.get((index + 1) % count))
-        // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
-        else {
-            continue;
-        };
+    for (&current, &next) in points.iter().zip(points.iter().cycle().skip(1)) {
         let a = project(current);
         let b = project(next);
         if (a[1] > seed2[1]) != (b[1] > seed2[1]) {
@@ -2234,12 +2228,7 @@ fn point_in_loop(seed: Point, vertices: &[[f64; 3]], loop_: &[usize]) -> bool {
 
 fn newell(points: &[[f64; 3]]) -> Point {
     let mut normal = [0.0f64; 3];
-    let count = points.len();
-    for index in 0..count {
-        let (Some(a), Some(b)) = (points.get(index), points.get((index + 1) % count)) else {
-            // @allow(R2-silent-loss): both indices are bounded by points.len(); the else is unreachable, not a drop
-            continue;
-        };
+    for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
         normal[0] += (a[1] - b[1]) * (a[2] + b[2]);
         normal[1] += (a[2] - b[2]) * (a[0] + b[0]);
         normal[2] += (a[0] - b[0]) * (a[1] + b[1]);
