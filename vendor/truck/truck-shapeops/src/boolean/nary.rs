@@ -1692,8 +1692,7 @@ impl UniquenessWitness {
         let finite = center.iter().all(|c| c.is_finite())
             && radius.iter().all(|c| c.is_finite() && *c > 0.0)
             && contraction.is_finite()
-            && contraction >= 0.0
-            && contraction < 1.0;
+            && (0.0..1.0).contains(&contraction);
         if finite {
             Some(Self {
                 center,
@@ -1978,13 +1977,15 @@ impl PairingRecord {
             return None;
         }
         let mut shared = [[0.0; 3]; 2];
-        let (s0, s1) = shared.split_at_mut(1);
+        let [s0, s1] = &mut shared;
+        let [l_lo_arr, l_hi_arr] = left;
+        let [r_lo_arr, r_hi_arr] = right;
         for ((s_lo, s_hi), ((&l_lo, &r_lo), (&l_hi, &r_hi))) in
-            s0[0].iter_mut().zip(s1[0].iter_mut()).zip(
-                left[0]
+            s0.iter_mut().zip(s1.iter_mut()).zip(
+                l_lo_arr
                     .iter()
-                    .zip(right[0].iter())
-                    .zip(left[1].iter().zip(right[1].iter())),
+                    .zip(r_lo_arr.iter())
+                    .zip(l_hi_arr.iter().zip(r_hi_arr.iter())),
             )
         {
             let lo = l_lo.max(r_lo);
@@ -2329,7 +2330,7 @@ impl SampleChain {
 #[derive(Clone, Debug, PartialEq)]
 pub struct GraphCell {
     chart_index: usize,
-    witness: ParameterizedRootWitness,
+    witness: Box<ParameterizedRootWitness>,
 }
 
 impl GraphCell {
@@ -2338,7 +2339,7 @@ impl GraphCell {
     pub fn from_parts(chart_index: usize, witness: ParameterizedRootWitness) -> Self {
         Self {
             chart_index,
-            witness,
+            witness: Box::new(witness),
         }
     }
 
@@ -2348,17 +2349,17 @@ impl GraphCell {
     }
 
     /// The uniform parameterized-root witness.
-    pub const fn witness(&self) -> &ParameterizedRootWitness {
+    pub fn witness(&self) -> &ParameterizedRootWitness {
         &self.witness
     }
 
     /// The continuation-axis identity.
-    pub const fn continuation_axis(&self) -> u8 {
+    pub fn continuation_axis(&self) -> u8 {
         self.witness.continuation_axis()
     }
 
     /// The continuation interval.
-    pub const fn continuation_interval(&self) -> [f64; 2] {
+    pub fn continuation_interval(&self) -> [f64; 2] {
         self.witness.continuation_interval()
     }
 
@@ -4380,11 +4381,7 @@ pub(crate) fn eval_fragment_face(
     let Some(record) = leaf.boundary().faces().get(face.face() as usize) else {
         return Err(not_built("R4-classify"));
     };
-    let family = if record
-        .carriers()
-        .iter()
-        .any(|carrier| *carrier == CarrierClass::Spline)
-    {
+    let family = if record.carriers().contains(&CarrierClass::Spline) {
         CarrierFamily::BSpline
     } else {
         CarrierFamily::Analytic
@@ -5784,10 +5781,12 @@ mod carrier_tests {
     /// Compile-time pinning: every carrier realizes exactly the five operations
     /// over the RZ-29 seam types.
     fn pin_operations<C: Carrier>() {
-        let _: fn(&C, &LeafSolid, FaceRef, FaceParam) -> Result<[f64; 3], Cause> = C::eval;
+        type CarrierEvalFn<C> = fn(&C, &LeafSolid, FaceRef, FaceParam) -> Result<[f64; 3], Cause>;
+        type CarrierEncloseFn<C> =
+            fn(&C, &LeafSolid, FaceRef, [FaceParam; 2]) -> Result<[[f64; 3]; 2], Cause>;
+        let _: CarrierEvalFn<C> = C::eval;
         let _: fn(&C, &LeafSolid, FaceRef, FaceParam) -> Result<CarrierJet, Cause> = C::jet;
-        let _: fn(&C, &LeafSolid, FaceRef, [FaceParam; 2]) -> Result<[[f64; 3]; 2], Cause> =
-            C::enclose;
+        let _: CarrierEncloseFn<C> = C::enclose;
         let _: fn(&C, &[LeafSolid], FaceIncidencePair, &IntersectionCover) -> ClaimVerdict =
             C::invert;
         let _: fn(&C) -> CarrierFamily = C::class;
