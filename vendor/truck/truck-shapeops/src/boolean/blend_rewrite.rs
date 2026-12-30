@@ -1752,12 +1752,14 @@ fn bicubic_net(
 /// fillet's exact section with its parameter; the shared rails and spokes
 /// carry one parameter on both faces. Every piece must be regular and face
 /// `outward` at every sample, or the corner refuses.
+type SetbackPiece = (RationalNet, Vec<usize>);
+
 fn setback_pieces(
     rim: &[SetbackArc],
     push_vertex: &mut impl FnMut([f64; 3]) -> usize,
     outward: [f64; 3],
     scale_ref: f64,
-) -> Result<Vec<(RationalNet, Vec<usize>)>, Cause> {
+) -> Result<Vec<SetbackPiece>, Cause> {
     let m = rim.len();
     if m < 8 || !m.is_multiple_of(2) {
         return Err(blend_refusal(
