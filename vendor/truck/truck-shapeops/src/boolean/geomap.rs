@@ -134,7 +134,12 @@ impl Json {
     fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Object(map) => map.get(key),
-            _ => None,
+            Json::Null
+            | Json::Bool(_)
+            | Json::Int(_)
+            | Json::Float(_)
+            | Json::String(_)
+            | Json::Array(_) => None,
         }
     }
 
@@ -142,7 +147,7 @@ impl Json {
         match self {
             Json::Float(value) => Some(*value),
             Json::Int(value) => Some(*value as f64),
-            _ => None,
+            Json::Null | Json::Bool(_) | Json::String(_) | Json::Array(_) | Json::Object(_) => None,
         }
     }
 
@@ -150,21 +155,36 @@ impl Json {
     fn as_bool(&self) -> Option<bool> {
         match self {
             Json::Bool(value) => Some(*value),
-            _ => None,
+            Json::Null
+            | Json::Int(_)
+            | Json::Float(_)
+            | Json::String(_)
+            | Json::Array(_)
+            | Json::Object(_) => None,
         }
     }
 
     fn as_usize(&self) -> Option<usize> {
         match self {
             Json::Int(value) => Some(*value as usize),
-            _ => None,
+            Json::Null
+            | Json::Bool(_)
+            | Json::Float(_)
+            | Json::String(_)
+            | Json::Array(_)
+            | Json::Object(_) => None,
         }
     }
 
     fn as_array(&self) -> Option<&Vec<Json>> {
         match self {
             Json::Array(values) => Some(values),
-            _ => None,
+            Json::Null
+            | Json::Bool(_)
+            | Json::Int(_)
+            | Json::Float(_)
+            | Json::String(_)
+            | Json::Object(_) => None,
         }
     }
 }
@@ -1585,10 +1605,9 @@ fn fragments_section(
     })
 }
 
-fn segment_sources(
-    regular: &[RegularLeaf],
-    fragments: &Fragments,
-) -> Vec<BTreeMap<(u64, u64), CellSegmentSource>> {
+type SegmentSourceMap = BTreeMap<(u64, u64), CellSegmentSource>;
+
+fn segment_sources(regular: &[RegularLeaf], fragments: &Fragments) -> Vec<SegmentSourceMap> {
     let mut out = Vec::with_capacity(fragments.len());
     for (index, _) in fragments.fragments().iter().enumerate() {
         let mut map = BTreeMap::new();
@@ -2184,12 +2203,12 @@ fn r6_section(
             );
             let left_cell = left_matching.first().map(|(_, key)| *key);
             let right_cell = right_matching.first().map(|(_, key)| *key);
-            let (left_uses, left_fragments) = left_cell
-                .map(|key| cell_use_count(fragments, &census.fragments, arc.pair.0, key))
-                .unwrap_or((0, 0));
-            let (right_uses, right_fragments) = right_cell
-                .map(|key| cell_use_count(fragments, &census.fragments, arc.pair.1, key))
-                .unwrap_or((0, 0));
+            let (left_uses, left_fragments) = left_cell.map_or((0, 0), |key| {
+                cell_use_count(fragments, &census.fragments, arc.pair.0, key)
+            });
+            let (right_uses, right_fragments) = right_cell.map_or((0, 0), |key| {
+                cell_use_count(fragments, &census.fragments, arc.pair.1, key)
+            });
             let left_cells = trace_cells_on_face(&sources, &census.fragments, arc.pair.0);
             let right_cells = trace_cells_on_face(&sources, &census.fragments, arc.pair.1);
             {
@@ -2229,7 +2248,7 @@ fn r6_section(
 }
 
 fn trace_cells_on_face(
-    sources: &[BTreeMap<(u64, u64), CellSegmentSource>],
+    sources: &[SegmentSourceMap],
     rows: &[FragmentSeedCensus],
     face: (usize, u32),
 ) -> BTreeSet<(u64, u64)> {
@@ -2265,7 +2284,7 @@ fn arc_model_points(surface: &NurbsSurface<Vector4>, points: &[[f64; 2]]) -> Vec
 fn arc_cells_on_face(
     fragments: &Fragments,
     rows: &[FragmentSeedCensus],
-    sources: &[BTreeMap<(u64, u64), CellSegmentSource>],
+    sources: &[SegmentSourceMap],
     face: (usize, u32),
     arc: &[Point],
 ) -> Vec<(f64, (u64, u64))> {
@@ -4061,15 +4080,13 @@ fn l1_section_gm3b(leaves: &[LeafSolid], rows: &[SlitChainCensus], tau_in: f64) 
         .find(|row| row.face == 140)
         .and_then(|row| row.ends.get(1))
         .and_then(|end| end.seed)
-        .map(|seed| (seed.0, seed.1, seed.2))
-        .unwrap_or((1, 182, 183));
+        .map_or((1, 182, 183), |seed| (seed.0, seed.1, seed.2));
     let mirror = rows
         .iter()
         .find(|row| row.face == 153)
         .and_then(|row| row.ends.get(1))
         .and_then(|end| end.seed)
-        .map(|seed| (seed.0, seed.1, seed.2))
-        .unwrap_or((1, 195, 196));
+        .map_or((1, 195, 196), |seed| (seed.0, seed.1, seed.2));
 
     json!({
         "faces": face_items,
@@ -4572,10 +4589,10 @@ fn l4_controls(tau_in: f64) -> (Json, bool) {
 
     let transposed_loop = [[0.0, 0.0], [0.0, 1.0], [1.0, 1.0], [1.0, 0.0]];
     let chart = classify_chart_pairs(&transposed_loop, &canonical_loop);
-    let (relation, residual, ambiguous) = chart
-        .as_ref()
-        .map(|(name, residual, ambiguous, _)| (name.as_str(), *residual, *ambiguous))
-        .unwrap_or(("none", f64::NAN, true));
+    let (relation, residual, ambiguous) = chart.as_ref().map_or(
+        ("none", f64::NAN, true),
+        |(name, residual, ambiguous, _)| (name.as_str(), *residual, *ambiguous),
+    );
     let actual = if ambiguous { "AMBIG" } else { relation };
     push(
         "E3",
@@ -6090,8 +6107,7 @@ pub(crate) fn gm4_fragments_section(
 ) -> Vec<Json> {
     let stl = reference_stl_path()
         .and_then(|path| std::fs::read(path).ok())
-        .map(|data| parse_stl(&data))
-        .unwrap_or_default();
+        .map_or_default(|data| parse_stl(&data));
     let stl_tolerance = 1.0e-3; // H-3: GM-4 packet M3 threshold (occ_stl null within 1e-3 of the reference STL), measurement only
     let conflict = census.conflict.as_ref();
     let mut out = Vec::new();
@@ -7130,7 +7146,8 @@ fn l5_section(
         .get(start)
         .and_then(|fragment| fragment.geometry())
         .map_or(site.right_leaf, |geometry| geometry.provenance().leaf());
-    let mut uses: BTreeMap<(usize, u64, u64), Vec<usize>> = BTreeMap::new();
+    type OwnerEdgeUseMap = BTreeMap<(usize, u64, u64), Vec<usize>>;
+    let mut uses: OwnerEdgeUseMap = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         let Some(geometry) = fragment.geometry() else {
             continue;
@@ -7183,8 +7200,7 @@ fn l5_section(
         .map(|(index, _)| index);
     let stl = reference_stl_path()
         .and_then(|path| std::fs::read(path).ok())
-        .map(|data| parse_stl(&data))
-        .unwrap_or_default();
+        .map_or_default(|data| parse_stl(&data));
     let stl_tolerance = 1.0e-3; // REF-1 bbox_abs tolerance
 
     let mut items = Vec::new();
