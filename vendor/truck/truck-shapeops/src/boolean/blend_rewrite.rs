@@ -1812,15 +1812,10 @@ fn setback_pieces(
 
     let mut out = Vec::with_capacity(m + m / 2);
     let mut rail_weights: Vec<[f64; 4]> = Vec::with_capacity(m);
+    type SetbackArmData = ([[f64; 3]; 4], [f64; 4], [[f64; 3]; 4], Vec<usize>, Vec<f64>);
     for (k, arc) in rim.iter().enumerate() {
         let next = (k + 1) % m;
-        let (curve, w, cross, rim_ids, rim_u): (
-            [[f64; 3]; 4],
-            [f64; 4],
-            [[f64; 3]; 4],
-            Vec<usize>,
-            Vec<f64>,
-        ) = match arc {
+        let (curve, w, cross, rim_ids, rim_u): SetbackArmData = match arc {
             SetbackArc::Profile {
                 verts,
                 ctrl,
