@@ -2,6 +2,9 @@
 
 use super::*;
 
+type FaceKey = (usize, u32);
+type CoplanarFacePairs = BTreeSet<(FaceKey, FaceKey)>;
+
 #[inline]
 fn adj_pairs<T: Copy>(slice: &[T]) -> impl Iterator<Item = (T, T)> + '_ {
     slice.windows(2).filter_map(|w| match *w {
@@ -476,7 +479,7 @@ fn runs_coincide_3d(canon_a: &[[f64; 3]], canon_b: &[[f64; 3]]) -> bool {
 
 fn synchronize_coincident_partner_runs(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
-    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+    coplanar: &CoplanarFacePairs,
 ) {
     let mut id_origin: rustc_hash::FxHashMap<u64, Option<usize>> = rustc_hash::FxHashMap::default();
     for arcs in out.values() {
@@ -864,7 +867,7 @@ fn synchronize_coincident_partner_runs(
 
 pub(super) fn drop_coincident_runs_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
-    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+    coplanar: &CoplanarFacePairs,
 ) {
     if !out.values().any(|arcs| arcs.len() >= 2) {
         witness::event_by("cover", "coincident_run_cut", 0); // @witness(cover.coincident_run_cut)
@@ -942,7 +945,8 @@ pub(super) fn drop_coincident_runs_with(
         while let Some(b) = work.pop() {
             let kept_len = kept.len();
             let mut replaced: Option<Vec<FaceArc>> = None;
-            let mut extra: Vec<(usize, Vec<(u64, u64)>, usize)> = Vec::new();
+            type RunExtraEntry = (usize, Vec<(u64, u64)>, usize);
+            let mut extra: Vec<RunExtraEntry> = Vec::new();
             if hit_stamp.len() < kept_len {
                 hit_stamp.resize(kept_len, 0);
                 hit_count.resize(kept_len, 0);
@@ -1553,9 +1557,7 @@ pub(super) fn table_edge_chord(
     let (Some(&a), Some(&b)) = (canonical.first(), canonical.last()) else {
         return None;
     };
-    let Some(&c_mid) = canonical.get(n / 2) else {
-        return None;
-    };
+    let &c_mid = canonical.get(n / 2)?;
     let gap = |p: [f64; 3], q: [f64; 3]| {
         ((p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2) + (p[2] - q[2]).powi(2)).sqrt()
     };
@@ -2160,12 +2162,11 @@ pub(super) fn recipe_census(leaves: &[LeafSolid]) {
 /// coincident by construction. The recipe census found every such pair
 /// exact or within 1 ulp, with nothing between 1e-9 and 1e-3, so this is a
 /// clean separation. Keys are sorted (face, face).
-pub(in crate::boolean) fn coplanar_face_pairs(
-    leaves: &[LeafSolid],
-) -> BTreeSet<((usize, u32), (usize, u32))> {
+pub(in crate::boolean) fn coplanar_face_pairs(leaves: &[LeafSolid]) -> CoplanarFacePairs {
     if std::env::var_os("LOOK_PLANE_OF").is_none() {
+        type MemoEntry = Option<(u64, std::rc::Rc<CoplanarFacePairs>)>;
         thread_local! {
-            static MEMO: std::cell::RefCell<Option<(u64, std::rc::Rc<BTreeSet<((usize, u32), (usize, u32))>>)>> =
+            static MEMO: std::cell::RefCell<MemoEntry> =
                 const { std::cell::RefCell::new(None) };
         }
         let key = membership::leaf_set_key(leaves);
@@ -2183,17 +2184,15 @@ pub(in crate::boolean) fn coplanar_face_pairs(
         witness::event_by("cover", "coplanar_face_pairs", computed.len() as u64);
         return (*computed).clone();
     }
-    let out = compute_coplanar_face_pairs(leaves);
-    out
+    compute_coplanar_face_pairs(leaves)
 }
 
-pub(super) fn compute_coplanar_face_pairs(
-    leaves: &[LeafSolid],
-) -> BTreeSet<((usize, u32), (usize, u32))> {
+pub(super) fn compute_coplanar_face_pairs(leaves: &[LeafSolid]) -> CoplanarFacePairs {
     type P = [f64; 3];
+    type PlaneRecord = (FaceKey, P, f64, P, P, Vec<P>);
     let dot = dot3;
     let geom_extent = incidence::leaves_extent(leaves);
-    let mut planes: Vec<((usize, u32), P, f64, P, P, Vec<P>)> = Vec::new();
+    let mut planes: Vec<PlaneRecord> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let vertices = leaf.boundary().vertices();
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
@@ -2588,11 +2587,7 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
 
 /// Whether two arcs' partner faces are one plane by construction (tagged by
 /// `coplanar_face_pairs`): on their common face they are one curve.
-pub(super) fn partners_coplanar(
-    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
-    a: &FaceArc,
-    b: &FaceArc,
-) -> bool {
+pub(super) fn partners_coplanar(coplanar: &CoplanarFacePairs, a: &FaceArc, b: &FaceArc) -> bool {
     match (a.origin, b.origin) {
         (Some((_, pa)), Some((_, pb))) => pa != pb && coplanar.contains(&(pa.min(pb), pa.max(pb))),
         _ => false,
@@ -2615,16 +2610,17 @@ pub(super) fn insert_arc_t_junctions(out: &mut BTreeMap<(usize, u32), Vec<FaceAr
 
 pub(super) fn insert_arc_t_junctions_with(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
-    coplanar: &BTreeSet<((usize, u32), (usize, u32))>,
+    coplanar: &CoplanarFacePairs,
 ) {
     let tagged_trace = diag::on("LOOK_COPLANAR_TJ_TRACE");
     let mut tagged_ids: BTreeSet<u64> = BTreeSet::new();
     // (origin, segment index, parameter, id, model), found per face.
     // (segment endpoint ids, parameter, id, model): copies of the hit arc
     // share point identities by index, so the segment is found by its ids.
-    let mut inserts: Vec<(Option<usize>, (u64, u64), f64, u64, [f64; 3])> = Vec::new();
-    let mut insert_keys: rustc_hash::FxHashSet<(Option<usize>, (u64, u64), u64)> =
-        rustc_hash::FxHashSet::default();
+    type ArcInsertRecord = (Option<usize>, (u64, u64), f64, u64, [f64; 3]);
+    type ArcInsertKey = (Option<usize>, (u64, u64), u64);
+    let mut inserts: Vec<ArcInsertRecord> = Vec::new();
+    let mut insert_keys: rustc_hash::FxHashSet<ArcInsertKey> = rustc_hash::FxHashSet::default();
     let is_spike_arc = |arc: &FaceArc| {
         arc.ids.last().is_some_and(|&id| {
             (SHARED_ARC_BASE..TRIPLE_POINT_BASE).contains(&id)
@@ -2866,8 +2862,8 @@ pub(super) fn copy_audit(
     last: bool,
 ) {
     // ordinal -> face -> (partner, id set)
-    let mut copies: BTreeMap<usize, BTreeMap<(usize, u32), ((usize, u32), BTreeSet<u64>)>> =
-        BTreeMap::new();
+    type CopyAuditMap = BTreeMap<usize, BTreeMap<FaceKey, (FaceKey, BTreeSet<u64>)>>;
+    let mut copies: CopyAuditMap = BTreeMap::new();
     for (&face, arcs) in out {
         for arc in arcs {
             let Some((ordinal, partner)) = arc.origin else {
@@ -2955,9 +2951,7 @@ pub(in crate::boolean) fn affine_chart_uv(
         return None;
     }
     // The widest corner triangle at corner 0.
-    let Some(&o) = corners.first() else {
-        return None;
-    };
+    let &o = corners.first()?;
     let mut best = (1usize, 2usize, 0.0f64);
     for (i, &ci) in corners.iter().enumerate().skip(1) {
         for (j, &cj) in corners.iter().enumerate().skip(i + 1) {
@@ -3210,8 +3204,8 @@ pub(super) fn coplanar_imprint(
     seed_ids: &BTreeMap<float_trace::SeedId, u64>,
     seed_models: &BTreeMap<float_trace::SeedId, [f64; 3]>,
     overlay: Option<(&plane_consume::Plan, &realization::Realizations)>,
-) -> BTreeSet<((usize, u32), (usize, u32))> {
-    let mut resolved: BTreeSet<((usize, u32), (usize, u32))> = BTreeSet::new();
+) -> CoplanarFacePairs {
+    let mut resolved: CoplanarFacePairs = BTreeSet::new();
     type P = [f64; 3];
     let (sub, dot, dist) = (sub3, dot3, dist3);
     let seed_models_list: Vec<P> = seeds.iter().map(|seed| seed.model).collect();
@@ -4817,8 +4811,8 @@ fn resolve_parallel_same_leaf_crossings(
         if crossings.is_empty() {
             break;
         }
-        let mut grouped: BTreeMap<(FaceKey2, usize, usize), Vec<(usize, usize, [f64; 3])>> =
-            BTreeMap::new();
+        type GroupedCrossingMap = BTreeMap<(FaceKey2, usize, usize), Vec<(usize, usize, [f64; 3])>>;
+        let mut grouped: GroupedCrossingMap = BTreeMap::new();
         for c in crossings {
             let (a0, a1) = (c.arcs[0], c.arcs[1]);
             let (oi, sa, oj, sb) = if a0.0 <= a1.0 {
