@@ -326,6 +326,9 @@ pub struct Arrangement {
     pub euler: EulerCheck,
 }
 
+/// `(vertices, edges, faces, components, satisfied)` Euler summary row.
+pub type EulerTable = (usize, usize, usize, usize, bool);
+
 impl Arrangement {
     /// The seed-class histogram, ordered by class.
     pub fn seed_histogram(&self) -> Vec<(SeedClass, usize)> {
@@ -341,7 +344,7 @@ impl Arrangement {
     }
 
     /// The per-face `(vertices, edges, faces, components, satisfied)` table.
-    pub fn euler_table(&self) -> (usize, usize, usize, usize, bool) {
+    pub fn euler_table(&self) -> EulerTable {
         (
             self.euler.vertices,
             self.euler.edges,
@@ -1502,7 +1505,7 @@ pub struct ArcArrangement {
 
 impl ArcArrangement {
     /// The arrangement's Euler table `(V, E, F, c, satisfied)`.
-    pub fn euler_table(&self) -> (usize, usize, usize, usize, bool) {
+    pub fn euler_table(&self) -> EulerTable {
         self.arrangement.euler_table()
     }
 }
@@ -3452,24 +3455,18 @@ pub fn build_face(projection: &ChartProjection) -> Result<FaceArrangement, Arran
 #[cfg(test)]
 mod tests {
     trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
     impl<T> TestExpect<T> for Option<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
     impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
     use super::super::cert_check::{
@@ -3507,7 +3504,7 @@ mod tests {
     }
 
     #[test]
-    fn the_two_transversal_boxes_build_and_their_euler_check_closes() {
+    fn the_two_transversal_boxes_build_and_their_euler_check_closes() -> Result<(), String> {
         let projection = ChartProjection {
             lo: [0.0, 0.0],
             hi: [3.0, 3.0],
@@ -3516,7 +3513,7 @@ mod tests {
                 square_loop(2, 1.0, 1.0, 3.0, 3.0, 1.0e-6),
             ],
         };
-        let arrangement = build(&projection).must("the transversal boxes build");
+        let arrangement = build(&projection).must("the transversal boxes build")?;
         assert_eq!(arrangement.euler_table(), (10, 12, 4, 1, true));
         let expected = vec![
             ("inside:[1,2]".to_string(), 1),
@@ -3525,9 +3522,10 @@ mod tests {
             ("outside".to_string(), 1),
         ];
         assert_eq!(histogram(&arrangement), expected);
-        let again = build(&projection).must("the second build");
+        let again = build(&projection).must("the second build")?;
         assert_eq!(arrangement, again, "the build is deterministic (G11)");
         assert_eq!(arrangement.fingerprint(), again.fingerprint());
+        Ok(())
     }
 
     #[test]
@@ -3547,7 +3545,7 @@ mod tests {
     }
 
     #[test]
-    fn the_face_arrangement_closes_its_cycles_and_recovers_the_face() {
+    fn the_face_arrangement_closes_its_cycles_and_recovers_the_face() -> Result<(), String> {
         let projection = ChartProjection {
             lo: [0.0, 0.0],
             hi: [3.0, 3.0],
@@ -3556,7 +3554,7 @@ mod tests {
                 square_loop(2, 1.0, 1.0, 3.0, 3.0, 1.0e-6),
             ],
         };
-        let face = build_face(&projection).must("the face arrangement builds");
+        let face = build_face(&projection).must("the face arrangement builds")?;
         assert!(face.boundary_cycles_closed);
         assert!(face.euler_satisfied());
         assert!(
@@ -3566,10 +3564,11 @@ mod tests {
         assert!((face.union_area - 7.0).abs() <= 1.0e-9);
         assert!((face.outline_area - 7.0).abs() <= 1.0e-9);
         assert!((face.domain_area - 9.0).abs() <= 1.0e-9);
+        Ok(())
     }
 
     #[test]
-    fn the_tube_flux_bound_is_exact_at_zero_and_refuses_over_budget() {
+    fn the_tube_flux_bound_is_exact_at_zero_and_refuses_over_budget() -> Result<(), String> {
         let approximant = ChartApproximant::<3> {
             marching: 0,
             segment: 0,
@@ -3582,7 +3581,7 @@ mod tests {
                 interval: [0.0, 0.0],
             },
         };
-        let surface = surface_element(&approximant).must("the surface element builds");
+        let surface = surface_element(&approximant).must("the surface element builds")?;
         assert_eq!(
             surface,
             SurfaceElement {
@@ -3599,20 +3598,21 @@ mod tests {
             surface_element: surface,
             selector_diameter: 1.0,
         };
-        let bound = bound_span(&span, 10.0).must("a zero flux bound fits any budget");
+        let bound = bound_span(&span, 10.0).must("a zero flux bound fits any budget")?;
         assert!(bound.is_exact_zero());
         assert_eq!(bound.bound, [0.0, 0.0]);
         assert!(
             bound_span(&span, -1.0).is_err(),
             "a negative budget refuses"
         );
+        Ok(())
     }
 
     fn graph_witness(
         axis: u8,
         interval: [f64; 2],
         variables: [[f64; 2]; 3],
-    ) -> ParameterizedRootWitness {
+    ) -> Result<ParameterizedRootWitness, String> {
         let identity = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
         let jacobian = [
             [[1.0, 1.0], [0.0, 0.0], [0.0, 0.0]],
@@ -3649,11 +3649,17 @@ mod tests {
         axis: u8,
         interval: [f64; 2],
         variables: [[f64; 2]; 3],
-    ) -> GraphCell {
-        GraphCell::from_parts(index, graph_witness(axis, interval, variables))
+    ) -> Result<GraphCell, String> {
+        Ok(GraphCell::from_parts(
+            index,
+            graph_witness(axis, interval, variables)?,
+        ))
     }
 
-    fn chain(cells: Vec<GraphCell>, sample_enclosures: Vec<[[f64; 2]; 4]>) -> CertifiedTraceChain {
+    fn chain(
+        cells: Vec<GraphCell>,
+        sample_enclosures: Vec<[[f64; 2]; 4]>,
+    ) -> Result<CertifiedTraceChain, String> {
         let count = cells
             .iter()
             .map(|cell| cell.chart_index() + 1)
@@ -3662,47 +3668,51 @@ mod tests {
         let charts: Vec<RegularChart> = (0..count)
             .map(|_index| {
                 let existence = UniquenessWitness::certified([0.5; 3], [0.5; 3], 0.0)
-                    .must("the uniqueness witness admits");
+                    .must("the uniqueness witness admits")?;
                 RegularChart::from_parts(0, (1.0, 2.0), existence, Vec::new())
                     .must("the chart admits")
             })
-            .collect();
+            .collect::<Result<Vec<_>, _>>()?;
         let mut enclosures = sample_enclosures;
         enclosures.resize(count, [[0.0, 1.0]; 4]);
-        CertifiedTraceChain::from_accepted_upgraded(charts, enclosures, cells)
+        Ok(CertifiedTraceChain::from_accepted_upgraded(
+            charts, enclosures, cells,
+        ))
     }
 
     #[test]
-    fn the_chain_march_reads_chart_boxes_and_is_deterministic() {
-        let first = graph_cell(0, 0, [0.0, 0.6], [[0.1, 0.2], [0.2, 0.3], [0.3, 0.4]]);
-        let second = graph_cell(1, 0, [0.5, 0.9], [[0.1, 0.2], [0.2, 0.3], [0.3, 0.4]]);
-        let chain = chain(vec![first, second], Vec::new());
-        let projection = project_chain(&chain, [0, 1]).must("the chain marches");
+    fn the_chain_march_reads_chart_boxes_and_is_deterministic() -> Result<(), String> {
+        let first = graph_cell(0, 0, [0.0, 0.6], [[0.1, 0.2], [0.2, 0.3], [0.3, 0.4]])?;
+        let second = graph_cell(1, 0, [0.5, 0.9], [[0.1, 0.2], [0.2, 0.3], [0.3, 0.4]])?;
+        let chain = chain(vec![first, second], Vec::new())?;
+        let projection = project_chain(&chain, [0, 1]).must("the chain marches")?;
         assert_eq!(projection.traces.len(), 1);
-        let first = projection.traces.first().must("one projected trace");
+        let first = projection.traces.first().must("one projected trace")?;
         assert_eq!(first.vertices.len(), 2);
         assert!(!first.closed);
-        let again = project_chain(&chain, [0, 1]).must("the second march");
+        let again = project_chain(&chain, [0, 1]).must("the second march")?;
         assert_eq!(projection, again, "the march is deterministic");
         assert_eq!(
             project_chain(&chain, [1, 1]).expect_err("equal axes refuse"),
             MarchRefusal::InvalidAxes
         );
+        Ok(())
     }
 
-    fn exclusion(cell: [[f64; 2]; 4]) -> NonzeroWitness {
+    fn exclusion(cell: [[f64; 2]; 4]) -> Result<NonzeroWitness, String> {
         NonzeroWitness::from_parts(NonzeroKind::Interval, cell, vec![(1.0, 2.0)], 1.0, 1, 1.0)
             .must("the exclusion witness admits")
     }
 
     #[test]
-    fn the_partition_driver_covers_the_pair_domain_with_checked_leaves() {
-        let first = graph_cell(0, 0, [0.0, 0.4], [[0.0, 0.4], [0.0, 0.4], [0.0, 0.4]]);
-        let second = graph_cell(1, 0, [0.5, 0.9], [[0.5, 0.9], [0.5, 0.9], [0.5, 0.9]]);
-        let chain = chain(vec![first, second], Vec::new());
+    fn the_partition_driver_covers_the_pair_domain_with_checked_leaves() -> Result<(), String> {
+        let first = graph_cell(0, 0, [0.0, 0.4], [[0.0, 0.4], [0.0, 0.4], [0.0, 0.4]])?;
+        let second = graph_cell(1, 0, [0.5, 0.9], [[0.5, 0.9], [0.5, 0.9], [0.5, 0.9]])?;
+        let chain = chain(vec![first, second], Vec::new())?;
         let domain = [[0.0, 1.0]; 4];
-        let exclude = exclusion([[0.9, 0.95], [0.9, 0.95], [0.9, 0.95], [0.9, 0.95]]);
-        let outcome = partition_pair(domain, &chain, &[exclude]).must("the pair domain partitions");
+        let exclude = exclusion([[0.9, 0.95], [0.9, 0.95], [0.9, 0.95], [0.9, 0.95]])?;
+        let outcome = partition_pair(domain, &chain, std::slice::from_ref(&exclude))
+            .must("the pair domain partitions")?;
         assert_eq!(outcome.graph_leaves(), 2);
         assert_eq!(outcome.exclude_leaves(), 1);
         assert!(
@@ -3710,14 +3720,15 @@ mod tests {
             "the residue is reported, not guessed"
         );
         assert!(check_partition(outcome.witness()).is_ok());
-        let again = partition_pair(domain, &chain, &[]).must("the second partition");
-        let repeated = partition_pair(domain, &chain, &[]).must("the third partition");
+        let again = partition_pair(domain, &chain, &[]).must("the second partition")?;
+        let repeated = partition_pair(domain, &chain, &[]).must("the third partition")?;
         assert_eq!(again, repeated, "the partition is deterministic");
+        Ok(())
     }
 
     #[test]
-    fn a_tampered_exclusion_is_rejected_before_it_enters_the_cover() {
-        let chain = chain(Vec::new(), Vec::new());
+    fn a_tampered_exclusion_is_rejected_before_it_enters_the_cover() -> Result<(), String> {
+        let chain = chain(Vec::new(), Vec::new())?;
         let tampered = NonzeroWitness::from_parts(
             NonzeroKind::Interval,
             [[0.0, 1.0]; 4],
@@ -3726,16 +3737,18 @@ mod tests {
             1,
             9.0,
         )
-        .must("the malformed claim still has structure");
-        let outcome = partition_pair([[0.0, 1.0]; 4], &chain, &[tampered]);
+        .must("the malformed claim still has structure")?;
+        let outcome = partition_pair([[0.0, 1.0]; 4], &chain, std::slice::from_ref(&tampered));
         assert!(matches!(outcome, Err(PartitionRefusal::Checker(_))));
+        Ok(())
     }
 
     #[test]
-    fn an_empty_domain_is_refused_typed() {
-        let chain = chain(Vec::new(), Vec::new());
+    fn an_empty_domain_is_refused_typed() -> Result<(), String> {
+        let chain = chain(Vec::new(), Vec::new())?;
         let outcome = partition_pair([[1.0, 0.0]; 4], &chain, &[]);
         assert_eq!(outcome, Err(PartitionRefusal::EmptyDomain));
+        Ok(())
     }
 
     struct StripOracle {
@@ -3758,7 +3771,8 @@ mod tests {
     }
 
     #[test]
-    fn the_exclusion_drive_admits_every_generated_witness_and_is_deterministic() {
+    fn the_exclusion_drive_admits_every_generated_witness_and_is_deterministic(
+    ) -> Result<(), String> {
         use truck_base::evidence::Budget;
 
         let oracle = StripOracle {
@@ -3766,7 +3780,7 @@ mod tests {
         };
         let mut budget = Budget::new(1024, 0, 64);
         let first = exclusion::drive([[0.0, 1.0]; 4], &[], &oracle, &mut budget)
-            .must("the drive certifies the whole domain");
+            .must("the drive certifies the whole domain")?;
         assert_eq!(first.counters().exclude_cells_generated(), 1);
         assert_eq!(first.counters().exclude_accepts(), 1);
         assert_eq!(first.counters().exclude_rejects(), 0);
@@ -3783,41 +3797,45 @@ mod tests {
 
         let mut again_budget = Budget::new(1024, 0, 64);
         let again = exclusion::drive([[0.0, 1.0]; 4], &[], &oracle, &mut again_budget)
-            .must("the second drive");
+            .must("the second drive")?;
         assert_eq!(first, again, "the drive is deterministic");
+        Ok(())
     }
 
     #[test]
-    fn a_fully_excluded_domain_emits_the_completeness_identity() {
+    fn a_fully_excluded_domain_emits_the_completeness_identity() -> Result<(), String> {
         use truck_base::evidence::Budget;
 
-        let chain = chain(Vec::new(), Vec::new());
+        let chain = chain(Vec::new(), Vec::new())?;
         let oracle = StripOracle {
             excluded: [0.0, 1.0],
         };
         let mut budget = Budget::new(1024, 0, 64);
         let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
-            .must("the pair reaches the completeness identity");
+            .must("the pair reaches the completeness identity")?;
         assert!(census.is_complete());
         assert_eq!(census.outcome().typed_u_leaves(), 0);
         assert_eq!(census.outcome().exclude_leaves(), 1);
         assert_eq!(census.typed_u_share_of_leaves(), 0.0);
         assert_eq!(census.rho_f(), 0.0);
-        let certificate = census.completeness().must("zero TypedU emits the identity");
+        let certificate = census
+            .completeness()
+            .must("zero TypedU emits the identity")?;
         assert!(check_completeness(certificate).is_ok());
+        Ok(())
     }
 
     #[test]
-    fn a_budget_residue_is_typed_and_never_enters_the_cover() {
+    fn a_budget_residue_is_typed_and_never_enters_the_cover() -> Result<(), String> {
         use truck_base::evidence::Budget;
 
-        let chain = chain(Vec::new(), Vec::new());
+        let chain = chain(Vec::new(), Vec::new())?;
         let oracle = StripOracle {
             excluded: [0.0, 0.4],
         };
         let mut budget = Budget::new(0, 0, 0);
         let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
-            .must("the budget refusal is an honest typed outcome");
+            .must("the budget refusal is an honest typed outcome")?;
         assert!(!census.is_complete());
         assert!(census.outcome().typed_u_leaves() > 0);
         assert!(census.typed_u_share_of_leaves() > 0.0);
@@ -3832,13 +3850,14 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["near-tangency", "boundary", "budget", "undecomposed"]
         );
+        Ok(())
     }
 
     #[test]
-    fn a_coalesced_partition_residue_takes_the_majority_drive_cause() {
+    fn a_coalesced_partition_residue_takes_the_majority_drive_cause() -> Result<(), String> {
         use truck_base::evidence::Budget;
 
-        let chain = chain(Vec::new(), Vec::new());
+        let chain = chain(Vec::new(), Vec::new())?;
         let oracle = StripOracle {
             excluded: [0.0, 0.0],
         };
@@ -3848,7 +3867,7 @@ mod tests {
         // tiling majority (`Budget`), not the domain-boundary label.
         let mut budget = Budget::new(1, 0, 64);
         let census = exclusion::census_pair([[0.0, 1.0]; 4], &chain, &oracle, &mut budget)
-            .must("the coalesced residue is an honest typed outcome");
+            .must("the coalesced residue is an honest typed outcome")?;
         assert_eq!(census.outcome().typed_u_leaves(), 1);
         assert_eq!(census.drive().residues().len(), 2);
         assert!(census
@@ -3866,6 +3885,7 @@ mod tests {
             0,
             "an interior budget residue is never labelled Boundary"
         );
+        Ok(())
     }
 
     #[test]
