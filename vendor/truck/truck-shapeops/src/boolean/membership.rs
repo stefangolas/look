@@ -125,25 +125,27 @@ impl UvTrim {
     }
 }
 
+struct SurfaceShape {
+    surface: super::fast_surface::SharedSurface,
+    /// Lazy 17x17 sample of the chart and its sag bound, populated only on
+    /// non-planar faces that are actually projected or hit by a ray.
+    chart: std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
+    trim: UvTrim,
+    /// `(outward unit normal, offset)` when every control point lies on
+    /// one plane (to rounding). Outward is `sign(uv area) * (S_u x S_v)`:
+    /// the loop runs counter-clockwise about the outward normal, so its
+    /// uv image is counter-clockwise exactly when the surface map
+    /// preserves that orientation.
+    plane: Option<(Point, f64)>,
+    /// `sign(uv area)`: outward is `orient * (S_u x S_v)`.
+    orient: f64,
+    scale: f64,
+}
+
 /// What one face is, for membership.
 enum Shape {
     /// The exact surface and the loop's uv polygon.
-    Surface {
-        surface: super::fast_surface::SharedSurface,
-        /// Lazy 17x17 sample of the chart and its sag bound, populated only on
-        /// non-planar faces that are actually projected or hit by a ray.
-        chart: std::sync::OnceLock<(Vec<([f64; 2], Point)>, f64)>,
-        trim: UvTrim,
-        /// `(outward unit normal, offset)` when every control point lies on
-        /// one plane (to rounding). Outward is `sign(uv area) * (S_u x S_v)`:
-        /// the loop runs counter-clockwise about the outward normal, so its
-        /// uv image is counter-clockwise exactly when the surface map
-        /// preserves that orientation.
-        plane: Option<(Point, f64)>,
-        /// `sign(uv area)`: outward is `orient * (S_u x S_v)`.
-        orient: f64,
-        scale: f64,
-    },
+    Surface(Box<SurfaceShape>),
     /// A net-less non-quad face: its plane (Newell normal of the loop, which
     /// is outward) and its rings, the outer loop first, then the holes.
     Polygon {
@@ -282,14 +284,14 @@ impl Region {
                     Some((n, offset))
                 });
                 return Some(Region {
-                    shape: Shape::Surface {
+                    shape: Shape::Surface(Box::new(SurfaceShape {
                         surface,
                         chart: std::sync::OnceLock::new(),
                         trim: UvTrim::new(corners, holes),
                         plane,
                         orient,
                         scale,
-                    },
+                    })),
                     lo,
                     hi,
                 });
@@ -343,7 +345,7 @@ impl Region {
     /// The outward plane when the face is planar.
     fn plane(&self) -> Option<(Point, f64)> {
         match &self.shape {
-            Shape::Surface { plane, .. } => *plane,
+            Shape::Surface(surf) => surf.plane,
             Shape::Polygon { normal, offset, .. } => Some((*normal, *offset)),
         }
     }
@@ -351,14 +353,15 @@ impl Region {
     fn project(&self, p: Point) -> Option<Projection> {
         stats::bump(&stats::PROJECT, 1);
         match &self.shape {
-            Shape::Surface {
-                surface,
-                chart,
-                trim,
-                orient,
-                scale,
-                ..
-            } => {
+            Shape::Surface(surf) => {
+                let SurfaceShape {
+                    surface,
+                    chart,
+                    trim,
+                    orient,
+                    scale,
+                    ..
+                } = surf.as_ref();
                 let mut uv = nearest_uv_lazy(surface, chart, *scale, p);
                 let (mut q, mut su, mut sv) = surface.eval_ders1(uv[0], uv[1]);
                 let mut gap = norm(sub([q.x, q.y, q.z], p));
@@ -479,63 +482,96 @@ impl Region {
             }
             // a planar surface: the one exact plane crossing, placed in the
             // trim by one inversion (the general search samples the ray)
-            Shape::Surface {
-                surface,
-                chart,
-                trim,
-                plane: Some((normal, offset)),
-                scale: face_scale,
-                ..
-            } => {
-                let along = dot(*normal, d);
-                let off = dot(*normal, origin) - offset;
-                if along.abs() <= 1.0e-12 {
-                    return if off.abs() <= 1.0e-9 * scale {
-                        None
-                    } else {
-                        Some(0)
-                    };
-                }
-                let t = -off / along;
-                if t <= 0.0 || t < t0 - pad || t > t1 + pad {
-                    return Some(0);
-                }
-                let q = [
-                    origin[0] + t * d[0],
-                    origin[1] + t * d[1],
-                    origin[2] + t * d[2],
-                ];
-                if !self.near(q, pad) {
-                    return Some(0);
-                }
-                if surface.is_planar_fast() {
-                    use truck_geometry::prelude::SearchNearestParameter;
-                    if let Some((u, v)) = surface.search_nearest_parameter(
-                        truck_base::cgmath64::Point3::new(q[0], q[1], q[2]),
-                        None,
-                        1,
-                    ) {
-                        let uv = [u, v];
-                        if (trim.u_bounds[0] - trim.uv_slack..=trim.u_bounds[1] + trim.uv_slack)
-                            .contains(&u)
-                            && (trim.v_bounds[0] - trim.uv_slack..=trim.v_bounds[1] + trim.uv_slack)
-                                .contains(&v)
-                        {
-                            if trim.on_side(uv) {
-                                return None;
-                            }
-                            return Some(usize::from(trim.inside(uv)));
-                        }
+            Shape::Surface(surf) => {
+                if let Some((normal, offset)) = surf.plane {
+                    let SurfaceShape {
+                        surface,
+                        chart,
+                        trim,
+                        scale: face_scale,
+                        ..
+                    } = surf.as_ref();
+                    let along = dot(normal, d);
+                    let off = dot(normal, origin) - offset;
+                    const RAY_PLANE_PAR_TOL: f64 = 1.0e-12; // H-3: dimensionless ray-plane parallel guard
+                    const RAY_PLANE_REL_TOL: f64 = 1.0e-9; // H-3: relative ray-plane coplanarity guard
+                    if along.abs() <= RAY_PLANE_PAR_TOL {
+                        return if off.abs() <= RAY_PLANE_REL_TOL * scale {
+                            None
+                        } else {
+                            Some(0)
+                        };
+                    }
+                    let t = -off / along;
+                    if t <= 0.0 || t < t0 - pad || t > t1 + pad {
                         return Some(0);
                     }
-                }
-                let [u, v] = nearest_uv_lazy(surface, chart, *face_scale, q);
-                let r = surface.subs(u, v);
-                if norm(sub([r.x, r.y, r.z], q)) > 1.0e-9 * scale {
-                    // the inverse did not land (outside the surface's own
-                    // domain): the general search decides
+                    let q = [
+                        origin[0] + t * d[0],
+                        origin[1] + t * d[1],
+                        origin[2] + t * d[2],
+                    ];
+                    if !self.near(q, pad) {
+                        return Some(0);
+                    }
+                    if surface.is_planar_fast() {
+                        use truck_geometry::prelude::SearchNearestParameter;
+                        if let Some((u, v)) = surface.search_nearest_parameter(
+                            truck_base::cgmath64::Point3::new(q[0], q[1], q[2]),
+                            None,
+                            1,
+                        ) {
+                            let uv = [u, v];
+                            if (trim.u_bounds[0] - trim.uv_slack..=trim.u_bounds[1] + trim.uv_slack)
+                                .contains(&u)
+                                && (trim.v_bounds[0] - trim.uv_slack
+                                    ..=trim.v_bounds[1] + trim.uv_slack)
+                                    .contains(&v)
+                            {
+                                if trim.on_side(uv) {
+                                    return None;
+                                }
+                                return Some(usize::from(trim.inside(uv)));
+                            }
+                            return Some(0);
+                        }
+                    }
+                    let [u, v] = nearest_uv_lazy(surface, chart, *face_scale, q);
+                    let r = surface.subs(u, v);
+                    const INV_LAND_REL_TOL: f64 = 1.0e-9; // H-3: relative inverse-landed check
+                    if norm(sub([r.x, r.y, r.z], q)) > INV_LAND_REL_TOL * scale {
+                        // the inverse did not land (outside the surface's own
+                        // domain): the general search decides
+                        let (samples, sag) = get_chart(surface, chart, *face_scale);
+                        return surface_ray_hits(
+                            surface,
+                            samples,
+                            sag,
+                            trim,
+                            RaySpan {
+                                origin,
+                                dir: d,
+                                t0: t0.max(0.0),
+                                t1,
+                            },
+                            scale,
+                        );
+                    }
+                    let uv = [u, v];
+                    if trim.on_side(uv) {
+                        return None;
+                    }
+                    Some(usize::from(trim.inside(uv)))
+                } else {
+                    let SurfaceShape {
+                        surface,
+                        chart,
+                        trim,
+                        scale: face_scale,
+                        ..
+                    } = surf.as_ref();
                     let (samples, sag) = get_chart(surface, chart, *face_scale);
-                    return surface_ray_hits(
+                    surface_ray_hits(
                         surface,
                         samples,
                         sag,
@@ -547,35 +583,8 @@ impl Region {
                             t1,
                         },
                         scale,
-                    );
+                    )
                 }
-                let uv = [u, v];
-                if trim.on_side(uv) {
-                    return None;
-                }
-                Some(usize::from(trim.inside(uv)))
-            }
-            Shape::Surface {
-                surface,
-                chart,
-                trim,
-                scale: face_scale,
-                ..
-            } => {
-                let (samples, sag) = get_chart(surface, chart, *face_scale);
-                surface_ray_hits(
-                    surface,
-                    samples,
-                    sag,
-                    trim,
-                    RaySpan {
-                        origin,
-                        dir: d,
-                        t0: t0.max(0.0),
-                        t1,
-                    },
-                    scale,
-                )
             }
         }
     }
