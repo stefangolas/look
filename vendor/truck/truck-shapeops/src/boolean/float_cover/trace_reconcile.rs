@@ -155,12 +155,17 @@ fn uv_edge_cover_distinguishes_subdivisions_from_an_interior_chord() {
 /// of individually-close merges from collapsing a feature (a sliver face
 /// narrower than tau_in) in identity while the face's arrangement still
 /// carries it.
+type FaceKeyTuple = (usize, u32);
+type EdgeKeyTuple = (usize, usize, usize);
+type GroupPositionRecord = (FaceKeyTuple, [f64; 2], [f64; 3], EdgeKeyTuple);
+type PartnerPositionRecord = (usize, FaceKeyTuple, [f64; 3]);
+
 fn collect_group_records(
     seeds: &[float_trace::EdgeFaceSeed],
     indices: &[usize],
     root: usize,
-    positions: &mut Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))>,
-    partner: &mut Vec<(usize, (usize, u32), [f64; 3])>,
+    positions: &mut Vec<GroupPositionRecord>,
+    partner: &mut Vec<PartnerPositionRecord>,
 ) {
     for &index in indices {
         let Some(s) = seeds.get(index) else {
@@ -186,11 +191,9 @@ fn seed_groups_agree_members(
     root_b: usize,
     agree_trace: bool,
 ) -> bool {
-    let mut positions_a: Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))> =
-        Vec::new();
-    let mut positions_b: Vec<((usize, u32), [f64; 2], [f64; 3], (usize, usize, usize))> =
-        Vec::new();
-    let mut partner_a_b: Vec<(usize, (usize, u32), [f64; 3])> = Vec::new();
+    let mut positions_a: Vec<GroupPositionRecord> = Vec::new();
+    let mut positions_b: Vec<GroupPositionRecord> = Vec::new();
+    let mut partner_a_b: Vec<PartnerPositionRecord> = Vec::new();
     collect_group_records(seeds, members_a, root_a, &mut positions_a, &mut partner_a_b);
     collect_group_records(seeds, members_b, root_b, &mut positions_b, &mut partner_a_b);
     // Realization bound on the crossed face (proposition Â§9 R1, graded
@@ -695,8 +698,8 @@ pub(super) fn subdivision_census(
 ) -> (usize, usize) {
     let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     // (leaf, lo, hi) -> face -> split ids
-    let mut splits: BTreeMap<(usize, usize, usize), BTreeMap<(usize, u32), BTreeSet<u64>>> =
-        BTreeMap::new();
+    type FaceSplitIds = BTreeMap<FaceKeyTuple, BTreeSet<u64>>;
+    let mut splits: BTreeMap<EdgeKeyTuple, FaceSplitIds> = BTreeMap::new();
     let mut faces: BTreeSet<(usize, u32)> = out.keys().copied().collect();
     // Include each face's neighbours across its authored edges (a face with
     // no arcs still carries the edge, unsplit).
@@ -2442,7 +2445,7 @@ pub(super) fn trim_overshoot_tail(
     // ladder/07 arc 214, 7.66e-4 against the 8.35e-4 overshoot).
     let own_step = candidate
         .windows(2)
-        .last()
+        .next_back()
         .and_then(|pair| Some((*pair.first()?, *pair.get(1)?)))
         .map(|(a, b)| ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt())
         .unwrap_or(0.0); // @allow(R2-semantic-default): a one-point candidate has no step; the anchored step bounds the tail alone
@@ -4371,6 +4374,8 @@ fn chord_midpoint_on_both(
     None
 }
 
+type FaceArcMap = BTreeMap<FaceKeyTuple, Vec<FaceArc>>;
+
 pub(super) fn trace_face_arcs(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
@@ -4379,7 +4384,7 @@ pub(super) fn trace_face_arcs(
     conformity: &mut SeedConformity,
     edge_traces: &mut EdgeTraceCells,
     table: &mut identity_table::IdentityTable,
-) -> BTreeMap<(usize, u32), Vec<FaceArc>> {
+) -> FaceArcMap {
     // The one identity table of this evaluation (built by the caller), with
     // its one owned-uv table: the trace and the overlay share both.
     let (seed_ids, seed_models, rep_of, members) = (
@@ -4440,10 +4445,8 @@ pub(super) fn trace_face_arcs(
             seeds_by_face.entry(other).or_default().push(idx);
         }
     }
-    let mut kept_by_endpoints: BTreeMap<
-        ((float_trace::FaceKey, float_trace::FaceKey), u64, u64),
-        Vec<usize>,
-    > = BTreeMap::new();
+    type TracePairKey = (float_trace::FaceKey, float_trace::FaceKey);
+    let mut kept_by_endpoints: BTreeMap<(TracePairKey, u64, u64), Vec<usize>> = BTreeMap::new();
     // Index seeded non-closed arcs by face pair so a sub-arc or mutual-cover
     // retrace on the same face pair (sharing one endpoint or zero endpoints,
     // e.g. two nearly-coincident seeds at each end of a shifted coaxial cut)
@@ -4471,7 +4474,8 @@ pub(super) fn trace_face_arcs(
     // splits nothing but the edge at its ends. E bounds two faces of its
     // leaf and each traced the same curve, so the host takes the chord once
     // per (host face, end identities); every edge-side face takes its own.
-    let mut host_chords: BTreeSet<((usize, u32), usize, u64, u64)> = BTreeSet::new();
+    type HostChordKey = (FaceKeyTuple, usize, u64, u64);
+    let mut host_chords: BTreeSet<HostChordKey> = BTreeSet::new();
     // Per (host, partner leaf, end identities): the host arc to add, and every
     // edge-side face of that partner leaf along E; decided per partner leaf so
     // two different leaves touching host along one edge never mix side tests.
@@ -4481,25 +4485,22 @@ pub(super) fn trace_face_arcs(
         host_mid: [f64; 2],
         edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
     }
-    let mut pending_chords: BTreeMap<((usize, u32), usize, u64, u64), PendingChord> =
-        BTreeMap::new();
+    let mut pending_chords: BTreeMap<HostChordKey, PendingChord> = BTreeMap::new();
     // Switch points on shared edges (see `shared_edge_stations`): the four
     // faces, the two leaves' edges, the point. Resolved after every arc is
     // placed, below.
-    let mut shared_switches: Vec<(
-        [(usize, u32); 4],
-        [(usize, usize, usize); 2],
-        SharedEdgeSwitch,
-    )> = Vec::new();
-    let mut pending_shared_edges: Vec<(
-        (usize, u32),
-        (usize, u32),
+    type SharedSwitchItem = ([FaceKeyTuple; 4], [EdgeKeyTuple; 2], SharedEdgeSwitch);
+    type PendingSharedEdgeItem = (
+        FaceKeyTuple,
+        FaceKeyTuple,
         usize,
         Vec<[f64; 3]>,
         Vec<Option<bool>>,
         Option<[[f64; 2]; 2]>,
         Option<[[f64; 2]; 2]>,
-    )> = Vec::new();
+    );
+    let mut shared_switches: Vec<SharedSwitchItem> = Vec::new();
+    let mut pending_shared_edges: Vec<PendingSharedEdgeItem> = Vec::new();
     let mut both_border_cross_endpoints: Vec<((usize, u32), [f64; 2], u64, [f64; 3])> = Vec::new();
     // A point on a collapsed side (a loft apex: the whole side is one model
     // point) has no meaningful u there, so it lies on every ruling into the
@@ -4735,7 +4736,7 @@ pub(super) fn trace_face_arcs(
         None,
         &mut imprint_bow,
         Some(&mut *surfaces),
-        Some((&*incidence_authority, &edge_lists)),
+        Some((incidence_authority.as_ref(), &edge_lists)),
         &replaceable,
         &trace.seeds,
         &seed_ids,
@@ -5793,7 +5794,7 @@ pub(super) fn trace_face_arcs(
         arc_tick("edge_side_arc");
         let degenerate_point_contact = left_points.len() <= 2
             && right_points.len() <= 2
-            && ids.first().is_some()
+            && !ids.is_empty()
             && ids.first() == ids.last();
         if let Some(side) = edge_side.filter(|_| !degenerate_point_contact) {
             let ends = |points: &mut Vec<[f64; 2]>| {
@@ -6123,8 +6124,8 @@ pub(super) fn trace_face_arcs(
             }
         }
     };
-    let mut kept_chords: BTreeMap<(usize, u32), Vec<(Option<(usize, usize, usize)>, FaceArc)>> =
-        BTreeMap::new();
+    type KeptChordEntry = (Option<EdgeKeyTuple>, FaceArc);
+    let mut kept_chords: BTreeMap<FaceKeyTuple, Vec<KeptChordEntry>> = BTreeMap::new();
     arc_tick("after_loop");
     for (name, spent) in arc_sections.borrow().iter() {
         eprintln!("PASSTIME arcs:{name} {spent:.1} ms");
@@ -6279,7 +6280,8 @@ pub(super) fn trace_face_arcs(
     // Every chord endpoint per authored edge E, for splitting E on the
     // other leaf's faces below.
     main_lap("pending_chords");
-    let mut edge_points: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>> = BTreeMap::new();
+    type EdgePointList = Vec<(u64, [f64; 3])>;
+    let mut edge_points: BTreeMap<EdgeKeyTuple, EdgePointList> = BTreeMap::new();
     // Imprint chords subdivided on a bowing host chart split the guest's
     // authored edge at the same ids (see [`ImprintBow`]).
     for (edge, points) in &imprint_bow.edges {
@@ -6293,8 +6295,8 @@ pub(super) fn trace_face_arcs(
     // those, flip that host's bit. One E can lie on hosts of several leaves
     // (a rim along faces of two other bodies), so the leaf belongs to the
     // stretch, not to E.
-    let mut edge_pairs: BTreeMap<(usize, usize, usize), BTreeMap<(u64, u64), nary::LeafSet>> =
-        BTreeMap::new();
+    type EdgePairLeavesMap = BTreeMap<(u64, u64), nary::LeafSet>;
+    let mut edge_pairs: BTreeMap<EdgeKeyTuple, EdgePairLeavesMap> = BTreeMap::new();
     let note_pair =
         |pairs: &mut BTreeMap<(u64, u64), nary::LeafSet>, pair: (u64, u64), leaf: usize| {
             let set = pairs.entry(pair).or_default();
@@ -6325,7 +6327,8 @@ pub(super) fn trace_face_arcs(
                 }
             }
         }
-        let mut groups: Vec<(Option<(usize, usize, usize)>, Vec<FaceArc>)> = Vec::new();
+        type ChordGroup = (Option<EdgeKeyTuple>, Vec<FaceArc>);
+        let mut groups: Vec<ChordGroup> = Vec::new();
         for (edge, chord) in chords {
             match edge.and_then(|edge| groups.iter_mut().find(|(key, _)| *key == Some(edge))) {
                 Some((_, list)) => list.push(chord),
@@ -7104,10 +7107,8 @@ pub(super) fn trace_face_arcs(
     // The faces of each authored edge, per leaf, built once: ascending face
     // order, each face's first loop position on the edge (what a scan of
     // every face of the leaf for every listed edge found).
-    let mut adjacency: BTreeMap<
-        usize,
-        std::collections::HashMap<(usize, usize), Vec<(usize, usize)>>,
-    > = BTreeMap::new();
+    type LeafEdgeFacesMap = std::collections::HashMap<(usize, usize), Vec<(usize, usize)>>;
+    let mut adjacency: BTreeMap<usize, LeafEdgeFacesMap> = BTreeMap::new();
     for ((leaf_index, lo, hi), points) in edge_points {
         let Some(leaf) = leaves.get(leaf_index) else {
             continue;
@@ -8218,7 +8219,7 @@ pub(super) fn trace_face_arcs(
 fn is_degenerate_point_contact(arc: &FaceArc) -> bool {
     !arc.is_border_split()
         && arc.points.len() <= 2
-        && arc.ids.first().is_some()
+        && !arc.ids.is_empty()
         && arc.ids.first() == arc.ids.last()
 }
 
