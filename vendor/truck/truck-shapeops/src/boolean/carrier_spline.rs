@@ -45,6 +45,21 @@ pub type Aabb3 = ([f64; 3], [f64; 3]);
 /// Interval homogeneous control net `[iu_local][iv_local] -> [X, Y, Z, W]`.
 pub type IntervalGrid = Vec<Vec<[Interval; 4]>>;
 
+/// Floating-point homogeneous control net `[iu_local][iv_local] -> [X, Y, Z, W]`.
+pub type HomControlGrid = Vec<Vec<[f64; 4]>>;
+
+/// Axis-aligned UV parameter rectangle `((u0, u1), (v0, v1))`.
+pub type UvBox = ((f64, f64), (f64, f64));
+
+/// Pair of span indices `((iu, iv), (js, jt))`.
+pub type SpanIdxPair = ((usize, usize), (usize, usize));
+
+/// Second-order surface jet `(S, ∂S/∂u, ∂S/∂v, ∂²S/∂u², ∂²S/∂u∂v, ∂²S/∂v²)`.
+pub type SurfDerivs2 = (Point3, Vector3, Vector3, Vector3, Vector3, Vector3);
+
+/// Extracted span bounds together with its Layer-2 [`RationalPatch`].
+pub type SpanPatchEntry = ((f64, f64), (f64, f64), RationalPatch);
+
 /// Exact natural iso-parameter boundary restriction of an authoritative
 /// clamped tensor-product carrier (§5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -286,11 +301,7 @@ impl FastBezier3x3 {
 
     /// Evaluates `(S, ∂S/∂ξ, ∂S/∂η, ∂²S/∂ξ², ∂²S/∂ξ∂η, ∂²S/∂η²)` in span-local coordinates.
     #[inline(always)]
-    pub fn eval_ders2_local(
-        &self,
-        xi: f64,
-        eta: f64,
-    ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    pub fn eval_ders2_local(&self, xi: f64, eta: f64) -> SurfDerivs2 {
         let nu = (self.du as usize) + 1;
         let mut r0 = [[0.0_f64; 4]; 4];
         let mut r1 = [[0.0_f64; 4]; 4];
@@ -529,7 +540,7 @@ impl SeparableExtractor {
 
     /// Parameter range `(u_range, v_range)` of span `(iu, iv)`.
     #[inline]
-    pub fn span_bounds(&self, iu: usize, iv: usize) -> Option<((f64, f64), (f64, f64))> {
+    pub fn span_bounds(&self, iu: usize, iv: usize) -> Option<UvBox> {
         let &(_, u0, u1) = self.u_spans.get(iu)?;
         let &(_, v0, v1) = self.v_spans.get(iv)?;
         Some(((u0, u1), (v0, v1)))
@@ -602,7 +613,7 @@ impl SeparableExtractor {
         net: &RationalNet,
         iu: usize,
         iv: usize,
-    ) -> Option<(Vec<Vec<[f64; 4]>>, bool)> {
+    ) -> Option<(HomControlGrid, bool)> {
         let &(ku_idx, _, _) = self.u_spans.get(iu)?;
         let &(kv_idx, _, _) = self.v_spans.get(iv)?;
         let eu = self.op_u_fp(iu)?;
@@ -800,7 +811,7 @@ impl SpanIndex {
 
     fn build_from_source(carrier: CarrierId, source: BsplineSource) -> Option<Self> {
         let (du, dv) = (source.du, source.dv);
-        if du == 0 || dv == 0 || source.ctrl_fp.first().map_or(true, Vec::is_empty) {
+        if du == 0 || dv == 0 || source.ctrl_fp.first().is_none_or(Vec::is_empty) {
             return None;
         }
         let cu = source.ctrl_fp.len();
@@ -1040,11 +1051,7 @@ impl SpanIndex {
     /// Fast floating-point single-pass evaluation of
     /// `(S, ∂S/∂u, ∂S/∂v, ∂²S/∂u², ∂²S/∂u∂v, ∂²S/∂v²)`.
     #[inline]
-    pub fn eval_ders2(
-        &self,
-        u: f64,
-        v: f64,
-    ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    pub fn eval_ders2(&self, u: f64, v: f64) -> SurfDerivs2 {
         let (iu, iv) = self.locate_span(u, v);
         if let (Some(span), Some(fp)) = (self.span(iu, iv), self.fp_span(iu, iv)) {
             let (xi, eta) = span.to_local_unclamped(u, v);
@@ -1410,7 +1417,7 @@ impl SpanIndex {
     pub fn nearest_uv(
         &self,
         point: Point3,
-        range: Option<((f64, f64), (f64, f64))>,
+        range: Option<UvBox>,
         trials: usize,
     ) -> Option<(f64, f64)> {
         if !point.x.is_finite() || !point.y.is_finite() || !point.z.is_finite() {
@@ -1507,7 +1514,7 @@ impl SpanIndex {
     ///
     /// Pruned subtrees and span pairs perform **zero** Bézier extractions.
     /// Returns surviving leaf span pairs `((iu, iv), (js, jt))` in canonical order.
-    pub fn active_span_pairs(&self, other: &SpanIndex) -> Vec<((usize, usize), (usize, usize))> {
+    pub fn active_span_pairs(&self, other: &SpanIndex) -> Vec<SpanIdxPair> {
         let mut active = Vec::new();
         let mut stack = vec![(self.root, other.root)];
         let mut visited = 0u64;
@@ -1777,11 +1784,7 @@ impl SplineCarrier {
     }
 
     /// Evaluates `(S, ∂S/∂u, ∂S/∂v, ∂²S/∂u², ∂²S/∂u∂v, ∂²S/∂v²)` in global carrier coordinates.
-    pub fn eval_ders2(
-        &self,
-        u: f64,
-        v: f64,
-    ) -> Option<(Point3, Vector3, Vector3, Vector3, Vector3, Vector3)> {
+    pub fn eval_ders2(&self, u: f64, v: f64) -> Option<SurfDerivs2> {
         Some(self.span_index()?.eval_ders2(u, v))
     }
 
@@ -1813,7 +1816,7 @@ impl SplineCarrier {
     }
 
     /// Delegates each span cell to a Layer-2 [`RationalPatch`] over `[0, 1]^2`.
-    pub fn span_patches(&self) -> Result<Vec<((f64, f64), (f64, f64), RationalPatch)>, Cause> {
+    pub fn span_patches(&self) -> Result<Vec<SpanPatchEntry>, Cause> {
         let Some(index) = self.span_index() else {
             return Ok(Vec::new());
         };
@@ -2413,7 +2416,7 @@ fn extract_single_span_fp(
     iv: usize,
     ku_idx: usize,
     kv_idx: usize,
-) -> Option<Vec<Vec<[f64; 4]>>> {
+) -> Option<HomControlGrid> {
     let (du, dv) = (source.du, source.dv);
     if ku_idx < du
         || ku_idx + du + 1 >= source.knots_u.len()
@@ -2591,7 +2594,7 @@ fn eval_fp_ders2_global(
     v_range: (f64, f64),
     xi: f64,
     eta: f64,
-) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+) -> SurfDerivs2 {
     let (p, s_xi, s_eta, s_xixi, s_xieta, s_etaeta) = if let Some(fast) = fp.fast_bezier {
         fast.eval_ders2_local(xi, eta)
     } else {
@@ -4479,10 +4482,10 @@ mod tests {
         let carrier =
             SplineCarrier::from_net(CarrierId(4), net_from_nurbs(&multi)?, DeckRank::Rank0)
                 .ok_or_else(|| "carrier 4 builds".to_string())?;
-        assert_eq!(carrier.u_knots, vec![0.25, 0.5, 0.75]);
+        assert_eq!(carrier.u_knots, [0.25, 0.5, 0.75]);
         assert_eq!(
             carrier.u_parametric,
-            vec![
+            [
                 ParametricContinuity::BasisCk { order: 2 },
                 ParametricContinuity::BasisCk { order: 1 },
                 ParametricContinuity::BasisC0,
@@ -4490,7 +4493,7 @@ mod tests {
         );
         assert_eq!(
             carrier.u_geometric,
-            vec![
+            [
                 GeometricRegularity::SmoothG1,
                 GeometricRegularity::SmoothG1,
                 GeometricRegularity::SmoothG1,
@@ -4498,7 +4501,7 @@ mod tests {
         );
         assert_eq!(
             carrier.u_provenance,
-            vec![
+            [
                 BoundaryProvenance::VirtualComputationalSeam,
                 BoundaryProvenance::VirtualComputationalSeam,
                 BoundaryProvenance::VirtualComputationalSeam,
@@ -4526,7 +4529,7 @@ mod tests {
         let carrier_c1 =
             SplineCarrier::from_net(CarrierId(5), net_from_nurbs(&surf_c1)?, DeckRank::Rank0)
                 .ok_or_else(|| "carrier 5 builds".to_string())?;
-        assert_eq!(carrier_c1.u_geometric, vec![GeometricRegularity::SmoothG1]);
+        assert_eq!(carrier_c1.u_geometric, [GeometricRegularity::SmoothG1]);
         let idx_c1 = carrier_c1
             .span_index()
             .ok_or_else(|| "carrier 5 span index".to_string())?;
