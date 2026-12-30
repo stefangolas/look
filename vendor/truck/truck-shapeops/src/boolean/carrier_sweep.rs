@@ -611,7 +611,8 @@ fn certified_chart(
 
     // Choose the free (trace) parameter and certify the 3x3 minor at the
     // midpoint; the minor must be non-singular.
-    let mut best: Option<(usize, [Vec3; 3], f64)> = None;
+    type BestMinor = (usize, [Vec3; 3], f64);
+    let mut best: Option<BestMinor> = None;
     for free in 0..4 {
         let minor = minor_columns(&columns, free);
         let determinant = det3(minor[0], minor[1], minor[2]);
@@ -674,7 +675,7 @@ fn certified_chart(
         0.25
     };
     let contraction = (remainder * radius_param).min(0.5);
-    if !(contraction >= 0.0 && contraction < 1.0) || !radius_param.is_finite() {
+    if !(0.0..1.0).contains(&contraction) || !radius_param.is_finite() {
         return None;
     }
 
@@ -778,9 +779,10 @@ fn solve_fixed(left: &Patch, right: &Patch, free: usize, value: f64) -> Option<[
     if norm(sub(left.point(u, v), right.point(s, t))) > 1.0e-9 * world_scale {
         return None;
     }
+    const PARAM_SLACK: f64 = 1.0e-8; // H-3: dimensionless parameter slack
     if params
         .iter()
-        .any(|coordinate| *coordinate < -1.0e-8 || *coordinate > 1.0 + 1.0e-8)
+        .any(|coordinate| !(-PARAM_SLACK..=1.0 + PARAM_SLACK).contains(coordinate))
     {
         return None;
     }
@@ -826,7 +828,7 @@ fn chart_at_params(
         0.05
     };
     let contraction = (remainder * radius_param).min(0.5);
-    if !(contraction >= 0.0 && contraction < 1.0) || !radius_param.is_finite() {
+    if !(0.0..1.0).contains(&contraction) || !radius_param.is_finite() {
         return None;
     }
 
