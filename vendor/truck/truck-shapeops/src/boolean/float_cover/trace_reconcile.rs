@@ -1004,11 +1004,10 @@ pub(in crate::boolean) fn seed_identities_with(
     let mut parent: Vec<usize> = (0..seeds.len()).collect();
     let mut nominated: Vec<(usize, usize, f64, UnionRule)> = Vec::new();
     // Shared memoized incidence table, resolved lazily if a curved corner needs it.
+    type StraightEdgeCache =
+        rustc_hash::FxHashMap<(usize, usize, usize), Option<([f64; 3], [f64; 3])>>;
     let mut curved_incidence: Option<std::sync::Arc<incidence::Incidence>> = None;
-    let mut straight_edge_cache: rustc_hash::FxHashMap<
-        (usize, usize, usize),
-        Option<([f64; 3], [f64; 3])>,
-    > = rustc_hash::FxHashMap::default();
+    let mut straight_edge_cache: StraightEdgeCache = rustc_hash::FxHashMap::default();
     let mut face_planar_cache: rustc_hash::FxHashMap<(usize, u32), bool> =
         rustc_hash::FxHashMap::default();
     type ExactGapCache = rustc_hash::FxHashMap<(usize, usize, usize, usize), Option<f64>>;
@@ -2295,7 +2294,8 @@ pub(super) fn truncate_unmatched_at_seeds(
         if count < if start_id.is_some() { 2 } else { 3 } {
             continue;
         }
-        let mut best: Option<(f64, usize, float_trace::SeedId, [f64; 2], [f64; 2])> = None;
+        type BestSeedMatch = (f64, usize, float_trace::SeedId, [f64; 2], [f64; 2]);
+        let mut best: Option<BestSeedMatch> = None;
         for seed in seeds {
             if seed.id == start {
                 continue;
@@ -3001,11 +3001,16 @@ fn pick_border_segment_with_tol(
     best.map(|(_, seg)| seg)
 }
 
+/// Border segment hit `(edge, a, b, inward)` on a face UV chart.
+pub(super) type BorderSegmentHit = ((usize, usize, usize), [f64; 2], [f64; 2], [f64; 2]);
+/// Adjacent face across an edge `(other_face, a, b, inward)` in UV space.
+pub(super) type AcrossEdgeHit = (u32, [f64; 2], [f64; 2], [f64; 2]);
+
 pub(super) fn border_segment_at(
     leaf: &LeafSolid,
     face: (usize, u32),
     uv: [f64; 2],
-) -> Option<((usize, usize, usize), [f64; 2], [f64; 2], [f64; 2])> {
+) -> Option<BorderSegmentHit> {
     border_segment_along(leaf, face, uv, None)
 }
 
@@ -3014,7 +3019,7 @@ fn border_segment_along(
     face: (usize, u32),
     uv: [f64; 2],
     adj_uv: Option<[f64; 2]>,
-) -> Option<((usize, usize, usize), [f64; 2], [f64; 2], [f64; 2])> {
+) -> Option<BorderSegmentHit> {
     let (segments, uv_tol) = face_border_segments(leaf, face)?;
     let seg = pick_border_segment_with_tol(&segments, uv_tol, uv, adj_uv)?;
     Some((seg.edge, seg.a, seg.b, seg.inward))
@@ -3026,7 +3031,7 @@ pub(super) fn face_across_edge(
     leaf: &LeafSolid,
     face: u32,
     edge: (usize, usize, usize),
-) -> Option<(u32, [f64; 2], [f64; 2], [f64; 2])> {
+) -> Option<AcrossEdgeHit> {
     let faces = leaf.boundary().faces();
     let (other, segment) = faces.iter().enumerate().find_map(|(index, candidate)| {
         if index as u32 == face {
@@ -3122,16 +3127,17 @@ pub(super) fn shared_edge_stations(
     let (segs_0, uv_tol_0) = face_border_segments(leaf_a, pair.0)?;
     let (segs_1, uv_tol_1) = face_border_segments(leaf_b, pair.1)?;
 
+    type BorderAcrossResolved = (
+        Vec<BorderSegment>,
+        BTreeMap<(usize, usize, usize), AcrossSegment>,
+        Vec<AcrossSegment>,
+    );
     let resolve_side = |leaf: &LeafSolid,
                         face: (usize, u32),
                         segs: &[BorderSegment],
                         uv_tol: f64,
                         points: &[[f64; 2]]|
-     -> Option<(
-        Vec<BorderSegment>,
-        BTreeMap<(usize, usize, usize), AcrossSegment>,
-        Vec<AcrossSegment>,
-    )> {
+     -> Option<BorderAcrossResolved> {
         let mut across_map: BTreeMap<(usize, usize, usize), Option<AcrossSegment>> =
             BTreeMap::new();
         let mut lookup_across = |edge: (usize, usize, usize)| -> Option<AcrossSegment> {
@@ -3303,13 +3309,14 @@ pub(super) fn shared_edge_stations(
     };
     // The four-face outcome at one point of E: `uv_a`, `uv_b` are the point
     // on the two arc faces, `hints` the previous `(across_face, uv)`.
+    type SideUvHint = Option<((usize, u32), [f64; 2])>;
     let evaluate = |origin: Point3,
                     tangent: truck_base::cgmath64::Vector3,
                     uv_a: [f64; 2],
                     seg_a: BorderSegment,
                     uv_b: [f64; 2],
                     seg_b: BorderSegment,
-                    hints: &mut [Option<((usize, u32), [f64; 2])>; 2],
+                    hints: &mut [SideUvHint; 2],
                     trace: Option<usize>|
      -> Option<(SharedEdgeStation, [(usize, u32); 2])> {
         let mut dirs = Vec::with_capacity(4);
@@ -3384,7 +3391,7 @@ pub(super) fn shared_edge_stations(
         let length = t.magnitude();
         (length > 0.0).then(|| t / length)
     };
-    let mut hints: [Option<((usize, u32), [f64; 2])>; 2] = [None, None];
+    let mut hints: [SideUvHint; 2] = [None, None];
     let mut stations = vec![SharedEdgeStation::Ambiguous; count];
     let mut station_across = vec![mid_across; count];
     let mut station_hints = Vec::with_capacity(count);
@@ -3432,15 +3439,16 @@ pub(super) fn shared_edge_stations(
         let found = (|| -> Option<SharedEdgeSwitch> {
             let tangent = tangent_at(index, index + 1)?;
             let mut local = *station_hints.get(index)?;
-            let (mut lo, mut hi) = (0.0f64, 1.0f64);
-            let mut best: Option<(
+            type BestSharedSwitch = (
                 Point3,
                 [f64; 2],
                 [f64; 2],
-                [Option<((usize, u32), [f64; 2])>; 2],
+                [SideUvHint; 2],
                 [(usize, u32); 2],
                 [(usize, usize, usize); 2],
-            )> = None;
+            );
+            let (mut lo, mut hi) = (0.0f64, 1.0f64);
+            let mut best: Option<BestSharedSwitch> = None;
             let (
                 Some(&seg_a0),
                 Some(&seg_a1),
@@ -3605,10 +3613,7 @@ fn span_cross_or_touch(
             inside.push(*c);
         }
     }
-    (
-        inside.iter().any(|c| *c == Some(false)),
-        inside.iter().any(|c| *c == Some(true)),
-    )
+    (inside.contains(&Some(false)), inside.contains(&Some(true)))
 }
 
 fn chained_shared_edge_crosses(
@@ -4047,6 +4052,9 @@ fn project_onto_border_chain(
 /// traced intersection slightly off the border by curvature amplification
 /// `O(sqrt(2 * R * eps))`. Projects the points onto both border chains so
 /// downstream `shared_edge_stations` treats it identically to `both_border`.
+type GrazedArcUvs = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>);
+type ProjectedBorderPoint = ([f64; 2], [f64; 2], [f64; 3]);
+
 fn grazing_tangent_rim_on_borders(
     leaves: &[LeafSolid],
     surfaces: &mut BTreeMap<(usize, u32), SharedSurface>,
@@ -4054,7 +4062,7 @@ fn grazing_tangent_rim_on_borders(
     left: &[[f64; 2]],
     right: &[[f64; 2]],
     canonical: &[[f64; 3]],
-) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>)> {
+) -> Option<GrazedArcUvs> {
     use truck_geometry::prelude::ParametricSurface3D;
     let count = canonical.len();
     if count < 2 || left.len() != count || right.len() != count {
@@ -4087,34 +4095,32 @@ fn grazing_tangent_rim_on_borders(
         }
         let extent =
             incidence::current_model_extent().unwrap_or_else(|| incidence::local_span(canonical));
-        let verify_and_project = |uv_l: [f64; 2],
-                                  uv_r: [f64; 2],
-                                  c: [f64; 3]|
-         -> Option<([f64; 2], [f64; 2], [f64; 3])> {
-            let c_pt = Point3::new(c[0], c[1], c[2]);
-            let (uv_l_b, p_l) = project_onto_border_chain(s_l, &left_chain, uv_l, c_pt)?;
-            let (uv_r_b, p_r) = project_onto_border_chain(s_r, &right_chain, uv_r, p_l)?;
-            let p_l_arr = [p_l.x, p_l.y, p_l.z];
-            let p_r_arr = [p_r.x, p_r.y, p_r.z];
-            let exact = incidence::exact_at(&[c, p_l_arr, p_r_arr]);
-            if (p_l - p_r).magnitude() > exact {
-                return None;
-            }
-            if !normals_tangent(uv_l_b, uv_r_b) {
-                return None;
-            }
-            let grazing_bound = (10.0 * (2.0 * extent * exact).sqrt())
-                .min(incidence::SAMPLE_SAG * extent)
-                .max(exact);
-            let arc_l = s_l.subs(uv_l[0], uv_l[1]);
-            let arc_r = s_r.subs(uv_r[0], uv_r[1]);
-            if (arc_l - p_l).magnitude() > grazing_bound
-                || (arc_r - p_r).magnitude() > grazing_bound
-            {
-                return None;
-            }
-            Some((uv_l_b, uv_r_b, p_l_arr))
-        };
+        let verify_and_project =
+            |uv_l: [f64; 2], uv_r: [f64; 2], c: [f64; 3]| -> Option<ProjectedBorderPoint> {
+                let c_pt = Point3::new(c[0], c[1], c[2]);
+                let (uv_l_b, p_l) = project_onto_border_chain(s_l, &left_chain, uv_l, c_pt)?;
+                let (uv_r_b, p_r) = project_onto_border_chain(s_r, &right_chain, uv_r, p_l)?;
+                let p_l_arr = [p_l.x, p_l.y, p_l.z];
+                let p_r_arr = [p_r.x, p_r.y, p_r.z];
+                let exact = incidence::exact_at(&[c, p_l_arr, p_r_arr]);
+                if (p_l - p_r).magnitude() > exact {
+                    return None;
+                }
+                if !normals_tangent(uv_l_b, uv_r_b) {
+                    return None;
+                }
+                let grazing_bound = (10.0 * (2.0 * extent * exact).sqrt())
+                    .min(incidence::SAMPLE_SAG * extent)
+                    .max(exact);
+                let arc_l = s_l.subs(uv_l[0], uv_l[1]);
+                let arc_r = s_r.subs(uv_r[0], uv_r[1]);
+                if (arc_l - p_l).magnitude() > grazing_bound
+                    || (arc_r - p_r).magnitude() > grazing_bound
+                {
+                    return None;
+                }
+                Some((uv_l_b, uv_r_b, p_l_arr))
+            };
         let mid_proj = if count == 2 {
             let mid_l = [
                 0.5 * (left[0][0] + left[1][0]),
@@ -4482,11 +4488,12 @@ pub(super) fn trace_face_arcs(
     // Per (host, partner leaf, end identities): the host arc to add, and every
     // edge-side face of that partner leaf along E; decided per partner leaf so
     // two different leaves touching host along one edge never mix side tests.
+    type EdgeFaceUvs = ((usize, u32), Vec<[f64; 2]>);
     struct PendingChord {
         host: (usize, u32),
         arc: FaceArc,
         host_mid: [f64; 2],
-        edge_faces: Vec<((usize, u32), Vec<[f64; 2]>)>,
+        edge_faces: Vec<EdgeFaceUvs>,
     }
     let mut pending_chords: BTreeMap<HostChordKey, PendingChord> = BTreeMap::new();
     // Switch points on shared edges (see `shared_edge_stations`): the four
@@ -4502,9 +4509,10 @@ pub(super) fn trace_face_arcs(
         Option<[[f64; 2]; 2]>,
         Option<[[f64; 2]; 2]>,
     );
+    type BorderCrossEndpoint = ((usize, u32), [f64; 2], u64, [f64; 3]);
     let mut shared_switches: Vec<SharedSwitchItem> = Vec::new();
     let mut pending_shared_edges: Vec<PendingSharedEdgeItem> = Vec::new();
-    let mut both_border_cross_endpoints: Vec<((usize, u32), [f64; 2], u64, [f64; 3])> = Vec::new();
+    let mut both_border_cross_endpoints: Vec<BorderCrossEndpoint> = Vec::new();
     // A point on a collapsed side (a loft apex: the whole side is one model
     // point) has no meaningful u there, so it lies on every ruling into the
     // pole; a run along a side up to the apex is decided by its other points.
@@ -5560,7 +5568,7 @@ pub(super) fn trace_face_arcs(
                         SharedEdgeStation::Ambiguous => None,
                     })
                     .collect();
-                let any_cross = cross.iter().any(|c| *c == Some(true));
+                let any_cross = cross.contains(&Some(true));
                 witness::event_if("cover", "shared_edge_crossing", any_cross); // @witness(cover.shared_edge_crossing)
                 if any_cross && !res.switches.is_empty() {
                     for switch in &res.switches {
@@ -6098,7 +6106,8 @@ pub(super) fn trace_face_arcs(
             2 => (uv[1] - domain.v[0]).abs() <= 1.0e-9,
             _ => (uv[1] - domain.v[1]).abs() <= 1.0e-9,
         };
-        let on_side: Vec<((usize, usize, usize), [f64; 2], [f64; 2])> = loop_edges_usize(&loop_)
+        type SideEdgeSeg = ((usize, usize, usize), [f64; 2], [f64; 2]);
+        let on_side: Vec<SideEdgeSeg> = loop_edges_usize(&loop_)
             .zip(
                 loop_uv
                     .iter()
@@ -6991,7 +7000,8 @@ pub(super) fn trace_face_arcs(
         // The curve: a kept arc between two of the four faces whose end is
         // nearest P (within 1 mm) and lies on that face's edge segment to
         // 1e-6 in uv (the stalled march hugs the edge).
-        let mut nearest: Option<(u64, f64, usize, (usize, u32), [f64; 2], [f64; 2])> = None;
+        type NearestStallMatch = (u64, f64, usize, (usize, u32), [f64; 2], [f64; 2]);
+        let mut nearest: Option<NearestStallMatch> = None;
         for (slot, (&face, &sw_uv)) in faces.iter().zip(switch.uv.iter()).enumerate() {
             let Some(leaf) = leaves.get(face.0) else {
                 continue;
