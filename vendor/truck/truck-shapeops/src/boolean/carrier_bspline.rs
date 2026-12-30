@@ -248,6 +248,13 @@ pub struct RationalPatch {
 
 type RestrictedIntervalValues = Vec<Vec<Vec<Iv>>>;
 
+/// Homogeneous numerator coordinates `[Nx, Ny, Nz]` and denominator `W`
+/// Bernstein coefficient sequences along one face boundary edge.
+pub(crate) type EdgeHomogeneous = ([Vec<f64>; 3], Vec<f64>);
+
+type NetPoint = ([f64; 3], f64);
+type SplitNets = (Vec<NetPoint>, Vec<NetPoint>);
+
 impl RationalPatch {
     /// Builds a rational patch from a tensor-product control net.
     ///
@@ -461,11 +468,7 @@ impl RationalPatch {
     /// (`-1`, value `0`) or upper (`+1`, value `1`) boundary. At a boundary the
     /// fixed parameter's Bernstein basis collapses to one control row, so the
     /// restricted homogeneous system is exactly that row, never a sample.
-    pub(crate) fn edge_homogeneous(
-        &self,
-        axis: usize,
-        side: i8,
-    ) -> Option<([Vec<f64>; 3], Vec<f64>)> {
+    pub(crate) fn edge_homogeneous(&self, axis: usize, side: i8) -> Option<EdgeHomogeneous> {
         if axis > 1 || (side != -1 && side != 1) {
             return None;
         }
@@ -909,12 +912,7 @@ impl RationalPatch {
 }
 
 /// Splits a control net at parameter `t` in the `u` direction.
-fn split_u(
-    net: &[([f64; 3], f64)],
-    degree_u: usize,
-    degree_v: usize,
-    t: f64,
-) -> (Vec<([f64; 3], f64)>, Vec<([f64; 3], f64)>) {
+fn split_u(net: &[NetPoint], degree_u: usize, degree_v: usize, t: f64) -> SplitNets {
     let mut left = vec![([0.0; 3], 0.0); net.len()];
     let mut right = vec![([0.0; 3], 0.0); net.len()];
     for j in 0..=degree_v {
@@ -961,12 +959,7 @@ fn split_u(
 }
 
 /// Splits a control net at parameter `t` in the `v` direction.
-fn split_v(
-    net: &[([f64; 3], f64)],
-    degree_u: usize,
-    degree_v: usize,
-    t: f64,
-) -> (Vec<([f64; 3], f64)>, Vec<([f64; 3], f64)>) {
+fn split_v(net: &[NetPoint], degree_u: usize, degree_v: usize, t: f64) -> SplitNets {
     let mut left = vec![([0.0; 3], 0.0); net.len()];
     let mut right = vec![([0.0; 3], 0.0); net.len()];
     for i in 0..=degree_u {
