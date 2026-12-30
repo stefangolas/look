@@ -97,10 +97,14 @@ impl Interval {
     pub fn strictly_inside(self, other: Self) -> bool {
         self.lo > other.lo && self.hi < other.hi
     }
+}
+
+impl std::ops::Add for Interval {
+    type Output = Self;
 
     /// Outward-padded interval addition.
     #[inline]
-    pub fn add(self, other: Self) -> Self {
+    fn add(self, other: Self) -> Self {
         let lo = self.lo + other.lo;
         let hi = self.hi + other.hi;
         let eps = 4.0 * f64::EPSILON * (lo.abs().max(hi.abs()).max(1.0));
@@ -109,19 +113,27 @@ impl Interval {
             hi: hi + eps,
         }
     }
+}
+
+impl std::ops::Sub for Interval {
+    type Output = Self;
 
     /// Outward-padded interval subtraction.
     #[inline]
-    pub fn sub(self, other: Self) -> Self {
-        self.add(Self {
+    fn sub(self, other: Self) -> Self {
+        self + Self {
             lo: -other.hi,
             hi: -other.lo,
-        })
+        }
     }
+}
+
+impl std::ops::Mul for Interval {
+    type Output = Self;
 
     /// Outward-padded interval multiplication.
     #[inline]
-    pub fn mul(self, other: Self) -> Self {
+    fn mul(self, other: Self) -> Self {
         let p0 = self.lo * other.lo;
         let p1 = self.lo * other.hi;
         let p2 = self.hi * other.lo;
@@ -265,7 +277,7 @@ pub fn krawczyk_certify_n<const N: usize>(
     for ((m_i, dx_i), &bx_i) in m.iter_mut().zip(dx.iter_mut()).zip(box_x.iter()) {
         let mid = bx_i.mid();
         *m_i = mid;
-        *dx_i = bx_i.sub(Interval::point(mid));
+        *dx_i = bx_i - Interval::point(mid);
     }
 
     let mut k_box = [Interval::point(0.0); N];
@@ -288,11 +300,11 @@ pub fn krawczyk_certify_n<const N: usize>(
             let mut yj = Interval::point(0.0);
             for (&y_ic, j_row) in y_i.iter().zip(j_box.iter()) {
                 let entry = *j_row.get(j).ok_or(SolveError::UnverifiedBox)?;
-                yj = yj.add(Interval::point(y_ic).mul(entry));
+                yj = yj + Interval::point(y_ic) * entry;
             }
             let eye = if i == j { 1.0 } else { 0.0 };
-            let m_ij = Interval::point(eye).sub(yj);
-            acc = acc.add(m_ij.mul(dx_j));
+            let m_ij = Interval::point(eye) - yj;
+            acc = acc + m_ij * dx_j;
         }
         if !acc.strictly_inside(bx_i) {
             return Err(SolveError::UnverifiedBox);
@@ -690,15 +702,15 @@ mod tests {
         let j_mid = [[2.0 * m[0], 2.0 * m[1]], [1.0, -1.0]];
         let j_box = [
             [
-                Interval::point(2.0).mul(box_x[0]),
-                Interval::point(2.0).mul(box_x[1]),
+                Interval::point(2.0) * box_x[0],
+                Interval::point(2.0) * box_x[1],
             ],
             [Interval::point(1.0), Interval::point(-1.0)],
         ];
         let cert = krawczyk_certify_n(box_x, f_mid, j_mid, j_box)?;
         assert!(cert.contraction_ratio < 0.2);
-        assert!(r >= cert.enclosure[0].lo && r <= cert.enclosure[0].hi);
-        assert!(r >= cert.enclosure[1].lo && r <= cert.enclosure[1].hi);
+        assert!((cert.enclosure[0].lo..=cert.enclosure[0].hi).contains(&r));
+        assert!((cert.enclosure[1].lo..=cert.enclosure[1].hi).contains(&r));
         Ok(())
     }
 
