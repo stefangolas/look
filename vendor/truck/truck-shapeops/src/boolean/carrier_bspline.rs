@@ -661,7 +661,7 @@ impl RationalPatch {
         for i in 0..rows {
             for j in 0..cols {
                 let weight = *values.get(3)?.get(i)?.get(j)?;
-                if !(weight[0] > 0.0) || !iv_finite(weight) {
+                if !weight[0].gt(&0.0) || !iv_finite(weight) {
                     return None;
                 }
                 let mut point = [[0.0, 0.0]; 3];
@@ -739,7 +739,7 @@ impl RationalPatch {
         for j in 0..=degree_v {
             for row in rows {
                 let point = row.get(j)?;
-                if !(point.w > 0.0) {
+                if !point.w.gt(&0.0) {
                     return None;
                 }
                 points.push([point.x / point.w, point.y / point.w, point.z / point.w]);
@@ -758,7 +758,7 @@ impl RationalPatch {
         for i in 0..rows {
             for j in 0..cols {
                 let weight = *values.get(3)?.get(i)?.get(j)?;
-                if !(weight[0] > 0.0) || !iv_finite(weight) {
+                if !weight[0].gt(&0.0) || !iv_finite(weight) {
                     return None;
                 }
                 for ((lo, hi), mat) in low.iter_mut().zip(high.iter_mut()).zip(values.iter()) {
@@ -879,7 +879,7 @@ impl RationalPatch {
         // `margin`, so clip the computed lower bound up to that certified
         // positive value instead of rejecting the whole box as sign-indefinite.
         let lower = weight[0].max(self.margin);
-        if !(lower > 0.0) || lower > weight[1] {
+        if !lower.gt(&0.0) || lower > weight[1] {
             return None;
         }
         let weight = [lower, weight[1]];
@@ -1601,7 +1601,7 @@ fn verify_root(
     let y = invert3(midpoint)?;
     let defect = krawczyk_defect(y, jacobian3);
     let contraction = contraction_norm(defect);
-    if !(contraction < 1.0) {
+    if !contraction.lt(&1.0) {
         return None;
     }
     let mut offset = [[0.0, 0.0]; 3];
@@ -1761,7 +1761,7 @@ fn uniform_root(
     let inverse = invert3(midpoint)?;
     let defect = krawczyk_defect(inverse, jacobian3);
     let contraction = contraction_norm(defect);
-    if !(contraction < 1.0) {
+    if !contraction.lt(&1.0) {
         return None;
     }
     // The residual must be at the centre, not over the variable box: the
@@ -1838,7 +1838,7 @@ fn upgrade_cell(
             (verified.fixed_value - radius).max(0.0),
             (verified.fixed_value + radius).min(1.0),
         ];
-        if !(interval[0] < interval[1]) {
+        if !interval[0].lt(&interval[1]) {
             continue;
         }
         if let Some(witness) = uniform_root(left, right, verified, interval) {
@@ -1906,7 +1906,7 @@ fn subdivision_separates_within(
         }
         let apart = directions.iter().any(|&direction| {
             let length = dot3(direction, direction).sqrt();
-            if !(length > 0.0) || !length.is_finite() {
+            if !length.gt(&0.0) || !length.is_finite() {
                 return false;
             }
             let (Some(a), Some(b)) = (
@@ -2369,7 +2369,7 @@ impl PairExclusionSystem {
     /// nonzero range witness.
     fn krawczyk_exclusion(&self, cell: [[f64; 2]; 4]) -> Option<ComponentWitness> {
         for interval in cell {
-            if !interval[0].is_finite() || !interval[1].is_finite() || !(interval[0] < interval[1])
+            if !interval[0].is_finite() || !interval[1].is_finite() || !interval[0].lt(&interval[1])
             {
                 return None;
             }
