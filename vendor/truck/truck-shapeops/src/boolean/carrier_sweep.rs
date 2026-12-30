@@ -1308,7 +1308,21 @@ mod tests {
                 assert_eq!(cause.evidence().residual.as_deref(), Some(CARRIER_LINK));
                 assert_eq!(cause.backing(), Backing::NotBuilt);
             }
-            _ => return Err("a face with no spine must keep the NotBuilt refusal".to_string()),
+            ClaimVerdict::Certified(other_c) => {
+                return Err(format!(
+                    "expected NotBuilt refusal, got Certified({other_c:?})"
+                ));
+            }
+            ClaimVerdict::CertifiedChain(other_c) => {
+                return Err(format!(
+                    "expected NotBuilt refusal, got CertifiedChain({other_c:?})"
+                ));
+            }
+            ClaimVerdict::Refuted(other_r) => {
+                return Err(format!(
+                    "expected NotBuilt refusal, got Refuted({other_r:?})"
+                ));
+            }
         }
         Ok(())
     }
@@ -1383,10 +1397,20 @@ mod tests {
                     assert!(chart.projection() < 3);
                 }
             }
-            other => {
+            ClaimVerdict::CertifiedChain(other_c) => {
                 return Err(format!(
-                    "a transverse prism pair must certify, got {other:?}"
-                ))
+                    "expected Certified prism charts, got CertifiedChain({other_c:?})"
+                ));
+            }
+            ClaimVerdict::Refuted(other_r) => {
+                return Err(format!(
+                    "expected Certified prism charts, got Refuted({other_r:?})"
+                ));
+            }
+            ClaimVerdict::Uncertifiable(other_u) => {
+                return Err(format!(
+                    "expected Certified prism charts, got Uncertifiable({other_u:?})"
+                ));
             }
         }
         Ok(())
