@@ -348,7 +348,9 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
                 } else {
                     3
                 };
-                once_ids[class] += 1;
+                if let Some(slot) = once_ids.get_mut(class) {
+                    *slot += 1;
+                }
             }
         }
         let mut ranked: Vec<_> = by_face.into_iter().collect();
@@ -593,18 +595,19 @@ fn tier_label(tier: ExhaustivenessTier) -> &'static str {
 /// into the content-address shape the refusal carrier expects.
 fn leaf_node(witness: u64) -> NodeId {
     let mut bytes = [0u8; 32];
-    bytes[..8].copy_from_slice(&witness.to_le_bytes());
+    if let Some(slot) = bytes.get_mut(..8) {
+        slot.copy_from_slice(&witness.to_le_bytes());
+    }
     NodeId::new(bytes)
 }
+
+type WitnessRowsMap = BTreeMap<usize, Vec<(u32, ExclusionClass)>>;
 
 /// The witness list of a cover R2 did not close: one entry per non-regular
 /// (excluded or singular) cell, grouped by leaf, plus the per-class counts and
 /// the tier. The list is data only; the refusal semantics are unchanged.
-fn witness_rows(
-    cover: &IntersectionCover,
-    decided: &BTreeSet<(usize, u32)>,
-) -> BTreeMap<usize, Vec<(u32, ExclusionClass)>> {
-    let mut per_leaf: BTreeMap<usize, Vec<(u32, ExclusionClass)>> = BTreeMap::new();
+fn witness_rows(cover: &IntersectionCover, decided: &BTreeSet<(usize, u32)>) -> WitnessRowsMap {
+    let mut per_leaf: WitnessRowsMap = BTreeMap::new();
     for cell in cover.excluded() {
         // A graded exclusion was resolved by the band producer, and a
         // whole-decided exclusion by COVER-1; the refusal names only the
