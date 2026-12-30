@@ -1895,8 +1895,8 @@ type CoSurfacePairSet = std::sync::Arc<BTreeSet<(FaceKey, FaceKey)>>;
 
 pub(crate) fn co_surface_pairs(leaves: &[LeafSolid]) -> CoSurfacePairSet {
     super::witness::event("ran", "co_surface_pairs"); // @witness(ran.co_surface_pairs)
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, CoSurfacePairSet>>> =
-        std::sync::OnceLock::new();
+    type CoSurfacePairsCache = std::sync::Mutex<HashMap<u64, CoSurfacePairSet>>;
+    static CACHE: std::sync::OnceLock<CoSurfacePairsCache> = std::sync::OnceLock::new();
     let key = leaf_set_key(leaves);
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
