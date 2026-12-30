@@ -548,10 +548,10 @@ mod tests {
     use truck_geometry::prelude::{BSplineSurface, KnotVec};
 
     trait IsOn {
-        fn is_on_(self) -> bool;
+        fn is_on_(&self) -> bool;
     }
     impl IsOn for Decision {
-        fn is_on_(self) -> bool {
+        fn is_on_(&self) -> bool {
             matches!(self, Decision::On { .. })
         }
     }
