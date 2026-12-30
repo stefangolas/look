@@ -86,7 +86,7 @@ pub(super) fn close(
     }
     let mut inserted = 0usize;
     for (face, arcs) in out.iter_mut() {
-        for arc in arcs.iter_mut() {
+        for arc in arcs {
             if arc.ids.len() != arc.points.len() || arc.canonical.len() != arc.points.len() {
                 continue;
             }
@@ -152,7 +152,7 @@ pub(super) fn close(
                     added.insert(obligation.id);
                     inserted += 1;
                     enqueue_later(
-                        by_id.get(&obligation.id).map(Vec::as_slice).unwrap_or(&[]),
+                        by_id.get(&obligation.id).map_or(&[], Vec::as_slice),
                         obligations,
                         arc,
                         current,
@@ -161,9 +161,12 @@ pub(super) fn close(
                     );
                     continue;
                 }
-                let direct = arc.ids.windows(2).position(
-                    |w| matches!(*w, [a, b] if (a == from && b == to) || (a == to && b == from)),
-                );
+                let direct = arc
+                    .ids
+                    .iter()
+                    .copied()
+                    .zip(arc.ids.iter().copied().skip(1))
+                    .position(|(a, b)| (a == from && b == to) || (a == to && b == from));
                 let run = direct.map(|segment| (segment, segment + 1)).or_else(|| {
                     arc.ids.iter().enumerate().find_map(|(i, &id)| {
                         if id != from && id != to {
@@ -220,7 +223,7 @@ pub(super) fn close(
                 added.insert(obligation.id);
                 inserted += 1;
                 enqueue_later(
-                    by_id.get(&obligation.id).map(Vec::as_slice).unwrap_or(&[]),
+                    by_id.get(&obligation.id).map_or(&[], Vec::as_slice),
                     obligations,
                     arc,
                     current,
@@ -334,7 +337,7 @@ mod tests {
     }
 
     #[test]
-    fn every_copy_carrying_the_segment_takes_the_point() {
+    fn every_copy_carrying_the_segment_takes_the_point() -> Result<(), String> {
         let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
         out.insert(
             (0, 0),
@@ -346,20 +349,32 @@ mod tests {
         );
         let mut obligations = vec![obligation(1, 3, 0.25, 2, [0.25, 0.0, 0.0])];
         assert_eq!(close(&mut out, &mut obligations), 2);
-        assert_eq!(out[&(0, 0)][0].ids, vec![1, 2, 3]);
-        let reversed = &out[&(1, 0)][0];
+        let fwd = out
+            .get(&(0, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing forward arc".to_string())?;
+        assert_eq!(fwd.ids, vec![1, 2, 3]);
+        let reversed = out
+            .get(&(1, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing reversed arc".to_string())?;
         assert_eq!(reversed.ids, vec![3, 2, 1]);
-        assert!((reversed.points[1][0] - 0.25).abs() < 1.0e-12);
+        let mid_pt = reversed
+            .points
+            .get(1)
+            .ok_or_else(|| "missing reversed midpoint".to_string())?;
+        assert!((mid_pt[0] - 0.25).abs() < 1.0e-12); // H-3: unit test midpoint tolerance
         assert_eq!(arc_copies_disagree(&out, 0), (1, 0));
         assert_eq!(
             close(&mut out, &mut obligations),
             0,
             "closing is idempotent"
         );
+        Ok(())
     }
 
     #[test]
-    fn points_of_one_segment_go_in_order_of_their_parameter() {
+    fn points_of_one_segment_go_in_order_of_their_parameter() -> Result<(), String> {
         let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
         out.insert(
             (0, 0),
@@ -371,11 +386,16 @@ mod tests {
             obligation(3, 1, 0.5, 9, [0.5, 0.0, 0.0]),
         ];
         assert_eq!(close(&mut out, &mut obligations), 3);
-        assert_eq!(out[&(0, 0)][0].ids, vec![1, 7, 9, 8, 3]);
+        let arc0 = out
+            .get(&(0, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing arc".to_string())?;
+        assert_eq!(arc0.ids, vec![1, 7, 9, 8, 3]);
+        Ok(())
     }
 
     #[test]
-    fn a_replacing_point_resolves_the_stations_between_its_ends() {
+    fn a_replacing_point_resolves_the_stations_between_its_ends() -> Result<(), String> {
         let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
         let line = |n: usize| (0..n).map(|k| [k as f64, 0.0, 0.0]).collect::<Vec<_>>();
         out.insert((0, 0), vec![copy(vec![1, 2, 3, 4], line(4))]);
@@ -383,8 +403,17 @@ mod tests {
         let mut replace = obligation(1, 3, 1.1, 9, [1.1, 0.0, 0.0]);
         replace.replaces = true;
         assert_eq!(close(&mut out, &mut [replace]), 2);
-        assert_eq!(out[&(0, 0)][0].ids, vec![1, 9, 3, 4]);
-        assert_eq!(out[&(1, 0)][0].ids, vec![4, 3, 9, 1]);
+        let a0 = out
+            .get(&(0, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing (0, 0) arc".to_string())?;
+        let a1 = out
+            .get(&(1, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing (1, 0) arc".to_string())?;
+        assert_eq!(a0.ids, vec![1, 9, 3, 4]);
+        assert_eq!(a1.ids, vec![4, 3, 9, 1]);
+        Ok(())
     }
 
     #[test]
@@ -406,7 +435,7 @@ mod tests {
     }
 
     #[test]
-    fn a_point_stated_on_one_curve_skips_another_curve_with_the_same_ends() {
+    fn a_point_stated_on_one_curve_skips_another_curve_with_the_same_ends() -> Result<(), String> {
         let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
         let mut other = copy(vec![1, 3], vec![[0.0; 3], [1.0, 0.0, 0.0]]);
         other.origin = Some((7, (2, 0)));
@@ -425,12 +454,18 @@ mod tests {
             replaces: false,
         }];
         assert_eq!(close(&mut out, &mut obligations), 1);
-        assert_eq!(out[&(0, 0)][0].ids, vec![1, 2, 3]);
-        assert_eq!(out[&(0, 0)][1].ids, vec![1, 3]);
+        let arcs = out
+            .get(&(0, 0))
+            .ok_or_else(|| "missing (0, 0) arcs".to_string())?;
+        let a0 = arcs.first().ok_or_else(|| "missing arc 0".to_string())?;
+        let a1 = arcs.get(1).ok_or_else(|| "missing arc 1".to_string())?;
+        assert_eq!(a0.ids, vec![1, 2, 3]);
+        assert_eq!(a1.ids, vec![1, 3]);
+        Ok(())
     }
 
     #[test]
-    fn chained_obligations_with_larger_child_parameter_are_not_missed() {
+    fn chained_obligations_with_larger_child_parameter_are_not_missed() -> Result<(), String> {
         let mut out: BTreeMap<FaceKey, Vec<FaceArc>> = BTreeMap::new();
         out.insert(
             (0, 0),
@@ -443,6 +478,11 @@ mod tests {
             obligation(2, 3, 0.8, 4, [0.84, 0.0, 0.0]),
         ];
         assert_eq!(close(&mut out, &mut obligations), 2);
-        assert_eq!(out[&(0, 0)][0].ids, vec![1, 2, 4, 3]);
+        let arc0 = out
+            .get(&(0, 0))
+            .and_then(|v| v.first())
+            .ok_or_else(|| "missing (0, 0) arc".to_string())?;
+        assert_eq!(arc0.ids, vec![1, 2, 4, 3]);
+        Ok(())
     }
 }
