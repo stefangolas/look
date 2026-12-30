@@ -409,7 +409,9 @@ fn rewrite_planar_network(
         let sigma = match edge.convexity {
             EdgeConvexity::Convex => 1.0,
             EdgeConvexity::Concave => -1.0,
-            _ => return Err(blend_refusal("edge is neither convex nor concave")),
+            EdgeConvexity::Smooth | EdgeConvexity::Unknown => {
+                return Err(blend_refusal("edge is neither convex nor concave"));
+            }
         };
         let cos_a = dot(*n_left, *n_right).clamp(-1.0, 1.0);
         let alpha = cos_a.acos();
@@ -1431,7 +1433,14 @@ fn rewrite_planar_network(
                         .ok_or_else(|| blend_refusal("setback corner face index out of range"))?;
                     match face.carrier {
                         FaceCarrier::Plane { normal, .. } => Ok(add(acc, normal)),
-                        _ => Err(blend_refusal("setback corner face is not planar")),
+                        FaceCarrier::Cylinder { .. }
+                        | FaceCarrier::Cone { .. }
+                        | FaceCarrier::Sphere { .. }
+                        | FaceCarrier::Torus { .. }
+                        | FaceCarrier::Rational { .. }
+                        | FaceCarrier::Faceted => {
+                            Err(blend_refusal("setback corner face is not planar"))
+                        }
                     }
                 })?;
                 let outward = normalize(normal_sum)
