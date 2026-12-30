@@ -3698,10 +3698,12 @@ fn classify_e(parametric: f64, geometric: f64, tau_in: f64) -> &'static str {
     }
 }
 
+type ChartPairClassification = (String, f64, bool, Vec<(String, f64)>);
+
 fn classify_chart_pairs(
     loop_uv: &[[f64; 2]],
     targets: &[[f64; 2]],
-) -> Option<(String, f64, bool, Vec<(String, f64)>)> {
+) -> Option<ChartPairClassification> {
     if loop_uv.len() != targets.len() || loop_uv.len() < 3 {
         return None;
     }
@@ -5196,8 +5198,9 @@ fn gm4_net_side_controls(
         return Vec::new();
     }
     let vary_u = (to_uv[0] - from_uv[0]).abs() >= (to_uv[1] - from_uv[1]).abs();
-    let mut best: Option<(f64, Vec<Point>)> = None;
-    let consider = |candidate: Vec<Point>, best: &mut Option<(f64, Vec<Point>)>| {
+    type PolylineScore = Option<(f64, Vec<Point>)>;
+    let mut best: PolylineScore = None;
+    let consider = |candidate: Vec<Point>, best: &mut PolylineScore| {
         let (Some(&first), Some(&last)) = (candidate.first(), candidate.last()) else {
             return;
         };
@@ -5527,20 +5530,34 @@ fn gm4_arc_model_for_seed(
     None
 }
 
-fn gm4_seed_face_measure(
-    leaves: &[LeafSolid],
+struct Gm4SeedFaceInput<'a> {
     key: (usize, u32),
     other: (usize, u32),
     uv: [f64; 2],
     uv_other: [f64; 2],
     identity: u64,
     model: Point,
-    side: Option<&Gm4EdgeSide>,
-    arc_model: Option<&[Point]>,
+    side: Option<&'a Gm4EdgeSide>,
+    arc_model: Option<&'a [Point]>,
     tau: f64,
     lo_model: Point,
     hi_model: Point,
-) -> Json {
+}
+
+fn gm4_seed_face_measure(leaves: &[LeafSolid], input: &Gm4SeedFaceInput<'_>) -> Json {
+    let &Gm4SeedFaceInput {
+        key,
+        other,
+        uv,
+        uv_other,
+        identity,
+        model,
+        side,
+        arc_model,
+        tau,
+        lo_model,
+        hi_model,
+    } = input;
     let surface = surface_of(leaves, key);
     let other_surface = surface_of(leaves, other);
     let normal = surface
@@ -5577,9 +5594,7 @@ fn gm4_seed_face_measure(
     let bulge_toward_partner = side
         .and_then(|side| gm4_bulge_toward(&side.curve, lo_model, hi_model, partner))
         .unwrap_or(false);
-    let carrier = side
-        .map(|side| carrier_text(side.carrier))
-        .unwrap_or("none");
+    let carrier = side.map_or("none", |side| carrier_text(side.carrier));
     let carrier_label = side.map(|side| {
         if side.carrier == CarrierClass::Spline {
             "band"
@@ -5620,8 +5635,8 @@ pub(crate) fn gm4_seeds_section(
     for seed in &audit.seed_ids {
         identity_of_seed.insert(seed.seed, (seed.identity, seed.model));
     }
-    let mut key_of_seed: BTreeMap<(usize, usize, usize, usize, u32, usize), usize> =
-        BTreeMap::new();
+    type SeedLookupKey = (usize, usize, usize, usize, u32, usize);
+    let mut key_of_seed: BTreeMap<SeedLookupKey, usize> = BTreeMap::new();
     for (index, seed) in trace.seeds.iter().enumerate() {
         key_of_seed.entry(seed.id.key()).or_insert(index);
     }
@@ -5699,17 +5714,19 @@ pub(crate) fn gm4_seeds_section(
             };
             gm4_seed_face_measure(
                 leaves,
-                key,
-                other,
-                uv,
-                seed.uv_other,
-                identity,
-                seed.model,
-                side,
-                arc,
-                seed.tau,
-                va,
-                vb,
+                &Gm4SeedFaceInput {
+                    key,
+                    other,
+                    uv,
+                    uv_other: seed.uv_other,
+                    identity,
+                    model: seed.model,
+                    side,
+                    arc_model: arc,
+                    tau: seed.tau,
+                    lo_model: va,
+                    hi_model: vb,
+                },
             )
         };
         let f_block = face_block(f, side_f.as_ref(), arc_f.as_deref());
@@ -5800,8 +5817,8 @@ pub(crate) fn gm4_arcs_section(
     for seed in &audit.seed_ids {
         identity_of_seed.insert(seed.seed, seed.identity);
     }
-    let mut key_of_seed: BTreeMap<(usize, usize, usize, usize, u32, usize), usize> =
-        BTreeMap::new();
+    type SeedLookupKey = (usize, usize, usize, usize, u32, usize);
+    let mut key_of_seed: BTreeMap<SeedLookupKey, usize> = BTreeMap::new();
     for (index, seed) in trace.seeds.iter().enumerate() {
         key_of_seed.entry(seed.id.key()).or_insert(index);
     }
@@ -5924,7 +5941,8 @@ pub(crate) fn gm4_dcel_section(
             .or_default()
             .push(vertex);
     }
-    let mut fragment_of_cell: BTreeMap<(usize, u32, u64, u64), Vec<usize>> = BTreeMap::new();
+    type CellEdgeKey = (usize, u32, u64, u64);
+    let mut fragment_of_cell: BTreeMap<CellEdgeKey, Vec<usize>> = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         let Some(geometry) = fragment.geometry() else {
             continue;
@@ -5997,7 +6015,8 @@ pub(crate) fn gm4_dcel_section(
                 },
             }));
         }
-        let mut seen: BTreeSet<(usize, usize, Option<usize>, usize)> = BTreeSet::new();
+        type SeenDcelEdge = (usize, usize, Option<usize>, usize);
+        let mut seen: BTreeSet<SeenDcelEdge> = BTreeSet::new();
         let mut edge_rows = Vec::new();
         for vertex in &vertices {
             for edge in &vertex.incident {
