@@ -220,7 +220,9 @@ fn split4<T: Copy>(free_axis: usize, all: &[T; 4]) -> (T, [T; 3]) {
 }
 
 /// Evaluates the 4 Jacobian columns `[S_u, S_v, -T_s, -T_t]` of `F = S - T` in float.
-fn f_jacobian_cols_fp(s: &SpanIndex, t: &SpanIndex, x: &[f64; 4]) -> ([f64; 3], [[f64; 3]; 4]) {
+type FpJacobian4Cols = ([f64; 3], [[f64; 3]; 4]);
+
+fn f_jacobian_cols_fp(s: &SpanIndex, t: &SpanIndex, x: &[f64; 4]) -> FpJacobian4Cols {
     let (sp, su, sv) = s.eval_ders1(x[0], x[1]);
     let (tp, ts, tt) = t.eval_ders1(x[2], x[3]);
     let f = [sp.x - tp.x, sp.y - tp.y, sp.z - tp.z];
@@ -325,6 +327,29 @@ pub fn certify_monotone_no_loop(
     })
 }
 
+/// Certified parameterized Krawczyk continuation payload (**P3**).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ParamContractionWitness {
+    /// Free continuation axis `0=u, 1=v, 2=s, 3=t`.
+    pub free_axis: u8,
+    /// Certified parameter span `[lambda_lo, lambda_hi]`.
+    pub lambda_range: [f64; 2],
+    /// Anchor point dependent coordinates `x0` at `lambda0`.
+    pub x0: [f64; 3],
+    /// Affine predictor slope `dx / dlambda`.
+    pub tau_x: [f64; 3],
+    /// Anchor coordinate along `free_axis`.
+    pub lambda0: f64,
+    /// Transverse offset half-widths `Delta = [-rho, +rho]`.
+    pub delta_half_widths: [f64; 3],
+    /// Certified contraction factor `||I - C [D_x F]||_inf < 1`.
+    pub contraction_q: f64,
+    /// Conservative 4D axis-aligned enclosing box of the certified tube.
+    pub tube_box: [Interval; 4],
+    /// True when `tube_box` straddles at least one interior knot line on `S` or `T`.
+    pub crosses_virtual_seam: bool,
+}
+
 /// Local characterization of an SSI curve segment inside a regular neighborhood (**P3**).
 #[derive(Clone, Debug, PartialEq)]
 pub enum ArcWitness {
@@ -332,26 +357,7 @@ pub enum ArcWitness {
     /// over [`CrossSpanJet1`]: proves a unique continuous regular curve graph
     /// `lambda -> x(lambda)` across `lambda_range` (including across smooth
     /// virtual knot seams, grazing seams, and 2D/4D knot corners).
-    ParamContraction {
-        /// Free continuation axis `0=u, 1=v, 2=s, 3=t`.
-        free_axis: u8,
-        /// Certified parameter span `[lambda_lo, lambda_hi]`.
-        lambda_range: [f64; 2],
-        /// Anchor point dependent coordinates `x0` at `lambda0`.
-        x0: [f64; 3],
-        /// Affine predictor slope `dx / dlambda`.
-        tau_x: [f64; 3],
-        /// Anchor coordinate along `free_axis`.
-        lambda0: f64,
-        /// Transverse offset half-widths `Delta = [-rho, +rho]`.
-        delta_half_widths: [f64; 3],
-        /// Certified contraction factor `||I - C [D_x F]||_inf < 1`.
-        contraction_q: f64,
-        /// Conservative 4D axis-aligned enclosing box of the certified tube.
-        tube_box: [Interval; 4],
-        /// True when `tube_box` straddles at least one interior knot line on `S` or `T`.
-        crosses_virtual_seam: bool,
-    },
+    ParamContraction(Box<ParamContractionWitness>),
     /// Graded fallback: traced numerically without an interval contraction certificate.
     FloatMarched {
         /// Maximum sampled surface-separation residual `||S - T||`.
@@ -363,7 +369,7 @@ impl ArcWitness {
     /// Honest epistemic grade of this arc witness (**I-3**).
     pub const fn grade(&self) -> P2Grade {
         match self {
-            ArcWitness::ParamContraction { .. } => P2Grade::Certified,
+            ArcWitness::ParamContraction(_) => P2Grade::Certified,
             ArcWitness::FloatMarched { .. } => P2Grade::FloatDecided,
         }
     }
@@ -371,11 +377,13 @@ impl ArcWitness {
     /// Conservative 4D tube box when certified (`None` for float-marched arcs).
     pub fn certified_tube_box(&self) -> Option<[Interval; 4]> {
         match self {
-            ArcWitness::ParamContraction { tube_box, .. } => Some(*tube_box),
+            ArcWitness::ParamContraction(witness) => Some(witness.tube_box),
             ArcWitness::FloatMarched { .. } => None,
         }
     }
 }
+
+type ParamJacobianEncl = ([[Interval; 3]; 3], [Interval; 3]);
 
 /// Parameterized cross-span SSI system `F(x, lambda) = S(u, v) - T(s, t) = 0`
 /// backed by outward-rounded [`CrossSpanJet1`].
@@ -401,11 +409,7 @@ impl ParamKrawczykSystem<3> for CarrierParamSsi<'_> {
         ]
     }
 
-    fn jacobian_param(
-        &self,
-        x_box: &[Interval; 3],
-        lambda_iv: Interval,
-    ) -> ([[Interval; 3]; 3], [Interval; 3]) {
+    fn jacobian_param(&self, x_box: &[Interval; 3], lambda_iv: Interval) -> ParamJacobianEncl {
         let b4 = assemble4(self.free_axis, lambda_iv, x_box);
         let (Some(sj), Some(tj)) = (
             self.s.enclose_jet1_cross_span(b4[0], b4[1]),
@@ -484,17 +488,19 @@ pub fn certify_cross_span_arc(
             if crosses_virtual_seam {
                 witness::event("m3", "cross_span_arcs");
             }
-            Ok(ArcWitness::ParamContraction {
-                free_axis: free_axis as u8,
-                lambda_range,
-                x0,
-                tau_x,
-                lambda0,
-                delta_half_widths,
-                contraction_q: cert.contraction_q,
-                tube_box,
-                crosses_virtual_seam,
-            })
+            Ok(ArcWitness::ParamContraction(Box::new(
+                ParamContractionWitness {
+                    free_axis: free_axis as u8,
+                    lambda_range,
+                    x0,
+                    tau_x,
+                    lambda0,
+                    delta_half_widths,
+                    contraction_q: cert.contraction_q,
+                    tube_box,
+                    crosses_virtual_seam,
+                },
+            )))
         }
         ParamKrawczykProof::NoRoot => Err(Refusal::Empty),
     }
@@ -892,7 +898,7 @@ impl RegionProof {
         matches!(
             self,
             RegionProof::Arc {
-                witness: ArcWitness::ParamContraction { .. },
+                witness: ArcWitness::ParamContraction(_),
                 ..
             }
         )
@@ -920,7 +926,7 @@ impl RegionProof {
         match self {
             RegionProof::Empty { .. } => 0,
             RegionProof::Arc { witness, .. } => match witness {
-                ArcWitness::ParamContraction { .. } => 0,
+                ArcWitness::ParamContraction(_) => 0,
                 ArcWitness::FloatMarched { .. } => 1,
             },
             RegionProof::CoveredByTube { box4, arc_id } => {
@@ -1878,16 +1884,18 @@ mod tests {
         .map_err(|err| format!("fixture 1 certifies: {err:?}"))?;
         assert_eq!(w.grade(), P2Grade::Certified);
         match w {
-            ArcWitness::ParamContraction {
-                crosses_virtual_seam,
-                contraction_q,
-                tube_box,
-                ..
-            } => {
-                assert!(crosses_virtual_seam, "must certify directly across knots");
-                assert!(contraction_q < 1e-10, "linear system q={contraction_q}");
+            ArcWitness::ParamContraction(witness) => {
+                assert!(
+                    witness.crosses_virtual_seam,
+                    "must certify directly across knots"
+                );
+                assert!(
+                    witness.contraction_q < 1e-10, // H-3: linear contraction bound in unit test
+                    "linear system q={}",
+                    witness.contraction_q
+                );
                 // P8 transition is also certified transverse across the full tube!
-                let tr = classify_transition(s_idx, t_idx, &tube_box, [1.0, 1.0, 0.0]);
+                let tr = classify_transition(s_idx, t_idx, &witness.tube_box, [1.0, 1.0, 0.0]);
                 assert!(matches!(tr, TransitionKind::TransverseFlip { .. }));
             }
             ArcWitness::FloatMarched { .. } => {
@@ -1939,10 +1947,7 @@ mod tests {
         assert_eq!(w.grade(), P2Grade::Certified);
         assert!(matches!(
             w,
-            ArcWitness::ParamContraction {
-                crosses_virtual_seam: true,
-                ..
-            }
+            ArcWitness::ParamContraction(witness) if witness.crosses_virtual_seam
         ));
         Ok(())
     }
@@ -2411,10 +2416,7 @@ mod tests {
         assert_eq!(graze.grade(), P2Grade::Certified);
         assert!(matches!(
             graze,
-            ArcWitness::ParamContraction {
-                crosses_virtual_seam: true,
-                ..
-            }
+            ArcWitness::ParamContraction(witness) if witness.crosses_virtual_seam
         ));
 
         // Case #12: Vertical plane x = 0 cutting horizontal plane z = 0 directly
@@ -2448,10 +2450,7 @@ mod tests {
         assert_eq!(along.grade(), P2Grade::Certified);
         assert!(matches!(
             along,
-            ArcWitness::ParamContraction {
-                crosses_virtual_seam: true,
-                ..
-            }
+            ArcWitness::ParamContraction(witness) if witness.crosses_virtual_seam
         ));
         Ok(())
     }
