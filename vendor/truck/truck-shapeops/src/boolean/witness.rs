@@ -325,27 +325,6 @@ pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
 
 #[cfg(test)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use super::*;
 
     #[test]
@@ -364,7 +343,7 @@ mod tests {
     }
 
     #[test]
-    fn margins_bin_at_the_bin_edges() {
+    fn margins_bin_at_the_bin_edges() -> Result<(), String> {
         let _guard = test_lock();
         reset();
         margin("wit_unit_edges", 0.0, 1.0); // H-3: bin 0
@@ -377,15 +356,16 @@ mod tests {
         let record = snapshot
             .margins
             .get("wit_unit_edges")
-            .must("the site has a margin record");
+            .ok_or_else(|| "the site has a margin record".to_string())?;
         assert_eq!(record.bins, [1, 2, 2, 1]);
         assert_eq!(record.decisions, 6);
-        assert_eq!(record.min_cliff, Some(0.0));
+        assert_eq!(record.min_cliff.map(f64::to_bits), Some(0.0_f64.to_bits()));
         reset();
+        Ok(())
     }
 
     #[test]
-    fn snapshot_and_g_line_are_deterministic() {
+    fn snapshot_and_g_line_are_deterministic() -> Result<(), String> {
         let _guard = test_lock();
         reset();
         event("wit_unit_zzz", "event");
@@ -400,12 +380,17 @@ mod tests {
         let first = g_line(&snapshot);
         let second = g_line(&snapshot);
         assert_eq!(first, second);
-        let aaa = first.find("wit_unit_aaa.event").must("aaa is rendered");
-        let zzz = first.find("wit_unit_zzz.event").must("zzz is rendered");
+        let aaa = first
+            .find("wit_unit_aaa.event")
+            .ok_or_else(|| "aaa is rendered".to_string())?;
+        let zzz = first
+            .find("wit_unit_zzz.event")
+            .ok_or_else(|| "zzz is rendered".to_string())?;
         assert!(aaa < zzz, "events render in site order: {first}");
         assert!(first.contains("margin wit_unit_mmm=[0,0,1,0]")); // H-3: bin 2
         assert!(first.contains("min_cliff=1.000000e0")); // H-3: |2 - 1|
         reset();
+        Ok(())
     }
 
     #[test]
