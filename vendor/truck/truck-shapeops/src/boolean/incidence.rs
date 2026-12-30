@@ -320,7 +320,7 @@ fn aabb_contains(p: [f64; 3], lo: [f64; 3], hi: [f64; 3]) -> bool {
     lo.iter()
         .zip(hi.iter())
         .zip(p.iter())
-        .all(|((&l, &h), &c)| c >= l && c <= h)
+        .all(|((&l, &h), &c)| (l..=h).contains(&c))
 }
 
 fn aabb_overlaps(a: ([f64; 3], [f64; 3]), b: ([f64; 3], [f64; 3])) -> bool {
@@ -664,7 +664,7 @@ impl EdgeCurve {
                 .all(|((&lo_pt, &hi_pt), &pk)| {
                     let lo = lo_pt.min(hi_pt) - pad;
                     let hi = lo_pt.max(hi_pt) + pad;
-                    pk >= lo && pk <= hi
+                    (lo..=hi).contains(&pk)
                 });
         }
         // Fast O(1) convex-hull pre-check on the surface's precomputed control
@@ -680,7 +680,7 @@ impl EdgeCurve {
                 .all(|(((&sl, &sh), (&lp, &hp)), &pk)| {
                     let lo = sl.min(lp).min(hp) - pad;
                     let hi = sh.max(lp).max(hp) + pad;
-                    pk >= lo && pk <= hi
+                    (lo..=hi).contains(&pk)
                 });
             if !inside {
                 return false;
@@ -1756,8 +1756,8 @@ impl Incidence {
             }
             ts.push(projection.t);
         }
-        let up = ts.windows(2).all(|w| matches!(w, [a, b] if b > a));
-        let down = ts.windows(2).all(|w| matches!(w, [a, b] if b < a));
+        let up = ts.iter().zip(ts.iter().skip(1)).all(|(a, b)| b > a);
+        let down = ts.iter().zip(ts.iter().skip(1)).all(|(a, b)| b < a);
         (up || down) && ts.iter().any(|t| *t > 0.0 && *t < 1.0)
     }
 
@@ -1784,17 +1784,15 @@ impl Incidence {
             }
         };
         let mut states: Vec<u8> = points.iter().copied().map(classify_uv).collect();
-        for w in points.windows(2) {
-            let &[a, b] = w else {
-                continue;
-            };
+        for (&a, &b) in points.iter().zip(points.iter().skip(1)) {
             states.push(classify_uv([0.5 * (a[0] + b[0]), 0.5 * (a[1] + b[1])]));
         }
         if super::diag::on("LOOK_BORDER_CHORD_TRACE") {
             let count = |k: u8| states.iter().filter(|s| **s == k).count();
             let changes = states
-                .windows(2)
-                .filter(|w| matches!(w, [a, b] if a != b))
+                .iter()
+                .zip(states.iter().skip(1))
+                .filter(|(a, b)| a != b)
                 .count();
             let worst = points
                 .iter()
@@ -2120,7 +2118,11 @@ pub(super) fn split_census(
                 }
             }
         }
-        if counts.windows(2).any(|w| matches!(w, [a, b] if a != b)) {
+        if counts
+            .iter()
+            .zip(counts.iter().skip(1))
+            .any(|(a, b)| a != b)
+        {
             sides_differ += 1;
         }
     }
@@ -2308,11 +2310,10 @@ fn sample_box(samples: &[[f64; 3]], pad: f64) -> ([f64; 3], [f64; 3]) {
         aabb_expand(&mut lo, &mut hi, p);
     }
     let step = samples
-        .windows(2)
-        .filter_map(|pair| match pair {
-            &[a, b] => Some(dist(a, b)),
-            _ => None,
-        })
+        .iter()
+        .copied()
+        .zip(samples.iter().copied().skip(1))
+        .map(|(a, b)| dist(a, b))
         .fold(0.0_f64, f64::max);
     let pad = pad + step;
     (
@@ -2636,10 +2637,7 @@ fn edge_samples(
             let ts: Vec<f64> = h.iter().map(|(t, _)| *t).collect();
             let mut runs = Vec::new();
             let mut start = *ts.first()?;
-            for w in ts.windows(2) {
-                let &[t0, t1] = w else {
-                    continue;
-                };
+            for (&t0, &t1) in ts.iter().zip(ts.iter().skip(1)) {
                 if t1 - t0 > 1.0 / 64.0 {
                     runs.push((start, t0));
                     start = t1;
@@ -2731,12 +2729,9 @@ fn edge_samples(
                 let mut best_d2 = f64::INFINITY;
                 let mut hit_mask: u16 = 0;
                 for (idx, &(slo, shi)) in cache.sub_boxes.iter().enumerate() {
-                    if p[0] >= slo[0] - band
-                        && p[0] <= shi[0] + band
-                        && p[1] >= slo[1] - band
-                        && p[1] <= shi[1] + band
-                        && p[2] >= slo[2] - band
-                        && p[2] <= shi[2] + band
+                    if (slo[0] - band..=shi[0] + band).contains(&p[0])
+                        && (slo[1] - band..=shi[1] + band).contains(&p[1])
+                        && (slo[2] - band..=shi[2] + band).contains(&p[2])
                     {
                         hit_mask |= 1u16 << idx;
                     }
@@ -3364,8 +3359,9 @@ impl EdgeLists {
                 for &(id, point) in list {
                     // Never allow a seed-named overlay support node to outrank an
                     // immutable authored vertex (`0x76...`) on another leaf's face.
-                    let overlay_rank = if id >= super::nassemble::SHARED_ID_BASE
-                        && id < super::nassemble::SHARED_ARC_BASE
+                    let overlay_rank = if (super::nassemble::SHARED_ID_BASE
+                        ..super::nassemble::SHARED_ARC_BASE)
+                        .contains(&id)
                     {
                         RANK_SEED
                     } else {
@@ -5719,12 +5715,9 @@ pub(super) fn table_point_rules(
                         picks_buf.extend(grid.containing(p));
                     } else {
                         for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
-                            if p[0] >= lo[0]
-                                && p[0] <= hi[0]
-                                && p[1] >= lo[1]
-                                && p[1] <= hi[1]
-                                && p[2] >= lo[2]
-                                && p[2] <= hi[2]
+                            if (lo[0]..=hi[0]).contains(&p[0])
+                                && (lo[1]..=hi[1]).contains(&p[1])
+                                && (lo[2]..=hi[2]).contains(&p[2])
                             {
                                 picks_buf.push(idx);
                             }
@@ -6077,12 +6070,9 @@ pub(super) fn join_arc_ends_to_lists_only(
                     picks_buf.extend(grid.containing(at));
                 } else {
                     for (idx, &(lo, hi)) in face_boxes.iter().enumerate() {
-                        if at[0] >= lo[0]
-                            && at[0] <= hi[0]
-                            && at[1] >= lo[1]
-                            && at[1] <= hi[1]
-                            && at[2] >= lo[2]
-                            && at[2] <= hi[2]
+                        if (lo[0]..=hi[0]).contains(&at[0])
+                            && (lo[1]..=hi[1]).contains(&at[1])
+                            && (lo[2]..=hi[2]).contains(&at[2])
                         {
                             picks_buf.push(idx);
                         }
@@ -6675,10 +6665,7 @@ pub(super) fn run_is_edge(curve: &EdgeCurve, points: &[[f64; 3]]) -> RunGrade {
             grade = RunGrade::Snapped;
         }
     }
-    for w in points.windows(2) {
-        let &[p0, p1] = w else {
-            continue;
-        };
+    for (&p0, &p1) in points.iter().zip(points.iter().skip(1)) {
         let mid = [
             (p0[0] + p1[0]) / 2.0,
             (p0[1] + p1[1]) / 2.0,
