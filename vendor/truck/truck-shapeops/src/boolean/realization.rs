@@ -460,7 +460,7 @@ mod tests {
         ])
     }
 
-    fn face<'a>(fixture: &'a Value, leaf: usize, index: u32) -> Result<&'a Value, String> {
+    fn face(fixture: &Value, leaf: usize, index: u32) -> Result<&Value, String> {
         fixture
             .get("faces")
             .and_then(Value::as_array)
