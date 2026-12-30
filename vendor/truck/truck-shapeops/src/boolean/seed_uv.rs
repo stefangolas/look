@@ -45,13 +45,10 @@ fn ensure_surface<'a>(
     surfaces: &'a mut BTreeMap<FaceKey, SharedSurface>,
     key: FaceKey,
 ) -> Option<&'a SharedSurface> {
-    if !surfaces.contains_key(&key) {
+    if let std::collections::btree_map::Entry::Vacant(slot) = surfaces.entry(key) {
         let leaf = leaves.get(key.0)?;
-        if let Ok(face) = face_surface(leaf, FaceRef::new(key.0, key.1)) {
-            surfaces.insert(key, face.surface);
-        } else {
-            return None;
-        }
+        let face = face_surface(leaf, FaceRef::new(key.0, key.1)).ok()?;
+        slot.insert(face.surface);
     }
     surfaces.get(&key)
 }
