@@ -161,6 +161,9 @@ pub struct RationalNet {
     pole: Option<(usize, [f64; 2])>,
 }
 
+/// First-order rational surface jet `(S(u, v), dS/du, dS/dv)`.
+pub type RationalNetJet1 = ([f64; 3], [f64; 3], [f64; 3]);
+
 impl RationalNet {
     /// The producer-only constructor (R1's authored patch). Returns `None`
     /// unless the net is a well-formed rational tensor-product B-spline patch:
@@ -379,7 +382,7 @@ impl RationalNet {
     }
 
     /// Evaluates `(S(u,v), dS/du, dS/dv)` at `uv` via exact rational quotient rule.
-    pub fn eval_jet_uv(&self, uv: [f64; 2]) -> Option<([f64; 3], [f64; 3], [f64; 3])> {
+    pub fn eval_jet_uv(&self, uv: [f64; 2]) -> Option<RationalNetJet1> {
         let cu = control_count(&self.knots_u, self.degree_u)?;
         let cv = control_count(&self.knots_v, self.degree_v)?;
         let (bu, dbu) = bspline_basis_and_deriv(&self.knots_u, self.degree_u, cu, uv[0]);
@@ -981,6 +984,9 @@ pub enum CarrierProjection {
     },
 }
 
+/// Parameter-space UV loops for interior holes.
+pub type HoleUvLoops = Vec<Vec<[f64; 2]>>;
+
 /// Input descriptor for minting a (possibly multi-loop or carrier-tagged) face
 /// inside [`LeafBoundary::from_face_inputs`].
 #[derive(Clone, Debug)]
@@ -998,7 +1004,7 @@ pub struct LeafFaceInput {
     /// Explicit 2D carrier UV polygon for `loop_` (empty when absent).
     pub outer_uv: Vec<[f64; 2]>,
     /// Parameter-space UV loops for `holes`, aligned with `holes` (empty when absent).
-    pub hole_uvs: Vec<Vec<[f64; 2]>>,
+    pub hole_uvs: HoleUvLoops,
     /// Shared smooth carrier identity within the leaf, when present.
     pub carrier_id: Option<CarrierId>,
     /// Projection mapping this face's vertices into its shared carrier's 2D frame.
@@ -1019,7 +1025,7 @@ pub struct LeafFace {
     hole_carriers: Vec<Vec<CarrierClass>>,
     net: Option<RationalNet>,
     outer_uv: Vec<[f64; 2]>,
-    hole_uvs: Vec<Vec<[f64; 2]>>,
+    hole_uvs: HoleUvLoops,
     carrier_id: Option<CarrierId>,
     span_uv_domain: Option<CarrierProjection>,
 }
@@ -1600,11 +1606,11 @@ impl LeafBoundary {
     /// The boundary-closure / orientation incidence audit: every undirected
     /// edge is used exactly twice and exactly once in each direction.
     fn audit(&self) -> bool {
-        let mut uses: rustc_hash::FxHashMap<(usize, usize), (u32, u32)> =
-            rustc_hash::FxHashMap::with_capacity_and_hasher(
-                self.faces.len() * 2,
-                Default::default(),
-            );
+        type EdgeUseMap = rustc_hash::FxHashMap<(usize, usize), (u32, u32)>;
+        let mut uses: EdgeUseMap = rustc_hash::FxHashMap::with_capacity_and_hasher(
+            self.faces.len() * 2,
+            Default::default(),
+        );
         for face in &self.faces {
             for lp in face.all_loops() {
                 for (&a, &b) in lp.iter().zip(lp.iter().cycle().skip(1)) {
@@ -2535,7 +2541,7 @@ impl CertifiedTraceChain {
                         .find(|ordering| *ordering != std::cmp::Ordering::Equal)
                         .unwrap_or(std::cmp::Ordering::Equal)
                 }
-                _ => std::cmp::Ordering::Equal,
+                (None, _) | (_, None) => std::cmp::Ordering::Equal,
             }
         });
         for (&left, &right) in order.iter().zip(order.iter().skip(1)) {
@@ -4164,7 +4170,7 @@ impl FacePatchEval {
     }
 
     /// Evaluates `(point, du, dv)` at global parameter `(u, v)`.
-    pub(crate) fn jet(&self, u: f64, v: f64) -> Result<([f64; 3], [f64; 3], [f64; 3]), Cause> {
+    pub(crate) fn jet(&self, u: f64, v: f64) -> Result<RationalNetJet1, Cause> {
         match self {
             Self::Single(patch) => patch.jet(u, v),
             Self::MultiSpan(index) => {
@@ -4413,9 +4419,7 @@ pub fn nary_contact(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
     for leaf in leaves {
         for face in leaf.boundary().faces() {
             for &class in face.carriers() {
-                if carrier_for(class).is_none() {
-                    return Err(not_built(CARRIER_LINK));
-                }
+                let _carrier = carrier_for(class).ok_or_else(|| not_built(CARRIER_LINK))?;
             }
         }
     }
@@ -4467,12 +4471,14 @@ impl FaceProvenance {
     }
 }
 
+type ResultTableCell = std::sync::Arc<std::sync::OnceLock<super::result_table::ResultTable>>;
+
 #[derive(Clone, Debug)]
 enum ResultTableSlot {
     Ready(std::sync::Arc<super::result_table::ResultTable>),
     Lazy {
         hints: std::sync::Arc<Vec<super::result_table::SourceFaceHint>>,
-        cell: std::sync::Arc<std::sync::OnceLock<super::result_table::ResultTable>>,
+        cell: ResultTableCell,
     },
 }
 
@@ -4523,7 +4529,7 @@ impl ConstructionGrade {
                 }
                 self.max_eta
             }
-            _ => self.max_eta,
+            P2Grade::Certified | P2Grade::FloatDecided | P2Grade::Snapped { .. } => self.max_eta,
         };
         let rank = |g: &P2Grade| match g {
             P2Grade::Certified => 0u8,
@@ -4808,7 +4814,7 @@ pub fn roi_census(f: &BoolFn, leaves: &[LeafSolid]) {
                         .zip(rlo.iter().zip(rhi.iter()))
                         .any(|((&l, &h), (&rl, &rh))| h + pad < rl || rh + pad < l)
                 }
-                _ => false,
+                (None, _) | (_, None) => false,
             };
             if outside {
                 prunable += 1;
