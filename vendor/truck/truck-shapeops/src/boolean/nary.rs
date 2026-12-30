@@ -1130,13 +1130,12 @@ pub(crate) struct FaceSlab {
     pub(crate) scale: f64,
 }
 
-type AnalyticCacheCell = std::sync::Arc<
-    std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>,
->;
+type AnalyticOnceCell =
+    std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>;
+type AnalyticCacheCell = std::sync::Arc<AnalyticOnceCell>;
 type SlabCacheCell = std::sync::Arc<std::sync::OnceLock<Vec<Option<FaceSlab>>>>;
-type SpanIndexCacheCell = std::sync::Arc<
-    std::sync::OnceLock<Vec<Option<std::sync::Arc<super::carrier_spline::SpanIndex>>>>,
->;
+type SpanIndexSlot = Option<std::sync::Arc<super::carrier_spline::SpanIndex>>;
+type SpanIndexCacheCell = std::sync::Arc<std::sync::OnceLock<Vec<SpanIndexSlot>>>;
 
 /// Purely derived, lazily populated caches on an immutable [`LeafBoundary`].
 /// Transparent to equality so two boundaries with identical geometry compare equal.
@@ -1184,6 +1183,7 @@ pub struct LeafBoundary {
     cache: BoundaryCache,
 }
 
+type SimpleFaceSpec = (Vec<usize>, Vec<CarrierClass>);
 type NetFaceSpec = (Vec<usize>, Vec<CarrierClass>, Option<RationalNet>);
 type GradedCellGeom = (Vec<[f64; 3]>, Vec<Vec<usize>>, Vec<u64>);
 
@@ -1197,10 +1197,7 @@ impl LeafBoundary {
     /// failure returns `None`: a forged open or wrongly-oriented boundary
     /// cannot be minted.
     #[doc(hidden)]
-    pub fn from_parts(
-        vertices: Vec<[f64; 3]>,
-        faces: Vec<(Vec<usize>, Vec<CarrierClass>)>,
-    ) -> Option<Self> {
+    pub fn from_parts(vertices: Vec<[f64; 3]>, faces: Vec<SimpleFaceSpec>) -> Option<Self> {
         Self::from_parts_with_nets(
             vertices,
             faces
@@ -1341,10 +1338,7 @@ impl LeafBoundary {
         self.cache.has_uncarried_spline
     }
 
-    pub(crate) fn analytic_cache(
-        &self,
-    ) -> &std::sync::OnceLock<Result<carrier_analytic::LeafModel, carrier_analytic::AnalyticErr>>
-    {
+    pub(crate) fn analytic_cache(&self) -> &AnalyticOnceCell {
         &self.cache.analytic
     }
 
@@ -1466,9 +1460,7 @@ impl LeafBoundary {
     /// Lazily built [`SpanIndex`] for each multi-span rational-net face.
     /// Single-span faces store `None` so analytic and legacy single-span leaves
     /// pay zero construction cost.
-    pub(crate) fn face_span_indices(
-        &self,
-    ) -> &[Option<std::sync::Arc<super::carrier_spline::SpanIndex>>] {
+    pub(crate) fn face_span_indices(&self) -> &[SpanIndexSlot] {
         self.cache.span_indices.get_or_init(|| {
             self.faces
                 .iter()
@@ -5280,7 +5272,7 @@ mod seam_tests {
     #[test]
     fn r3_materializes_a_complete_cover_and_the_fragments_glue() -> Result<(), String> {
         let boundary = tetra_boundary()?;
-        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let leaves = [LeafSolid::from_boundary(7, boundary.clone())];
         let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover.clone());
 
@@ -5296,7 +5288,7 @@ mod seam_tests {
 
     #[test]
     fn r3_refuses_an_incomplete_cover() -> Result<(), String> {
-        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary()?)];
+        let leaves = [LeafSolid::from_boundary(1, tetra_boundary()?)];
         // The default cover is honestly incomplete.
         let contacts = Contacts::from_parts(Vec::new(), IntersectionCover::default());
         assert!(nary_split(&leaves, &contacts).is_err());
@@ -5569,7 +5561,7 @@ mod seam_tests {
         assert!(line.contains("snapped=0"), "{line}");
         assert!(line.contains("float_decided=1"), "{line}");
 
-        let leaves = vec![LeafSolid::from_boundary(7, boundary)];
+        let leaves = [LeafSolid::from_boundary(7, boundary)];
         let contacts = Contacts::from_parts(Vec::new(), cover);
         let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
         assert_eq!(fragments.len(), 2);
@@ -5588,7 +5580,7 @@ mod seam_tests {
     /// R2 checker accepts it (every pair is a typed `Unresolved`).
     #[test]
     fn r2_emits_an_honest_incomplete_cover_for_analytic_leaves() -> Result<(), String> {
-        let leaves = vec![LeafSolid::from_boundary(3, tetra_boundary()?)];
+        let leaves = [LeafSolid::from_boundary(3, tetra_boundary()?)];
         let contacts = nary_contact(&leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Incomplete);
         assert_eq!(contacts.cover().excluded().len(), 4);
@@ -5601,7 +5593,7 @@ mod seam_tests {
     #[test]
     fn r4_and_r6_construct_the_closed_tetra_through_their_checkers() -> Result<(), String> {
         let boundary = tetra_boundary()?;
-        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let leaves = [LeafSolid::from_boundary(7, boundary.clone())];
         let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover);
         let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
@@ -5631,7 +5623,7 @@ mod seam_tests {
     fn analytic_box_row_runs_from_a_complete_cover_to_the_constructed_solid() -> Result<(), String>
     {
         let boundary = box_boundary()?;
-        let leaves = vec![LeafSolid::from_boundary(41, boundary)];
+        let leaves = [LeafSolid::from_boundary(41, boundary)];
         let contacts = nary_contact(&leaves).map_err(|err| format!("{err:?}"))?;
         assert_eq!(contacts.cover().tier(), ExhaustivenessTier::Complete);
         assert_eq!(check_contacts(&contacts, &leaves), Ok(()));
@@ -5700,7 +5692,7 @@ mod seam_tests {
     #[test]
     fn check_signatures_rejects_a_tampered_composition() -> Result<(), String> {
         let boundary = tetra_boundary()?;
-        let leaves = vec![LeafSolid::from_boundary(7, boundary.clone())];
+        let leaves = [LeafSolid::from_boundary(7, boundary.clone())];
         let cover = tetra_cover(&boundary)?;
         let contacts = Contacts::from_parts(Vec::new(), cover);
         let fragments = nary_split(&leaves, &contacts).map_err(|err| format!("{err:?}"))?;
@@ -5829,7 +5821,7 @@ mod carrier_tests {
 
     #[test]
     fn not_built_carrier_refusal_carries_the_link_id() -> Result<(), String> {
-        let leaves = vec![LeafSolid::from_boundary(1, tetra_boundary()?)];
+        let leaves = [LeafSolid::from_boundary(1, tetra_boundary()?)];
         let leaf0 = leaves.first().ok_or_else(|| "leaf 0 exists".to_string())?;
         let pair = FaceIncidencePair::new(FaceRef::new(0, 0), FaceRef::new(0, 1));
         let cover = IntersectionCover::default();
@@ -5908,7 +5900,7 @@ mod carrier_tests {
         p0[0] = f64::NAN;
         let malformed = LeafSolid::from_boundary(901, tetra_with_face0_net(net)?);
         let healthy = LeafSolid::from_boundary(902, tetra_with_face0_net(tetra_net()?)?);
-        let leaves = vec![malformed, healthy];
+        let leaves = [malformed, healthy];
         let leaf0 = leaves.first().ok_or_else(|| "leaf 0 exists".to_string())?;
         let face = FaceRef::new(0, 0);
         let Err(cause) = BSplineCarrier.eval(leaf0, face, [0.5, 0.5]) else {
@@ -5945,13 +5937,13 @@ mod carrier_tests {
     fn r2_dispatch_refuses_an_unimplemented_kind_as_before() -> Result<(), String> {
         // Analytic leaves dispatch to the analytic carrier and the RZ-30
         // broadphase/cover result is bit-for-bit unchanged.
-        let analytic = vec![LeafSolid::from_boundary(3, tetra_boundary()?)];
+        let analytic = [LeafSolid::from_boundary(3, tetra_boundary()?)];
         let dispatched = nary_contact(&analytic).map_err(|err| format!("{err:?}"))?;
         let direct = contact_broadphase(&analytic).map_err(|err| format!("{err:?}"))?;
         assert_eq!(dispatched, direct);
 
         // A spline-tagged face still refuses exactly as the RZ-30 seam banked.
-        let spline = vec![LeafSolid::from_boundary(9, spline_tetra_boundary()?)];
+        let spline = [LeafSolid::from_boundary(9, spline_tetra_boundary()?)];
         let Err(cause) = nary_contact(&spline) else {
             return Err("a spline-tagged face still refuses".to_string());
         };
@@ -5993,20 +5985,20 @@ mod carrier_tests {
         use super::{ConstructionGrade, P2Grade};
         let mut g = ConstructionGrade::CERTIFIED;
         assert_eq!(*g.worst(), P2Grade::Certified);
-        assert_eq!(g.max_eta(), 0.0);
+        assert_eq!(g.max_eta().to_bits(), 0.0_f64.to_bits());
 
         g.join(&P2Grade::Snapped { eta: 2.5e-5 }, 2.5e-5);
         assert_eq!(*g.worst(), P2Grade::Snapped { eta: 2.5e-5 });
-        assert_eq!(g.max_eta(), 2.5e-5);
+        assert_eq!(g.max_eta().to_bits(), 2.5e-5_f64.to_bits());
 
         // Joining Certified never upgrades or lowers max_eta.
         g.join(&P2Grade::Certified, 0.0);
         assert_eq!(*g.worst(), P2Grade::Snapped { eta: 2.5e-5 });
-        assert_eq!(g.max_eta(), 2.5e-5);
+        assert_eq!(g.max_eta().to_bits(), 2.5e-5_f64.to_bits());
 
         g.join(&P2Grade::FloatDecided, 1.0e-5);
         assert_eq!(*g.worst(), P2Grade::FloatDecided);
-        assert_eq!(g.max_eta(), 2.5e-5);
+        assert_eq!(g.max_eta().to_bits(), 2.5e-5_f64.to_bits());
 
         // Table refusal must report Inconclusive, never Disproven.
         let cause = super::super::result_table::table_refusal("missing face");
