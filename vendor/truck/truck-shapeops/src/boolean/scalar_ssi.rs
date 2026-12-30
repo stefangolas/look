@@ -585,7 +585,7 @@ pub fn compose_implicit_bernstein(
             if !h.iter().all(|c| c.is_finite()) {
                 return None;
             }
-            if !(h[3] > 0.0) {
+            if !h[3].gt(&0.0) {
                 all_pos = false;
             }
             ax.push(h[0]);
