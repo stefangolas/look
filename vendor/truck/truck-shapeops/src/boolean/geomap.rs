@@ -696,11 +696,7 @@ fn faces_section(leaves: &[LeafSolid], tau_in: f64) -> Value {
 fn face_kind(face: &LeafFace) -> &'static str {
     if face.net().is_some() {
         "net"
-    } else if face
-        .carriers()
-        .iter()
-        .any(|carrier| *carrier == CarrierClass::Spline)
-    {
+    } else if face.carriers().contains(&CarrierClass::Spline) {
         "spline_netless"
     } else {
         match face.loop_().len() {
@@ -1879,8 +1875,8 @@ fn r4_section(
                 seeds.len()
             })
             .unwrap_or(0);
-        let left_inside = seed_inside_fragment(&fragments, &census.fragments, pair.left);
-        let right_inside = seed_inside_fragment(&fragments, &census.fragments, pair.right);
+        let left_inside = seed_inside_fragment(fragments, &census.fragments, pair.left);
+        let right_inside = seed_inside_fragment(fragments, &census.fragments, pair.right);
 
         let other_leaf = if left_row.owner == 0 { 1 } else { 0 };
         let other = leaves.get(other_leaf);
@@ -3344,7 +3340,7 @@ pub fn slit_census(
             .fold(None::<f64>, |best, value| {
                 Some(best.map_or(value, |current| current.max(value)))
             });
-        let trim_fraction = (trim_total > 0).then(|| trim_hits as f64 / trim_total as f64);
+        let trim_fraction = (trim_total > 0).then_some(trim_hits as f64 / trim_total as f64);
         let trim_max_own = own_trim_model.as_ref().map(|_| max_own);
         let trim_max_partner = partner_trim_model.as_ref().map(|_| max_partner);
         let ruling_angle_own_deg = (angle_own_count > 0).then_some(max_angle_own);
@@ -4149,12 +4145,8 @@ fn classify_v(
                 "free"
             }
         }
-        Some(value) if value >= 3 => {
-            if on_uv || nearest_model.is_some_and(|gap| gap <= tau_in) {
-                "on_trim"
-            } else {
-                "V-OUT"
-            }
+        Some(value) if value >= 3 && (on_uv || nearest_model.is_some_and(|gap| gap <= tau_in)) => {
+            "on_trim"
         }
         _ => "V-OUT",
     }
@@ -6132,7 +6124,7 @@ pub(crate) fn gm4_fragments_section(
                 }
             }
         }
-        let jacobian_mean = (jacobian_count > 0).then(|| jacobian_sum / jacobian_count as f64);
+        let jacobian_mean = (jacobian_count > 0).then_some(jacobian_sum / jacobian_count as f64);
         let sample = fragment_sample_point(geometry);
         let inradius = sample.and_then(|point| fragment_inradius(geometry, point));
         let other_leaf = (0..leaves.len()).find(|leaf| *leaf != key.0);
