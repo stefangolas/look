@@ -205,14 +205,14 @@ fn nary_classify_inner(fragments: &Fragments, leaves: &[LeafSolid]) -> Result<Si
                             .collect::<Vec<_>>()
                     })
                     .unwrap_or_default();
-                if wanted.len() == 2 {
+                if let [w0, w1] = wanted.as_slice() {
                     for (index, frag) in fragments.fragments().iter().enumerate() {
                         let Some(geometry) = frag.geometry() else {
                             continue;
                         };
                         for (k, (a, b)) in geometry.edges().iter().enumerate() {
                             let (lo, hi) = ((*a).min(*b), (*a).max(*b));
-                            if lo == wanted[0].min(wanted[1]) && hi == wanted[0].max(wanted[1]) {
+                            if lo == (*w0).min(*w1) && hi == (*w0).max(*w1) {
                                 eprintln!(
                                     "PARTNERCELL fragment={index} face={}:{} source={:?} partner={:?} loop_edges={}",
                                     geometry.provenance().leaf(),
