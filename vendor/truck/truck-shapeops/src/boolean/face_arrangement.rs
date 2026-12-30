@@ -727,9 +727,7 @@ impl PairLadder {
             "TT-6 ladder: rungs={} selected={} [{}]",
             self.rungs.len(),
             self.selected()
-                .map(LadderRung::budget)
-                .map(|budget| budget.to_string())
-                .unwrap_or_else(|| "none".to_string()),
+                .map_or_else(|| "none".to_string(), |rung| rung.budget().to_string()),
             rungs
         )
     }
@@ -4491,31 +4489,6 @@ fn union_area_2d(domain: [Point2; 2], boxes: &[[[f64; 2]; 2]]) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    trait TestExpect<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T;
-    }
-
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     #[test]
     fn grid_pairs_equal_the_sweep_pairs() {
         let mut state = 0x1234_5678_9abc_def1u64;
@@ -4610,7 +4583,7 @@ mod tests {
             vec![[0.3, 0.3], [0.7, 0.3], [0.7, 0.7], [0.3, 0.7], [0.3, 0.3]],
         );
         let first = build_dcel_with(
-            &[ring.clone()],
+            std::slice::from_ref(&ring),
             [[0.0, 0.0], [1.0, 1.0]],
             &[],
             &[],
@@ -4627,7 +4600,7 @@ mod tests {
             1,
             "without cuts the face around the ring carries it as a hole"
         );
-        let dcel = build_dcel(&[ring], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let dcel = build_dcel(std::slice::from_ref(&ring), [[0.0, 0.0], [1.0, 1.0]], &[]);
         let bounded: Vec<&DcelFace> = dcel.faces.iter().filter(|face| face.bounded).collect();
         assert!(
             bounded.iter().all(|face| face.holes.is_empty()),
@@ -4660,7 +4633,7 @@ mod tests {
     }
 
     #[test]
-    fn an_edge_shared_by_two_arcs_records_both() {
+    fn an_edge_shared_by_two_arcs_records_both() -> Result<(), String> {
         // Two copies of one cut across the unit square, produced against
         // different leaves: the edge keeps one arc and lists the other.
         let first = make_arc(0, vec![[0.5, 0.0], [0.5, 1.0]]);
@@ -4672,22 +4645,31 @@ mod tests {
             .filter(|edge| edge.arc.is_some())
             .collect();
         assert_eq!(cut.len(), 1, "one geometric edge: {cut:?}");
-        let mut arcs = vec![cut[0].arc.unwrap()];
-        arcs.extend(cut[0].also_arcs.iter().copied());
+        let first_edge = cut.first().ok_or_else(|| "missing cut edge".to_string())?;
+        let first_arc = first_edge
+            .arc
+            .ok_or_else(|| "cut edge missing arc".to_string())?;
+        let mut arcs = vec![first_arc];
+        arcs.extend(first_edge.also_arcs.iter().copied());
         arcs.sort_unstable();
-        assert_eq!(arcs, vec![0, 1]);
+        assert_eq!(arcs, [0, 1]);
+        Ok(())
     }
 
     #[test]
     fn a_triangular_face_arrangement_uses_its_own_trim_not_the_box() {
         let triangle = vec![[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]]; // H-3: unit fixture triangle
         let arc = make_arc(0, vec![[0.5, 0.5], [0.6, 0.3], [0.7, 0.0]]); // H-3: unit fixture arc
-        let boxed = build_dcel(&[arc.clone()], [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let boxed = build_dcel(std::slice::from_ref(&arc), [[0.0, 0.0], [1.0, 1.0]], &[]);
         assert!(
             boxed.vertices.iter().any(|v| *v == [0.0, 1.0]),
             "the box arrangement carries the (0,1) corner the triangle does not have"
         );
-        let dcel = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &triangle);
+        let dcel = build_dcel(
+            std::slice::from_ref(&arc),
+            [[0.0, 0.0], [1.0, 1.0]],
+            &triangle,
+        );
         assert!(
             !dcel.vertices.iter().any(|v| *v == [0.0, 1.0]),
             "the trim arrangement has no (0,1) vertex: {:?}",
@@ -4738,7 +4720,11 @@ mod tests {
                 [0.39706441128777703, 0.39706441128777703],
             ],
         ); // H-3: real fixture uv
-        let dcel = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &triangle);
+        let dcel = build_dcel(
+            std::slice::from_ref(&arc),
+            [[0.0, 0.0], [1.0, 1.0]],
+            &triangle,
+        );
         let bounded = dcel.faces.iter().filter(|face| face.bounded).count();
         assert_eq!(bounded, 2, "the arc splits the triangle: {:?}", dcel.faces);
     }
@@ -4754,8 +4740,12 @@ mod tests {
             boundary_ring([[0.0, 0.0], [1.0, 1.0]], &[])
         );
         let arc = make_arc(0, vec![[0.0, 0.3], [0.4, 0.45], [1.0, 0.7]]); // H-3: unit fixture arc
-        let boxed = build_dcel(&[arc.clone()], [[0.0, 0.0], [1.0, 1.0]], &[]);
-        let trimmed = build_dcel(&[arc], [[0.0, 0.0], [1.0, 1.0]], &clockwise);
+        let boxed = build_dcel(std::slice::from_ref(&arc), [[0.0, 0.0], [1.0, 1.0]], &[]);
+        let trimmed = build_dcel(
+            std::slice::from_ref(&arc),
+            [[0.0, 0.0], [1.0, 1.0]],
+            &clockwise,
+        );
         assert_eq!(boxed.vertices, trimmed.vertices);
         assert_eq!(boxed.faces, trimmed.faces);
     }
@@ -4782,7 +4772,7 @@ mod tests {
                 endpoint,
             ],
         );
-        let dcel = build_dcel(&[arc], domain, &[]);
+        let dcel = build_dcel(std::slice::from_ref(&arc), domain, &[]);
         let near = dcel
             .vertices
             .iter()
@@ -4865,12 +4855,12 @@ mod tests {
             vec![[5.0e-7, 0.3], [0.5, 0.7]], // H-3: near-side bridge fixture
         );
         bridged.tube_radius = 1.0e-6; // H-3: bridge radius
-        let _ = build_dcel(&[bridged], domain, &[]);
+        let _ = build_dcel(std::slice::from_ref(&bridged), domain, &[]);
 
         // One identity on two distant vertices: a duplicate identity.
         let mut duplicated = make_arc(3, vec![[0.2, 0.2], [0.8, 0.8]]); // H-3: distant fixture
         duplicated.ids = vec![7, 7];
-        let _ = build_dcel(&[duplicated], domain, &[]);
+        let _ = build_dcel(std::slice::from_ref(&duplicated), domain, &[]);
 
         let after = crate::boolean::witness::snapshot();
         for what in ["bridge_skipped", "bridge_inserted", "dup_vertex_ids"] {
@@ -4884,8 +4874,7 @@ mod tests {
                 snapshot
                     .margins
                     .get(site)
-                    .map(|record| record.decisions)
-                    .unwrap_or(0)
+                    .map_or(0, |record| record.decisions)
             };
             assert!(
                 decisions(&after) > decisions(&before),
@@ -4896,7 +4885,7 @@ mod tests {
         // Control: an arc with no identities cannot create a duplicate identity.
         let duplicates = witness_count(&after, "dcel", "dup_vertex_ids");
         let clean = make_arc(4, vec![[0.3, 0.3], [0.7, 0.7]]); // H-3: identity-free fixture
-        let _ = build_dcel(&[clean], domain, &[]);
+        let _ = build_dcel(std::slice::from_ref(&clean), domain, &[]);
         let control = crate::boolean::witness::snapshot();
         assert_eq!(
             witness_count(&control, "dcel", "dup_vertex_ids"),
@@ -4906,7 +4895,7 @@ mod tests {
     }
 
     #[test]
-    fn ring_splits_subdivide_outer_boundary_without_interior_spikes() {
+    fn ring_splits_subdivide_outer_boundary_without_interior_spikes() -> Result<(), String> {
         let domain = [[0.0, 0.0], [1.0, 1.0]];
         let triangle = [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0]];
         let splits = [[0.5, 0.0], [1.0, 0.25], [0.5, 0.5]];
@@ -4919,7 +4908,7 @@ mod tests {
             Vec::new(),
             &splits,
         )
-        .must("ring-split-only face assembles cleanly");
+        .map_err(|e| format!("ring-split-only face assembles cleanly: {e:?}"))?;
         let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(bounded.len(), 1, "one bounded face");
         assert_eq!(bounded[0].cycle.len(), 6, "3 corners + 3 boundary splits");
@@ -4934,10 +4923,11 @@ mod tests {
                 cert.dcel.vertices
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn a_hole_any_distance_from_the_border_belongs_to_its_face() {
+    fn a_hole_any_distance_from_the_border_belongs_to_its_face() -> Result<(), String> {
         let domain = [[0.0, 0.0], [1.0, 1.0]];
         for gap in [1.0e-1, 1.0e-6, 1.0e-9] {
             let hole = ArcDraft {
@@ -4955,7 +4945,7 @@ mod tests {
                 vec![Some(1)],
                 &[],
             )
-            .must("a hole near the border assembles");
+            .map_err(|e| format!("a hole near the border assembles: {e:?}"))?;
             // Every point of the domain is in exactly one bounded face: the
             // face around the hole has it removed.
             let covered: f64 = cert
@@ -4977,10 +4967,11 @@ mod tests {
                 "gap {gap:e}: bounded faces cover {covered}, not the unit domain"
             );
         }
+        Ok(())
     }
 
     #[test]
-    fn ring_splits_coexist_with_interior_hole_cuts_without_slit_tips() {
+    fn ring_splits_coexist_with_interior_hole_cuts_without_slit_tips() -> Result<(), String> {
         let domain = [[0.0, 0.0], [1.0, 1.0]];
         let hole = ArcDraft {
             run: 0,
@@ -4998,7 +4989,7 @@ mod tests {
             vec![Some(1)],
             &splits,
         )
-        .must("hole + ring splits assembles cleanly");
+        .map_err(|e| format!("hole + ring splits assembles cleanly: {e:?}"))?;
         let bounded: Vec<&DcelFace> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(bounded.len(), 3, "2 cut outer halves + 1 interior hole");
         assert!(bounded.iter().all(|f| f.holes.is_empty()));
@@ -5018,6 +5009,7 @@ mod tests {
                 cert.dcel.vertices
             );
         }
+        Ok(())
     }
 
     #[test]
@@ -5037,7 +5029,7 @@ mod tests {
     }
 
     #[test]
-    fn assemble_float_for_cover_preserves_hole_on_non_unit_domain() {
+    fn assemble_float_for_cover_preserves_hole_on_non_unit_domain() -> Result<(), String> {
         let domain = [[0.0, 0.0], [2.0, 2.0]];
         let outer = vec![[0.0, 0.0], [2.0, 0.0], [2.0, 2.0], [0.0, 2.0]];
         // Interior hole [0.5, 1.5] x [0.5, 1.5], cut horizontally across at v = 1.0.
@@ -5063,7 +5055,7 @@ mod tests {
             vec![Some(1), Some(1)],
             &[],
         )
-        .must("holed non-unit arrangement must assemble");
+        .map_err(|e| format!("holed non-unit arrangement must assemble: {e:?}"))?;
         // Two bounded faces (lower C-strip and upper C-strip), excluding the hole!
         let bounded: Vec<_> = cert.dcel.faces.iter().filter(|f| f.bounded).collect();
         assert_eq!(
@@ -5071,5 +5063,6 @@ mod tests {
             2,
             "hole must remain excluded leaving 2 bounded strips: {bounded:?}"
         );
+        Ok(())
     }
 }
