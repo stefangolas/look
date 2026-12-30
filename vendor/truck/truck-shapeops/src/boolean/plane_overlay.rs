@@ -297,14 +297,21 @@ pub(super) fn build(leaves: &[LeafSolid]) -> Overlay {
     build_with(leaves, None)
 }
 
+type FaceKey = (usize, u32);
+type PlaneGroup = ([f64; 3], Vec<FaceKey>);
+type PlaneRecord = (FaceKey, [f64; 3], f64);
+type PlaneBucket = ([f64; 3], f64, Vec<FaceKey>);
+type BreakInserts = BTreeMap<(usize, usize), Vec<Break>>;
+type EndpointNames = BTreeMap<(usize, usize, usize), Name>;
+
 /// Groups planar faces by coplanar plane and interaction components.
-fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)>)> {
+fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<PlaneGroup> {
     let geom_extent = super::incidence::leaves_extent(leaves);
     let arith_extent = super::incidence::ArithmeticBound::of_leaves(leaves).as_f64() / 1.0e-9; // H-3: dimensionless face_plane ratio
     let plane_extent = geom_extent.max(arith_extent);
     // Face -> plane, bucketed; a bucket is split by the exact-ish coplanarity
     // test against its representative (one decision type, one tolerance).
-    let mut planes: Vec<((usize, u32), [f64; 3], f64)> = Vec::new();
+    let mut planes: Vec<PlaneRecord> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face_index in 0..leaf.boundary().faces().len() {
             let key = (leaf_index, face_index as u32);
@@ -323,7 +330,7 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
     let max_exact_tol = super::incidence::ExactBand::from_span(geom_extent)
         .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(max_offset));
     let offset_step = max_exact_tol.max(1.0e-12); // H-3: non-zero quantization step floor
-    let mut group_planes: Vec<([f64; 3], f64, Vec<(usize, u32)>)> = Vec::new();
+    let mut group_planes: Vec<PlaneBucket> = Vec::new();
     let mut bucket_groups: BTreeMap<[i64; 4], Vec<usize>> = BTreeMap::new();
     for (key, normal, offset) in planes {
         let cell = [
@@ -371,7 +378,7 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
             bucket_groups.entry(cell).or_default().push(gi);
         }
     }
-    let mut groups: Vec<([f64; 3], Vec<(usize, u32)>)> = Vec::new();
+    let mut groups: Vec<PlaneGroup> = Vec::new();
     for (normal, _, faces) in group_planes {
         if faces.is_empty() {
             continue;
@@ -424,7 +431,7 @@ fn collect_plane_groups(leaves: &[LeafSolid]) -> Vec<([f64; 3], Vec<(usize, u32)
             let component = root(&mut parent, position);
             split.entry(component).or_default().push(face);
         }
-        for (_, part) in split {
+        for part in split.into_values() {
             groups.push((normal, part));
         }
     }
@@ -550,7 +557,7 @@ fn build_group(
     };
     // Edge -> faces of the group carrying it (per leaf: an authored edge
     // belongs to one leaf; the leaf index is part of the key).
-    let mut edge_faces: BTreeMap<(usize, usize, usize), Vec<(usize, u32)>> = BTreeMap::new();
+    let mut edge_faces: BTreeMap<(usize, usize, usize), Vec<FaceKey>> = BTreeMap::new();
     for &(leaf_index, face_index) in faces {
         let Some(leaf) = leaves.get(leaf_index) else {
             continue;
@@ -609,7 +616,7 @@ fn build_group(
             stats.interior_edges += 1;
         }
     }
-    let mut components: BTreeMap<usize, Vec<(usize, u32)>> = BTreeMap::new();
+    let mut components: BTreeMap<usize, Vec<FaceKey>> = BTreeMap::new();
     for (index, &face) in faces.iter().enumerate() {
         let owner = root(&mut parent, index);
         components.entry(owner).or_default().push(face);
@@ -1122,7 +1129,8 @@ fn edge_curve_agreement_inner(
         let boundary = leaf.boundary();
         let vertices = boundary.vertices();
         // edge -> [(face, side index)]
-        let mut edges: BTreeMap<(usize, usize), Vec<(usize, usize)>> = BTreeMap::new();
+        type EdgeSideMap = BTreeMap<(usize, usize), Vec<(usize, usize)>>;
+        let mut edges: EdgeSideMap = BTreeMap::new();
         for (face_index, face) in boundary.faces().iter().enumerate() {
             let loop_ = face.loop_();
             for i in 0..loop_.len() {
@@ -1285,14 +1293,15 @@ pub(crate) fn eval_net(net: &RationalNet, u: f64, v: f64) -> Option<[f64; 3]> {
 /// Cross-leaf events and the one subdivision per support.
 fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Stats, band: f64) {
     // (region index, side index) -> breaks to insert
-    let mut inserts: BTreeMap<(usize, usize), Vec<Break>> = BTreeMap::new();
+    let mut inserts: BreakInserts = BTreeMap::new();
     // (region, side, end) -> shared endpoint name override
-    let mut endpoint_names: BTreeMap<(usize, usize, usize), Name> = BTreeMap::new();
+    let mut endpoint_names: EndpointNames = BTreeMap::new();
     // Precompute per-side and per-region 2D AABBs (padded by band) plus
     // X-sorted side indices with prefix max X1 for large region pairs.
     let mut side_boxes: Vec<Vec<[f64; 4]>> = Vec::with_capacity(regions.len());
     let mut region_boxes: Vec<[f64; 4]> = Vec::with_capacity(regions.len());
-    let mut sorted_sides: Vec<Vec<(f64, f64, f64, usize)>> = Vec::with_capacity(regions.len());
+    type SideInterval = (f64, f64, f64, usize);
+    let mut sorted_sides: Vec<Vec<SideInterval>> = Vec::with_capacity(regions.len());
     for region in regions.iter() {
         let mut sboxes = Vec::with_capacity(region.sides.len());
         let mut rx0 = f64::INFINITY;
@@ -1487,8 +1496,8 @@ fn resolve_events(regions: &mut [Region], events: &mut EventLog, stats: &mut Sta
 struct OverlayClassifyCtx<'a> {
     regions: &'a [Region],
     events: &'a mut EventLog,
-    inserts: &'a mut BTreeMap<(usize, usize), Vec<Break>>,
-    endpoint_names: &'a mut BTreeMap<(usize, usize, usize), Name>,
+    inserts: &'a mut BreakInserts,
+    endpoint_names: &'a mut EndpointNames,
     stats: &'a mut Stats,
     band: f64,
 }
@@ -1804,13 +1813,14 @@ fn resolve_names(
                 }
             }
         }
-        let mut roots: BTreeMap<usize, (usize, Vec<Name>)> = BTreeMap::new();
+        type ComponentMembers = (usize, Vec<Name>);
+        let mut roots: BTreeMap<usize, ComponentMembers> = BTreeMap::new();
         for (index, name) in names.iter().enumerate() {
             let owner = root(&mut parent, index);
             let entry = roots.entry(owner).or_insert((index, Vec::new()));
             entry.1.push(*name);
         }
-        let mut ordered: Vec<(usize, Vec<Name>)> = roots.into_values().collect();
+        let mut ordered: Vec<ComponentMembers> = roots.into_values().collect();
         ordered.sort_by_key(|(first, _)| *first);
         let mut shared_ordinal = 0u64;
         for (_, members) in ordered {
@@ -2054,7 +2064,7 @@ mod tests {
     /// Two partial-overlap squares in one plane: two crossings, one per pair.
     #[test]
     fn two_partial_squares_cross_twice() -> Result<(), String> {
-        let leaves = vec![
+        let leaves = [
             box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
             box_leaf(1, [1.0, 1.0, 1.0], [3.0, 3.0, 2.0])?,
         ];
@@ -2091,7 +2101,7 @@ mod tests {
     /// side; the two regions agree on their four corner identities.
     #[test]
     fn identical_squares_share_corners() -> Result<(), String> {
-        let leaves = vec![
+        let leaves = [
             box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
             box_leaf(1, [0.0, 0.0, 1.0], [2.0, 2.0, 2.0])?,
         ];
@@ -2160,7 +2170,7 @@ mod tests {
     /// A nested square has no events and containment reads true.
     #[test]
     fn a_nested_square_is_inside_and_event_free() -> Result<(), String> {
-        let leaves = vec![
+        let leaves = [
             box_leaf(0, [0.0, 0.0, 0.0], [4.0, 4.0, 1.0])?,
             box_leaf(1, [1.0, 1.0, 1.0], [2.0, 2.0, 2.0])?,
         ];
@@ -2192,7 +2202,7 @@ mod tests {
     /// point.
     #[test]
     fn a_t_junction_splits_the_hit_side() -> Result<(), String> {
-        let leaves = vec![
+        let leaves = [
             box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 1.0])?,
             box_leaf(1, [1.0, 2.0, 1.0], [3.0, 3.0, 2.0])?,
         ];
@@ -2214,7 +2224,7 @@ mod tests {
 
     #[test]
     fn coplanar_faces_straddling_quantization_boundary_group_together() -> Result<(), String> {
-        let leaves = vec![
+        let leaves = [
             box_leaf(0, [0.0, 0.0, 0.0], [2.0, 2.0, 0.00049999999])?,
             box_leaf(1, [0.5, 0.5, 0.00050000001], [1.5, 1.5, 1.0])?,
         ];
