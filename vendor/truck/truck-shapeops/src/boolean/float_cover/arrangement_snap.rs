@@ -23,12 +23,17 @@ pub(super) fn find_dcel_vertex(vertices: &[[f64; 2]], uv: [f64; 2]) -> Option<us
     best.map(|(index, _)| index)
 }
 
+type CellGridBuckets = rustc_hash::FxHashMap<(i64, i64), Vec<usize>>;
+type ArcRecord = Option<(Vec<u64>, Vec<[f64; 3]>)>;
+type SplitRecord = ([f64; 2], u64, [f64; 3]);
+type FaceUvLoopPair = (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>);
+
 /// The DCEL vertices indexed in a 2-D spatial hash grid of cell width
 /// `20 * POINT_TOL`, for O(1) windowed lookups returning exactly what
 /// [`find_dcel_vertex`]'s linear scan returns (ties to the lowest index).
 pub(super) struct DcelVertexIndex {
     pub(super) order: Vec<usize>,
-    cells: Option<rustc_hash::FxHashMap<(i64, i64), Vec<usize>>>,
+    cells: Option<CellGridBuckets>,
 }
 
 impl DcelVertexIndex {
@@ -234,8 +239,8 @@ fn canonical_vertices_vec(
     leaf: &LeafSolid,
     reference: FaceRef,
     certificate: &crate::face_arrangement::FaceArrangementCertificate,
-    arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
-    split_records: &[([f64; 2], u64, [f64; 3])],
+    arc_records: &[ArcRecord],
+    split_records: &[SplitRecord],
     authored_lookup: impl Fn(&[u64; 3]) -> Option<(u64, [f64; 3])>,
 ) -> Vec<Option<(u64, [f64; 3])>> {
     let n_verts = certificate.dcel.vertices.len();
@@ -418,7 +423,7 @@ pub(super) fn canonical_vertices(
     leaf: &LeafSolid,
     reference: FaceRef,
     certificate: &crate::face_arrangement::FaceArrangementCertificate,
-    arc_records: &[Option<(Vec<u64>, Vec<[f64; 3]>)>],
+    arc_records: &[ArcRecord],
     authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
 ) -> BTreeMap<usize, (u64, [f64; 3])> {
     canonical_vertices_vec(leaf, reference, certificate, arc_records, &[], |bits| {
@@ -1061,7 +1066,7 @@ fn remap_float_cell_resolved(
             (vertices, loops, ids),
             (cell.chart().clone(), cell.side(), segments),
         ),
-        _ => RegularLeaf::graded_with_cell(
+        P2Grade::Snapped { .. } | P2Grade::FloatDecided => RegularLeaf::graded_with_cell(
             (leaf, face, cell.param()),
             (vertices, loops, ids),
             (cell.chart().clone(), cell.side(), segments),
@@ -1666,15 +1671,14 @@ fn float_cover_inner(
                 }
             }
             let trim_started = std::time::Instant::now();
-            let (boundary, holes): (Vec<[f64; 2]>, Vec<Vec<[f64; 2]>>) =
-                face_trim(leaf_solid, FaceRef::new(leaf, face))
-                    .map(|trim| (trim.polygon, trim.holes))
-                    .unwrap_or_default();
+            let (boundary, holes): FaceUvLoopPair = face_trim(leaf_solid, FaceRef::new(leaf, face))
+                .map_or_else(Default::default, |trim| (trim.polygon, trim.holes));
             let face_dom = leaf_solid
                 .boundary()
                 .face_net(face as usize)
-                .map(|net| UvDomain::from_slices(net.knots_u(), net.knots_v()))
-                .unwrap_or(UvDomain::UNIT);
+                .map_or(UvDomain::UNIT, |net| {
+                    UvDomain::from_slices(net.knots_u(), net.knots_v())
+                });
             let exact_uv = incidence::exact_uv_for_span(
                 (face_dom.u[1] - face_dom.u[0])
                     .abs()
@@ -1691,9 +1695,9 @@ fn float_cover_inner(
             let mut arc_partners: Vec<Option<usize>> = Vec::new();
             let mut arc_also_rows: Vec<Vec<nary::LeafSet>> = Vec::new();
             let mut arc_keys: Vec<Vec<u64>> = Vec::new();
-            let mut arc_records: Vec<Option<(Vec<u64>, Vec<[f64; 3]>)>> = Vec::new();
+            let mut arc_records: Vec<ArcRecord> = Vec::new();
             let mut ring_splits: Vec<[f64; 2]> = Vec::new();
-            let mut split_records: Vec<([f64; 2], u64, [f64; 3])> = Vec::new();
+            let mut split_records: Vec<SplitRecord> = Vec::new();
             let mut partners_by_id: BTreeMap<u64, usize> = BTreeMap::new();
             let mut distinct_partner: Option<usize> = None;
             let mut partner_ambiguous = false;
