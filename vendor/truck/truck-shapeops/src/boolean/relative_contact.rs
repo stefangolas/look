@@ -775,7 +775,12 @@ mod tests {
                 assert!(norm(point) < 1.0e-11);
                 assert!(residual < 1.0e-12);
             }
-            other => return Err(format!("expected MorseTouch, got {other:?}")),
+            other @ (RelativeContactOutcome::MorseSaddle { .. }
+            | RelativeContactOutcome::RollingRidge { .. }
+            | RelativeContactOutcome::Disjoint { .. }
+            | RelativeContactOutcome::UnresolvedContact { .. }) => {
+                return Err(format!("expected MorseTouch, got {other:?}"));
+            }
         }
         Ok(())
     }
@@ -836,7 +841,12 @@ mod tests {
                     assert!((p_tor[0] - 7.0).abs() < 5.0e-3, "exit x={}", p_tor[0]);
                 }
             }
-            other => return Err(format!("expected MorseSaddle, got {other:?}")),
+            other @ (RelativeContactOutcome::MorseTouch { .. }
+            | RelativeContactOutcome::RollingRidge { .. }
+            | RelativeContactOutcome::Disjoint { .. }
+            | RelativeContactOutcome::UnresolvedContact { .. }) => {
+                return Err(format!("expected MorseSaddle, got {other:?}"));
+            }
         }
         Ok(())
     }
@@ -910,7 +920,12 @@ mod tests {
                     assert!(st.point[1].abs() < 1.0e-11);
                 }
             }
-            other => return Err(format!("expected RollingRidge, got {other:?}")),
+            other @ (RelativeContactOutcome::MorseTouch { .. }
+            | RelativeContactOutcome::MorseSaddle { .. }
+            | RelativeContactOutcome::Disjoint { .. }
+            | RelativeContactOutcome::UnresolvedContact { .. }) => {
+                return Err(format!("expected RollingRidge, got {other:?}"));
+            }
         }
         Ok(())
     }
