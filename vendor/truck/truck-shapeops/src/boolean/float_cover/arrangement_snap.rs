@@ -587,16 +587,25 @@ fn canonical_cell_identity_fast(
 /// keeps that authored id; a coordinate bit-equal to a trace canonical point
 /// carries the cross-operand shared id and coordinate; anything else gets the
 /// per-face local id. Identity is decided by exact bits, never a tolerance.
+pub(super) struct CellIdentityMaps<'a> {
+    pub(super) authored: &'a BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    pub(super) bits_to_vertex: &'a BTreeMap<[u64; 3], usize>,
+    pub(super) canonical: &'a BTreeMap<usize, (u64, [f64; 3])>,
+}
+
 pub(super) fn canonical_cell_identity(
     coordinate: [f64; 3],
     position: usize,
-    authored: &BTreeMap<[u64; 3], (u64, [f64; 3])>,
-    bits_to_vertex: &BTreeMap<[u64; 3], usize>,
-    canonical: &BTreeMap<usize, (u64, [f64; 3])>,
+    maps: &CellIdentityMaps<'_>,
     leaf: usize,
     face: u32,
     on_boundary: bool,
 ) -> (u64, [f64; 3]) {
+    let CellIdentityMaps {
+        authored,
+        bits_to_vertex,
+        canonical,
+    } = *maps;
     let bits = bits3(coordinate);
     if let Some(&(identity, point)) = authored.get(&bits) {
         // The authored vertex class's one position (S9a): a shared class
@@ -641,21 +650,27 @@ pub(super) fn canonical_cell_identity(
 /// no area, so the canonical cell drops the two retraced edges and rebuilds the
 /// loop from the surviving directed edges.
 #[cfg(test)]
+type FloatCellMaps<'a> = (
+    &'a BTreeMap<[u64; 3], (u64, [f64; 3])>,
+    &'a BTreeMap<[u64; 3], usize>,
+    &'a BTreeMap<usize, (u64, [f64; 3])>,
+    &'a BTreeMap<u64, usize>,
+);
+
+#[cfg(test)]
+type FloatCellTraces<'a> = (
+    Option<&'a BTreeMap<(u64, u64), nary::LeafSet>>,
+    &'a BTreeMap<(u64, u64), nary::LeafSet>,
+);
+
+#[cfg(test)]
 pub(super) fn remap_float_cell(
     cell: &RegularLeaf,
-    maps: (
-        &BTreeMap<[u64; 3], (u64, [f64; 3])>,
-        &BTreeMap<[u64; 3], usize>,
-        &BTreeMap<usize, (u64, [f64; 3])>,
-        &BTreeMap<u64, usize>,
-    ),
+    maps: FloatCellMaps<'_>,
     boundary: (Option<usize>, &[bool], bool),
     owner: (usize, u32),
     conformity: &mut SeedConformity,
-    traces: (
-        Option<&BTreeMap<(u64, u64), nary::LeafSet>>,
-        &BTreeMap<(u64, u64), nary::LeafSet>,
-    ),
+    traces: FloatCellTraces<'_>,
     shared_edges: Option<&Vec<identity_table::SharedEdgeStretch>>,
 ) -> Option<RegularLeaf> {
     let (authored, bits_to_vertex, canonical, partners) = maps;
@@ -673,9 +688,11 @@ pub(super) fn remap_float_cell(
         let (identity, point) = canonical_cell_identity(
             *coordinate,
             position,
-            authored,
-            bits_to_vertex,
-            canonical,
+            &CellIdentityMaps {
+                authored,
+                bits_to_vertex,
+                canonical,
+            },
             leaf,
             face,
             on_boundary_here,

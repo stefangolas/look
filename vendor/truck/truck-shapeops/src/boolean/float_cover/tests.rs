@@ -1896,9 +1896,11 @@ fn a_canonical_fallback_on_the_boundary_is_named_not_silent() {
     let (identity, point) = canonical_cell_identity(
         coordinate,
         0,
-        &authored,
-        &bits_to_vertex,
-        &canonical,
+        &CellIdentityMaps {
+            authored: &authored,
+            bits_to_vertex: &bits_to_vertex,
+            canonical: &canonical,
+        },
         1,
         2,
         true,
@@ -1935,14 +1937,16 @@ fn a_canonical_fallback_with_no_dcel_vertex_is_named() {
     let (identity, _) = canonical_cell_identity(
         coordinate,
         0,
-        &authored,
-        &bits_to_vertex,
-        &canonical,
+        &CellIdentityMaps {
+            authored: &authored,
+            bits_to_vertex: &bits_to_vertex,
+            canonical: &canonical,
+        },
         1,
         2,
         false,
     );
-    assert!(identity >= LOCAL_ID_BASE && identity < SHARED_ID_BASE);
+    assert!((LOCAL_ID_BASE..SHARED_ID_BASE).contains(&identity));
     let snapshot = witness::snapshot();
     assert_eq!(
         witness_count(&snapshot, "cover", "identity_fallback_no_vertex"),
