@@ -1051,7 +1051,7 @@ pub fn realized_to_leaf_solid(
             }
             Some(src_net) => {
                 let key = (prov.source_leaf(), prov.source_face());
-                let samples = uv_samples.get(&key).map(|v| v.as_slice()).unwrap_or(&[]);
+                let samples = uv_samples.get(&key).map_or(&[][..], Vec::as_slice);
                 let src_verts = src_leaf.boundary().vertices();
                 let src_loop = src_face.loop_();
                 let src_loop_uv = src_net.loop_uv();
