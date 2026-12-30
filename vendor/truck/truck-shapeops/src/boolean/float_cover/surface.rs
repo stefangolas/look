@@ -13,8 +13,9 @@ pub(super) fn face_uv_domain(leaves: &[LeafSolid], face: (usize, u32)) -> UvDoma
         .get(face.0)
         .and_then(|leaf| leaf.boundary().faces().get(face.1 as usize))
         .and_then(|f| f.net())
-        .map(|net| UvDomain::from_slices(net.knots_u(), net.knots_v()))
-        .unwrap_or(UvDomain::UNIT)
+        .map_or(UvDomain::UNIT, |net| {
+            UvDomain::from_slices(net.knots_u(), net.knots_v())
+        })
 }
 
 /// Builds the exact NURBS surface of one authored face: the recorded rational
