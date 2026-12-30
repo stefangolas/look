@@ -1002,8 +1002,8 @@ where
         *chord_slot = chord;
     }
 
-    let mut samples: Vec<(f64, Option<[f64; 2]>, Option<f64>, f64)> =
-        Vec::with_capacity(EDGE_SAMPLES + 1);
+    type EdgeSampleEntry = (f64, Option<[f64; 2]>, Option<f64>, f64);
+    let mut samples: Vec<EdgeSampleEntry> = Vec::with_capacity(EDGE_SAMPLES + 1);
     let mut prev_proj: Option<([f64; 2], f64, Point3)> = None;
     for (index, (&pt_opt, &local_chord)) in edge_pts.iter().zip(local_chords.iter()).enumerate() {
         let tau = index as f64 / EDGE_SAMPLES as f64;
@@ -2828,9 +2828,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         let ux = dx / between;
         let uy = dy / between;
         // Exact 2D contact point in the `(e1, e2)` section plane.
-        let p2d = if ext_def <= int_def {
-            [ca[0] + ra * ux, ca[1] + ra * uy]
-        } else if ra >= rb {
+        let p2d = if ext_def <= int_def || ra >= rb {
             [ca[0] + ra * ux, ca[1] + ra * uy]
         } else {
             [cb[0] - rb * ux, cb[1] - rb * uy]
@@ -3010,11 +3008,10 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
             }
         }
     }
-    if d_contact.is_empty() {
+    let Some(&[c_lo, c_hi]) = d_contact.first() else {
         reject("empty contact domain D_A ∩ D_B");
         return None;
-    }
-    let [c_lo, c_hi] = d_contact[0];
+    };
     let c_mid = 0.5 * (c_lo + c_hi);
     let va_of = |s: f64| ((s - s_a0) / da_len).clamp(0.0, 1.0);
     let vb_of = |s: f64| ((s - s_b0) / db_len).clamp(0.0, 1.0);
@@ -3906,7 +3903,7 @@ fn edge_face_roots_fast(
         (from, to),
         other,
         inside,
-        move |p, hint| project_hinted(p, hint),
+        project_hinted,
         sample_near,
         (true, tau_in),
     )
@@ -4501,15 +4498,14 @@ fn trace_operands_inner(
                 if !meets {
                     return Some(level);
                 }
-            } else if let Some(si) = face_screen.span_index.as_ref() {
+            } else {
+                let si = face_screen.span_index.as_ref()?;
                 let meets = edge
                     .iter()
                     .any(|edge_box| si.aabb_overlaps_any_span(*edge_box, tau_in));
                 if !meets {
                     return Some(level);
                 }
-            } else {
-                return None;
             }
         }
         None
@@ -5305,12 +5301,8 @@ fn trace_operands_inner(
     let mut closed_model_points: Vec<Vec<Point3>> = Vec::new();
     let mut deferred_starts: Vec<((FaceKey, FaceKey), [f64; 3])> = Vec::new();
     let mut deferred_singular: Vec<((FaceKey, FaceKey), SeedId, TraceResidual)> = Vec::new();
-    let mut deferred_interior_singular: Vec<(
-        (FaceKey, FaceKey),
-        [f64; 2],
-        [f64; 2],
-        TraceResidual,
-    )> = Vec::new();
+    type DeferredInteriorSingular = ((FaceKey, FaceKey), [f64; 2], [f64; 2], TraceResidual);
+    let mut deferred_interior_singular: Vec<DeferredInteriorSingular> = Vec::new();
     crate::boolean::witness::stage_time(
         "R3.trace.group_and_interior",
         interior_started,
@@ -7101,7 +7093,7 @@ mod tests {
         let mut range = [0.0, 1.0];
         assert!(clip_segment_to_trim(
             &square,
-            &[hole.clone()],
+            std::slice::from_ref(&hole),
             [[2.0, -1.0], [2.0, 5.0]],
             &mut range
         )
