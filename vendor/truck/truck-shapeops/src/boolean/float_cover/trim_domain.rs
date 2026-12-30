@@ -120,8 +120,11 @@ pub(super) fn clip_and_join(
             "the clipped curve collapses to fewer than two distinct points",
         ));
     }
-    let closed = (points[0][0] - points[points.len() - 1][0]).abs() <= POINT_TOL
-        && (points[0][1] - points[points.len() - 1][1]).abs() <= POINT_TOL;
+    let closed = if let (Some(first), Some(last)) = (points.first(), points.last()) {
+        (first[0] - last[0]).abs() <= POINT_TOL && (first[1] - last[1]).abs() <= POINT_TOL
+    } else {
+        false
+    };
     if !closed {
         for end in [0usize, 1usize] {
             let Some(point) = points.get_mut(end) else {
@@ -187,10 +190,8 @@ pub(super) fn uv_on_square_boundary(uv: [f64; 2]) -> bool {
 #[cfg(test)]
 pub(super) fn boundary_distance(point: [f64; 2]) -> f64 {
     let mut distance = f64::INFINITY;
-    for axis in 0..2usize {
-        distance = distance
-            .min(point[axis].abs())
-            .min((1.0 - point[axis]).abs());
+    for coord in point {
+        distance = distance.min(coord.abs()).min((1.0 - coord).abs());
     }
     distance.max(0.0)
 }
