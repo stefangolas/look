@@ -27,6 +27,8 @@ use truck_geometry::prelude::{
     ParametricSurface3D, SPHint2D, SearchNearestParameter, SurfaceDers, D2,
 };
 
+type SurfDers2 = (Point3, Vector3, Vector3, Vector3, Vector3, Vector3);
+
 /// Single-span Bezier presearch grid density. Degree <= 3 patches have at most
 /// two inflections per axis, so a 12x12 stack-evaluated grid locates the basin
 /// reliably while running ~15x fewer points than a generic 50x50 NURBS grid.
@@ -236,7 +238,7 @@ enum SurfaceKind {
         du: u8,
         dv: u8,
         origin: [f64; 3],
-        cp: [[f64; 4]; 16],
+        cp: Box<[[f64; 4]; 16]>,
     },
     /// Multi-span clamped rational B-spline surface accelerated by a cached
     /// Layer-1/Layer-2 Bézier span grid + hierarchical Span-BVH (§9.1).
@@ -434,11 +436,7 @@ impl FastSurface {
 
     /// Single-pass evaluation of `(S, Su, Sv, Suu, Suv, Svv)`.
     #[inline]
-    pub(super) fn eval_ders2(
-        &self,
-        u: f64,
-        v: f64,
-    ) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+    pub(super) fn eval_ders2(&self, u: f64, v: f64) -> SurfDers2 {
         match &self.kind {
             SurfaceKind::Planar { .. } => {
                 let (p, su, sv) = self.eval_ders1(u, v);
@@ -989,8 +987,8 @@ fn classify_kind(surface: &NurbsSurface<Vector4>) -> SurfaceKind {
     } else {
         [0.0, 0.0, 0.0]
     };
-    let mut cp = [[0.0_f64; 4]; 16];
-    for (row, cp_row) in rows.iter().zip(cp.chunks_exact_mut(4)) {
+    let mut cp = Box::new([[0.0_f64; 4]; 16]);
+    for (row, cp_row) in rows.iter().zip(cp.as_chunks_mut::<4>().0) {
         for (h, cp_slot) in row.iter().zip(cp_row.iter_mut()) {
             *cp_slot = [
                 h.x - h.w * origin[0],
@@ -1119,10 +1117,8 @@ fn eval_bezier_subs(
 ) -> Point3 {
     let nu = (du as usize) + 1;
     let mut rows = [[0.0_f64; 4]; 4];
-    for (row_slot, cp_row) in rows.iter_mut().take(nu).zip(cp.chunks_exact(4)) {
-        if let [c0, c1, c2, c3] = *cp_row {
-            *row_slot = dc0(dv, &[c0, c1, c2, c3], v);
-        }
+    for (row_slot, cp_row) in rows.iter_mut().take(nu).zip(cp.as_chunks::<4>().0) {
+        *row_slot = dc0(dv, cp_row, v);
     }
     let h = dc0(du, &rows, u);
     let inv_w = 1.0 / h[3];
@@ -1149,13 +1145,11 @@ fn eval_bezier_ders1(
         .iter_mut()
         .zip(r1.iter_mut())
         .take(nu)
-        .zip(cp.chunks_exact(4))
+        .zip(cp.as_chunks::<4>().0)
     {
-        if let [c0, c1, c2, c3] = *cp_row {
-            let (p, pv) = dc1(dv, &[c0, c1, c2, c3], v);
-            *r0_slot = p;
-            *r1_slot = pv;
-        }
+        let (p, pv) = dc1(dv, cp_row, v);
+        *r0_slot = p;
+        *r1_slot = pv;
     }
     let (h, hu) = dc1(du, &r0, u);
     let hv = dc0(du, &r1, u);
@@ -1188,7 +1182,7 @@ fn eval_bezier_ders2(
     cp: &[[f64; 4]; 16],
     u: f64,
     v: f64,
-) -> (Point3, Vector3, Vector3, Vector3, Vector3, Vector3) {
+) -> SurfDers2 {
     let nu = (du as usize) + 1;
     let mut r0 = [[0.0_f64; 4]; 4];
     let mut r1 = [[0.0_f64; 4]; 4];
@@ -1198,14 +1192,12 @@ fn eval_bezier_ders2(
         .zip(r1.iter_mut())
         .zip(r2.iter_mut())
         .take(nu)
-        .zip(cp.chunks_exact(4))
+        .zip(cp.as_chunks::<4>().0)
     {
-        if let [c0, c1, c2, c3] = *cp_row {
-            let (p, pv, pvv) = dc2(dv, &[c0, c1, c2, c3], v);
-            *r0_slot = p;
-            *r1_slot = pv;
-            *r2_slot = pvv;
-        }
+        let (p, pv, pvv) = dc2(dv, cp_row, v);
+        *r0_slot = p;
+        *r1_slot = pv;
+        *r2_slot = pvv;
     }
     let (h, hu, huu) = dc2(du, &r0, u);
     let (hv, huv) = dc1(du, &r1, u);
