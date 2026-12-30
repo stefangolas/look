@@ -255,7 +255,7 @@ impl RationalPatch {
     /// A certified negative denominator is normalized by negating every weight.
     pub fn new(
         points: Vec<[f64; 3]>,
-        weights: Vec<f64>,
+        mut weights: Vec<f64>,
         degree_u: usize,
         degree_v: usize,
     ) -> Result<Self, Cause> {
@@ -287,7 +287,6 @@ impl RationalPatch {
             ));
         }
         let (sign, margin) = certify_weight_sign(&weights, degree_u, degree_v, WEIGHT_SIGN_DEPTH)?;
-        let mut weights = weights;
         if sign < 0 {
             for weight in &mut weights {
                 *weight = -*weight;
@@ -1391,7 +1390,7 @@ fn same_verified_root(a: &VerifiedRoot, b: &VerifiedRoot) -> bool {
             .zip(box_root.variables.iter())
             .all(|(&pt, &var)| {
                 let c = pt.clamp(0.0, 1.0);
-                var[0] <= c && c <= var[1]
+                (var[0]..=var[1]).contains(&c)
             })
     };
     in_box(a, b) || in_box(b, a)
@@ -2359,7 +2358,7 @@ impl PairExclusionSystem {
             } else {
                 continue;
             };
-            if best.map_or(true, |(current, _)| margin > current) {
+            if best.is_none_or(|(current, _)| margin > current) {
                 best = Some((margin, (component[0], component[1])));
             }
         }
@@ -2405,9 +2404,7 @@ impl PairExclusionSystem {
                 *gram_slot = sum;
             }
         }
-        let Some(gram_inverse) = invert3(gram) else {
-            return None;
-        };
+        let gram_inverse = invert3(gram)?;
         let mut preconditioner = [[0.0; 3]; 4];
         for (parameter, pre_row) in preconditioner.iter_mut().enumerate() {
             for (row, pre_slot) in pre_row.iter_mut().enumerate() {
@@ -2741,8 +2738,7 @@ mod tests {
             let row_x = values.first().or_fail("x channel missing")?;
             let row_w = values.get(3).or_fail("w channel missing")?;
             for (i, (rx, rw)) in row_x.iter().zip(row_w.iter()).enumerate() {
-                for (j, _) in rx.iter().enumerate() {
-                    let weight = *rw.get(j).or_fail("w weight missing")?;
+                for (j, &weight) in rw.iter().take(rx.len()).enumerate() {
                     assert!(weight[0] > 0.0);
                     for ((lo, hi), mat) in low.iter_mut().zip(high.iter_mut()).zip(values.iter()) {
                         let num = *mat
@@ -2762,7 +2758,7 @@ mod tests {
                         point.iter().zip(low.iter()).zip(high.iter()).enumerate()
                     {
                         assert!(
-                            lo <= pt_c && pt_c <= hi,
+                            (lo..=hi).contains(&pt_c),
                             "axis {axis} value {point:?} escapes the hull [{low:?}, {high:?}] \
                              at (u, v)=({uu}, {vv}) for cell {u:?} x {v:?}"
                         );
