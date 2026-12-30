@@ -1890,19 +1890,19 @@ pub(crate) fn surface_index(leaves: &[LeafSolid]) -> std::sync::Arc<SurfaceIndex
 /// The certified co-surface face pairs of `leaves`, computed once per leaf
 /// set for the whole process and shared by every worker thread (carrier
 /// detection over every face is too costly to repeat per thread).
-pub(crate) fn co_surface_pairs(
-    leaves: &[LeafSolid],
-) -> std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>> {
+type FaceKey = (usize, u32);
+type CoSurfacePairSet = std::sync::Arc<BTreeSet<(FaceKey, FaceKey)>>;
+
+pub(crate) fn co_surface_pairs(leaves: &[LeafSolid]) -> CoSurfacePairSet {
     super::witness::event("ran", "co_surface_pairs"); // @witness(ran.co_surface_pairs)
-    type Pairs = std::sync::Arc<BTreeSet<((usize, u32), (usize, u32))>>;
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, Pairs>>> =
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<u64, CoSurfacePairSet>>> =
         std::sync::OnceLock::new();
     let key = leaf_set_key(leaves);
     let cache = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
     if let Some(found) = cache.lock().ok().and_then(|c| c.get(&key).cloned()) {
         return found;
     }
-    let built: Pairs = std::sync::Arc::new(super::carrier::same_carrier_pairs(leaves));
+    let built: CoSurfacePairSet = std::sync::Arc::new(super::carrier::same_carrier_pairs(leaves));
     if let Ok(mut c) = cache.lock() {
         if c.len() >= 16 {
             c.clear();
@@ -2025,7 +2025,7 @@ mod tests {
             .ok_or_else(|| "top face of leaf 0".to_string())? as u32;
         let found = coincident([0.5, 0.5, 1.0], 0, top, &leaves)
             .ok_or_else(|| "coincident leaves".to_string())?;
-        assert_eq!(found, vec![(1, false)]);
+        assert_eq!(found, [(1, false)]);
         // a sample outside the other leaf's face is not coincident
         let wide = vec![
             cube([0.0; 3], [2.0, 2.0, 1.0]),
