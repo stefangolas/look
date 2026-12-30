@@ -1530,7 +1530,7 @@ pub fn check_corridors_disjoint(corridors: &[TraceCorridor]) -> CorridorDisjoint
                     let d = segment_distance_2d(a0, a1, b0, b1);
                     // Conservative downward rounding margin for f64 arithmetic.
                     let clearance = d.next_down() - req.next_up();
-                    if !(clearance > 0.0) {
+                    if !clearance.gt(&0.0) {
                         return CorridorDisjointWitness::CorridorsOverlap {
                             arc_a: ca.arc_id,
                             arc_b: cb.arc_id,
