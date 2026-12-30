@@ -621,8 +621,10 @@ fn cached_planar_face(
         .or_insert_with(|| exactly_planar_face(leaves, face))
 }
 
+type LineEdgeSet = rustc_hash::FxHashSet<(usize, usize)>;
+
 fn cached_line_edge(
-    cache: &mut [Option<rustc_hash::FxHashSet<(usize, usize)>>],
+    cache: &mut [Option<LineEdgeSet>],
     leaves: &[LeafSolid],
     leaf_idx: usize,
     lo: usize,
@@ -819,7 +821,8 @@ pub(super) fn cross_leaf_missing_splits(
     let dot = |a: P, b: P| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let mut cache: BTreeMap<(usize, u32), Option<Vec<[f64; 2]>>> = BTreeMap::new();
     // Split points of every authored edge on its own leaf's faces.
-    let mut edge_points: BTreeMap<(usize, usize, usize), BTreeMap<u64, P>> = BTreeMap::new();
+    type EdgePointsById = BTreeMap<(usize, usize, usize), BTreeMap<u64, P>>;
+    let mut edge_points: EdgePointsById = BTreeMap::new();
     for (&key, arcs) in out.iter() {
         let Some(face) = leaves
             .get(key.0)
@@ -1008,8 +1011,8 @@ pub(in crate::boolean) fn seed_identities_with(
     > = rustc_hash::FxHashMap::default();
     let mut face_planar_cache: rustc_hash::FxHashMap<(usize, u32), bool> =
         rustc_hash::FxHashMap::default();
-    let mut exact_gap_cache: rustc_hash::FxHashMap<(usize, usize, usize, usize), Option<f64>> =
-        rustc_hash::FxHashMap::default();
+    type ExactGapCache = rustc_hash::FxHashMap<(usize, usize, usize, usize), Option<f64>>;
+    let mut exact_gap_cache: ExactGapCache = rustc_hash::FxHashMap::default();
     let mut incident: rustc_hash::FxHashMap<(usize, u32), Vec<usize>> =
         rustc_hash::FxHashMap::default();
     for (index, seed) in seeds.iter().enumerate() {
@@ -2959,7 +2962,8 @@ fn pick_border_segment_with_tol(
         let len = dx.hypot(dy);
         (len > 0.0).then_some([dx / len, dy / len])
     });
-    let mut best: Option<((u8, u8, f64, f64), BorderSegment)> = None;
+    type BestBorderSeg = ((u8, u8, f64, f64), BorderSegment);
+    let mut best: Option<BestBorderSeg> = None;
     for &seg in segments {
         let gap = point_segment_gap_uv(uv, seg.a, seg.b);
         if gap > uv_tol {
@@ -4446,15 +4450,14 @@ pub(super) fn trace_face_arcs(
         }
     }
     type TracePairKey = (float_trace::FaceKey, float_trace::FaceKey);
-    let mut kept_by_endpoints: BTreeMap<(TracePairKey, u64, u64), Vec<usize>> = BTreeMap::new();
+    type KeptEndpointMap = BTreeMap<(TracePairKey, u64, u64), Vec<usize>>;
+    type SeededPairMap = rustc_hash::FxHashMap<TracePairKey, Vec<usize>>;
+    let mut kept_by_endpoints: KeptEndpointMap = BTreeMap::new();
     // Index seeded non-closed arcs by face pair so a sub-arc or mutual-cover
     // retrace on the same face pair (sharing one endpoint or zero endpoints,
     // e.g. two nearly-coincident seeds at each end of a shifted coaxial cut)
     // is caught and deduplicated to a single copy.
-    let mut seeded_by_pair: rustc_hash::FxHashMap<
-        (float_trace::FaceKey, float_trace::FaceKey),
-        Vec<usize>,
-    > = rustc_hash::FxHashMap::default();
+    let mut seeded_by_pair: SeededPairMap = rustc_hash::FxHashMap::default();
     for (idx, ta) in trace_arcs.iter().enumerate() {
         if ta.closed || ta.unmatched || ta.left_points.len() != ta.right_points.len() {
             continue;
@@ -4597,7 +4600,8 @@ pub(super) fn trace_face_arcs(
     // (drivetrain m014: leaf 3's cap against leaf 2's wall facets, coplanar
     // with leaf 3's own facets, marched 0.17 mm inside the rim by chord sag).
     let coplanar_tags = coplanar_face_pairs(leaves);
-    let mut face_neighbours: BTreeMap<(usize, u32), BTreeSet<u32>> = BTreeMap::new();
+    type FaceNeighboursMap = BTreeMap<(usize, u32), BTreeSet<u32>>;
+    let mut face_neighbours: FaceNeighboursMap = BTreeMap::new();
     if !coplanar_tags.is_empty() {
         for (leaf_index, leaf) in leaves.iter().enumerate() {
             let mut by_edge: BTreeMap<(usize, usize), Vec<u32>> = BTreeMap::new();
@@ -6637,7 +6641,8 @@ pub(super) fn trace_face_arcs(
     // pair. Such points join the border points, which split E on each face
     // bordering it.
     {
-        let mut seed_edges: BTreeMap<u64, Vec<(usize, usize, usize)>> = BTreeMap::new();
+        type SeedEdgesMap = BTreeMap<u64, Vec<(usize, usize, usize)>>;
+        let mut seed_edges: SeedEdgesMap = BTreeMap::new();
         let mut seed_model: BTreeMap<u64, [f64; 3]> = BTreeMap::new();
         for seed in &trace.seeds {
             let (Some(&id), Some(&model)) = (seed_ids.get(&seed.id), seed_models.get(&seed.id))
@@ -7114,8 +7119,7 @@ pub(super) fn trace_face_arcs(
             continue;
         };
         let faces_of = adjacency.entry(leaf_index).or_insert_with(|| {
-            let mut map: std::collections::HashMap<(usize, usize), Vec<(usize, usize)>> =
-                std::collections::HashMap::new();
+            let mut map: LeafEdgeFacesMap = std::collections::HashMap::new();
             for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
                 let loop_ = face.loop_();
                 let mut seen: std::collections::HashSet<(usize, usize)> =
@@ -7670,7 +7674,8 @@ pub(super) fn trace_face_arcs(
     // (split_own_faces places it there); elsewhere (a seed of another leaf
     // interior to this face) the reconcilers keep their job (unit test
     // u1_the_trace_owns_a_partner_seed_across_two_arcs).
-    let mut owned_on: rustc_hash::FxHashSet<((usize, u32), u64)> = rustc_hash::FxHashSet::default();
+    type OwnedFaceIdSet = rustc_hash::FxHashSet<((usize, u32), u64)>;
+    let mut owned_on: OwnedFaceIdSet = rustc_hash::FxHashSet::default();
     let mut owned: rustc_hash::FxHashSet<u64> = rustc_hash::FxHashSet::default();
     let mut edge_faces_buf: Vec<(usize, u32)> = Vec::new();
     for (key, points) in edge_lists.edges() {
