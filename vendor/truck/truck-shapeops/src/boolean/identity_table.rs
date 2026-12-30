@@ -277,15 +277,17 @@ impl IdentityTable {
         table.edge_lists = super::incidence::EdgeLists::build(
             &table.incidence,
             leaves,
-            &trace.seeds,
-            &table.ids,
-            &table.models,
-            &table.vertex_ids,
-            &table.vertex_points,
-            &sampled,
-            table.overlay.as_ref().map(|plan| plan.support_nodes()),
-            Some(&hints),
-            Some(&at_vertex),
+            &super::incidence::EdgeListsBuildInput {
+                seeds: &trace.seeds,
+                seed_ids: &table.ids,
+                seed_models: &table.models,
+                vertex_ids: &table.vertex_ids,
+                vertex_points: &table.vertex_points,
+                sampled: &sampled,
+                overlay_nodes: table.overlay.as_ref().map(|plan| plan.support_nodes()),
+                hints: Some(&hints),
+                at_vertex: Some(&at_vertex),
+            },
         );
         // One name per point (P2, I3): a trace seed class at a shared authored
         // vertex is that vertex.

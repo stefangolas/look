@@ -1627,8 +1627,9 @@ impl Incidence {
     /// and active ROI mask id, avoiding rebuilding the exact same incidence
     /// table across `vertices_on_other_leaves` and `IdentityTable::build`.
     pub(super) fn cached(leaves: &[LeafSolid]) -> std::sync::Arc<Self> {
+        type IncidenceMemoEntry = ((u64, u64), std::sync::Arc<Incidence>);
         thread_local! {
-            static MEMO: std::cell::RefCell<Option<((u64, u64), std::sync::Arc<Incidence>)>> =
+            static MEMO: std::cell::RefCell<Option<IncidenceMemoEntry>> =
                 const { std::cell::RefCell::new(None) };
         }
         let key = (
@@ -3147,7 +3148,7 @@ fn edge_samples(
             if !is_reach {
                 return Vec::new();
             }
-            match {
+            let hinted = {
                 let clock = std::time::Instant::now();
                 let hinted = ctx.hinted_runs(host);
                 sample_cost::add(
@@ -3155,7 +3156,8 @@ fn edge_samples(
                     clock.elapsed().as_nanos() as u64,
                 );
                 hinted
-            } {
+            };
+            match hinted {
                 Some(runs) => {
                     super::witness::event("incidence", "sample_runs_from_trace"); // @witness(incidence.sample_runs_from_trace)
                     runs
@@ -3303,22 +3305,38 @@ pub(super) struct EdgeLists {
     pub(super) unresolved: usize,
 }
 
+/// Bundled seed, vertex, and hint inputs for [`EdgeLists::build`].
+pub(super) struct EdgeListsBuildInput<'a> {
+    pub(super) seeds: &'a [super::float_trace::EdgeFaceSeed],
+    pub(super) seed_ids: &'a BTreeMap<super::float_trace::SeedId, u64>,
+    pub(super) seed_models: &'a BTreeMap<super::float_trace::SeedId, [f64; 3]>,
+    pub(super) vertex_ids: &'a BTreeMap<(usize, usize), u64>,
+    pub(super) vertex_points: &'a BTreeMap<(usize, usize), [f64; 3]>,
+    pub(super) sampled: &'a BTreeMap<EdgeKey, FaceKeySet>,
+    pub(super) overlay_nodes: Option<&'a OverlayNodeMap>,
+    pub(super) hints: Option<&'a EdgeHints>,
+    pub(super) at_vertex: Option<&'a BTreeMap<u64, u64>>,
+}
+
 impl EdgeLists {
     /// Builds the lists. `seeds` with their class ids and positions; the
     /// authored-vertex classes with their positions.
     pub(super) fn build(
         incidence: &Incidence,
         leaves: &[LeafSolid],
-        seeds: &[super::float_trace::EdgeFaceSeed],
-        seed_ids: &BTreeMap<super::float_trace::SeedId, u64>,
-        seed_models: &BTreeMap<super::float_trace::SeedId, [f64; 3]>,
-        vertex_ids: &BTreeMap<(usize, usize), u64>,
-        vertex_points: &BTreeMap<(usize, usize), [f64; 3]>,
-        sampled: &BTreeMap<EdgeKey, FaceKeySet>,
-        overlay_nodes: Option<&OverlayNodeMap>,
-        hints: Option<&EdgeHints>,
-        at_vertex: Option<&BTreeMap<u64, u64>>,
+        input: &EdgeListsBuildInput<'_>,
     ) -> Self {
+        let EdgeListsBuildInput {
+            seeds,
+            seed_ids,
+            seed_models,
+            vertex_ids,
+            vertex_points,
+            sampled,
+            overlay_nodes,
+            hints,
+            at_vertex,
+        } = *input;
         // Name priority at one point (lower first): the overlay's support
         // node (its consumers look points up by that name), an authored-vertex
         // class, a trace seed class, a curve sample (shape, never identity).
@@ -4412,9 +4430,10 @@ impl<'a> EdgeCopies<'a> {
             };
             curve.key.leaf == face.0 && curve.sides().iter().any(|side| side.face == face.1)
         };
+        type OwnEdgePointsMap = BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>>;
         let mut lists: BTreeMap<usize, Vec<(f64, [f64; 3], u64)>> = BTreeMap::new();
         let mut copies: BTreeMap<usize, Vec<EdgeCopy>> = BTreeMap::new();
-        let mut own: BTreeMap<(usize, (usize, u32)), Vec<[f64; 3]>> = BTreeMap::new();
+        let mut own: OwnEdgePointsMap = BTreeMap::new();
         let mut chains: Vec<ForeignEdgeChain> = Vec::new();
         let shared_vertex = |a: EdgeKey, b: EdgeKey| -> Option<usize> {
             if a.leaf != b.leaf {
@@ -5851,7 +5870,8 @@ pub(super) fn table_point_rules(
     // split pieces and reversed arc copies stay aligned, and checked against
     // `lists.add_point` so an existing edge-list name is reused rather than
     // silently dropped.
-    let mut fresh: Vec<(usize, u64, [f64; 3], u64, [f64; 3], f64)> = Vec::new();
+    type FreshEdgePointEntry = (usize, u64, [f64; 3], u64, [f64; 3], f64);
+    let mut fresh: Vec<FreshEdgePointEntry> = Vec::new();
     let mut serial = 0u64;
     for (face, arcs) in out.iter() {
         let Some(region) = incidence.region(*face) else {
@@ -7513,15 +7533,17 @@ mod tests {
         let lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &[],
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &[],
+                seed_ids: &BTreeMap::new(),
+                seed_models: &BTreeMap::new(),
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         let key = EdgeKey::new(0, 4, 5);
         let &q = lists
@@ -7580,15 +7602,17 @@ mod tests {
         let lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &[],
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &[],
+                seed_ids: &BTreeMap::new(),
+                seed_models: &BTreeMap::new(),
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         let key = EdgeKey::new(0, 4, 5);
         let &q = lists
@@ -7635,15 +7659,17 @@ mod tests {
         let lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &[],
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &[],
+                seed_ids: &BTreeMap::new(),
+                seed_models: &BTreeMap::new(),
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         let top = lists.points(EdgeKey::new(0, 4, 5));
         assert_eq!(top.len(), 1, "{top:?}");
@@ -7983,15 +8009,17 @@ mod tests {
         let mut lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &[s1, s2],
-            &seed_ids,
-            &seed_models,
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &[s1, s2],
+                seed_ids: &seed_ids,
+                seed_models: &seed_models,
+                vertex_ids: &BTreeMap::new(),
+                vertex_points: &BTreeMap::new(),
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         let pts = lists.points(key);
         assert_eq!(
@@ -8515,15 +8543,17 @@ mod tests {
         let lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &seeds,
-            &seed_ids,
-            &seed_models,
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &seeds,
+                seed_ids: &seed_ids,
+                seed_models: &seed_models,
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         assert!(
             lists.points(mer_key).is_empty(),
@@ -9047,15 +9077,17 @@ mod tests {
         let displaced_lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &seeds,
-            &seed_ids,
-            &displaced_models,
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &seeds,
+                seed_ids: &seed_ids,
+                seed_models: &displaced_models,
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         assert!(
             displaced_lists.points(mer_key).is_empty(),
@@ -9068,15 +9100,17 @@ mod tests {
         let exact_lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &seeds,
-            &seed_ids,
-            &exact_models,
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            None,
+            &EdgeListsBuildInput {
+                seeds: &seeds,
+                seed_ids: &seed_ids,
+                seed_models: &exact_models,
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: None,
+            },
         );
         assert_eq!(exact_lists.points(mer_key).len(), 1);
 
@@ -9087,15 +9121,17 @@ mod tests {
         let promoted_lists = EdgeLists::build(
             &incidence,
             &leaves,
-            &seeds,
-            &seed_ids,
-            &displaced_models,
-            &vertex_ids,
-            &vertex_points,
-            &BTreeMap::new(),
-            None,
-            None,
-            Some(&at_vertex),
+            &EdgeListsBuildInput {
+                seeds: &seeds,
+                seed_ids: &seed_ids,
+                seed_models: &displaced_models,
+                vertex_ids: &vertex_ids,
+                vertex_points: &vertex_points,
+                sampled: &BTreeMap::new(),
+                overlay_nodes: None,
+                hints: None,
+                at_vertex: Some(&at_vertex),
+            },
         );
         assert_eq!(promoted_lists.points(mer_key).len(), 1);
         Ok(())
