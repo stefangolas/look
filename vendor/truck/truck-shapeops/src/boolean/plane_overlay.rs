@@ -646,7 +646,7 @@ fn build_group(
                 };
                 let (lo, hi) = (a.min(b), a.max(b));
                 let consumers = edge_faces.get(&(leaf_index, lo, hi));
-                let boundary = consumers.map(|list| list.len()).unwrap_or(0) != 2;
+                let boundary = consumers.map_or(0, Vec::len) != 2;
                 if !boundary {
                     continue;
                 }
@@ -1112,15 +1112,14 @@ fn side_samples(
 /// must agree; a leaf defect is never averaged away). Returns (edges checked,
 /// edges whose restrictions differ by more than SAME_POINT, worst gap, the
 /// first few offenders as (leaf, lo, hi, gap)).
-pub(super) fn edge_curve_agreement(
-    leaves: &[LeafSolid],
-) -> (usize, usize, f64, Vec<(usize, usize, usize, f64)>) {
+type EdgeCurveOffender = (usize, usize, usize, f64);
+type EdgeCurveAgreement = (usize, usize, f64, Vec<EdgeCurveOffender>);
+
+pub(super) fn edge_curve_agreement(leaves: &[LeafSolid]) -> EdgeCurveAgreement {
     super::incidence::with_leaves_extent(leaves, || edge_curve_agreement_inner(leaves))
 }
 
-fn edge_curve_agreement_inner(
-    leaves: &[LeafSolid],
-) -> (usize, usize, f64, Vec<(usize, usize, usize, f64)>) {
+fn edge_curve_agreement_inner(leaves: &[LeafSolid]) -> EdgeCurveAgreement {
     let mut checked = 0usize;
     let mut differ = 0usize;
     let mut worst = 0.0f64;
