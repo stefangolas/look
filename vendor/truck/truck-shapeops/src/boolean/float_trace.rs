@@ -219,9 +219,12 @@ pub struct SeedId {
     pub root: usize,
 }
 
+/// The machine key identifying a [`SeedId`].
+pub type SeedIdKey = (usize, usize, usize, usize, u32, usize);
+
 impl SeedId {
     /// The stable machine key of this seed.
-    pub fn key(&self) -> (usize, usize, usize, usize, u32, usize) {
+    pub fn key(&self) -> SeedIdKey {
         (
             self.edge_leaf,
             self.edge_lo,
@@ -3955,7 +3958,8 @@ fn trace_operands_inner(
     }
 
     // All undirected edges of the leaf (outer loop AND hole rims), and their incident faces.
-    let mut incident: Vec<BTreeMap<(usize, usize), Vec<u32>>> = vec![BTreeMap::new(); leaves.len()];
+    type EdgeIncidentMap = BTreeMap<(usize, usize), Vec<u32>>;
+    let mut incident: Vec<EdgeIncidentMap> = vec![BTreeMap::new(); leaves.len()];
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for (face_index, face) in leaf.boundary().faces().iter().enumerate() {
             for loop_ in face.all_loops() {
@@ -4590,7 +4594,8 @@ fn trace_operands_inner(
         .into_iter()
         .map(|entry| entry.map(|(roots, _)| roots))
         .collect();
-    let mut solved_roots: BTreeMap<(usize, FaceKey), Vec<EdgeFaceRoot>> = distinct
+    type SolvedRootsMap = BTreeMap<(usize, FaceKey), Vec<EdgeFaceRoot>>;
+    let mut solved_roots: SolvedRootsMap = distinct
         .into_iter()
         .zip(solved)
         .filter_map(|(candidate, roots)| roots.map(|roots| (candidate, roots)))
@@ -5386,7 +5391,8 @@ fn trace_operands_inner(
                 )
             }))
         });
-    let mut precomputed: BTreeMap<((FaceKey, FaceKey), usize), Speculated> = speculative
+    type SpeculatedKey = ((FaceKey, FaceKey), usize);
+    let mut precomputed: BTreeMap<SpeculatedKey, Speculated> = speculative
         .into_iter()
         .zip(computed)
         .filter_map(|(key, value)| value.map(|value| (key, value)))
@@ -7071,7 +7077,7 @@ mod tests {
         // A ruling along the reflex side y = 1 is on the boundary: closed trim keeps it.
         let mut range = [0.0, 1.0];
         assert!(clip_segment_to_trim(&ell, &[], [[0.0, 1.0], [2.0, 1.0]], &mut range).is_some());
-        assert_eq!(range, [0.0, 1.0]);
+        assert_eq!(range.map(f64::to_bits), [0.0_f64, 1.0].map(f64::to_bits));
     }
 
     #[test]
@@ -7102,9 +7108,13 @@ mod tests {
         .is_none());
         // Beside the hole the ruling is one span.
         let mut range = [0.0, 1.0];
-        assert!(
-            clip_segment_to_trim(&square, &[hole], [[0.5, -1.0], [0.5, 5.0]], &mut range).is_some()
-        );
+        assert!(clip_segment_to_trim(
+            &square,
+            std::slice::from_ref(&hole),
+            [[0.5, -1.0], [0.5, 5.0]],
+            &mut range
+        )
+        .is_some());
         assert!((range[0] - 1.0 / 6.0).abs() < 1e-12 && (range[1] - 5.0 / 6.0).abs() < 1e-12);
     }
 
@@ -7168,11 +7178,20 @@ mod tests {
     fn a_root_rounded_past_the_parameter_seam_is_snapped_onto_it() {
         let over = 1.0 + 4.0 * f64::EPSILON;
         assert!(!inside_square([over, 0.25]));
-        assert_eq!(snap_onto_square([over, 0.25]), [1.0, 0.25]);
-        assert_eq!(snap_onto_square([0.5, -1.0e-15]), [0.5, 0.0]);
+        assert_eq!(
+            snap_onto_square([over, 0.25]).map(f64::to_bits),
+            [1.0_f64, 0.25].map(f64::to_bits)
+        );
+        assert_eq!(
+            snap_onto_square([0.5, -1.0e-15]).map(f64::to_bits), // H-3: unit test UV probe
+            [0.5_f64, 0.0].map(f64::to_bits)
+        );
         // A corner is the face's own vertex: the root is left outside.
         assert_eq!(snap_onto_square([-2.0e-16, over]), [-2.0e-16, over]);
-        assert_eq!(snap_onto_square([over, 0.0]), [over, 0.0]);
+        assert_eq!(
+            snap_onto_square([over, 0.0]).map(f64::to_bits),
+            [over, 0.0_f64].map(f64::to_bits)
+        );
         assert!(!inside_square(snap_onto_square([1.0 + 1.0e-6, 0.5])));
         assert!(!inside_square(snap_onto_square([0.5, -1.0e-8])));
     }
@@ -7328,7 +7347,8 @@ mod tests {
                 vertices.push([radius * theta.cos(), radius * theta.sin(), z]);
             }
         }
-        let mut faces: Vec<(Vec<usize>, Vec<CarrierClass>)> = Vec::new();
+        type FaceBoundaryList = Vec<(Vec<usize>, Vec<CarrierClass>)>;
+        let mut faces: FaceBoundaryList = Vec::new();
         // Bottom cap (reversed) and top cap.
         let bottom: Vec<usize> = (0..sides).rev().collect();
         let top: Vec<usize> = (sides..2 * sides).collect();
