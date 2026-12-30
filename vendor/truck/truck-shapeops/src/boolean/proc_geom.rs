@@ -427,7 +427,7 @@ impl AnalyticSurface {
             } => {
                 let s = if *outward_radial { 1.0 } else { -1.0 };
                 let r_new = *radius + s * d;
-                if !(r_new > eps) {
+                if !r_new.gt(&eps) {
                     return Err(ProcGeomRefusal::FocalCollapse);
                 }
                 Ok(Self::Cylinder {
@@ -449,7 +449,7 @@ impl AnalyticSurface {
             } => {
                 let s = if *outward_radial { 1.0 } else { -1.0 };
                 let r_new = *radius + s * d;
-                if !(r_new > eps) {
+                if !r_new.gt(&eps) {
                     return Err(ProcGeomRefusal::FocalCollapse);
                 }
                 Ok(Self::Sphere {
@@ -853,7 +853,8 @@ impl CanalDef {
         }
         let tangent = scale(c1, 1.0 / speed);
         let lambda = r1 / speed;
-        if !(lambda.abs() < 1.0 - 1.0e-9) {
+        const MAX_CANAL_SLOPE: f64 = 1.0 - 1.0e-9; // H-3: dimensionless slope margin
+        if !lambda.abs().lt(&MAX_CANAL_SLOPE) {
             return Err(ProcGeomRefusal::FocalCollapse);
         }
         let radial_scale = (1.0 - lambda * lambda).sqrt();
