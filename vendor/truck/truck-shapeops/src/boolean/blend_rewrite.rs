@@ -36,6 +36,8 @@ use super::result_table::{
     EdgeCarrier, EdgeConvexity, EdgeHandle, FaceCarrier, FacePatchSpec, ResultTable,
 };
 
+type EdgeVertMap = HashMap<(usize, usize), Vec<usize>>;
+
 /// Blend operation kind for [`rewrite_blend`].
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum BlendKind {
@@ -473,7 +475,7 @@ fn rewrite_planar_network(
     // `(face_idx, old_vertex_idx) -> Vec<usize>` (replacement vertices in that face's CCW order!).
     // For a simple corner replacement on a support face, the Vec has 1 vertex (`[q]`).
     // For a terminal face of a degree-1 vertex, the Vec has the arc chord sequence (`[q_a, ..., q_b]`).
-    let mut face_vert_replacements: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut face_vert_replacements: EdgeVertMap = HashMap::new();
 
     // Newly authored corner faces (degree-3 rolling-ball spherical patches or chamfer triangles).
     let mut extra_corner_faces: Vec<FacePatchSpec> = Vec::new();
@@ -904,8 +906,8 @@ fn rewrite_planar_network(
                     }
 
                     // Build exact great-circle arcs between each pair `(i, j)` in `{(0,1), (1,2), (2,0)}`.
-                    let mut pair_arcs: HashMap<(usize, usize), (Vec<usize>, [[f64; 3]; 3], f64)> =
-                        HashMap::new();
+                    type SectionArcData = (Vec<usize>, [[f64; 3]; 3], f64);
+                    let mut pair_arcs: HashMap<(usize, usize), SectionArcData> = HashMap::new();
                     let corner_items = [
                         (n_ord[0], t_pts[0], t_verts[0], f_ord[0]),
                         (n_ord[1], t_pts[1], t_verts[1], f_ord[1]),
@@ -1175,7 +1177,8 @@ fn rewrite_planar_network(
                 }
                 let cut: Vec<f64> = reach.iter().map(|r| SETBACK_ADVANCE * r).collect();
                 // The fillet section arcs at the cuts (left to right contact).
-                let mut arcs: Vec<(Vec<usize>, [[f64; 3]; 3], f64)> = Vec::with_capacity(n);
+                type SetbackSectionArc = (Vec<usize>, [[f64; 3]; 3], f64);
+                let mut arcs: Vec<SetbackSectionArc> = Vec::with_capacity(n);
                 for ((&(si, is_end), &away_k), &cut_k) in incident.iter().zip(&away).zip(&cut) {
                     let sp = specs
                         .get(si)
@@ -1756,7 +1759,7 @@ fn setback_pieces(
     scale_ref: f64,
 ) -> Result<Vec<(RationalNet, Vec<usize>)>, Cause> {
     let m = rim.len();
-    if m < 8 || m % 2 != 0 {
+    if m < 8 || !m.is_multiple_of(2) {
         return Err(blend_refusal(
             "setback rim must alternate n >= 4 cuts and chords",
         ));
@@ -2310,8 +2313,8 @@ fn rewrite_circular_rim(
     let mut c_ring: Vec<usize> = Vec::with_capacity(ring_len);
     let mut old_to_p: HashMap<usize, usize> = HashMap::with_capacity(base_len);
     let mut old_to_c: HashMap<usize, usize> = HashMap::with_capacity(base_len);
-    let mut seg_mid_p: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
-    let mut seg_mid_c: HashMap<(usize, usize), Vec<usize>> = HashMap::new();
+    let mut seg_mid_p: EdgeVertMap = HashMap::new();
+    let mut seg_mid_c: EdgeVertMap = HashMap::new();
     let mut rad_hats: Vec<[f64; 3]> = Vec::with_capacity(ring_len);
 
     let b0 = *base_hats
@@ -3077,7 +3080,7 @@ fn point_in_polygon_2d(p: [f64; 2], poly: &[[f64; 2]]) -> bool {
 }
 
 fn insert_unique_replacement(
-    map: &mut HashMap<(usize, usize), Vec<usize>>,
+    map: &mut EdgeVertMap,
     face_idx: usize,
     vert_idx: usize,
     seq: Vec<usize>,
