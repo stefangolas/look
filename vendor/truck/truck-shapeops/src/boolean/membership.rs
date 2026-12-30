@@ -202,7 +202,7 @@ impl Region {
             for (&a, &b) in corners.iter().zip(corners.iter().cycle().skip(1)) {
                 area += a[0] * b[1] - b[0] * a[1];
             }
-            if !(area.abs() > 0.0) {
+            if !area.abs().gt(&0.0) {
                 return None;
             }
             let orient = area.signum();
@@ -828,7 +828,7 @@ fn surface_ray_hits(
         t0,
         t1,
     } = ray;
-    if !(t1 >= t0) {
+    if !t1.ge(&t0) {
         return Some(0);
     }
     let ray = |t: f64| {
@@ -916,7 +916,11 @@ fn surface_ray_hits(
                 [su.z, sv.z, -d[2]],
             ];
             let dm = det(m);
-            if !(dm.abs() > 1.0e-14 * (1.0 + su.magnitude() * sv.magnitude())) {
+            const DET_SCALE_GUARD: f64 = 1.0e-14; // H-3: dimensionless determinant guard
+            if !dm
+                .abs()
+                .gt(&(DET_SCALE_GUARD * (1.0 + su.magnitude() * sv.magnitude())))
+            {
                 if t > 0.0
                     && res_norm <= sag.max(1.0e-6 * scale)
                     && (trim.inside([u, v]) || trim.on_side([u, v]))
