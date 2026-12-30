@@ -2302,7 +2302,8 @@ pub fn tessellate_boundary_adaptive(
     // Pass 1: Sample every shared topological edge ONCE on its best non-chord
     // curved net so adjacent faces share identical boundary vertices (zero cracks).
     let edge_tol = 0.5 * tol;
-    let mut edge_carriers: BTreeMap<(usize, usize), (usize, [f64; 2], [f64; 2])> = BTreeMap::new();
+    type SampledEdgeSpan = (usize, [f64; 2], [f64; 2]);
+    let mut edge_carriers: BTreeMap<(usize, usize), SampledEdgeSpan> = BTreeMap::new();
     for (fi, face) in boundary.faces().iter().enumerate() {
         let Some(net) = face.net() else {
             continue;
