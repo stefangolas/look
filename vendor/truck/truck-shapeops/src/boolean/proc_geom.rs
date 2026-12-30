@@ -738,9 +738,15 @@ pub struct CubicCurve3 {
     pub ctrl: [[f64; 3]; 4],
 }
 
+/// Position and first- through third-order parameter derivatives `(C, C', C'', C''')`.
+pub type CurveJet3 = ([f64; 3], [f64; 3], [f64; 3], [f64; 3]);
+
+/// Rotation matrix and first- through third-order time derivatives `(R, R', R'', R''')`.
+pub type RotMatJet3 = ([[f64; 3]; 3], [[f64; 3]; 3], [[f64; 3]; 3], [[f64; 3]; 3]);
+
 impl CubicCurve3 {
     /// Evaluates `(C, C', C'', C''')` at `t`.
-    pub fn eval_jet3(&self, t: f64) -> ([f64; 3], [f64; 3], [f64; 3], [f64; 3]) {
+    pub fn eval_jet3(&self, t: f64) -> CurveJet3 {
         let [p0, p1, p2, p3] = self.ctrl;
         let s = 1.0 - t;
         let s2 = s * s;
@@ -1190,14 +1196,11 @@ pub fn offset_jet2_from_base_jet3(
     })
 }
 
+type BasisDerivs3 = (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>);
+
 /// Demand-driven 3rd-order B-spline basis derivatives (Piegl & Tiller A2.3)
 /// for arbitrary derivative order `max_order` (`<= 3`).
-fn bspline_basis_derivs3(
-    knots: &[f64],
-    p: usize,
-    count: usize,
-    t: f64,
-) -> (Vec<f64>, Vec<f64>, Vec<f64>, Vec<f64>) {
+fn bspline_basis_derivs3(knots: &[f64], p: usize, count: usize, t: f64) -> BasisDerivs3 {
     #[inline]
     fn get1(v: &[f64], i: usize) -> f64 {
         v.get(i).copied().unwrap_or(0.0)
@@ -2921,19 +2924,17 @@ impl ChartCache {
             version,
             jet_order,
         };
-        if self.entries.contains_key(&key) {
-            witness::event("c0", "chart_cache_hits");
-            return self
-                .entries
-                .get(&key)
-                .ok_or(ProcGeomRefusal::DegenerateEvaluation);
+        match self.entries.entry(key) {
+            std::collections::btree_map::Entry::Occupied(entry) => {
+                witness::event("c0", "chart_cache_hits");
+                Ok(entry.into_mut())
+            }
+            std::collections::btree_map::Entry::Vacant(slot) => {
+                witness::event("c0", "chart_cache_misses");
+                let entry = build_chart_entry(dag, surface, domain)?;
+                Ok(slot.insert(entry))
+            }
         }
-        witness::event("c0", "chart_cache_misses");
-        let entry = build_chart_entry(dag, surface, domain)?;
-        self.entries.insert(key, entry);
-        self.entries
-            .get(&key)
-            .ok_or(ProcGeomRefusal::DegenerateEvaluation)
     }
 }
 
