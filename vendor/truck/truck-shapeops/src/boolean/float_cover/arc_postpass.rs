@@ -1172,8 +1172,9 @@ pub(super) fn with_table_points_frozen(
     out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>,
     pass: impl FnOnce(&mut BTreeMap<(usize, u32), Vec<FaceArc>>),
 ) {
+    type FrozenPointEntry = ((usize, u32), usize, usize, u64, [f64; 2], [f64; 3]);
     witness::event("ran", "with_table_points_frozen"); // @witness(ran.with_table_points_frozen)
-    let mut saved: Vec<((usize, u32), usize, usize, u64, [f64; 2], [f64; 3])> = Vec::new();
+    let mut saved: Vec<FrozenPointEntry> = Vec::new();
     for (face, arcs) in out.iter() {
         for (a, arc) in arcs.iter().enumerate() {
             if arc.ids.len() != arc.points.len() || arc.canonical.len() != arc.points.len() {
@@ -2358,7 +2359,8 @@ pub(super) fn identity_census(
     tau_in: f64,
     out: &BTreeMap<(usize, u32), Vec<FaceArc>>,
 ) {
-    let mut nodes: Vec<((usize, u64), [f64; 3], (usize, u32))> = Vec::new();
+    type CensusNode = ((usize, u64), [f64; 3], (usize, u32));
+    let mut nodes: Vec<CensusNode> = Vec::new();
     for (&face, arcs) in out {
         for arc in arcs {
             for (id, model) in arc.ids.iter().zip(&arc.canonical) {
@@ -2579,14 +2581,14 @@ pub(super) fn drop_duplicate_arcs(out: &mut BTreeMap<(usize, u32), Vec<FaceArc>>
     }
 }
 
-/// An arc endpoint that lands on another arc's interior (a T-junction: three
-/// leaves' curves meeting at one point on a face) is a vertex of the hit
-/// arc too. The face's arrangement splits the hit arc there with a LOCAL
-/// identity, while the hit arc's copy on its partner face is not split, so
-/// the 1-cells never pair. The endpoint (its identity and model point) is
-/// inserted into the hit arc on every face that carries that arc (same
-/// origin), at the same segment and parameter (copies share point ids by
-/// index).
+// An arc endpoint that lands on another arc's interior (a T-junction: three
+// leaves' curves meeting at one point on a face) is a vertex of the hit
+// arc too. The face's arrangement splits the hit arc there with a LOCAL
+// identity, while the hit arc's copy on its partner face is not split, so
+// the 1-cells never pair. The endpoint (its identity and model point) is
+// inserted into the hit arc on every face that carries that arc (same
+// origin), at the same segment and parameter (copies share point ids by
+// index).
 
 /// Whether two arcs' partner faces are one plane by construction (tagged by
 /// `coplanar_face_pairs`): on their common face they are one curve.
@@ -3033,12 +3035,15 @@ pub(in crate::boolean) fn affine_chart_uv(
 /// the 3D midpoint) and the guest's authored edge is split at the same ids on
 /// every face of it. Opt-in (`LOOK_IMPRINT_BOW=1`): it fixes gridshell
 /// capcut_bare but refuses hypercar brakes (R6), so it is not yet default.
+type ImprintBowChordMap = BTreeMap<((usize, u32), u64, u64), Vec<(u64, [f64; 2], [f64; 3])>>;
+type ImprintBowEdgeMap = BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>;
+
 #[derive(Default)]
 pub(super) struct ImprintBow {
     /// (host, start id, end id) -> interior (id, host uv, model), in order.
-    pub(super) chords: BTreeMap<((usize, u32), u64, u64), Vec<(u64, [f64; 2], [f64; 3])>>,
+    pub(super) chords: ImprintBowChordMap,
     /// The guest's authored edge -> the new interior points on it.
-    pub(super) edges: BTreeMap<(usize, usize, usize), Vec<(u64, [f64; 3])>>,
+    pub(super) edges: ImprintBowEdgeMap,
 }
 
 /// Named host-chart vertex `(id, uv, model_xyz)` used by imprint bow splitting.
@@ -3196,18 +3201,31 @@ fn segment_inside_polygon(
     out
 }
 
+/// Seed, replacement, incidence, and overlay inputs for [`coplanar_imprint`].
+pub(super) struct CoplanarImprintInputs<'a> {
+    pub(super) lists: Option<(&'a incidence::Incidence, &'a incidence::EdgeLists)>,
+    pub(super) replaceable: &'a BTreeSet<((usize, u32), usize)>,
+    pub(super) seeds: &'a [float_trace::EdgeFaceSeed],
+    pub(super) seed_ids: &'a BTreeMap<float_trace::SeedId, u64>,
+    pub(super) seed_models: &'a BTreeMap<float_trace::SeedId, [f64; 3]>,
+    pub(super) overlay: Option<(&'a plane_consume::Plan, &'a realization::Realizations)>,
+}
+
 pub(super) fn coplanar_imprint(
     leaves: &[LeafSolid],
     mut out: Option<&mut BTreeMap<(usize, u32), Vec<FaceArc>>>,
     bow: &mut ImprintBow,
     mut surfaces: Option<&mut BTreeMap<(usize, u32), SharedSurface>>,
-    lists: Option<(&incidence::Incidence, &incidence::EdgeLists)>,
-    replaceable: &BTreeSet<((usize, u32), usize)>,
-    seeds: &[float_trace::EdgeFaceSeed],
-    seed_ids: &BTreeMap<float_trace::SeedId, u64>,
-    seed_models: &BTreeMap<float_trace::SeedId, [f64; 3]>,
-    overlay: Option<(&plane_consume::Plan, &realization::Realizations)>,
+    inputs: &CoplanarImprintInputs<'_>,
 ) -> CoplanarFacePairs {
+    let CoplanarImprintInputs {
+        lists,
+        replaceable,
+        seeds,
+        seed_ids,
+        seed_models,
+        overlay,
+    } = *inputs;
     let mut resolved: CoplanarFacePairs = BTreeSet::new();
     type P = [f64; 3];
     let (sub, dot, dist) = (sub3, dot3, dist3);
@@ -3528,7 +3546,7 @@ pub(super) fn coplanar_imprint(
                         });
                         let d = sub(pb, pa);
                         let dd = dot(d, d);
-                        let mut nodes: Vec<(f64, (u64, [f64; 2], P))> = Vec::new();
+                        let mut nodes: Vec<(f64, ImprintVertex)> = Vec::new();
                         for seed in seeds {
                             let Some(&id) = seed_ids.get(&seed.id) else {
                                 continue;
@@ -4936,7 +4954,7 @@ fn resolve_parallel_same_leaf_crossings(
                             uv_p_init[0],
                             uv_p_init[1],
                         ],
-                        _ => [
+                        MonotoneAxis::V0 | MonotoneAxis::U1 | MonotoneAxis::V1 => [
                             uv_f_mid[0],
                             seed_uv_face.map_or(uv_f_mid[1], |u| u[1]),
                             uv_p_init[0],
@@ -5139,7 +5157,9 @@ fn resolve_parallel_same_leaf_crossings(
                         projection_ok.insert((ord_a, seg_a, usize::MAX, 0), ob_mid.is_some());
                         if let Some(ob) = ob_mid {
                             if let Some(&uv_mid) = ob.uv.get(&face) {
-                                if !projection_ok.contains_key(&(ord_b, seg_b, ord_a, usize::MAX)) {
+                                if let std::collections::btree_map::Entry::Vacant(slot) =
+                                    projection_ok.entry((ord_b, seg_b, ord_a, usize::MAX))
+                                {
                                     let ob_sync = solve_on_segment(
                                         ord_b,
                                         arc_b,
@@ -5150,10 +5170,7 @@ fn resolve_parallel_same_leaf_crossings(
                                         Some(uv_mid),
                                         c_model,
                                     );
-                                    projection_ok.insert(
-                                        (ord_b, seg_b, ord_a, usize::MAX),
-                                        ob_sync.is_some(),
-                                    );
+                                    slot.insert(ob_sync.is_some());
                                     if let Some(sync) = ob_sync {
                                         obligations.push(sync);
                                     }

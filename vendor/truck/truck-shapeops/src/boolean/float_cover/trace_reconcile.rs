@@ -4740,15 +4740,17 @@ pub(super) fn trace_face_arcs(
         None,
         &mut imprint_bow,
         Some(&mut *surfaces),
-        Some((incidence_authority.as_ref(), &edge_lists)),
-        &replaceable,
-        &trace.seeds,
-        &seed_ids,
-        &seed_models,
-        table
-            .overlay
-            .as_ref()
-            .map(|plan| (plan, &table.realizations)),
+        &CoplanarImprintInputs {
+            lists: Some((incidence_authority.as_ref(), &edge_lists)),
+            replaceable: &replaceable,
+            seeds: &trace.seeds,
+            seed_ids: &seed_ids,
+            seed_models: &seed_models,
+            overlay: table
+                .overlay
+                .as_ref()
+                .map(|plan| (plan, &table.realizations)),
+        },
     );
     // The partner P's copy of an arc whose host H copy is H's own edge E is
     // the exact imprint chord of H's neighbour G (coplanar with P) on P,
@@ -7466,15 +7468,17 @@ pub(super) fn trace_face_arcs(
         Some(&mut out),
         &mut imprint_bow,
         None,
-        None,
-        &replaceable,
-        &trace.seeds,
-        &seed_ids,
-        &seed_models,
-        table
-            .overlay
-            .as_ref()
-            .map(|plan| (plan, &table.realizations)),
+        &CoplanarImprintInputs {
+            lists: None,
+            replaceable: &replaceable,
+            seeds: &trace.seeds,
+            seed_ids: &seed_ids,
+            seed_models: &seed_models,
+            overlay: table
+                .overlay
+                .as_ref()
+                .map(|plan| (plan, &table.realizations)),
+        },
     );
     // P2/P4: one own-face splitter reads the frozen lists (split_own_faces,
     // below); the per-producer splitters (overlay border, support stretch,
