@@ -43,6 +43,7 @@ use super::trace1_partner::{
 
 /// One point in the part-local frame.
 type Point = [f64; 3];
+type AuthoredSurfaceMap = rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>>;
 
 /// The dimensionless ray direction (the same fixed non-axis direction R1 uses
 /// so axis-aligned authored solids do not produce grazing hits).
@@ -1404,7 +1405,7 @@ fn authored_cells_on_other_leaves(
     adjacency: &[Vec<GraphEdge>],
     leaves: &[LeafSolid],
     facets: &[FacetIndex],
-) -> rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>> {
+) -> AuthoredSurfaceMap {
     let mut wanted: rustc_hash::FxHashSet<(usize, u64, u64)> = rustc_hash::FxHashSet::default();
     for (fragment, edges) in adjacency.iter().enumerate() {
         let Some(&owner) = owners.get(fragment) else {
@@ -1416,16 +1417,15 @@ fn authored_cells_on_other_leaves(
             }
         }
     }
-    let mut found: rustc_hash::FxHashMap<(usize, u64, u64), Vec<usize>> =
-        rustc_hash::FxHashMap::default();
+    let mut found: AuthoredSurfaceMap = rustc_hash::FxHashMap::default();
     if wanted.is_empty() {
         return found;
     }
     // Discovery once for all leaves (reusing the cached face spatial index).
     let surfaces = super::membership::surface_index(leaves);
     let max_band = facets.iter().map(|f| f.band).fold(0.0f64, f64::max);
-    let mut task_map: BTreeMap<(usize, u64, u64), ([f64; 3], [f64; 3], [f64; 3], bool)> =
-        BTreeMap::new();
+    type EdgeTaskEntry = ([f64; 3], [f64; 3], [f64; 3], bool);
+    let mut task_map: BTreeMap<(usize, u64, u64), EdgeTaskEntry> = BTreeMap::new();
     for (fragment, owner) in owners.iter().enumerate() {
         let Some(geometry) = fragments
             .fragments()
@@ -1670,7 +1670,9 @@ struct FragmentGraphOutput {
     also_flips: rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
 }
 
-pub(crate) fn fragment_graph(fragments: &Fragments) -> (Vec<Vec<GraphEdge>>, usize, usize, usize) {
+type FragmentGraphResult = (Vec<Vec<GraphEdge>>, usize, usize, usize);
+
+pub(crate) fn fragment_graph(fragments: &Fragments) -> FragmentGraphResult {
     let out = fragment_graph_and_partner_sets(fragments, &[], false, false);
     (
         out.adjacency,
@@ -2491,14 +2493,14 @@ pub fn classify_census(fragments: &Fragments, leaves: &[LeafSolid]) -> Classifie
         let (Some(a), Some(b)) = (rows.get(left), rows.get(right)) else {
             continue;
         };
-        let minus_disagrees = match (a.minus.as_ref(), b.minus.as_ref()) {
-            (Some(left), Some(right)) => !same_signature(left, right),
-            _ => false,
-        };
-        let plus_disagrees = match (a.plus.as_ref(), b.plus.as_ref()) {
-            (Some(left), Some(right)) => !same_signature(left, right),
-            _ => false,
-        };
+        let minus_disagrees = matches!(
+            (a.minus.as_ref(), b.minus.as_ref()),
+            (Some(left), Some(right)) if !same_signature(left, right)
+        );
+        let plus_disagrees = matches!(
+            (a.plus.as_ref(), b.plus.as_ref()),
+            (Some(left), Some(right)) if !same_signature(left, right)
+        );
         let same_side = source == CellSegmentSource::FaceBoundary;
         let arc_flip_ok = (source == CellSegmentSource::Trace).then(|| {
             matches!(
@@ -2567,10 +2569,11 @@ fn seed_signature_census(
 }
 
 /// The census adjacency rule, additionally returning the shared identity.
-fn adjacency_pairs_with_key(
-    fragments: &Fragments,
-) -> Vec<(usize, usize, (u64, u64), CellSegmentSource)> {
-    let mut uses: BTreeMap<(usize, u64, u64), Vec<(usize, CellSegmentSource)>> = BTreeMap::new();
+type AdjacencyKeyEntry = (usize, usize, (u64, u64), CellSegmentSource);
+
+fn adjacency_pairs_with_key(fragments: &Fragments) -> Vec<AdjacencyKeyEntry> {
+    type AdjacencyUse = (usize, CellSegmentSource);
+    let mut uses: BTreeMap<(usize, u64, u64), Vec<AdjacencyUse>> = BTreeMap::new();
     for (index, fragment) in fragments.fragments().iter().enumerate() {
         let Some(geometry) = fragment.geometry() else {
             // @allow(R2-silent-loss): a geometry-less fragment carries no cells; census adjacency skips it
@@ -2729,15 +2732,17 @@ struct PropagateInputs<'a> {
     also_flips: &'a rustc_hash::FxHashMap<(usize, u64, u64), crate::boolean::nary::LeafSet>,
 }
 
-fn propagate_with_parents(
-    inputs: &PropagateInputs<'_>,
-    exclude: Option<(usize, u64, u64)>,
-) -> (
+type PropagateOutput = (
     Vec<Vec<Option<bool>>>,
     Vec<Option<ParentEdge>>,
     Vec<(usize, usize)>,
     Option<PendingConflict>,
-) {
+);
+
+fn propagate_with_parents(
+    inputs: &PropagateInputs<'_>,
+    exclude: Option<(usize, u64, u64)>,
+) -> PropagateOutput {
     let PropagateInputs {
         fragments,
         leaves,
