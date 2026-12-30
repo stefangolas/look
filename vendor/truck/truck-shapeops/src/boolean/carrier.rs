@@ -516,7 +516,8 @@ pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, Fac
     // search near linear; equality inside a bucket is Carrier::same, exact to
     // the recipe's rounding (a carrier on a rounding boundary of the key can
     // land in two buckets and is then not matched: never a false match)
-    let bucket = |c: &Carrier| -> (i64, i64, i64, u8, usize) {
+    type CarrierBucketKey = (i64, i64, i64, u8, usize);
+    let bucket = |c: &Carrier| -> CarrierBucketKey {
         let (axis, kind, n) = match c {
             Carrier::Cylinder { axis, .. } => (*axis, 0u8, 0usize),
             Carrier::Translational { axis, profile } => (*axis, 1u8, profile.len()),
@@ -524,7 +525,7 @@ pub(super) fn same_carrier_pairs(leaves: &[LeafSolid]) -> BTreeSet<(FaceKey, Fac
         let r = |x: f64| (x * 1.0e4).round() as i64;
         (r(axis[0]), r(axis[1]), r(axis[2]), kind, n)
     };
-    type CarrierBucketMap = BTreeMap<(i64, i64, i64, u8, usize), Vec<(Carrier, Vec<FaceKey>)>>;
+    type CarrierBucketMap = BTreeMap<CarrierBucketKey, Vec<(Carrier, Vec<FaceKey>)>>;
     let mut buckets: CarrierBucketMap = BTreeMap::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         for face in 0..leaf.boundary().faces().len() as u32 {
@@ -621,8 +622,9 @@ pub(super) fn inscribed_sphere_cylinder_pairs(
 ) -> BTreeSet<(FaceKey, FaceKey)> {
     let extent = super::support_audit::model_extent(leaves);
     let tol = 1.0e-5 * extent.max(1.0);
+    type CylFaceExtent = (FaceKey, P, P, f64, f64, f64);
     let mut spheres: Vec<(FaceKey, P, f64)> = Vec::new();
-    let mut cylinders: Vec<(FaceKey, P, P, f64, f64, f64)> = Vec::new();
+    let mut cylinders: Vec<CylFaceExtent> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let verts = leaf.boundary().vertices();
         for (fi, lf) in leaf.boundary().faces().iter().enumerate() {
@@ -691,8 +693,9 @@ pub(super) fn inscribed_sphere_cylinder_pairs(
 pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(usize, usize)> {
     let extent = super::support_audit::model_extent(leaves);
     let tol = 1.0e-5 * extent.max(1.0);
+    type CylLeafExtent = (usize, P, P, f64, f64, f64);
     let mut sphere_leaves: Vec<(usize, P, f64)> = Vec::new();
-    let mut cyl_leaves: Vec<(usize, P, P, f64, f64, f64)> = Vec::new();
+    let mut cyl_leaves: Vec<CylLeafExtent> = Vec::new();
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let faces = leaf.boundary().faces();
         if faces.is_empty() {
