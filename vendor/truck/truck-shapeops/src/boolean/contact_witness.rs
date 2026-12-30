@@ -705,27 +705,6 @@ fn torus_cylinder(
 
 #[cfg(test)]
 mod tests {
-    trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
-    }
-    impl<T> TestExpect<T> for Option<T> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
-        }
-    }
-    impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
-        #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
-        }
-    }
     use super::*;
 
     fn plane(o: [f64; 3], n: [f64; 3]) -> FaceCarrier {
@@ -767,7 +746,7 @@ mod tests {
     const TOL: f64 = 1.0e-9;
 
     #[test]
-    fn plane_cylinder_tangent_ruling_and_transverse() {
+    fn plane_cylinder_tangent_ruling_and_transverse() -> Result<(), String> {
         let c = cyl([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], 2.0);
         let p = plane([0.0, 0.0, 2.0], [0.0, 0.0, 1.0]);
         match analytic_contact(&p, &c, TOL) {
@@ -775,7 +754,7 @@ mod tests {
                 assert!((point[2] - 2.0).abs() < 1e-12 && point[1].abs() < 1e-12);
                 assert!((direction[0].abs() - 1.0).abs() < 1e-12);
             }
-            other => panic!("{other:?}"),
+            other => return Err(format!("{other:?}")),
         }
         let p = plane([0.0, 0.0, 1.0], [0.0, 0.0, 1.0]);
         assert_eq!(analytic_contact(&p, &c, TOL), AnalyticContact::Transverse);
@@ -784,6 +763,7 @@ mod tests {
         // Axis not parallel to the plane: always a transverse ellipse/line pair.
         let p = plane([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]);
         assert_eq!(analytic_contact(&p, &c, TOL), AnalyticContact::Transverse);
+        Ok(())
     }
 
     #[test]
@@ -799,14 +779,14 @@ mod tests {
     }
 
     #[test]
-    fn parallel_cylinders_external_internal_coincident() {
+    fn parallel_cylinders_external_internal_coincident() -> Result<(), String> {
         let a = cyl([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.0);
         let b = cyl([3.0, 0.0, 5.0], [0.0, 0.0, -1.0], 2.0);
         match analytic_contact(&a, &b, TOL) {
             AnalyticContact::TangentLine { point, .. } => {
                 assert!((point[0] - 1.0).abs() < 1e-12 && point[1].abs() < 1e-12)
             }
-            other => panic!("{other:?}"),
+            other => return Err(format!("{other:?}")),
         }
         let b = cyl([1.0, 0.0, 0.0], [0.0, 0.0, 1.0], 2.0);
         match analytic_contact(&a, &b, TOL) {
@@ -814,13 +794,14 @@ mod tests {
                 // Internal: the small cylinder touches the big one at x = -1.
                 assert!((point[0] + 1.0).abs() < 1e-12, "{point:?}");
             }
-            other => panic!("{other:?}"),
+            other => return Err(format!("{other:?}")),
         }
         let b = cyl([0.0, 0.0, 7.0], [0.0, 0.0, 1.0], 1.0);
         assert_eq!(analytic_contact(&a, &b, TOL), AnalyticContact::Coincident);
         // Same axis, different radius: concentric, disjoint.
         let b = cyl([0.0, 0.0, 0.0], [0.0, 0.0, 1.0], 1.5);
         assert_eq!(analytic_contact(&a, &b, TOL), AnalyticContact::Disjoint);
+        Ok(())
     }
 
     #[test]
@@ -840,7 +821,7 @@ mod tests {
     }
 
     #[test]
-    fn equal_radius_crossing_cylinders_are_two_ellipses() {
+    fn equal_radius_crossing_cylinders_are_two_ellipses() -> Result<(), String> {
         let r = 1.25;
         let a = cyl([0.0, 0.0, 0.0], [1.0, 0.0, 0.0], r);
         let b = cyl([0.0, 0.0, 0.0], [0.0, 1.0, 0.0], r);
@@ -850,7 +831,7 @@ mod tests {
             tangent_points,
         } = analytic_contact(&a, &b, TOL)
         else {
-            panic!("expected crossing ellipses");
+            return Err("expected crossing ellipses".to_string());
         };
         assert!(norm(center) < 1e-12);
         // Every point of both bisector-plane ellipses lies on both cylinders.
@@ -877,6 +858,7 @@ mod tests {
         // Skew axes: not the degenerate pair either.
         let b = cyl([0.0, 0.0, 0.5], [0.0, 1.0, 0.0], r);
         assert_eq!(analytic_contact(&a, &b, TOL), AnalyticContact::Transverse);
+        Ok(())
     }
 
     #[test]
@@ -911,7 +893,7 @@ mod tests {
     }
 
     #[test]
-    fn plane_through_apex_touches_cone_along_a_ruling() {
+    fn plane_through_apex_touches_cone_along_a_ruling() -> Result<(), String> {
         let alpha: f64 = 0.4;
         let cone = FaceCarrier::Cone {
             apex: [0.0, 0.0, 0.0],
@@ -925,15 +907,16 @@ mod tests {
         let AnalyticContact::TangentLine { direction, .. } =
             analytic_contact(&plane([0.0; 3], n), &cone, TOL)
         else {
-            panic!("expected a tangent ruling");
+            return Err("expected a tangent ruling".to_string());
         };
         // The ruling lies on the cone: angle alpha to the axis, in the plane.
         assert!((direction[2].abs() - alpha.cos()).abs() < 1e-12);
         assert!(dot(direction, n).abs() < 1e-12);
+        Ok(())
     }
 
     #[test]
-    fn witness_transport_and_restriction() {
+    fn witness_transport_and_restriction() -> Result<(), String> {
         let w = ContactWitness {
             faces: (FaceId(1), FaceId(2)),
             restriction: ContactRestriction::Curve {
@@ -948,21 +931,22 @@ mod tests {
             provenance: WitnessProvenance::BlendSpring,
         };
         let a = [[0.0, -2.0, 0.0], [2.0, 0.0, 0.0], [0.0, 0.0, 2.0]];
-        let t = w.transported(a, [1.0, 1.0, 1.0]).must("invertible");
+        let t = w.transported(a, [1.0, 1.0, 1.0]).ok_or("invertible")?;
         let ContactRestriction::Curve { points, closed } = &t.restriction else {
-            panic!()
+            return Err("expected curve witness".to_string());
         };
         assert!(*closed);
-        assert_eq!(points[2], [1.0, 5.0, 1.0]);
+        assert_eq!(points.get(2), Some(&[1.0, 5.0, 1.0]));
         assert_eq!(t.sidedness, Sidedness::Touching);
         assert!(t.residual <= 1.0e-10 * 12.0f64.sqrt() + 1e-24);
         assert!(w.transported([[1.0, 0.0, 0.0]; 3], [0.0; 3]).is_none());
-        let r = w.restricted(1..3).must("restricts");
+        let r = w.restricted(1..3).ok_or("restricts")?;
         let ContactRestriction::Curve { points, closed } = &r.restriction else {
-            panic!()
+            return Err("expected restricted curve witness".to_string());
         };
         assert_eq!(points.len(), 2);
         assert!(!*closed);
         assert!(w.restricted(2..3).is_none());
+        Ok(())
     }
 }
