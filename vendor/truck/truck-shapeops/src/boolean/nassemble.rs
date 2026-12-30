@@ -22,6 +22,7 @@
 //! a spline trace cannot be refused here for being spline (the E7 defect).
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write as _;
 
 use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
 use truck_epistemics::P2Grade;
@@ -190,16 +191,16 @@ pub fn dump_fragments(fragments: &Fragments, selected: &Selected) {
         } else {
             String::new()
         };
-        text.push_str(&format!(
-            "{{\"i\":{index},\"leaf\":{},\"face\":{},\"area\":{area:e},\"c\":[{:e},{:e},{:e}],\"ids\":[{}],\"keep\":{decision}{loops}}}
-",
+        let _ = writeln!(
+            text,
+            "{{\"i\":{index},\"leaf\":{},\"face\":{},\"area\":{area:e},\"c\":[{:e},{:e},{:e}],\"ids\":[{}],\"keep\":{decision}{loops}}}",
             provenance.leaf(),
             provenance.face(),
             centroid[0],
             centroid[1],
             centroid[2],
             ids.iter().map(|id| id.to_string()).collect::<Vec<_>>().join(",")
-        ));
+        );
     }
     use std::io::Write;
     if let Ok(mut file) = std::fs::OpenOptions::new()
@@ -226,12 +227,12 @@ pub fn dump_signatures(signatures: &Signatures) {
     };
     let mut text = String::new();
     for (index, signature) in signatures.iter().enumerate() {
-        text.push_str(&format!(
-            "{{\"i\":{index},\"minus\":\"{}\",\"plus\":\"{}\"}}
-",
+        let _ = writeln!(
+            text,
+            "{{\"i\":{index},\"minus\":\"{}\",\"plus\":\"{}\"}}",
             bits(signature.minus()),
             bits(signature.plus())
-        ));
+        );
     }
     let mut target = std::path::PathBuf::from(path);
     let name = format!(
@@ -295,8 +296,9 @@ fn nary_assemble_inner(
     let weld_started = std::time::Instant::now();
     let mut indices: std::collections::HashMap<(Option<usize>, u64), usize> =
         std::collections::HashMap::new();
+    type FaceLoopRings = (Vec<usize>, Vec<Vec<usize>>);
     let mut vertices: Vec<[f64; 3]> = Vec::new();
-    let mut faces: Vec<(Vec<usize>, Vec<Vec<usize>>)> = Vec::new();
+    let mut faces: Vec<FaceLoopRings> = Vec::new();
     let mut provenance: Vec<FaceProvenance> = Vec::new();
     let mut face_flips: Vec<bool> = Vec::new();
     let mut trace_edges: rustc_hash::FxHashSet<(usize, usize)> = Default::default();
@@ -691,7 +693,8 @@ fn nary_assemble_inner(
                 })
                 .collect();
             let (points, separated) = super::shell_contact::separate_faces(&vertices, &rings)?;
-            let separated: Vec<(Vec<usize>, Vec<Vec<usize>>)> = separated
+            type SeparatedLoop = (Vec<usize>, Vec<Vec<usize>>);
+            let separated: Vec<SeparatedLoop> = separated
                 .into_iter()
                 .map(|mut face_rings| {
                     let outer = face_rings.remove(0);
@@ -1763,7 +1766,7 @@ pub fn realize_survey(
             P2Grade::Snapped { .. } => survey.snapped += 1,
             P2Grade::FloatDecided => survey.float_decided += 1,
         }
-        let seeded = kept_map.get(&index).is_some();
+        let seeded = kept_map.contains_key(&index);
         if seeded {
             survey.kept += 1;
             if kept_map.get(&index).copied().unwrap_or(false) {
@@ -1922,8 +1925,8 @@ fn leaf_volume(leaf: &LeafSolid) -> f64 {
 fn result_survey(boundary: &LeafBoundary) -> SurveyResult {
     let vertices = boundary.vertices().len();
     let faces = boundary.faces().len();
-    let mut edge_uses: BTreeMap<(usize, usize), (usize, usize, usize, BTreeSet<usize>)> =
-        BTreeMap::new();
+    type EdgeUseCounts = (usize, usize, usize, BTreeSet<usize>);
+    let mut edge_uses: BTreeMap<(usize, usize), EdgeUseCounts> = BTreeMap::new();
     let mut face_edges: Vec<Vec<(usize, usize)>> = Vec::with_capacity(faces);
     let mut volume = 0.0;
     let mut total_holes = 0usize;
