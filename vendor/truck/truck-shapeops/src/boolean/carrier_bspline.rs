@@ -246,6 +246,8 @@ pub struct RationalPatch {
     margin: f64,
 }
 
+type RestrictedIntervalValues = Vec<Vec<Vec<Iv>>>;
+
 impl RationalPatch {
     /// Builds a rational patch from a tensor-product control net.
     ///
@@ -614,11 +616,15 @@ impl RationalPatch {
 
     /// The four homogeneous interval coefficient nets `[Nx, Ny, Nz, W]` of the
     /// patch restricted to the parameter box.
-    fn interval_restricted_values(&self, u: [f64; 2], v: [f64; 2]) -> Option<Vec<Vec<Vec<Iv>>>> {
+    fn interval_restricted_values(
+        &self,
+        u: [f64; 2],
+        v: [f64; 2],
+    ) -> Option<RestrictedIntervalValues> {
         let net = self.restricted_homogeneous_interval(u, v)?;
         let rows = self.degree_u + 1;
         let cols = self.degree_v + 1;
-        let mut values: Vec<Vec<Vec<Iv>>> =
+        let mut values: RestrictedIntervalValues =
             (0..4).map(|_| vec![vec![[0.0, 0.0]; cols]; rows]).collect();
         for j in 0..cols {
             for i in 0..rows {
