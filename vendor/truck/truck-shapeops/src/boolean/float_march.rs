@@ -607,10 +607,16 @@ where
     let pt_start = left.subs(q_pred[0], q_pred[1]);
     let pt_start_arr = [pt_start.x, pt_start.y, pt_start.z];
     let accept_floor = NEWTON_NOISE_RESIDUAL
-        .min(super::incidence::exact_at(&[pt_start_arr]))
-        .max(super::incidence::ArithmeticBound::of_coords(&[pt_start_arr]).as_f64())
+        .min(super::incidence::exact_at(std::slice::from_ref(
+            &pt_start_arr,
+        )))
+        .max(
+            super::incidence::ArithmeticBound::of_coords(std::slice::from_ref(&pt_start_arr))
+                .as_f64(),
+        )
         .min(tau_in);
-    let mut best: Option<(f64, [f64; 4], Factor3x3, [Vector3; 4])> = None;
+    type MonotoneBest = (f64, [f64; 4], Factor3x3, [Vector3; 4]);
+    let mut best: Option<MonotoneBest> = None;
 
     for iter in 0..MONOTONE_NEWTON_TRIALS {
         let (pt0, su0, sv0) = surface_pt_ders1(left, q[0], q[1]);
@@ -1249,7 +1255,7 @@ where
                 uv0,
                 uv1,
                 clip_left,
-                &inside,
+                inside,
                 tau_in,
                 Some(previous),
             ) {
@@ -1373,7 +1379,7 @@ fn ride_edge<S0, S1>(
     uv0: [f64; 2],
     uv1: [f64; 2],
     on_left: bool,
-    inside: &impl Fn([f64; 2]) -> bool,
+    inside: &(impl Fn([f64; 2]) -> bool + ?Sized),
     tau_in: f64,
     previous: Option<[f64; 2]>,
 ) -> Option<[f64; 2]>
