@@ -14,7 +14,7 @@
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::f64::consts::{FRAC_PI_2, PI};
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use super::{
     Carrier, CarrierClass, CarrierFamily, CarrierJet, ClaimVerdict, FaceIncidencePair, FaceParam,
@@ -147,7 +147,7 @@ fn require_param(param: FaceParam) -> Result<(), Cause> {
 }
 
 fn unsupported(detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::NotBuilt {
             link: CARRIER_LINK.to_string(),
@@ -159,11 +159,11 @@ fn unsupported(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 fn non_finite(detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Disproven,
         kind: RefusalKind::NonFinite,
         leaves: Vec::new(),
@@ -173,11 +173,11 @@ fn non_finite(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 fn undecided(detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::IncompleteStartSet,
         leaves: Vec::new(),
@@ -187,7 +187,7 @@ fn undecided(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 #[derive(Clone, Copy, Debug)]

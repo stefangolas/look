@@ -31,7 +31,7 @@
 //! surface is unchanged). Mixed-sign sub-nets that cannot be separated are
 //! refused as [`RefusalKind::WeightDegenerate`].
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use super::super::arrangement::exclusion::{ComponentWitness, ExclusionOracle, ResidueCause};
 use super::{
@@ -1216,7 +1216,7 @@ fn certify_weight_sign(
 
 /// The typed refusal of a carrier operation.
 fn uncertifiable(kind: RefusalKind, backing: Backing, predicate: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing,
         kind,
         leaves: Vec::new(),
@@ -1226,7 +1226,7 @@ fn uncertifiable(kind: RefusalKind, backing: Backing, predicate: &str) -> Cause 
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The typed refusal of a rational denominator with a zero in the domain.

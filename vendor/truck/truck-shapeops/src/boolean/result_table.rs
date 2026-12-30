@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use super::contact_witness::ContactWitness;
 use super::incidence::{
@@ -5870,7 +5870,7 @@ fn compute_revision_hash(step: u64, faces: &[ResultFace], edges: &[ResultEdge]) 
 }
 
 pub(crate) fn table_refusal(detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
@@ -5879,7 +5879,7 @@ pub(crate) fn table_refusal(detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 #[inline]

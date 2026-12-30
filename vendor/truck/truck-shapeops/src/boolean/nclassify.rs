@@ -26,7 +26,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use truck_base::cgmath64::Point3;
 use truck_geometry::prelude::{ParametricSurface, SearchNearestParameter};
@@ -2255,7 +2255,7 @@ fn xor_signature(left: &Signature, right: &Signature) -> Signature {
 
 /// The typed uncertifiable seed refusal (R4, §6.3 kind 5).
 fn seed_uncertified(fragment: usize, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::SeedUncertified,
         leaves: Vec::new(),
@@ -2265,12 +2265,12 @@ fn seed_uncertified(fragment: usize, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The typed parity refusal (R4, §6.3 kind 4).
 fn parity(left: usize, right: usize, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::ClassificationParity,
         leaves: Vec::new(),
@@ -2280,7 +2280,7 @@ fn parity(left: usize, right: usize, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 fn sub(a: Point, b: Point) -> Point {

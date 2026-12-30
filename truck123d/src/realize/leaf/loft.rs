@@ -29,7 +29,7 @@
 
 use std::collections::HashMap;
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 
 use crate::bd_bridge::{ProfileEdge, SolidSpec, SplineNet};
 
@@ -2492,7 +2492,7 @@ fn point_in_polygon(poly: &[(f64, f64)], p: (f64, f64)) -> bool {
 }
 
 fn inconclusive(kind: RefusalKind, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind,
         leaves: Vec::new(),
@@ -2501,7 +2501,7 @@ fn inconclusive(kind: RefusalKind, detail: &str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 fn add(a: P3, b: P3) -> P3 {
@@ -2736,9 +2736,9 @@ mod tests {
         // named bucket rather than letting a last-bit difference author a
         // twist the reference would not choose.
         match build(&spec) {
-            Err(Cause::Local { kind, evidence, .. }) => {
-                assert_eq!(kind, RefusalKind::Conditioning);
-                let predicate = evidence.predicate.unwrap_or_default();
+            Err(Cause::Local(local)) => {
+                assert_eq!(local.kind, RefusalKind::Conditioning);
+                let predicate = local.evidence.predicate.unwrap_or_default();
                 assert!(
                     predicate.contains("CorrespondenceAmbiguous"),
                     "typed ambiguity refusal: {predicate}"
@@ -2771,9 +2771,9 @@ mod tests {
             reconcile: true,
         };
         match build(&spec) {
-            Err(Cause::Local { kind, evidence, .. }) => {
-                assert_eq!(kind, RefusalKind::ProfileCollapse);
-                let predicate = evidence.predicate.unwrap_or_default();
+            Err(Cause::Local(local)) => {
+                assert_eq!(local.kind, RefusalKind::ProfileCollapse);
+                let predicate = local.evidence.predicate.unwrap_or_default();
                 assert!(
                     predicate.contains("NonSimpleSection"),
                     "typed simplicity refusal: {predicate}"
@@ -2805,9 +2805,9 @@ mod tests {
             reconcile: true,
         };
         match build(&spec) {
-            Err(Cause::Local { kind, evidence, .. }) => {
-                assert_eq!(kind, RefusalKind::Conditioning);
-                let predicate = evidence.predicate.unwrap_or_default();
+            Err(Cause::Local(local)) => {
+                assert_eq!(local.kind, RefusalKind::Conditioning);
+                let predicate = local.evidence.predicate.unwrap_or_default();
                 assert!(
                     predicate.contains("WindingUndecidable"),
                     "typed winding refusal: {predicate}"

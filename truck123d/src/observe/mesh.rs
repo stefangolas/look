@@ -18,7 +18,7 @@
 //! triangle count and the watertightness from it. The independent checker
 //! `check_mesh` recomputes both from the same boundary.
 
-use truck_epistemics::realize::{Backing, Cause, Evidence};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause};
 #[cfg(test)]
 use truck_epistemics::realize::{ClaimVerdict, Reason, Violation};
 
@@ -152,7 +152,7 @@ pub(crate) fn check_mesh(out: &Mesh, input: &Realized) -> ClaimVerdict<(), Viola
 /// A typed refusal: a boundary face with fewer than three vertices cannot be
 /// triangulated, so the face is not silently dropped.
 fn unmeshable_face(index: usize, id: u32) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Disproven,
         kind: truck_epistemics::realize::RefusalKind::ClaimRefuted,
         leaves: Vec::new(),
@@ -163,7 +163,7 @@ fn unmeshable_face(index: usize, id: u32) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 #[cfg(test)]

@@ -255,25 +255,36 @@ pub struct Reason {
     pub detail: String,
 }
 
+/// The payload of a stage-local [`Cause::Local`] failure: everything a
+/// [`Refusal`] needs except `stage` and `node`.
+#[derive(Debug)]
+pub struct LocalCause {
+    /// The justification strength of this failure.
+    pub backing: Backing,
+    /// The §17 kind this failure is reported under.
+    pub kind: RefusalKind,
+    /// The leaves this failure concerns.
+    pub leaves: Vec<LeafRef>,
+    /// The evidence grounding the failure.
+    pub evidence: Evidence,
+    /// The partial result, when the stage stopped mid-build.
+    pub partial: Option<PartialResult>,
+}
+
 /// A stage-local cause. Stages return this; only [`stage_run`] turns one into a
 /// [`Refusal`] (E-R4). A lower stage's cause is wrapped as [`Cause::Inner`] with
 /// its `Debug` rendering so causes chain and are never erased (E-R2).
 pub enum Cause {
     /// A stage-local failure: everything a [`Refusal`] needs but `stage`/`node`.
-    Local {
-        /// The justification strength of this failure.
-        backing: Backing,
-        /// The §17 kind this failure is reported under.
-        kind: RefusalKind,
-        /// The leaves this failure concerns.
-        leaves: Vec<LeafRef>,
-        /// The evidence grounding the failure.
-        evidence: Evidence,
-        /// The partial result, when the stage stopped mid-build.
-        partial: Option<PartialResult>,
-    },
+    Local(Box<LocalCause>),
     /// A lower stage's cause, wrapped rather than replaced (E-R2).
     Inner(Box<dyn CauseInfo>),
+}
+
+impl From<LocalCause> for Cause {
+    fn from(local: LocalCause) -> Self {
+        Cause::Local(Box::new(local))
+    }
 }
 
 /// What a stage-local cause exposes so the combinator can build a [`Refusal`]
@@ -294,31 +305,31 @@ pub trait CauseInfo: fmt::Debug {
 impl CauseInfo for Cause {
     fn backing(&self) -> Backing {
         match self {
-            Cause::Local { backing, .. } => *backing,
+            Cause::Local(local) => local.backing,
             Cause::Inner(inner) => inner.backing(),
         }
     }
     fn kind(&self) -> RefusalKind {
         match self {
-            Cause::Local { kind, .. } => kind.clone(),
+            Cause::Local(local) => local.kind.clone(),
             Cause::Inner(inner) => inner.kind(),
         }
     }
     fn leaves(&self) -> Vec<LeafRef> {
         match self {
-            Cause::Local { leaves, .. } => leaves.clone(),
+            Cause::Local(local) => local.leaves.clone(),
             Cause::Inner(inner) => inner.leaves(),
         }
     }
     fn evidence(&self) -> Evidence {
         match self {
-            Cause::Local { evidence, .. } => evidence.clone(),
+            Cause::Local(local) => local.evidence.clone(),
             Cause::Inner(inner) => inner.evidence(),
         }
     }
     fn partial(&self) -> Option<PartialResult> {
         match self {
-            Cause::Local { partial, .. } => partial.clone(),
+            Cause::Local(local) => local.partial.clone(),
             Cause::Inner(inner) => inner.partial(),
         }
     }
@@ -327,14 +338,9 @@ impl CauseInfo for Cause {
 impl fmt::Debug for Cause {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Cause::Local {
-                backing,
-                kind,
-                evidence,
-                ..
-            } => {
-                write!(f, "{kind:?} ({backing:?})")?;
-                for cause in &evidence.causes {
+            Cause::Local(local) => {
+                write!(f, "{:?} ({:?})", local.kind, local.backing)?;
+                for cause in &local.evidence.causes {
                     write!(f, " <- {cause}")?;
                 }
                 Ok(())
@@ -390,18 +396,12 @@ enum CauseRepr {
 impl Serialize for Cause {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         match self {
-            Cause::Local {
-                backing,
-                kind,
-                leaves,
-                evidence,
-                partial,
-            } => CauseRepr::Local {
-                backing: *backing,
-                kind: kind.clone(),
-                leaves: leaves.clone(),
-                evidence: evidence.clone(),
-                partial: partial.clone(),
+            Cause::Local(local) => CauseRepr::Local {
+                backing: local.backing,
+                kind: local.kind.clone(),
+                leaves: local.leaves.clone(),
+                evidence: local.evidence.clone(),
+                partial: local.partial.clone(),
             }
             .serialize(serializer),
             Cause::Inner(inner) => CauseRepr::Inner(format!("{inner:?}")).serialize(serializer),
@@ -418,13 +418,13 @@ impl<'de> Deserialize<'de> for Cause {
                 leaves,
                 evidence,
                 partial,
-            } => Cause::Local {
+            } => Cause::Local(Box::new(LocalCause {
                 backing,
                 kind,
                 leaves,
                 evidence,
                 partial,
-            },
+            })),
             CauseRepr::Inner(debug) => Cause::Inner(Box::new(OpaqueCause(debug))),
         })
     }
@@ -744,7 +744,7 @@ mod tests {
     }
 
     fn local(backing: Backing, kind: RefusalKind) -> Cause {
-        Cause::Local {
+        Cause::Local(Box::new(LocalCause {
             backing,
             kind,
             leaves: vec![(node(), Some(AuthoredFaceId(3)))],
@@ -755,7 +755,7 @@ mod tests {
                 causes: Vec::new(),
             },
             partial: None,
-        }
+        }))
     }
 
     #[test]
@@ -1065,6 +1065,15 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Refusal>(&text).must("re-parses"),
             refusal
+        );
+    }
+
+    #[test]
+    fn cause_size_is_boxed() {
+        assert!(
+            std::mem::size_of::<Cause>() <= 32,
+            "Cause must stay compact to avoid clippy::result_large_err (got {} bytes)",
+            std::mem::size_of::<Cause>()
         );
     }
 }

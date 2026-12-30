@@ -38,7 +38,7 @@
 //! when every face is a certified regular or named singular cell - never on an
 //! uncertified leaf - so R3 can split the certified cells for real.
 
-use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, CauseInfo, Evidence, LocalCause, RefusalKind};
 use truck_epistemics::P2Grade;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -1171,7 +1171,7 @@ fn spline_net_missing(
         Some((leaf, face)) => format!(" x leaf {leaf} face {face}"),
         None => String::new(),
     };
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::NotBuilt {
             link: CARRIER_LINK.to_string(),
@@ -1191,7 +1191,7 @@ fn spline_net_missing(
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The residual detail of a carrier cause, for a typed seam witness.

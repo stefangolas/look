@@ -41,7 +41,7 @@
 
 use std::fmt;
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 use truck_epistemics::P2Grade;
 
 use super::boolfn::BoolFn;
@@ -76,7 +76,7 @@ pub mod carrier_sweep;
 /// `NotBuilt{link}` kind lands with RZ-10b, so the local `RefusalKind::Budget`
 /// slot carries a value here while the real class fact is `Backing::NotBuilt`.
 pub(crate) fn not_built(link: &'static str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::Budget,
         leaves: Vec::new(),
@@ -85,7 +85,7 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 #[cfg(test)]
@@ -4060,7 +4060,7 @@ static SWEEP_CARRIER: carrier_sweep::SweepCarrier = carrier_sweep::SweepCarrier;
 
 /// The residual-detail cause of a face-local patch that cannot be authored.
 fn face_local_cause(kind: RefusalKind, backing: Backing, detail: &str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing,
         kind,
         leaves: Vec::new(),
@@ -4070,7 +4070,7 @@ fn face_local_cause(kind: RefusalKind, backing: Backing, detail: &str) -> Cause 
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The face-local exact patch of one authored face (RZ-49): the authored

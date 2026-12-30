@@ -32,7 +32,7 @@ use super::interval::{DirCone, Interval};
 use truck_base::cgmath64::{InnerSpace, Matrix3, Point3, Vector3, Vector4};
 use truck_base::newton::{self, CalcOutput};
 use truck_certified::formal::quotient::DeckRank;
-use truck_epistemics::realize::Cause;
+use truck_epistemics::realize::{Cause, LocalCause};
 use truck_geometry::prelude::NurbsSurface;
 
 use super::enclosure::ROUNDING_PAD;
@@ -1012,12 +1012,14 @@ impl SpanIndex {
 
     /// Builds a Layer-2 single-span [`RationalPatch`] over `[0, 1]^2` for span `(iu, iv)`.
     pub fn span_rational_patch(&self, iu: usize, iv: usize) -> Result<RationalPatch, Cause> {
-        let fp = self.fp_span(iu, iv).ok_or_else(|| Cause::Local {
-            backing: truck_epistemics::realize::Backing::Inconclusive,
-            kind: truck_epistemics::realize::RefusalKind::ChartExhausted,
-            leaves: Vec::new(),
-            evidence: truck_epistemics::realize::Evidence::default(),
-            partial: None,
+        let fp = self.fp_span(iu, iv).ok_or_else(|| {
+            Cause::Local(Box::new(LocalCause {
+                backing: truck_epistemics::realize::Backing::Inconclusive,
+                kind: truck_epistemics::realize::RefusalKind::ChartExhausted,
+                leaves: Vec::new(),
+                evidence: truck_epistemics::realize::Evidence::default(),
+                partial: None,
+            }))
         })?;
         rational_patch_from_grid(self.du, self.dv, &fp.fp_grid)
     }

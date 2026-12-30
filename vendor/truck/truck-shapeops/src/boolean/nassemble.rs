@@ -24,7 +24,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 
-use truck_epistemics::realize::{Backing, Cause, Evidence, RefusalKind};
+use truck_epistemics::realize::{Backing, Cause, Evidence, LocalCause, RefusalKind};
 use truck_epistemics::P2Grade;
 use truck_topology::{Edge, Face, Shell, Vertex, Wire};
 
@@ -462,7 +462,7 @@ fn nary_assemble_inner(
         // No kept face is the empty set (A - A, a disjoint intersection). That
         // is a valid result with no representation here, not a disproven
         // boundary.
-        return Err(Cause::Local {
+        return Err(Cause::Local(Box::new(LocalCause {
             backing: Backing::NotBuilt,
             kind: RefusalKind::NotBuilt {
                 link: "R6-assemble".to_string(),
@@ -474,7 +474,7 @@ fn nary_assemble_inner(
                 ..Evidence::default()
             },
             partial: None,
-        });
+        })));
     }
 
     super::witness::stage_time("R6.weld", weld_started, &format!("faces={}", faces.len()));
@@ -1587,7 +1587,7 @@ fn vertex_key(leaf: usize, identity: u64) -> (Option<usize>, u64) {
 /// R6 sees only the kernel's own fragments failing to assemble, never a
 /// proof that the result solid cannot exist, so the refusal is inconclusive.
 fn assembly_error(detail: impl Into<String>) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::Inconclusive,
         kind: RefusalKind::AssemblyNonManifold,
         leaves: Vec::new(),
@@ -1597,7 +1597,7 @@ fn assembly_error(detail: impl Into<String>) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 // ---------------------------------------------------------------------------

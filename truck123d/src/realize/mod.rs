@@ -32,7 +32,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
 use truck_epistemics::realize::{
-    Cause, ClaimVerdict, Evidence, NodeId, Reason, RefusalKind, Violation, stage_run,
+    Cause, ClaimVerdict, Evidence, LocalCause, NodeId, Reason, RefusalKind, Violation, stage_run,
 };
 use truck_shapeops::boolean::boolfn::{BoolFn, Expr};
 
@@ -68,7 +68,7 @@ pub const STAGES: [Stage; 10] = [
 /// The honest `NotBuilt` cause naming the map link that owns an input class
 /// (E-R3's fallback until RZ-10b lands the §6.3 `NotBuilt { link }` kind).
 pub(crate) fn not_built(link: &'static str) -> Cause {
-    Cause::Local {
+    Cause::Local(Box::new(LocalCause {
         backing: Backing::NotBuilt,
         kind: RefusalKind::Budget,
         leaves: Vec::new(),
@@ -77,7 +77,7 @@ pub(crate) fn not_built(link: &'static str) -> Cause {
             ..Evidence::default()
         },
         partial: None,
-    }
+    }))
 }
 
 /// The door entry: normalize (R0), then compose; the first `NotBuilt` is `R0-normalize`.
@@ -691,7 +691,7 @@ pub fn v6_volume_check(tree: &TreeNode) -> Result<V6Report, Refusal> {
 /// The typed V6 disagreement: a `ClaimRefuted` at R7, naming the defect.
 fn v6_refuse(detail: &str) -> Refusal {
     let node = node_of_tree();
-    let cause = Cause::Local {
+    let cause = Cause::Local(Box::new(LocalCause {
         backing: Backing::Disproven,
         kind: RefusalKind::ClaimRefuted,
         leaves: Vec::new(),
@@ -701,7 +701,7 @@ fn v6_refuse(detail: &str) -> Refusal {
             ..Evidence::default()
         },
         partial: None,
-    };
+    }));
     match stage_run(
         Stage::R7,
         &node,
@@ -1109,15 +1109,17 @@ pub(crate) fn eval_blend_rewrite(
     kind: crate::csg::BlendRewriteKind,
     handles: &[crate::bd_bridge::BlendHandleRow],
 ) -> Result<truck_shapeops::boolean::result_table::ResultTable, Cause> {
-    let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
-        backing: refusal.backing(),
-        kind: refusal.kind(),
-        leaves: Vec::new(),
-        evidence: refusal.evidence().clone(),
-        partial: None,
+    let base_set = realize_tree(base).map_err(|refusal| {
+        Cause::Local(Box::new(LocalCause {
+            backing: refusal.backing(),
+            kind: refusal.kind(),
+            leaves: Vec::new(),
+            evidence: refusal.evidence().clone(),
+            partial: None,
+        }))
     })?;
     if base_set.members().len() != 1 {
-        return Err(Cause::Local {
+        return Err(Cause::Local(Box::new(LocalCause {
             backing: Backing::NotBuilt,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
@@ -1128,20 +1130,22 @@ pub(crate) fn eval_blend_rewrite(
                 ..Evidence::default()
             },
             partial: None,
-        });
+        })));
     }
     let table = base_set.members()[0]
         .realized()
         .result_table()
-        .ok_or_else(|| Cause::Local {
-            backing: Backing::Inconclusive,
-            kind: RefusalKind::AssemblyNonManifold,
-            leaves: Vec::new(),
-            evidence: Evidence {
-                residual: Some("realized base carries no ResultTable".to_string()),
-                ..Evidence::default()
-            },
-            partial: None,
+        .ok_or_else(|| {
+            Cause::Local(Box::new(LocalCause {
+                backing: Backing::Inconclusive,
+                kind: RefusalKind::AssemblyNonManifold,
+                leaves: Vec::new(),
+                evidence: Evidence {
+                    residual: Some("realized base carries no ResultTable".to_string()),
+                    ..Evidence::default()
+                },
+                partial: None,
+            }))
         })?;
     let blend_kind = match kind {
         crate::csg::BlendRewriteKind::Fillet { radius } => {
@@ -1176,15 +1180,17 @@ pub(crate) fn eval_shell_rewrite(
         ShellRefusal, morph_close, morph_open, shell_result_table,
     };
 
-    let base_set = realize_tree(base).map_err(|refusal| Cause::Local {
-        backing: refusal.backing(),
-        kind: refusal.kind(),
-        leaves: Vec::new(),
-        evidence: refusal.evidence().clone(),
-        partial: None,
+    let base_set = realize_tree(base).map_err(|refusal| {
+        Cause::Local(Box::new(LocalCause {
+            backing: refusal.backing(),
+            kind: refusal.kind(),
+            leaves: Vec::new(),
+            evidence: refusal.evidence().clone(),
+            partial: None,
+        }))
     })?;
     if base_set.members().len() != 1 {
-        return Err(Cause::Local {
+        return Err(Cause::Local(Box::new(LocalCause {
             backing: Backing::NotBuilt,
             kind: RefusalKind::AssemblyNonManifold,
             leaves: Vec::new(),
@@ -1195,20 +1201,22 @@ pub(crate) fn eval_shell_rewrite(
                 ..Evidence::default()
             },
             partial: None,
-        });
+        })));
     }
     let table = base_set.members()[0]
         .realized()
         .result_table()
-        .ok_or_else(|| Cause::Local {
-            backing: Backing::Inconclusive,
-            kind: RefusalKind::AssemblyNonManifold,
-            leaves: Vec::new(),
-            evidence: Evidence {
-                residual: Some("realized base carries no ResultTable".to_string()),
-                ..Evidence::default()
-            },
-            partial: None,
+        .ok_or_else(|| {
+            Cause::Local(Box::new(LocalCause {
+                backing: Backing::Inconclusive,
+                kind: RefusalKind::AssemblyNonManifold,
+                leaves: Vec::new(),
+                evidence: Evidence {
+                    residual: Some("realized base carries no ResultTable".to_string()),
+                    ..Evidence::default()
+                },
+                partial: None,
+            }))
         })?;
     let openings: Vec<FaceId> = opening_faces.iter().copied().map(FaceId).collect();
     let region_mode = if thickness < 0.0 {
@@ -1216,15 +1224,17 @@ pub(crate) fn eval_shell_rewrite(
     } else {
         ShellRegionMode::OutwardWall
     };
-    let map_shell_err = |msg: String| Cause::Local {
-        backing: Backing::NotBuilt,
-        kind: RefusalKind::AssemblyNonManifold,
-        leaves: Vec::new(),
-        evidence: Evidence {
-            residual: Some(msg),
-            ..Evidence::default()
-        },
-        partial: None,
+    let map_shell_err = |msg: String| {
+        Cause::Local(Box::new(LocalCause {
+            backing: Backing::NotBuilt,
+            kind: RefusalKind::AssemblyNonManifold,
+            leaves: Vec::new(),
+            evidence: Evidence {
+                residual: Some(msg),
+                ..Evidence::default()
+            },
+            partial: None,
+        }))
     };
     match mode {
         crate::csg::ShellRewriteMode::Local => shell_result_table(table, thickness, &openings)
