@@ -2376,10 +2376,8 @@ fn point_polyline_distance(point: Point, polyline: &[Point]) -> f64 {
         }
     }
     let mut minimum = f64::INFINITY;
-    for pair in polyline.windows(2) {
-        if let [a, b] = pair {
-            minimum = minimum.min(point_segment_distance(point, *a, *b));
-        }
+    for (&a, &b) in polyline.iter().zip(polyline.iter().skip(1)) {
+        minimum = minimum.min(point_segment_distance(point, a, b));
     }
     minimum
 }
@@ -2459,10 +2457,8 @@ pub(crate) fn fan_distance_within(point: Point, leaf: &LeafSolid, cutoff: f64) -
         let Some(&first) = loop_.first().and_then(|&idx| vertices.get(idx)) else {
             continue;
         };
-        for pair in loop_.get(1..).unwrap_or(&[]).windows(2) {
-            let (Some(&i1), Some(&i2)) = (pair.first(), pair.get(1)) else {
-                continue;
-            };
+        let tail = loop_.get(1..).unwrap_or(&[]);
+        for (&i1, &i2) in tail.iter().zip(tail.iter().skip(1)) {
             let (Some(&second), Some(&third)) = (vertices.get(i1), vertices.get(i2)) else {
                 continue;
             };
@@ -2641,9 +2637,7 @@ fn newton_ray_surface(
     let mut v = start[1];
     let mut t = start_t;
     for _ in 0..30 {
-        let Some(point) = eval_surface(surface, [u, v]) else {
-            return None;
-        };
+        let point = eval_surface(surface, [u, v])?;
         let ray = add(origin, scale(direction, t));
         let residual = sub(point, ray);
         let magnitude = dot(residual, residual).sqrt();
@@ -2660,9 +2654,7 @@ fn newton_ray_surface(
             [sv.x, sv.y, sv.z],
             [-direction[0], -direction[1], -direction[2]],
         ];
-        let Some(delta) = solve3(columns, [-residual[0], -residual[1], -residual[2]]) else {
-            return None;
-        };
+        let delta = solve3(columns, [-residual[0], -residual[1], -residual[2]])?;
         u += delta[0];
         v += delta[1];
         t += delta[2];
@@ -2710,7 +2702,7 @@ fn ray_box(origin: Point, direction: Point, bounds: [[f64; 3]; 2]) -> Option<(f6
         .zip(bounds[0].iter().zip(bounds[1].iter()))
     {
         if d.abs() <= 1.0e-15 {
-            if o < low || o > high {
+            if !(low..=high).contains(&o) {
                 return None;
             }
             continue;
@@ -3210,11 +3202,9 @@ pub fn slit_census(
         let mut angle_partner_count = 0usize;
         let length = chain
             .vertices
-            .windows(2)
-            .map(|pair| match (pair.first(), pair.last()) {
-                (Some(a), Some(b)) => distance(a.model, b.model),
-                _ => 0.0,
-            })
+            .iter()
+            .zip(chain.vertices.iter().skip(1))
+            .map(|(a, b)| distance(a.model, b.model))
             .sum();
         let chord = match (chain.vertices.first(), chain.vertices.last()) {
             (Some(a), Some(b)) => distance(a.model, b.model),
@@ -3302,7 +3292,7 @@ pub fn slit_census(
                     Some(best.map_or(value, |current| current.min(value)))
                 });
             let seed = chain.endpoint_seeds.get(slot).copied().flatten();
-            let end_partner = seed.map(|seed| (seed.3, seed.4)).unwrap_or(partner);
+            let end_partner = seed.map_or(partner, |seed| (seed.3, seed.4));
             let end_trim = trim_model_segments(leaves, end_partner);
             let partner_trim = end_trim
                 .as_deref()
@@ -3434,10 +3424,8 @@ fn classify_slit(chain: &SlitChainCensus, _tau_in: f64) -> &'static str {
     }
     let dangling = chain.ends.iter().all(|end| {
         !end.is_seed
-            && end.side_distance_uv.map_or(true, |value| value > POINT_TOL)
-            && end
-                .other_arc_distance
-                .map_or(true, |value| value > POINT_TOL)
+            && end.side_distance_uv.is_none_or(|value| value > POINT_TOL)
+            && end.other_arc_distance.is_none_or(|value| value > POINT_TOL)
     });
     if dangling {
         return "S1";
@@ -4098,12 +4086,12 @@ fn l1_section_gm3b(leaves: &[LeafSolid], rows: &[SlitChainCensus], tau_in: f64) 
     })
 }
 
-fn dcel_vertex_for<'a>(
-    dcel: &'a [SlitDcelVertex],
+fn dcel_vertex_for(
+    dcel: &[SlitDcelVertex],
     key: (usize, u32),
     id: u64,
     uv: [f64; 2],
-) -> Option<&'a SlitDcelVertex> {
+) -> Option<&SlitDcelVertex> {
     let mut exact = None;
     let mut nearest: Option<(&SlitDcelVertex, f64)> = None;
     for vertex in dcel {
@@ -4378,11 +4366,9 @@ fn tau_bin(units: f64) -> String {
     if !units.is_finite() {
         return "non_finite".to_string();
     }
-    for pair in edges.windows(2) {
-        if let (Some(&lo), Some(&hi)) = (pair.first(), pair.get(1)) {
-            if units < hi {
-                return format!("{lo:.2}..{hi:.2}");
-            }
+    for (&lo, &hi) in edges.iter().zip(edges.iter().skip(1)) {
+        if units < hi {
+            return format!("{lo:.2}..{hi:.2}");
         }
     }
     ">=256.00".to_string()
@@ -4986,7 +4972,7 @@ pub(crate) fn gm4_faces_section(leaves: &[LeafSolid], crossed: &[(usize, u32)]) 
                 }
             }
             let scale_ = chart.loop_points.len().max(1) as f64;
-            for c in center.iter_mut() {
+            for c in &mut center {
                 *c /= scale_;
             }
             let _ = centroid;
@@ -5332,9 +5318,7 @@ fn gm4_edge_tangent(
 
 fn gm4_nearest_on_polyline(point: Point, polyline: &[Point]) -> Option<(f64, usize, Point)> {
     let mut best: Option<(f64, usize, Point)> = None;
-    for index in 0..polyline.len().saturating_sub(1) {
-        let a = *polyline.get(index)?;
-        let b = *polyline.get(index + 1)?;
+    for (index, (&a, &b)) in polyline.iter().zip(polyline.iter().skip(1)).enumerate() {
         let ab = sub(b, a);
         let length2 = dot(ab, ab);
         let t = if length2 > 0.0 {
@@ -5446,7 +5430,7 @@ fn gm4_face_interior_point(leaves: &[LeafSolid], key: (usize, u32), uv: [f64; 2]
         }
     }
     let count = loop_uv.len() as f64;
-    for slot in center.iter_mut() {
+    for slot in &mut center {
         *slot /= count;
     }
     let surface = surface_of(leaves, key)?;
@@ -5834,11 +5818,9 @@ pub(crate) fn gm4_arcs_section(
         let right_key = arc.pair.1;
         let length = arc
             .left_points
-            .windows(2)
-            .filter_map(|pair| {
-                let (Some(&uva), Some(&uvb)) = (pair.first(), pair.last()) else {
-                    return None;
-                };
+            .iter()
+            .zip(arc.left_points.iter().skip(1))
+            .filter_map(|(&uva, &uvb)| {
                 let (a, b) = (
                     surface_of(leaves, left_key).and_then(|s| eval_surface(&s, uva)),
                     surface_of(leaves, left_key).and_then(|s| eval_surface(&s, uvb)),
@@ -6193,7 +6175,7 @@ pub(crate) fn gm4_symmetry_section(leaves: &[LeafSolid], rows: &[SlitChainCensus
                     *c += *p;
                 }
             }
-            for c in centroid.iter_mut() {
+            for c in &mut centroid {
                 *c /= points.len() as f64;
             }
             centroids.push((key, centroid));
@@ -6958,7 +6940,7 @@ fn l4_section(
                 let opposite = if slot == 0 {
                     row.ends.get(1)
                 } else {
-                    row.ends.get(0)
+                    row.ends.first()
                 };
                 opposite
                     .and_then(|other| normalize(sub(end.model, other.model)))
