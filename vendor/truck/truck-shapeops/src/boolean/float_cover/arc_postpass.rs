@@ -878,8 +878,8 @@ pub(super) fn drop_coincident_runs_with(
     // draining `out`, so we never drop `b[from_b..=to_b]` if `a[low_a..=high_a]`
     // introduces unshared interior stations missing on `b`'s partner face.
     type PartnerStationKey = (usize, (usize, u32));
-    let mut partner_stations: BTreeMap<(usize, u32), BTreeMap<PartnerStationKey, BTreeSet<u64>>> =
-        BTreeMap::new();
+    type PartnerStationsMap = BTreeMap<FaceKey, BTreeMap<PartnerStationKey, BTreeSet<u64>>>;
+    let mut partner_stations: PartnerStationsMap = BTreeMap::new();
     for (&face, arcs) in out.iter() {
         for arc in arcs {
             if let Some((ord, partner)) = arc.origin {
@@ -910,11 +910,11 @@ pub(super) fn drop_coincident_runs_with(
         // Sort in reverse symmetric order so `work.pop()` visits smallest first.
         work.sort_by(|lhs, rhs| cmp_face_arc_symmetric(rhs, lhs));
         let mut kept: Vec<FaceArc> = Vec::with_capacity(total);
+        type FirstPosMaps = Vec<Option<rustc_hash::FxHashMap<u64, usize>>>;
         let mut carriers: rustc_hash::FxHashMap<u64, Vec<usize>> = rustc_hash::FxHashMap::default();
-        let mut first_pos_maps: Vec<Option<rustc_hash::FxHashMap<u64, usize>>> =
-            Vec::with_capacity(total);
+        let mut first_pos_maps: FirstPosMaps = Vec::with_capacity(total);
         let admit = |carriers: &mut rustc_hash::FxHashMap<u64, Vec<usize>>,
-                     first_pos_maps: &mut Vec<Option<rustc_hash::FxHashMap<u64, usize>>>,
+                     first_pos_maps: &mut FirstPosMaps,
                      arc: &FaceArc,
                      position: usize| {
             let map = if arc.ids.len() > 16 {
@@ -1416,11 +1416,13 @@ pub(super) fn side_parameter(domain: UvDomain, side: usize) -> f64 {
     }
 }
 
+type CurvedChord = (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>);
+
 pub(super) fn insert_named_on_edge(
     host: &SharedSurface,
     edge: &SharedSurface,
     side: usize,
-    chord: &mut (Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>),
+    chord: &mut CurvedChord,
     named: impl Iterator<Item = (u64, [f64; 3])>,
 ) {
     use truck_geometry::prelude::SearchNearestParameter;
@@ -1632,7 +1634,7 @@ pub(super) fn exact_curved_chord(
     side: Option<usize>,
     canonical: &[[f64; 3]],
     ids: &[u64],
-) -> Option<(Vec<[f64; 2]>, Vec<[f64; 2]>, Vec<[f64; 3]>, Vec<u64>)> {
+) -> Option<CurvedChord> {
     use truck_geometry::prelude::SearchNearestParameter;
     let (host, edge, side) = (host?, edge?, side?);
     let n = ids.len();
@@ -2028,9 +2030,10 @@ pub(super) fn clamp_arc_points_onto_square(out: &mut BTreeMap<(usize, u32), Vec<
 /// RECIPEDUP and RECIPEVERTEX lines and one RECIPECENSUS summary.
 pub(super) fn recipe_census(leaves: &[LeafSolid]) {
     type P = [f64; 3];
+    type CensusPlane = (usize, u32, P, f64, P, P, Vec<P>);
     let dot = dot3;
     // (leaf, face, unit normal, offset, bbox lo, bbox hi, vertices)
-    let mut planes: Vec<(usize, u32, P, f64, P, P, Vec<P>)> = Vec::new();
+    let mut planes: Vec<CensusPlane> = Vec::new();
     let geom_extent = incidence::leaves_extent(leaves);
     for (leaf_index, leaf) in leaves.iter().enumerate() {
         let boundary = leaf.boundary();
@@ -4459,8 +4462,10 @@ pub(super) fn weld_triple_points_with(
     }
     // Group copies: per (triple, arc), join each crossing to the nearest
     // crossing of another face within one segment along the arc.
+    type ArcCrossingHit = (usize, FaceKey2, f64);
+    type TripleArcHitsMap = BTreeMap<([FaceKey2; 3], usize), Vec<ArcCrossingHit>>;
     let mut parent: Vec<usize> = (0..crossings.len()).collect();
-    let mut by_arc: BTreeMap<([FaceKey2; 3], usize), Vec<(usize, FaceKey2, f64)>> = BTreeMap::new();
+    let mut by_arc: TripleArcHitsMap = BTreeMap::new();
     for (index, crossing) in crossings.iter().enumerate() {
         for &(ordinal, segment, t) in &crossing.arcs {
             by_arc.entry((crossing.triple, ordinal)).or_default().push((
@@ -5485,7 +5490,8 @@ fn collect_arc_crossings(
                 Some((ordinal, arc, other, uv_box(&arc.points)))
             })
             .collect();
-        let mut b_segs: Vec<(f64, f64, f64, f64, usize, [f64; 2], [f64; 2])> = Vec::new();
+        type SweepSegEntry = (f64, f64, f64, f64, usize, [f64; 2], [f64; 2]);
+        let mut b_segs: Vec<SweepSegEntry> = Vec::new();
         let mut b_sweep: Vec<(f64, f64, f64, usize)> = Vec::new();
         let mut b_hits: Vec<usize> = Vec::new();
         for (i, &(oi, ai, fi, bi)) in traced.iter().enumerate() {
