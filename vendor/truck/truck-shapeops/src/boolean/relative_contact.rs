@@ -118,7 +118,7 @@ pub enum RelativeContactOutcome {
         /// Proven sidedness (`Sidedness::Crossing`).
         sidedness: Sidedness,
         /// Four outgoing half-branch exit seeds for C1 continuation.
-        exits: [SaddleExitSeed; 4],
+        exits: Box<[SaddleExitSeed; 4]>,
         /// Residual `|g(x*, y*)|`.
         residual: f64,
         /// Witness justifying exact zero contact.
@@ -268,11 +268,12 @@ impl CommonGraphChart {
         })
     }
 
-    /// Evaluates the exact height jet `(h, ∇h, H_h)` of one surface `sid` over
-    /// local tangent-plane coordinates `(x, y)` by solving
-    /// `[(S - origin)·e_x - x, (S - origin)·e_y - y] = 0` via 2×2 Newton and
-    /// transforming `(S_u, S_v, S_uu, S_uv, S_vv)` by the exact inverse Jacobian
-    /// `J^{-1} = ∂(u, v)/∂(x, y)`.
+    /// Evaluates the exact height jet `(h, ∇h, H_h)` of one surface `sid`
+    /// over local tangent-plane coordinates `(x, y)`.
+    ///
+    /// Solves `[(S - origin)·e_x - x, (S - origin)·e_y - y] = 0` via 2×2
+    /// Newton and transforms `(S_u, S_v, S_uu, S_uv, S_vv)` by the exact
+    /// inverse Jacobian `J^{-1} = ∂(u, v)/∂(x, y)`.
     pub fn eval_height_jet2(
         &self,
         dag: &SurfaceDag,
@@ -537,7 +538,7 @@ pub fn classify_morse_a1(
         point: pt,
         q,
         sidedness: Sidedness::Crossing,
-        exits,
+        exits: Box::new(exits),
         residual: last_jet.g.abs(),
         zero_witness,
     })
@@ -826,7 +827,7 @@ mod tests {
                 assert!(norm(sub(point, [7.0, 0.0, 0.0])) < 1.0e-10);
                 assert!(residual < 1.0e-12);
                 // All 4 exit seeds should lie close to the true intersection (x ≈ 7).
-                for exit in &exits {
+                for exit in exits.iter() {
                     let p_tor = dag
                         .eval_jet1(tor, [exit.seed_q[2], exit.seed_q[3]])
                         .must("tor exit")?
