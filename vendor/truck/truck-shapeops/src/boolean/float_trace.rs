@@ -833,12 +833,14 @@ where
     )
 }
 
+type SeedHint = ([f64; 2], f64, f64);
+
 fn edge_face_roots_inner<S0, S1>(
     edge: &S0,
     span: ([f64; 2], [f64; 2]),
     other: &S1,
     inside: impl Fn([f64; 2]) -> bool,
-    project_hinted: impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]>,
+    project_hinted: impl Fn(Point3, Option<SeedHint>) -> Option<[f64; 2]>,
     sample_near: impl Fn(Point3, f64) -> bool,
     config: (bool, f64),
 ) -> Vec<EdgeFaceRoot>
@@ -2011,9 +2013,7 @@ impl FaceData {
         }
     }
 
-    fn project_hinted(
-        &self,
-    ) -> impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]> + '_ {
+    fn project_hinted(&self) -> impl Fn(Point3, Option<SeedHint>) -> Option<[f64; 2]> + '_ {
         let timing = crate::boolean::diag::on("LOOK_STAGE_TIMING");
         let domain = self.domain;
         let u_span = (domain.u[1] - domain.u[0]).abs();
@@ -3780,7 +3780,7 @@ fn edge_face_roots_fast(
     to: [f64; 2],
     other: &SharedSurface,
     inside: impl Fn([f64; 2]) -> bool,
-    project_hinted: impl Fn(Point3, Option<([f64; 2], f64, f64)>) -> Option<[f64; 2]>,
+    project_hinted: impl Fn(Point3, Option<SeedHint>) -> Option<[f64; 2]>,
     tau_in: f64,
 ) -> Vec<EdgeFaceRoot> {
     use truck_geometry::prelude::ParametricSurface;
