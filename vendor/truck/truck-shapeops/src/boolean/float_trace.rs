@@ -2236,7 +2236,7 @@ fn clip_segment_to_trim_intervals(
     let sub = |a: [f64; 2], b: [f64; 2]| [a[0] - b[0], a[1] - b[1]];
     let (p, d) = (uv[0], sub(uv[1], uv[0]));
     let dd = d[0] * d[0] + d[1] * d[1];
-    if !(dd.is_finite() && dd > 0.0) || !(range[0] < range[1]) {
+    if !(dd.is_finite() && dd > 0.0) || !range[0].lt(&range[1]) {
         return Vec::new();
     }
     let at = |t: f64| [p[0] + t * d[0], p[1] + t * d[1]];
@@ -2616,7 +2616,7 @@ fn ruled_tangent_sample(plane: &FaceData, curved: &FaceData) -> Option<TangentSa
             }
             v_hi = in_v;
         }
-        if !(v_hi > v_lo) {
+        if !v_hi.gt(&v_lo) {
             return None;
         }
         let uv_lo = in_plane(v_lo)?;
@@ -2822,7 +2822,7 @@ fn ruled_pair_tangent_sample(first: &FaceData, second: &FaceData) -> Option<Tang
         let int_def = (between - (ra - rb).abs()).abs();
         let section_tol = super::incidence::IdentityDisplacement::from_span(span)
             .with_arithmetic(super::incidence::ArithmeticBound::of_magnitude(coord_scale));
-        if ext_def.min(int_def) > section_tol || !(between > 0.0) {
+        if ext_def.min(int_def) > section_tol || !between.gt(&0.0) {
             return None;
         }
         let ux = dx / between;
@@ -3084,7 +3084,11 @@ fn circular_section(
     let (bx, by) = (q[0] - p[0], q[1] - p[1]);
     let (cx, cy) = (r[0] - p[0], r[1] - p[1]);
     let d = 2.0 * (bx * cy - by * cx);
-    if !(d.abs() > 1.0e-12 * (bx * bx + by * by + cx * cx + cy * cy)) {
+    const MIN_CROSS_REL: f64 = 1.0e-12; // H-3: dimensionless circumcircle determinant guard
+    if !d
+        .abs()
+        .gt(&(MIN_CROSS_REL * (bx * bx + by * by + cx * cx + cy * cy)))
+    {
         return None;
     }
     let (b2, c2) = (bx * bx + by * by, cx * cx + cy * cy);
@@ -5493,7 +5497,7 @@ fn trace_operands_inner(
                         |p: [f64; 2], q: [f64; 2], inside: &dyn Fn([f64; 2]) -> bool| {
                             let (dx, dy) = (q[0] - p[0], q[1] - p[1]);
                             let len = (dx * dx + dy * dy).sqrt();
-                            if !(len > 0.0) {
+                            if !len.gt(&0.0) {
                                 return false;
                             }
                             // Use 1e-9 (matching `same_side` below) so a border-riding
