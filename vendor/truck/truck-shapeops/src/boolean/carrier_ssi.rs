@@ -257,7 +257,7 @@ fn tangent_null_vector_iv(s_jet: &CrossSpanJet1, t_jet: &CrossSpanJet1) -> [Inte
     let mut tau = [Interval::EMPTY; 4];
     for (k, slot) in tau.iter_mut().enumerate() {
         let d = det3_iv(&jac3_without_axis(&cols, k));
-        *slot = if k % 2 == 0 { d } else { -d };
+        *slot = if k.is_multiple_of(2) { d } else { -d };
     }
     tau
 }
