@@ -1076,9 +1076,9 @@ fn face_family(leaves: &[LeafSolid], reference: FaceRef) -> Option<CarrierFamily
 /// reaches the carrier; only a face whose recipe records no rational net is
 /// named here. This is the data-driven replacement for the blanket spline
 /// refusal: an unimplemented *capability* never hides a missing *field*.
-fn first_uncarried_spline_cell(
-    leaves: &[LeafSolid],
-) -> Option<((usize, u32), Option<(usize, u32)>, CarrierClass)> {
+type UncarriedSplineCell = ((usize, u32), Option<(usize, u32)>, CarrierClass);
+
+fn first_uncarried_spline_cell(leaves: &[LeafSolid]) -> Option<UncarriedSplineCell> {
     if leaves
         .iter()
         .all(|leaf| !leaf.boundary().has_uncarried_spline())
