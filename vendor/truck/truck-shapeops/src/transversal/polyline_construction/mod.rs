@@ -1,5 +1,4 @@
-use rustc_hash::FxHashSet as HashSet;
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use truck_base::{cgmath64::*, tolerance::*};
 use truck_meshalgo::prelude::PolylineCurve;
 
@@ -59,19 +58,17 @@ pub fn construct_polylines(lines: &[(Point3, Point3)]) -> Vec<PolylineCurve<Poin
 
 struct Node {
     coord: Point3,
-    adjacency: HashSet<usize>,
+    adjacency: BTreeSet<usize>,
 }
 
 impl Node {
     #[inline(always)]
-    fn new(coord: Point3, adjacency: HashSet<usize>) -> Node {
+    fn new(coord: Point3, adjacency: BTreeSet<usize>) -> Node {
         Node { coord, adjacency }
     }
 
-    fn pop_one_adjacency(&mut self) -> usize {
-        let idx = *self.adjacency.iter().next().unwrap();
-        self.adjacency.remove(&idx);
-        idx
+    fn pop_one_adjacency(&mut self) -> Option<usize> {
+        self.adjacency.pop_first()
     }
 }
 
@@ -101,11 +98,11 @@ impl Graph {
     fn add_half_edge(&mut self, pt0: Point3, pt1: Point3, ctx: &ToleranceCtx) {
         let idx0 = self.representative(pt0, ctx);
         if idx0 == self.nodes.len() {
-            self.nodes.push(Node::new(pt0, HashSet::default()));
+            self.nodes.push(Node::new(pt0, BTreeSet::new()));
         }
         let idx1 = self.representative(pt1, ctx);
         if idx1 == self.nodes.len() {
-            self.nodes.push(Node::new(pt1, HashSet::default()));
+            self.nodes.push(Node::new(pt1, BTreeSet::new()));
         }
         self.nodes[idx0].adjacency.insert(idx1);
     }
@@ -141,13 +138,7 @@ impl Graph {
     }
 
     fn get_a_next_node(&mut self, idx: usize) -> Option<(usize, Point3)> {
-        let idx0 = {
-            let node = self.nodes.get_mut(idx)?;
-            if node.adjacency.is_empty() {
-                return None;
-            }
-            node.pop_one_adjacency()
-        };
+        let idx0 = self.nodes.get_mut(idx)?.pop_one_adjacency()?;
         let node = self.nodes.get_mut(idx0)?;
         node.adjacency.remove(&idx);
         let pt = node.coord;
