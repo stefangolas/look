@@ -240,9 +240,11 @@ pub fn slit_chains(
                 let (identity, canonical_model) = canonical_cell_identity(
                     model,
                     position,
-                    &authored,
-                    &bits_to_vertex,
-                    &canonical,
+                    &CellIdentityMaps {
+                        authored: &authored,
+                        bits_to_vertex: &bits_to_vertex,
+                        canonical: &canonical,
+                    },
                     leaf,
                     face,
                     uv_on_square_boundary(uv),
@@ -633,9 +635,11 @@ pub fn slit_dcel_vertices(
             let (id, canonical_model) = canonical_cell_identity(
                 model,
                 index,
-                &authored,
-                &bits_to_vertex,
-                &canonical,
+                &CellIdentityMaps {
+                    authored: &authored,
+                    bits_to_vertex: &bits_to_vertex,
+                    canonical: &canonical,
+                },
                 leaf,
                 face,
                 uv_on_square_boundary(*uv),
@@ -1161,9 +1165,11 @@ pub fn gm4_identity_audit(
                     canonical_cell_identity(
                         *coordinate,
                         position,
-                        &authored,
-                        &bits_to_vertex,
-                        &canonical,
+                        &CellIdentityMaps {
+                            authored: &authored,
+                            bits_to_vertex: &bits_to_vertex,
+                            canonical: &canonical,
+                        },
                         leaf,
                         face,
                         false,
