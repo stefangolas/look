@@ -220,11 +220,14 @@ impl IdentityTable {
         // to the caller's trace surface map (that map decides which pairs the
         // cover traces, so populating it would change construction).
         let mut validation_surfaces = BTreeMap::new();
+        let uv_tables = super::seed_uv::SeedUvTables {
+            seeds: &trace.seeds,
+            seed_ids: &table.ids,
+            models: &table.models,
+        };
         table.realizations = super::seed_uv::owned_uv_table(
             leaves,
-            &trace.seeds,
-            &table.ids,
-            &table.models,
+            &uv_tables,
             &table.members,
             &mut validation_surfaces,
             &mut corner_cache,

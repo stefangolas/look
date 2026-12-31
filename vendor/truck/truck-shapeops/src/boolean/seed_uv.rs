@@ -70,16 +70,32 @@ fn trim_polygon(leaves: &[LeafSolid], key: FaceKey) -> Option<Vec<[f64; 2]>> {
 /// when its parameter equals the stored value; a missing surface keeps the
 /// accepted parameter but marks the record unverified rather than claiming a
 /// successful realization.
+pub(super) struct SeedUvTables<'a> {
+    pub(super) seeds: &'a [EdgeFaceSeed],
+    pub(super) seed_ids: &'a BTreeMap<SeedId, u64>,
+    pub(super) models: &'a BTreeMap<SeedId, [f64; 3]>,
+}
+
+pub(super) struct SettleSeedTables<'a> {
+    pub(super) seed_ids: &'a BTreeMap<SeedId, u64>,
+    pub(super) owned: &'a Realizations,
+    pub(super) seed_models: &'a BTreeMap<SeedId, [f64; 3]>,
+    pub(super) surfaces: &'a BTreeMap<FaceKey, SharedSurface>,
+}
+
 pub(super) fn owned_uv_table(
     leaves: &[LeafSolid],
-    seeds: &[EdgeFaceSeed],
-    seed_ids: &BTreeMap<SeedId, u64>,
-    models: &BTreeMap<SeedId, [f64; 3]>,
+    tables: &SeedUvTables<'_>,
     members: &BTreeMap<usize, Vec<usize>>,
     surfaces: &mut BTreeMap<FaceKey, SharedSurface>,
     cache: &mut BTreeMap<FaceKey, Option<Vec<[f64; 2]>>>,
     stats: &mut SeedConformity,
 ) -> Realizations {
+    let SeedUvTables {
+        seeds,
+        seed_ids,
+        models,
+    } = *tables;
     let mut realizations = Realizations::default();
     for group in members.values() {
         let Some(&first) = group.first() else {
@@ -192,12 +208,15 @@ pub(super) fn settle_seed_endpoint(
     key: FaceKey,
     seed_id: SeedId,
     uv: &mut [f64; 2],
-    seed_ids: &BTreeMap<SeedId, u64>,
-    owned: &Realizations,
-    seed_models: &BTreeMap<SeedId, [f64; 3]>,
-    surfaces: &BTreeMap<FaceKey, SharedSurface>,
+    tables: &SettleSeedTables<'_>,
     stats: &mut SeedConformity,
 ) -> bool {
+    let SettleSeedTables {
+        seed_ids,
+        owned,
+        seed_models,
+        surfaces,
+    } = *tables;
     let Some(owned_value) = owned_endpoint(seed_ids, owned, key, seed_id) else {
         return false;
     };
@@ -412,9 +431,11 @@ mod tests {
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
-            &seeds,
-            &ids,
-            &models,
+            &SeedUvTables {
+                seeds: &seeds,
+                seed_ids: &ids,
+                models: &models,
+            },
             &whole_group(&seeds),
             &mut surfaces,
             &mut cache,
@@ -478,9 +499,11 @@ mod tests {
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
-            &seeds,
-            &ids,
-            &models,
+            &SeedUvTables {
+                seeds: &seeds,
+                seed_ids: &ids,
+                models: &models,
+            },
             &whole_group(&seeds),
             &mut surfaces,
             &mut cache,
@@ -511,9 +534,11 @@ mod tests {
         let mut stats = SeedConformity::default();
         let owned = owned_uv_table(
             std::slice::from_ref(&leaf),
-            &seeds,
-            &ids,
-            &models,
+            &SeedUvTables {
+                seeds: &seeds,
+                seed_ids: &ids,
+                models: &models,
+            },
             &whole_group(&seeds),
             &mut surfaces,
             &mut cache,
