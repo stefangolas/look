@@ -980,9 +980,7 @@ pub(super) fn side_is_straight(
             uv0[0] + t * (uv1[0] - uv0[0]),
             uv0[1] + t * (uv1[1] - uv0[1]),
         ];
-        let Some(point) = eval_net(net, uv[0], uv[1]) else {
-            return None;
-        };
+        let point = eval_net(net, uv[0], uv[1])?;
         let expect = [
             pa[0] + t * chord[0],
             pa[1] + t * chord[1],
