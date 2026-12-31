@@ -1670,10 +1670,10 @@ fn construct_g1_biarc(p0: P2, t0: P2, p1: P2, t1: P2) -> Vec<Seg> {
     let q0 = add(p0, scale(t0, d_biarc));
     let q1 = sub(p1, scale(t1, d_biarc));
     let j = scale(add(q0, q1), 0.5);
-    let mut segs = Vec::with_capacity(2);
-    segs.push(arc_from_endpoints_and_tangent(p0, t0, j));
-    segs.push(arc_from_endpoints_and_tangent(j, unit(sub(q1, q0)), p1));
-    segs
+    vec![
+        arc_from_endpoints_and_tangent(p0, t0, j),
+        arc_from_endpoints_and_tangent(j, unit(sub(q1, q0)), p1),
+    ]
 }
 
 fn arc_from_endpoints_and_tangent(p0: P2, t0: P2, p1: P2) -> Seg {
