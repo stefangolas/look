@@ -32,7 +32,7 @@ use truck_geometry::prelude::{ParametricSurface, ParametricSurface3D, SearchNear
 use super::fast_surface::{SharedSurface, UvDomain};
 use super::float_cover::{face_surface, face_trim, FaceTrim};
 #[cfg(test)]
-use super::float_march::march_intersection;
+use super::float_march::{march_intersection, MarchStart};
 use super::float_march::{
     march_intersection_with, MarchOutcome, MarchPoint, MarchStepConfig, MarchStop,
 };
@@ -7441,12 +7441,14 @@ mod tests {
         let marched = march_intersection(
             &bowl,
             &plane,
-            (start.uv_left, start.uv_right),
-            direction,
+            MarchStart {
+                uv: (start.uv_left, start.uv_right),
+                direction,
+                tau_in: 0.1,
+            },
             inside_square,
             inside_square,
             |_| false,
-            0.1,
         );
         assert_eq!(
             marched.stop,

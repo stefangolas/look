@@ -25,7 +25,7 @@ use super::float_cover::{
     face_surface, face_trim, gm4_identity_audit, slit_chains, slit_dcel_vertices, Gm4IdentityAudit,
     SlitChainObservation, SlitDcelVertex,
 };
-use super::float_march::{march_intersection, MarchStop};
+use super::float_march::{march_intersection, MarchStart, MarchStop};
 use super::float_trace::{trace_operands, TraceArc, TraceOutcome};
 use super::nary::{
     CarrierClass, CellSegmentSource, FaceRef, LeafBoundary, LeafFace, LeafSolid, PairOutcome,
@@ -6996,12 +6996,14 @@ fn l4_section(
                 let outcome = march_intersection(
                     &own_surface,
                     &partner_surface,
-                    (own_uv, partner_uv),
-                    Vector3::new(direction[0], direction[1], direction[2]),
+                    MarchStart {
+                        uv: (own_uv, partner_uv),
+                        direction: Vector3::new(direction[0], direction[1], direction[2]),
+                        tau_in,
+                    },
                     own_inside,
                     partner_inside,
                     |_| false,
-                    tau_in,
                 );
                 stops.push(march_stop_label(outcome.stop));
                 total_length += outcome.length;

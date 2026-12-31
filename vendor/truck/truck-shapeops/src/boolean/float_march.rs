@@ -1456,24 +1456,34 @@ where
     Some(snapped)
 }
 
+/// Starting parameter pair, tangent direction, and gap tolerance for
+/// [`march_intersection`].
+#[derive(Clone, Copy, Debug)]
+pub struct MarchStart {
+    /// Starting parameter pair `(left_uv, right_uv)`.
+    pub uv: ([f64; 2], [f64; 2]),
+    /// Model-space tangent vector pointing away from the arc interior.
+    pub direction: Vector3,
+    /// Maximum model-space gap allowed before refusing or stopping.
+    pub tau_in: f64,
+}
+
 /// Walks the exact intersection of two surfaces from `start`, continuing the
-/// arc in `direction` (a model-space vector pointing away from the arc's
+/// arc in `start.direction` (a model-space vector pointing away from the arc's
 /// interior).
 ///
 /// `inside_left`/`inside_right` name each face's authored domain; `met_arc` is
 /// consulted with the model point of every accepted step and returns true when
-/// the point is within `tau_in` of another arc's point on the primary face.
+/// the point is within `start.tau_in` of another arc's point on the primary face.
 /// The start is refused `OffIntersection` when its raw two-surface gap exceeds
-/// `tau_in`; it is never snapped onto the intersection.
+/// `start.tau_in`; it is never snapped onto the intersection.
 pub fn march_intersection<S0, S1>(
     left: &S0,
     right: &S1,
-    start: ([f64; 2], [f64; 2]),
-    direction: Vector3,
+    start: MarchStart,
     inside_left: impl Fn([f64; 2]) -> bool,
     inside_right: impl Fn([f64; 2]) -> bool,
     met_arc: impl Fn(Point3) -> bool,
-    tau_in: f64,
 ) -> MarchOutcome
 where
     S0: ParametricSurface3D,
@@ -1482,10 +1492,10 @@ where
     march_intersection_with(
         left,
         right,
-        start,
-        direction,
+        start.uv,
+        start.direction,
         (inside_left, inside_right, met_arc),
-        (tau_in, MarchStepConfig::legacy()),
+        (start.tau_in, MarchStepConfig::legacy()),
     )
 }
 
@@ -2143,12 +2153,14 @@ mod tests {
         let outcome = march_intersection(
             &quad,
             &plane,
-            ([1.0, 0.0], [plane_uv.0, plane_uv.1]),
-            Vector3::new(0.0, 1.0, 0.0),
+            MarchStart {
+                uv: ([1.0, 0.0], [plane_uv.0, plane_uv.1]),
+                direction: Vector3::new(0.0, 1.0, 0.0),
+                tau_in: 1.0e-6, // H-3: unit-test fixture gap tolerance
+            },
             unit_domain,
             |_| true,
             |_| false,
-            1.0e-6,
         );
         assert_ne!(outcome.stop, MarchStop::Singular);
         assert!(outcome.points.len() > 1);
@@ -2273,12 +2285,14 @@ mod tests {
         let up = march_intersection(
             &plane,
             &cylinder,
-            start,
-            Vector3::new(0.0, 0.0, 1.0),
+            MarchStart {
+                uv: start,
+                direction: Vector3::new(0.0, 0.0, 1.0),
+                tau_in: 0.1,
+            },
             unit_domain,
             cylinder_domain,
             |_| false,
-            0.1,
         );
         assert_eq!(up.stop, MarchStop::LeftDomain);
         assert_on_both(&plane, &cylinder, &up);
@@ -2290,12 +2304,14 @@ mod tests {
         let down = march_intersection(
             &plane,
             &cylinder,
-            start,
-            Vector3::new(0.0, 0.0, -1.0),
+            MarchStart {
+                uv: start,
+                direction: Vector3::new(0.0, 0.0, -1.0),
+                tau_in: 0.1,
+            },
             unit_domain,
             cylinder_domain,
             |_| false,
-            0.1,
         );
         assert_eq!(down.stop, MarchStop::LeftDomain);
         assert_on_both(&plane, &cylinder, &down);
@@ -2338,12 +2354,14 @@ mod tests {
         let outcome = march_intersection(
             &second,
             &first,
-            (uv_second, uv_first),
-            direction,
+            MarchStart {
+                uv: (uv_second, uv_first),
+                direction,
+                tau_in: 0.1,
+            },
             unit_domain,
             first_domain,
             |_| false,
-            0.1,
         );
         assert_eq!(outcome.stop, MarchStop::LeftDomain);
         assert_on_both(&second, &first, &outcome);
@@ -2368,12 +2386,14 @@ mod tests {
         let outcome = march_intersection(
             &plane,
             &cylinder,
-            ([0.5, 0.5], [0.0, 0.0]),
-            Vector3::new(0.0, 0.0, 1.0),
+            MarchStart {
+                uv: ([0.5, 0.5], [0.0, 0.0]),
+                direction: Vector3::new(0.0, 0.0, 1.0),
+                tau_in: 0.1,
+            },
             unit_domain,
             |_| true,
             |_| false,
-            0.1,
         );
         assert_eq!(outcome.stop, MarchStop::OffIntersection);
         assert!(outcome.points.is_empty(), "no point is fabricated");
@@ -2392,12 +2412,14 @@ mod tests {
         let outcome = march_intersection(
             &plane,
             &sphere,
-            ([0.5, 0.5], [PI, 0.0]),
-            Vector3::new(1.0, 0.0, 0.0),
+            MarchStart {
+                uv: ([0.5, 0.5], [PI, 0.0]),
+                direction: Vector3::new(1.0, 0.0, 0.0),
+                tau_in: 0.1,
+            },
             unit_domain,
             unit_domain,
             |_| false,
-            0.1,
         );
         assert_eq!(outcome.stop, MarchStop::Singular);
         assert!(outcome.points.is_empty(), "no arc is fabricated");

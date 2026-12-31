@@ -330,22 +330,26 @@ pub(super) fn march_certified_seed<S: truck_geometry::prelude::ParametricSurface
     let forward = march_intersection(
         left_surface,
         right_surface,
-        (seed_left, seed_right),
-        tangent,
+        super::super::float_march::MarchStart {
+            uv: (seed_left, seed_right),
+            direction: tangent,
+            tau_in,
+        },
         inside_left,
         inside_right,
         |_| false,
-        tau_in,
     );
     let backward = march_intersection(
         left_surface,
         right_surface,
-        (seed_left, seed_right),
-        -tangent,
+        super::super::float_march::MarchStart {
+            uv: (seed_left, seed_right),
+            direction: -tangent,
+            tau_in,
+        },
         inside_left,
         inside_right,
         |_| false,
-        tau_in,
     );
     combine_certified_halves(&forward, &backward)
 }
