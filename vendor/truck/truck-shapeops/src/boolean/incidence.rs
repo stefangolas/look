@@ -484,7 +484,7 @@ pub(super) fn is_chord_net(net: &super::nary::RationalNet) -> bool {
         u[0] * v[1] - u[1] * v[0],
     ];
     let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-    if !(len > 0.0) {
+    if !len.gt(&0.0) {
         return false;
     }
     let off = (n[0] * w[0] + n[1] * w[1] + n[2] * w[2]).abs() / len;
@@ -1037,7 +1037,7 @@ fn project_on_side_fast(
     };
     let (mut f, mut fp) = residual(t);
     for _ in 0..8 {
-        if !(fp > 0.0) || !f.is_finite() || f == 0.0 {
+        if !fp.gt(&0.0) || !f.is_finite() || f == 0.0 {
             break;
         }
         let next = (t - f / fp).clamp(0.0, 1.0);
@@ -1046,7 +1046,9 @@ fn project_on_side_fast(
         }
         let gn = gap2(next);
         let (fn_, fpn) = residual(next);
-        if !(fn_.abs() < f.abs()) || !(gn <= g * (1.0 + 1.0e-9) + 1.0e-30) {
+        const STEP_REL_GUARD: f64 = 1.0e-9; // H-3: dimensionless step decrease guard
+        const STEP_ABS_FLOOR: f64 = 1.0e-30; // H-3: sub-ULP squared residual floor
+        if !fn_.abs().lt(&f.abs()) || !gn.le(&(g * (1.0 + STEP_REL_GUARD) + STEP_ABS_FLOOR)) {
             break;
         }
         t = next;
@@ -1099,7 +1101,7 @@ fn project_on_side_hinted(
         }
         let d2 = suu * (du * du) + suv * (2.0 * du * dv) + svv * (dv * dv);
         let fp = d1_sq + rx * d2.x + ry * d2.y + rz * d2.z;
-        if !(fp > 0.0) || !f.is_finite() {
+        if !fp.gt(&0.0) || !f.is_finite() {
             return None;
         }
         let step = f / fp;
@@ -1172,7 +1174,7 @@ pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
     };
     let (mut f, mut fp) = residual(t);
     for _ in 0..8 {
-        if !(fp > 0.0) || !f.is_finite() || f == 0.0 {
+        if !fp.gt(&0.0) || !f.is_finite() || f == 0.0 {
             break;
         }
         let next = (t - f / fp).clamp(0.0, 1.0);
@@ -1181,7 +1183,9 @@ pub(super) fn project_on_side<S: truck_geometry::prelude::ParametricSurface3D>(
         }
         let gn = gap2(next);
         let (fn_, fpn) = residual(next);
-        if !(fn_.abs() < f.abs()) || !(gn <= g * (1.0 + 1.0e-9) + 1.0e-30) {
+        const STEP_REL_GUARD: f64 = 1.0e-9; // H-3: dimensionless step decrease guard
+        const STEP_ABS_FLOOR: f64 = 1.0e-30; // H-3: sub-ULP squared residual floor
+        if !fn_.abs().lt(&f.abs()) || !gn.le(&(g * (1.0 + STEP_REL_GUARD) + STEP_ABS_FLOOR)) {
             break;
         }
         t = next;
@@ -1974,7 +1978,7 @@ pub(super) fn shadow_census(leaves: &[LeafSolid]) -> String {
 fn uv_rule_on_side(uv: [f64; 2], lo: [f64; 2], hi: [f64; 2]) -> bool {
     let d = [hi[0] - lo[0], hi[1] - lo[1]];
     let len2 = d[0] * d[0] + d[1] * d[1];
-    if !(len2 > 0.0) {
+    if !len2.gt(&0.0) {
         return false;
     }
     let t = ((uv[0] - lo[0]) * d[0] + (uv[1] - lo[1]) * d[1]) / len2;
@@ -6439,7 +6443,7 @@ pub(super) fn split_own_faces(
                 let (a, b) = (side.uv(0.0), side.uv(1.0));
                 let (sx, sy) = (b[0] - a[0], b[1] - a[1]);
                 let length = (sx * sx + sy * sy).sqrt();
-                if !(length > 0.0) {
+                if !length.gt(&0.0) {
                     unplaced += 1;
                     continue;
                 }
@@ -6855,7 +6859,7 @@ fn off_edge_across_thin_metric(
         0.0
     };
     let rel_step = rel_u.hypot(rel_v);
-    if !(rel_step > REL_UV_GUARD) {
+    if !rel_step.gt(&REL_UV_GUARD) {
         return false;
     }
     let mid = [0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1])];
@@ -6879,7 +6883,7 @@ fn off_edge_across_thin_metric(
                 .subs(mid[0], mid[1] + METRIC_PROBE_FRAC * span[1])),
         );
     let dir_span = (rel_u * chord_u).hypot(rel_v * chord_v) / rel_step;
-    if !(dir_span <= edge_band) {
+    if !dir_span.le(&edge_band) {
         return false;
     }
     let at_gap = dist(arr(region.surface().subs(at[0], at[1])), point);
