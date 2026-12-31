@@ -1328,24 +1328,18 @@ fn hull_box(left: [[f64; 3]; 2], right: [[f64; 3]; 2]) -> [[f64; 3]; 2] {
 #[cfg(test)]
 mod tests {
     trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
     impl<T> TestExpect<T> for Option<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
     impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
     use super::*;
@@ -1357,7 +1351,7 @@ mod tests {
 
     /// A closed tetrahedron (the smallest audited leaf), used only as the
     /// authored-domain authority.
-    fn tetra() -> LeafSolid {
+    fn tetra() -> Result<LeafSolid, String> {
         let vertices = vec![
             [0.0, 0.0, 0.0],
             [1.0, 0.0, 0.0],
@@ -1370,22 +1364,23 @@ mod tests {
             (vec![1, 2, 3], vec![CarrierClass::Line; 3]),
             (vec![2, 0, 3], vec![CarrierClass::Line; 3]),
         ];
-        let boundary = LeafBoundary::from_parts(vertices, faces).must("the tetrahedron is closed");
-        LeafSolid::from_boundary(7, boundary)
+        let boundary =
+            LeafBoundary::from_parts(vertices, faces).must("the tetrahedron is closed")?;
+        Ok(LeafSolid::from_boundary(7, boundary))
     }
 
-    fn witness() -> UniquenessWitness {
+    fn witness() -> Result<UniquenessWitness, String> {
         UniquenessWitness::certified([0.0, 0.0, 0.0], [1.0; 3], 0.0)
             .must("a finite witness is certified")
     }
 
-    fn chart(incidences: usize) -> RegularChart {
+    fn chart(incidences: usize) -> Result<RegularChart, String> {
         let rows = (0..incidences)
             .filter_map(|index| {
                 BoundaryIncidence::at((index % 3) as u8, if index % 2 == 0 { -1 } else { 1 })
             })
             .collect();
-        RegularChart::from_parts(0, (0.5, 1.5), witness(), rows).must("the chart admits")
+        RegularChart::from_parts(0, (0.5, 1.5), witness()?, rows).must("the chart admits")
     }
 
     fn trace_witness() -> TraceFailure {
@@ -1425,9 +1420,9 @@ mod tests {
     #[test]
     fn one_certified_arc_with_two_boundary_incidences_is_a_simple_arc_candidate(
     ) -> Result<(), String> {
-        let leaves = vec![tetra()];
+        let leaves = vec![tetra()?];
         let contacts = contacts(
-            vec![pair(1, PairOutcome::Certified(certified(vec![chart(2)])))],
+            vec![pair(1, PairOutcome::Certified(certified(vec![chart(2)?])))],
             0,
         );
         let row = census(&leaves, &contacts);
@@ -1457,9 +1452,9 @@ mod tests {
 
     #[test]
     fn a_chart_without_boundary_incidences_keeps_its_endpoints_undecidable() -> Result<(), String> {
-        let leaves = vec![tetra()];
+        let leaves = vec![tetra()?];
         let contacts = contacts(
-            vec![pair(1, PairOutcome::Certified(certified(vec![chart(0)])))],
+            vec![pair(1, PairOutcome::Certified(certified(vec![chart(0)?])))],
             0,
         );
         let row = census(&leaves, &contacts);
@@ -1481,9 +1476,9 @@ mod tests {
 
     #[test]
     fn a_retained_chain_is_one_segment_with_classified_end_footprints() -> Result<(), String> {
-        let leaves = vec![tetra()];
+        let leaves = vec![tetra()?];
         let chain = chain_with_boxes(
-            vec![chart(0), chart(0)],
+            vec![chart(0)?, chart(0)?],
             vec![
                 [[0.0, 0.005], [0.2, 0.4], [0.1, 0.2], [0.1, 0.2]],
                 [[0.004, 0.01], [0.2, 0.4], [0.1, 0.2], [0.1, 0.2]],
@@ -1533,12 +1528,12 @@ mod tests {
     #[test]
     fn certified_and_unresolved_contributions_are_counted_distinctly_per_pair() -> Result<(), String>
     {
-        let leaves = vec![tetra()];
+        let leaves = vec![tetra()?];
         let contacts = contacts(
             vec![
                 pair(
                     1,
-                    PairOutcome::Certified(certified(vec![chart(2), chart(2)])),
+                    PairOutcome::Certified(certified(vec![chart(2)?, chart(2)?])),
                 ),
                 pair(
                     2,
@@ -1573,8 +1568,8 @@ mod tests {
     }
 
     #[test]
-    fn the_census_is_deterministic_and_ignores_non_trace_exclusions() {
-        let leaves = vec![tetra()];
+    fn the_census_is_deterministic_and_ignores_non_trace_exclusions() -> Result<(), String> {
+        let leaves = vec![tetra()?];
         let mut cover = IntersectionCover::from_parts_with_singular(
             Vec::new(),
             vec![ExcludedLeaf::new(
@@ -1586,7 +1581,7 @@ mod tests {
             Vec::new(),
             ExhaustivenessTier::Incomplete,
         );
-        let pairs = vec![pair(1, PairOutcome::Certified(certified(vec![chart(2)])))];
+        let pairs = vec![pair(1, PairOutcome::Certified(certified(vec![chart(2)?])))];
         let first = census(&leaves, &Contacts::from_parts(pairs.clone(), cover.clone()));
         let second = census(&leaves, &Contacts::from_parts(pairs, cover.clone()));
         assert_eq!(first, second);
@@ -1606,6 +1601,7 @@ mod tests {
         );
         let row = census(&leaves, &Contacts::from_parts(Vec::new(), cover));
         assert_eq!(row.crossed_face_count(), 0);
+        Ok(())
     }
 
     #[test]
@@ -1664,10 +1660,10 @@ mod tests {
     }
 
     #[test]
-    fn the_new_histograms_account_for_every_endpoint_and_contribution() {
-        let leaves = vec![tetra()];
+    fn the_new_histograms_account_for_every_endpoint_and_contribution() -> Result<(), String> {
+        let leaves = vec![tetra()?];
         let chain = chain_with_boxes(
-            vec![chart(0), chart(0)],
+            vec![chart(0)?, chart(0)?],
             vec![
                 [[0.0, 0.005], [0.2, 0.4], [0.1, 0.2], [0.1, 0.2]],
                 [[0.004, 0.01], [0.2, 0.4], [0.1, 0.2], [0.1, 0.2]],
@@ -1705,5 +1701,6 @@ mod tests {
             .field_evidence()
             .iter()
             .any(|(field, _)| *field == "pairing_agreements"));
+        Ok(())
     }
 }
