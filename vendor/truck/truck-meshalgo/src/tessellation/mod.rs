@@ -46,25 +46,24 @@ pub trait MeshedShape {
 
 impl MeshedShape for Shell<Point3, PolylineCurve, PolygonMesh> {
     fn to_polygon(&self) -> PolygonMesh {
+        let oriented: Vec<(PolygonMesh, bool)> = self
+            .face_iter()
+            .map(|face| (face.surface(), face.orientation()))
+            .collect();
         let mut polygon = PolygonMesh::default();
-        self.face_iter().for_each(|face| {
-            polygon.merge(face.oriented_surface());
-        });
+        polygon.merge_oriented_iter(oriented.iter().map(|(poly, ori)| (poly, *ori)));
         polygon
     }
 }
 
 impl MeshedShape for Shell<Point3, PolylineCurve, Option<PolygonMesh>> {
     fn to_polygon(&self) -> PolygonMesh {
+        let oriented: Vec<(PolygonMesh, bool)> = self
+            .face_iter()
+            .filter_map(|face| face.surface().map(|poly| (poly, face.orientation())))
+            .collect();
         let mut polygon = PolygonMesh::default();
-        self.face_iter().for_each(|face| {
-            if let Some(mut poly) = face.surface() {
-                if !face.orientation() {
-                    poly.invert();
-                }
-                polygon.merge(poly);
-            }
-        });
+        polygon.merge_oriented_iter(oriented.iter().map(|(poly, ori)| (poly, *ori)));
         polygon
     }
 }
@@ -85,10 +84,11 @@ where
 impl MeshedShape for CompressedShell<Point3, PolylineCurve, PolygonMesh> {
     fn to_polygon(&self) -> PolygonMesh {
         let mut polygon = PolygonMesh::default();
-        self.faces.iter().for_each(|face| match face.orientation {
-            true => polygon.merge(face.surface.clone()),
-            false => polygon.merge(face.surface.inverse()),
-        });
+        polygon.merge_oriented_iter(
+            self.faces
+                .iter()
+                .map(|face| (&face.surface, face.orientation)),
+        );
         polygon
     }
 }
@@ -96,14 +96,11 @@ impl MeshedShape for CompressedShell<Point3, PolylineCurve, PolygonMesh> {
 impl MeshedShape for CompressedShell<Point3, PolylineCurve, Option<PolygonMesh>> {
     fn to_polygon(&self) -> PolygonMesh {
         let mut polygon = PolygonMesh::default();
-        self.faces.iter().for_each(|face| {
-            if let Some(surface) = &face.surface {
-                match face.orientation {
-                    true => polygon.merge(surface.clone()),
-                    false => polygon.merge(surface.inverse()),
-                }
-            }
-        });
+        polygon.merge_oriented_iter(self.faces.iter().filter_map(|face| {
+            face.surface
+                .as_ref()
+                .map(|surface| (surface, face.orientation))
+        }));
         polygon
     }
 }
