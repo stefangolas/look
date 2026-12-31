@@ -385,7 +385,7 @@ fn nary_contact_inner(leaves: &[LeafSolid]) -> Result<Contacts, Cause> {
                 face_index,
                 (&vertex_ids, &vertex_points),
             ) {
-                CellVerdict::Regular(cell) => regular.push(cell),
+                CellVerdict::Regular(cell) => regular.push(*cell),
                 CellVerdict::Singular(cell) => singular.push(cell),
                 CellVerdict::Excluded(cell) => excluded.push(cell),
             }
@@ -493,7 +493,7 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
             match certify_cell_float(leaves, key.0, key.1 as usize, (&vertex_ids, &vertex_points)) {
                 CellVerdict::Regular(cell) => {
                     regular.push(super::float_cover::retag_restored_cell_shared_edges(
-                        cell, &float,
+                        *cell, &float,
                     ));
                     continue;
                 }
@@ -620,7 +620,7 @@ pub fn tt5_census(leaves: &[LeafSolid], contacts: &Contacts, sweep: bool) -> Tt5
 
 /// The outcome of certifying one authored face as a cover cell.
 enum CellVerdict {
-    Regular(RegularLeaf),
+    Regular(Box<RegularLeaf>),
     Singular(SingularLeaf),
     Excluded(ExcludedLeaf),
 }
@@ -894,7 +894,7 @@ fn certify_cell_typed(
         float_measure,
     );
     match cell {
-        Some(cell) => CellVerdict::Regular(cell),
+        Some(cell) => CellVerdict::Regular(Box::new(cell)),
         None => CellVerdict::Excluded(cell_excluded(
             leaf_index,
             face_index,
@@ -2317,7 +2317,21 @@ mod tests {
                 let predicate = cause.evidence().predicate.unwrap_or_default();
                 assert!(predicate.contains("denominator"), "{predicate}");
             }
-            other => return Err(format!("a zero weight must refuse admission: {other:?}")),
+            ClaimVerdict::Certified(other_c) => {
+                return Err(format!(
+                    "a zero weight must refuse admission: Certified({other_c:?})"
+                ));
+            }
+            ClaimVerdict::CertifiedChain(other_c) => {
+                return Err(format!(
+                    "a zero weight must refuse admission: CertifiedChain({other_c:?})"
+                ));
+            }
+            ClaimVerdict::Refuted(other_r) => {
+                return Err(format!(
+                    "a zero weight must refuse admission: Refuted({other_r:?})"
+                ));
+            }
         }
         let contacts = nary_contact(&leaves)
             .map_err(|err| format!("a malformed net still reaches R2: {err:?}"))?;
