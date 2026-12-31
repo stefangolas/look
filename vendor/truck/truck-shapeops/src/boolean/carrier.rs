@@ -226,7 +226,6 @@ pub(super) struct Group {
     pub(super) carrier: Carrier,
     pub(super) reference: P,
     pub(super) seam: f64,
-    pub(super) faces: Vec<FaceKey>,
 }
 
 #[cfg(test)]
@@ -277,52 +276,6 @@ struct Span {
     sweep: f64,
 }
 
-#[cfg(test)]
-fn face_span(leaf: &LeafSolid, face: u32, carrier: &Carrier, reference: P) -> Option<Span> {
-    let Carrier::Cylinder { axis, foot, .. } = carrier else {
-        return None;
-    };
-    let (axis, foot) = (*axis, *foot);
-    let net = leaf.boundary().faces().get(face as usize)?.net()?;
-    let surface = super::float_cover::net_surface(net).ok()?;
-    let (u0, u1) = (*net.knots_u().first()?, *net.knots_u().last()?);
-    let (v0, v1) = (*net.knots_v().first()?, *net.knots_v().last()?);
-    let at = |u: f64, v: f64| {
-        let p = surface.subs(u, v);
-        [p.x, p.y, p.z]
-    };
-    let s_a = dot(sub(at(u0, v0), foot), axis);
-    let s_b = dot(sub(at(u0, v1), foot), axis);
-    let angle = |p: P| {
-        let d = sub(p, foot);
-        angle_about(axis, reference, sub(d, scale(axis, dot(d, axis))))
-    };
-    // the swept angle, unwrapped along the row (eight steps, each < pi)
-    let mut start = angle(at(u0, v0));
-    let mut total = 0.0;
-    let mut previous = start;
-    for k in 1..=8 {
-        let next = angle(at(u0 + (u1 - u0) * k as f64 / 8.0, v0));
-        let mut step = next - previous;
-        if step > std::f64::consts::PI {
-            step -= std::f64::consts::TAU;
-        } else if step < -std::f64::consts::PI {
-            step += std::f64::consts::TAU;
-        }
-        total += step;
-        previous = next;
-    }
-    if total < 0.0 {
-        start += total;
-        total = -total;
-    }
-    Some(Span {
-        axial: (s_a.min(s_b), s_a.max(s_b)),
-        start: start.rem_euclid(std::f64::consts::TAU),
-        sweep: total,
-    })
-}
-
 /// Whether two spans overlap with positive area (beyond `band` mm axially
 /// and `band / radius` in angle).
 #[cfg(test)]
@@ -339,168 +292,6 @@ fn spans_overlap(a: &Span, b: &Span, band: f64, radius: f64) -> bool {
     let rel_back = (a.start - b.start).rem_euclid(tau);
     let overlap_ba = (b.sweep - rel_back).min(a.sweep);
     overlap_ab > tol || overlap_ba > tol
-}
-
-/// The co-surface groups of one evaluation, and the face pairs (of
-/// different leaves) they make coincident. A group whose faces close the
-/// whole circle has no seam and is refused (left to the trace).
-#[cfg(test)]
-pub(super) fn groups(leaves: &[LeafSolid]) -> Vec<Group> {
-    let extent = super::support_audit::model_extent(leaves);
-    let band = super::incidence::SAME_POINT * extent;
-    let mut found: Vec<(FaceKey, Carrier)> = Vec::new();
-    for (leaf_index, leaf) in leaves.iter().enumerate() {
-        for face in 0..leaf.boundary().faces().len() as u32 {
-            if let Some(carrier) = face_carrier(leaf, face, extent) {
-                found.push(((leaf_index, face), carrier));
-            }
-        }
-    }
-    // carriers: classes of equal cylinders
-    let mut classes: Vec<(Carrier, Vec<FaceKey>)> = Vec::new();
-    for (key, carrier) in found {
-        match classes.iter_mut().find(|(c, _)| c.same(&carrier, extent)) {
-            Some((_, faces)) => faces.push(key),
-            None => classes.push((carrier, vec![key])),
-        }
-    }
-    let mut out = Vec::new();
-    for (carrier, faces) in classes {
-        let leaves_in: BTreeSet<usize> = faces.iter().map(|f| f.0).collect();
-        if leaves_in.len() < 2 {
-            continue;
-        }
-        let Carrier::Cylinder { axis, radius, .. } = carrier.clone() else {
-            continue; // the chart overlay is cylinder-only
-        };
-        // a fixed reference direction normal to the axis
-        let seed = if axis[0].abs() < 0.9 {
-            [1.0, 0.0, 0.0]
-        } else {
-            [0.0, 1.0, 0.0]
-        };
-        let Some(reference) = unit(sub(seed, scale(axis, dot(seed, axis)))) else {
-            continue;
-        };
-        let spans: Vec<Option<Span>> = faces
-            .iter()
-            .map(|f| {
-                leaves
-                    .get(f.0)
-                    .and_then(|leaf| face_span(leaf, f.1, &carrier, reference))
-            })
-            .collect();
-        // union faces of different leaves that overlap with positive area
-        let mut parent: Vec<usize> = (0..faces.len()).collect();
-        fn find(parent: &mut [usize], mut i: usize) -> usize {
-            while let Some(&p) = parent.get(i).filter(|&&p| p != i) {
-                let gp = parent.get(p).copied().unwrap_or(p);
-                if let Some(slot) = parent.get_mut(i) {
-                    *slot = gp;
-                }
-                i = gp;
-            }
-            i
-        }
-        let mut overlapping = vec![false; faces.len()];
-        for (i, fi) in faces.iter().enumerate() {
-            for (j, fj) in faces.iter().enumerate().skip(i + 1) {
-                if fi.0 == fj.0 {
-                    continue;
-                }
-                let (Some(a), Some(b)) = (
-                    spans.get(i).and_then(Option::as_ref),
-                    spans.get(j).and_then(Option::as_ref),
-                ) else {
-                    continue;
-                };
-                if spans_overlap(a, b, band, radius) {
-                    let (ra, rb) = (find(&mut parent, i), find(&mut parent, j));
-                    if let Some(slot) = parent.get_mut(ra.max(rb)) {
-                        *slot = ra.min(rb);
-                    }
-                    if let Some(slot) = overlapping.get_mut(i) {
-                        *slot = true;
-                    }
-                    if let Some(slot) = overlapping.get_mut(j) {
-                        *slot = true;
-                    }
-                }
-            }
-        }
-        let mut components: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-        for (i, &is_ov) in overlapping.iter().enumerate() {
-            if is_ov {
-                components.entry(find(&mut parent, i)).or_default().push(i);
-            }
-        }
-        if crate::boolean::diag::on("LOOK_CARRIER_TRACE") {
-            for (i, f) in faces.iter().enumerate() {
-                eprintln!(
-                    "CARRIER r={radius:.6} face={f:?} span={:?} overlapping={}",
-                    spans.get(i).copied().flatten().map(|s| (
-                        s.axial,
-                        s.start.to_degrees(),
-                        s.sweep.to_degrees()
-                    )),
-                    overlapping.get(i).copied().unwrap_or(false)
-                );
-            }
-        }
-        for members in components.values() {
-            // the seam: the middle of the widest angular gap no face covers
-            let mut arcs: Vec<(f64, f64)> = members
-                .iter()
-                .filter_map(|&i| spans.get(i).copied().flatten().map(|s| (s.start, s.sweep)))
-                .collect();
-            arcs.sort_by(|a, b| a.0.total_cmp(&b.0));
-            let tau = std::f64::consts::TAU;
-            let mut seam = None;
-            let mut widest = 0.0;
-            for (k, &(start, sweep)) in arcs.iter().enumerate() {
-                let end = start + sweep;
-                // the next arc start after `end` (cyclically), over all arcs
-                let next = arcs
-                    .iter()
-                    .map(|(s, _)| {
-                        let mut s = *s;
-                        while s < end {
-                            s += tau;
-                        }
-                        s
-                    })
-                    .fold(f64::INFINITY, f64::min);
-                // a covering arc that starts before `end` and reaches past it
-                // closes the gap
-                let covered = arcs.iter().enumerate().any(|(m, &(s, w))| {
-                    m != k && {
-                        let rel = (end - s).rem_euclid(tau);
-                        rel < w
-                    }
-                });
-                let gap = next - end;
-                if !covered && gap > widest && sweep < tau {
-                    widest = gap;
-                    seam = Some((end + gap / 2.0).rem_euclid(tau));
-                }
-            }
-            let Some(seam) = seam.filter(|_| widest > band / radius) else {
-                super::witness::event("carrier", "group_closes_the_circle"); // @witness(carrier.group_closes_the_circle)
-                continue;
-            };
-            super::witness::event("carrier", "co_surface_group"); // @witness(carrier.co_surface_group)
-            out.push(Group {
-                carrier: carrier.clone(),
-                reference,
-                seam,
-                faces: members
-                    .iter()
-                    .filter_map(|&i| faces.get(i).copied())
-                    .collect(),
-            });
-        }
-    }
-    out
 }
 
 /// Every face pair (sorted, different leaves) on one carrier, whether the
@@ -841,22 +632,6 @@ pub(crate) fn contained_sphere_in_cylinder_leaves(leaves: &[LeafSolid]) -> Vec<(
     out
 }
 
-/// The face pairs (sorted, different leaves) of every group.
-#[cfg(test)]
-pub(super) fn co_surface_pairs(groups: &[Group]) -> BTreeSet<(FaceKey, FaceKey)> {
-    let mut out = BTreeSet::new();
-    for group in groups {
-        for (i, a) in group.faces.iter().enumerate() {
-            for b in group.faces.iter().skip(i + 1) {
-                if a.0 != b.0 {
-                    out.insert(if a < b { (*a, *b) } else { (*b, *a) });
-                }
-            }
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -881,7 +656,6 @@ mod tests {
             },
             reference: [0.0, 1.0, 0.0],
             seam: 4.0,
-            faces: Vec::new(),
         };
         for p in [
             [5.0, 12.0, 3.0],
@@ -918,6 +692,5 @@ mod tests {
         assert!(!spans_overlap(&a, &touching, 1e-6, 1.0));
         assert!(spans_overlap(&a, &crossing_zero, 1e-6, 1.0));
         assert!(!spans_overlap(&a, &end_to_end, 1e-6, 1.0));
-        assert!(co_surface_pairs(&groups(&[])).is_empty());
     }
 }
