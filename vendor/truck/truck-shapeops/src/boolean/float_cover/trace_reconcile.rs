@@ -2712,7 +2712,7 @@ pub(super) fn coincident_retrace_mean_step_ratio(
             pos_segs += 1;
         }
     }
-    if !(arc_len > 0.0) || pos_segs == 0 {
+    if !arc_len.gt(&0.0) || pos_segs == 0 {
         return None;
     }
     let mean_seg = arc_len / pos_segs as f64;
@@ -2784,7 +2784,7 @@ pub(super) fn interior_retrace_mean_step_ratio(
             pos_segs += 1;
         }
     }
-    if !(arc_len > 0.0) || pos_segs == 0 {
+    if !arc_len.gt(&0.0) || pos_segs == 0 {
         return None;
     }
     let mean_seg = arc_len / pos_segs as f64;
@@ -2933,7 +2933,7 @@ fn face_border_segments(leaf: &LeafSolid, face: (usize, u32)) -> Option<(Vec<Bor
     {
         let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
         let length = (dx * dx + dy * dy).sqrt();
-        if !(length > 0.0) {
+        if !length.gt(&0.0) {
             continue;
         }
         let inward = left_or_right_normal(ccw, dx / length, dy / length);
@@ -3046,7 +3046,7 @@ pub(super) fn face_across_edge(
     let (a, b) = (*loop_uv.get(segment)?, *loop_uv.get((segment + 1) % count)?);
     let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
     let length = (dx * dx + dy * dy).sqrt();
-    if !(length > 0.0) {
+    if !length.gt(&0.0) {
         return None;
     }
     let inward = left_or_right_normal(loop_uv_ccw(&loop_uv), dx / length, dy / length);
@@ -3375,7 +3375,8 @@ pub(super) fn shared_edge_stations(
                 );
             }
         }
-        if !(gap_min > 1.0e-6) {
+        const MIN_SECTOR_RAD: f64 = 1.0e-6; // H-3: dimensionless minimum radian sector angle between leaving faces
+        if !gap_min.gt(&MIN_SECTOR_RAD) {
             return Some((SharedEdgeStation::Ambiguous, across_here));
         }
         let outcome = if alternates {
@@ -3624,7 +3625,7 @@ fn chained_shared_edge_crosses(
     min_cell_span: f64,
 ) -> bool {
     let chord = dist3(a, b);
-    if !(chord > min_cell_span) || stretches.len() < 2 {
+    if !chord.gt(&min_cell_span) || stretches.len() < 2 {
         return false;
     }
     let dir = [
@@ -3941,7 +3942,7 @@ fn border_chain_for_grazing(
             (b[0] - a[0]).hypot(b[1] - a[1])
         })
         .sum();
-    if !(along_span > 0.0) {
+    if !along_span.gt(&0.0) {
         return None;
     }
     let norm_segments: Vec<BorderSegment> = segments
@@ -4022,7 +4023,7 @@ fn project_onto_border_chain(
         let dx = seg.b[0] - seg.a[0];
         let dy = seg.b[1] - seg.a[1];
         let len2 = dx * dx + dy * dy;
-        if !(len2 > 0.0) {
+        if !len2.gt(&0.0) {
             continue;
         }
         let t0 =
@@ -4663,7 +4664,7 @@ pub(super) fn trace_face_arcs(
             n[2] += (a[0] - b[0]) * (a[1] + b[1]);
         }
         let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
-        if !(len > 0.0) {
+        if !len.gt(&0.0) {
             return false;
         }
         let n = [n[0] / len, n[1] / len, n[2] / len];
@@ -6529,7 +6530,7 @@ pub(super) fn trace_face_arcs(
             let uv_gap = |p: [f64; 2], a: [f64; 2], b: [f64; 2]| {
                 let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
                 let length2 = dx * dx + dy * dy;
-                if !(length2 > 0.0) {
+                if !length2.gt(&0.0) {
                     return f64::INFINITY;
                 }
                 let t = (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / length2).clamp(0.0, 1.0);
@@ -6702,7 +6703,7 @@ pub(super) fn trace_face_arcs(
                     {
                         let (dx, dy) = (ub[0] - ua[0], ub[1] - ua[1]);
                         let length2 = dx * dx + dy * dy;
-                        if !(length2 > 0.0) {
+                        if !length2.gt(&0.0) {
                             continue;
                         }
                         let t = ((uv[0] - ua[0]) * dx + (uv[1] - ua[1]) * dy) / length2;
@@ -6812,7 +6813,7 @@ pub(super) fn trace_face_arcs(
         {
             let (dx, dy) = (ub[0] - ua[0], ub[1] - ua[1]);
             let length2 = dx * dx + dy * dy;
-            if !(length2 > 0.0) {
+            if !length2.gt(&0.0) {
                 continue;
             }
             let length = length2.sqrt();
@@ -6868,7 +6869,7 @@ pub(super) fn trace_face_arcs(
             use truck_geometry::prelude::SearchNearestParameter;
             let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
             let length2 = dx * dx + dy * dy;
-            if !(length2 > 0.0) {
+            if !length2.gt(&0.0) {
                 continue;
             }
             // The point on the edge's uv segment nearest the projection. When
@@ -6898,7 +6899,7 @@ pub(super) fn trace_face_arcs(
                             .sqrt()
                     };
                     let (to_start, to_finish) = (d(&model, start), d(&model, finish));
-                    if !(to_start + to_finish > 0.0) {
+                    if !(to_start + to_finish).gt(&0.0) {
                         continue;
                     }
                     witness::event("cover", "border_split_by_edge_length"); // @witness(cover.border_split_by_edge_length)
@@ -6943,7 +6944,7 @@ pub(super) fn trace_face_arcs(
                 incidence::InputUncertainty::from_tau_in(1.0e-6) // H-3: border split tolerance
                     .capped_by_feature(1.0e-6, 1.0e-6) // H-3: feature-scaled split cap
                     .max(incidence::ArithmeticBound::of_coords(&[model]).as_f64());
-            if !(miss <= split_tol) {
+            if !miss.le(&split_tol) {
                 witness::event("cover", "border_spike_off_face_skipped"); // @witness(cover.border_spike_off_face_skipped)
                 continue;
             }
@@ -7039,7 +7040,7 @@ pub(super) fn trace_face_arcs(
             let (_, sa, sb, _) = border_segment_at(leaf, face, arc_sw_uv)?;
             let (dx, dy) = (sb[0] - sa[0], sb[1] - sa[1]);
             let length2 = dx * dx + dy * dy;
-            if !(length2 > 0.0) {
+            if !length2.gt(&0.0) {
                 return None;
             }
             let t =
@@ -7248,7 +7249,7 @@ pub(super) fn trace_face_arcs(
                                 + suv * (2.0 * du_edge * dv_edge)
                                 + svv * (dv_edge * dv_edge);
                             let fp = d1.dot(d1) + rx * d2.x + ry * d2.y + rz * d2.z;
-                            if !(fp > 0.0) || !f.is_finite() {
+                            if !fp.gt(&0.0) || !f.is_finite() {
                                 break;
                             }
                             let step = (f / fp).clamp(-0.25, 0.25);
@@ -7287,7 +7288,7 @@ pub(super) fn trace_face_arcs(
                                 + suv * (2.0 * du_edge * dv_edge)
                                 + svv * (dv_edge * dv_edge);
                             let fp = d1.dot(d1) + rx * d2.x + ry * d2.y + rz * d2.z;
-                            if !(fp > 0.0) || !f.is_finite() {
+                            if !fp.gt(&0.0) || !f.is_finite() {
                                 break;
                             }
                             let next = (t - (f / fp).clamp(-0.25, 0.25)).clamp(0.0, 1.0);
@@ -7351,7 +7352,7 @@ pub(super) fn trace_face_arcs(
                                 .sqrt()
                             };
                             let (da, db) = (d(from), d(to));
-                            if !(da + db > 0.0) {
+                            if !(da + db).gt(&0.0) {
                                 return None;
                             }
                             let t = da / (da + db);
@@ -7414,7 +7415,7 @@ pub(super) fn trace_face_arcs(
                     None => {
                         let (dx, dy) = (uv_b[0] - uv_a[0], uv_b[1] - uv_a[1]);
                         let length2 = dx * dx + dy * dy;
-                        if !(length2 > 0.0) {
+                        if !length2.gt(&0.0) {
                             continue;
                         }
                         let t =
@@ -7735,7 +7736,7 @@ pub(super) fn trace_face_arcs(
         }
         let dom = face_uv_domain(leaves, face);
         let dom_diag = (dom.u[1] - dom.u[0]).hypot(dom.v[1] - dom.v[0]);
-        if !(dom_diag > 0.0) {
+        if !dom_diag.gt(&0.0) {
             continue;
         }
         let snap_tol = 1.0e-4 * dom_diag; // H-3: dimensionless fraction of face UV domain diagonal
@@ -7826,7 +7827,7 @@ pub(super) fn trace_face_arcs(
         let (du, dv) = (ub[0] - ua[0], ub[1] - ua[1]);
         let len2 = du * du + dv * dv;
         let len = len2.sqrt();
-        if !(len > 0.0) {
+        if !len.gt(&0.0) {
             return false;
         }
         let tol = 1.0e-3 * len; // H-3: dimensionless UV offset tolerance along authored edge
@@ -7907,7 +7908,7 @@ pub(super) fn trace_face_arcs(
         let d = [sb[0] - sa[0], sb[1] - sa[1], sb[2] - sa[2]];
         let len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
         let len = len2.sqrt();
-        if !(len > 0.0) {
+        if !len.gt(&0.0) {
             return false;
         }
         let tol = 1.0e-4 * len; // H-3: dimensionless relative tolerance along shared edge
