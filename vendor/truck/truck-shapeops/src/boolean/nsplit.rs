@@ -93,7 +93,7 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         return Err(incomplete_cover(cover, leaves, &decided));
     }
 
-    let mut fragments: Vec<Fragment> = Vec::new();
+    let mut fragments: Vec<Fragment> = Vec::with_capacity(cover.regular().len() + whole.len());
     for cell in cover.regular() {
         // The provenance must name a real face of a real input leaf.
         let leaf = match leaves.get(cell.leaf()) {
@@ -104,16 +104,15 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
             return Err(not_built("R3-split"));
         }
         let provenance = super::nary::FaceRef::new(cell.leaf(), cell.face());
-        let sources = cell
-            .segments()
-            .iter()
-            .map(|segment| segment.source())
-            .collect::<Vec<_>>();
-        let partners = cell
-            .segments()
-            .iter()
-            .map(|segment| segment.partner())
-            .collect::<Vec<_>>();
+        let segs = cell.segments();
+        let mut sources = Vec::with_capacity(segs.len());
+        let mut partners = Vec::with_capacity(segs.len());
+        let mut edge_also = Vec::with_capacity(segs.len());
+        for segment in segs {
+            sources.push(segment.source());
+            partners.push(segment.partner());
+            edge_also.push(segment.also().clone());
+        }
         let Some(geometry) = FragmentGeometry::from_parts_with_sources_and_partners(
             // @allow(R2-silent-loss): the else arm returns the typed not_built refusal
             provenance,
@@ -128,12 +127,7 @@ pub fn nary_split(leaves: &[LeafSolid], contacts: &Contacts) -> Result<Fragments
         };
         let geometry = geometry
             .with_seed(cell.seed())
-            .with_edge_also(
-                cell.segments()
-                    .iter()
-                    .map(|segment| segment.also().clone())
-                    .collect(),
-            )
+            .with_edge_also(edge_also)
             .with_uvs(cell.uvs().to_vec());
         let incident = Signature::from_bits(&incidence_bits(leaves.len(), cell.leaf()));
         let fragment = match cell.grade() {
