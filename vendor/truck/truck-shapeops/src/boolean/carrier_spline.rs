@@ -683,6 +683,18 @@ impl SeparableExtractor {
     }
 }
 
+/// Authoritative input source for lazy outward-rounded `ctrl_iv` materialization.
+#[derive(Clone, Debug)]
+enum CtrlIvSource {
+    /// Already-homogenized FP control points (`from_nurbs`).
+    FromHomogeneousFp,
+    /// Euclidean `(points, weights)` from `RationalNet` (`from_net`).
+    FromEuclideanNet {
+        points: Vec<[f64; 3]>,
+        weights: Vec<f64>,
+    },
+}
+
 /// Authoritative B-spline control data stored on [`SpanIndex`] to drive lazy
 /// per-span separable Bézier extraction (`B = E_u P E_v^T`) in both FP and
 /// outward-rounded `Interval`.
@@ -694,10 +706,59 @@ struct BsplineSource {
     knots_v: Vec<f64>,
     /// Homogeneous floating-point control points `[i][j] = [wx, wy, wz, w]`.
     ctrl_fp: Vec<Vec<[f64; 4]>>,
-    /// Homogeneous outward-rounded interval control points `[i][j] = [wx, wy, wz, w]`.
-    ctrl_iv: Vec<Vec<[Interval; 4]>>,
+    /// Input representation used to lazily materialize `ctrl_iv`.
+    ctrl_iv_source: CtrlIvSource,
+    /// Lazily materialized homogeneous outward-rounded interval control points
+    /// `[i][j] = [wx, wy, wz, w]` (deferred until interval extraction runs).
+    ctrl_iv: OnceLock<Vec<Vec<[Interval; 4]>>>,
     /// Cached univariate extraction operators along `u` and `v` (Proposition 1.4).
     extractor: SeparableExtractor,
+}
+
+impl BsplineSource {
+    /// Lazily materializes homogeneous outward-rounded interval control points.
+    fn ctrl_iv(&self) -> &[Vec<[Interval; 4]>] {
+        self.ctrl_iv.get_or_init(|| match &self.ctrl_iv_source {
+            CtrlIvSource::FromHomogeneousFp => self
+                .ctrl_fp
+                .iter()
+                .map(|row| {
+                    row.iter()
+                        .map(|h| {
+                            [
+                                iv_point(h[0]),
+                                iv_point(h[1]),
+                                iv_point(h[2]),
+                                iv_point(h[3]),
+                            ]
+                        })
+                        .collect()
+                })
+                .collect(),
+            CtrlIvSource::FromEuclideanNet { points, weights } => {
+                let cu = self.ctrl_fp.len();
+                let cv = self.ctrl_fp.first().map_or(0, Vec::len);
+                let mut out = Vec::with_capacity(cu);
+                for i in 0..cu {
+                    let mut row = Vec::with_capacity(cv);
+                    for j in 0..cv {
+                        let idx = i + cu * j;
+                        if let (Some(p), Some(&wf)) = (points.get(idx), weights.get(idx)) {
+                            let wi = iv_point(wf);
+                            row.push([
+                                iv_point(p[0]) * wi,
+                                iv_point(p[1]) * wi,
+                                iv_point(p[2]) * wi,
+                                wi,
+                            ]);
+                        }
+                    }
+                    out.push(row);
+                }
+                out
+            }
+        })
+    }
 }
 
 /// Hierarchical B-spline support-hull Span-BVH + lazy per-span FP and certified
@@ -735,21 +796,6 @@ impl SpanIndex {
             .iter()
             .map(|row| row.iter().map(|h| [h.x, h.y, h.z, h.w]).collect())
             .collect();
-        let ctrl_iv: Vec<Vec<[Interval; 4]>> = ctrl_fp
-            .iter()
-            .map(|row| {
-                row.iter()
-                    .map(|h| {
-                        [
-                            iv_point(h[0]),
-                            iv_point(h[1]),
-                            iv_point(h[2]),
-                            iv_point(h[3]),
-                        ]
-                    })
-                    .collect()
-            })
-            .collect();
         let extractor = SeparableExtractor::new(du, dv, knots_u.clone(), knots_v.clone())?;
         Self::build_from_source(
             carrier,
@@ -759,15 +805,16 @@ impl SpanIndex {
                 knots_u,
                 knots_v,
                 ctrl_fp,
-                ctrl_iv,
+                ctrl_iv_source: CtrlIvSource::FromHomogeneousFp,
+                ctrl_iv: OnceLock::new(),
                 extractor,
             },
         )
     }
 
     /// Builds a lazy [`SpanIndex`] directly from an authored [`RationalNet`]
-    /// with **zero** eager Bézier extraction, enclosing input homogenization
-    /// `[P * w, w]` in outward-rounded `Interval` arithmetic.
+    /// with **zero** eager Bézier extraction, deferring outward-rounded
+    /// `Interval` homogenization `[P * w, w]` until interval extraction runs.
     pub fn from_net(carrier: CarrierId, net: &RationalNet) -> Option<Self> {
         let (du, dv) = net.degrees();
         let knots_u = net.knots_u().to_vec();
@@ -780,25 +827,15 @@ impl SpanIndex {
             return None;
         }
         let mut ctrl_fp = Vec::with_capacity(cu);
-        let mut ctrl_iv = Vec::with_capacity(cu);
         for i in 0..cu {
             let mut row_fp = Vec::with_capacity(cv);
-            let mut row_iv = Vec::with_capacity(cv);
             for j in 0..cv {
                 let idx = i + cu * j;
                 let p = *points.get(idx)?;
                 let wf = *weights.get(idx)?;
                 row_fp.push([p[0] * wf, p[1] * wf, p[2] * wf, wf]);
-                let wi = iv_point(wf);
-                row_iv.push([
-                    iv_point(p[0]) * wi,
-                    iv_point(p[1]) * wi,
-                    iv_point(p[2]) * wi,
-                    wi,
-                ]);
             }
             ctrl_fp.push(row_fp);
-            ctrl_iv.push(row_iv);
         }
         let extractor = SeparableExtractor::new(du, dv, knots_u.clone(), knots_v.clone())?;
         Self::build_from_source(
@@ -809,7 +846,11 @@ impl SpanIndex {
                 knots_u,
                 knots_v,
                 ctrl_fp,
-                ctrl_iv,
+                ctrl_iv_source: CtrlIvSource::FromEuclideanNet {
+                    points: points.to_vec(),
+                    weights: weights.to_vec(),
+                },
+                ctrl_iv: OnceLock::new(),
                 extractor,
             },
         )
@@ -2502,7 +2543,7 @@ fn extract_single_span_interval(
     let zero = iv_point(0.0);
     let mut temp = vec![vec![[zero; 4]; mv]; mu];
     for (r, row_p) in source
-        .ctrl_iv
+        .ctrl_iv()
         .get(ku_idx - du..ku_idx - du + mu)?
         .iter()
         .enumerate()
