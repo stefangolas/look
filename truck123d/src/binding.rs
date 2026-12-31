@@ -21,8 +21,11 @@ pub enum BindingError {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VolumeRow {
+    /// Homogeneous numerator control-point grid `[v][u]` (`w * p`).
     pub numerator: Vec<Vec<[f64; 3]>>,
+    /// Rational weight grid `[v][u]`.
     pub weights: Vec<Vec<f64>>,
+    /// Patch orientation sign (`+1.0` outward, `-1.0` reversed).
     pub orientation: f64,
 }
 
@@ -30,7 +33,9 @@ pub struct VolumeRow {
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EdgeSelectorRow {
+    /// First endpoint identifying the target edge in local coordinates.
     pub a: [f64; 3],
+    /// Second endpoint identifying the target edge in local coordinates.
     pub b: [f64; 3],
 }
 
