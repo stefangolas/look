@@ -4721,7 +4721,7 @@ fn trace_operands_inner(
                                                 .get(geom.canonical.1 as usize)
                                         })
                                         .and_then(|face| face.net())
-                                        .map(|net| net.loop_uv().to_vec()),
+                                        .map(|net| net.loop_uv()),
                                     (edge_surface.control_points().len(), edge_surface.control_points().first().map(|row| row.len()))
                                 );
                                 eprintln!(
