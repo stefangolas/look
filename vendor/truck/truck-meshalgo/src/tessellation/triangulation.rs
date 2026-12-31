@@ -28,7 +28,9 @@ use serde::Serialize;
 use truck_geotrait::algo;
 
 #[cfg(not(target_arch = "wasm32"))]
-use rayon::prelude::*;
+fn par_threads() -> usize {
+    truck_base::env::parse_capped_usize("LOOK_THREADS", 8)
+}
 
 type SPoint2 = spade::Point2<f64>;
 type Cdt = ConstrainedDelaunayTriangulation<SPoint2, (), ConstraintEdgeData>;
@@ -1185,21 +1187,37 @@ where
     C: PolylineableCurve + 'a,
     S: PreMeshableSurface + 'a,
 {
-    let vmap: HashMap<_, _> = shell
-        .vertex_par_iter()
-        .map(|v| (v.id(), v.mapped(Point3::clone)))
-        .collect();
-    let eset: HashMap<_, _> = shell.edge_par_iter().map(move |e| (e.id(), e)).collect();
-    let edge_map: HashMap<_, _> = eset
-        .into_par_iter()
-        .map(move |(id, edge)| {
+    let mut vmap = HashMap::default();
+    let mut eset = Vec::new();
+    let mut seen_edges = HashSet::default();
+    for e in shell.edge_iter() {
+        let vf = e.absolute_front();
+        vmap.entry(vf.id())
+            .or_insert_with(|| vf.mapped(Point3::clone));
+        let vb = e.absolute_back();
+        vmap.entry(vb.id())
+            .or_insert_with(|| vb.mapped(Point3::clone));
+        let id = e.id();
+        if seen_edges.insert(id) {
+            eset.push((id, e));
+        }
+    }
+    let threads = par_threads();
+    let mapped_edges = truck_base::par::par_map_with_stack(
+        &eset,
+        threads,
+        None,
+        || (),
+        |_, work| work(),
+        |_, &(id, ref edge)| {
             let v0 = vmap.get(&edge.absolute_front().id()).unwrap();
             let v1 = vmap.get(&edge.absolute_back().id()).unwrap();
             let curve = edge.curve();
             let poly = PolylineCurve::from_curve(&curve, curve.evaluation_range(), tol);
             (id, Edge::debug_new(v0, v1, poly))
-        })
-        .collect();
+        },
+    );
+    let edge_map: HashMap<_, _> = mapped_edges.into_iter().collect();
     let create_edge = |edge: &Edge<Point3, C>| -> Edge<_, _> {
         let new_edge = edge_map.get(&edge.id()).unwrap();
         match edge.orientation() {
@@ -1209,7 +1227,7 @@ where
     };
     let create_boundary =
         |wire: &Wire<Point3, C>| -> Wire<_, _> { wire.edge_iter().map(create_edge).collect() };
-    let create_face = move |face: &Face<Point3, C, S>| -> Face<_, _, _> {
+    let create_face = |face: &Face<Point3, C, S>| -> Face<_, _, _> {
         let wires: Vec<_> = face
             .absolute_boundaries()
             .iter()
@@ -1225,7 +1243,17 @@ where
             &lattice,
         )
     };
-    shell.face_par_iter().map(create_face).collect()
+    let faces: Vec<_> = shell.face_iter().collect();
+    truck_base::par::par_map_with_stack(
+        &faces,
+        threads,
+        None,
+        || (),
+        |_, work| work(),
+        |_, &face| create_face(face),
+    )
+    .into_iter()
+    .collect()
 }
 
 /// Tessellates faces
@@ -1885,7 +1913,14 @@ where
         })
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let edges: Vec<EstablishedEdge> = shell.edges.par_iter().map(tessellate_edge).collect();
+    let edges: Vec<EstablishedEdge> = truck_base::par::par_map_with_stack(
+        &shell.edges,
+        par_threads(),
+        None,
+        || (),
+        |_, work| work(),
+        |_, edge| tessellate_edge(edge),
+    );
     #[cfg(target_arch = "wasm32")]
     let edges: Vec<EstablishedEdge> = shell.edges.iter().map(tessellate_edge).collect();
     // Which surface in this shell does a face's own boundary actually lie on?
@@ -2778,12 +2813,14 @@ where
         )
     };
     #[cfg(not(target_arch = "wasm32"))]
-    let results: Vec<_> = shell
-        .faces
-        .par_iter()
-        .enumerate()
-        .map(tessellate_face)
-        .collect();
+    let results: Vec<_> = truck_base::par::par_map_with_stack(
+        &shell.faces,
+        par_threads(),
+        None,
+        || (),
+        |_, work| work(),
+        |declared_face_index, face| tessellate_face((declared_face_index, face)),
+    );
     #[cfg(target_arch = "wasm32")]
     let results: Vec<_> = shell
         .faces
