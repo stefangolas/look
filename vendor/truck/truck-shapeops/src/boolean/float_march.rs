@@ -426,10 +426,7 @@ impl Factor3x3 {
                 a.swap(k, piv_row);
                 perm.swap(k, piv_row);
             }
-            let Some((pivot_row, lower_rows)) = a.get_mut(k..).and_then(|s| s.split_first_mut())
-            else {
-                return None;
-            };
+            let (pivot_row, lower_rows) = a.get_mut(k..).and_then(|s| s.split_first_mut())?;
             let diag = *pivot_row.get(k)?;
             let pivot_tail = pivot_row.get(k + 1..)?;
             for row_i in lower_rows {
@@ -1252,8 +1249,7 @@ where
             || match ride_edge(
                 left,
                 right,
-                uv0,
-                uv1,
+                (uv0, uv1),
                 clip_left,
                 inside,
                 tau_in,
@@ -1376,8 +1372,7 @@ where
 fn ride_edge<S0, S1>(
     left: &S0,
     right: &S1,
-    uv0: [f64; 2],
-    uv1: [f64; 2],
+    uvs: ([f64; 2], [f64; 2]),
     on_left: bool,
     inside: &(impl Fn([f64; 2]) -> bool + ?Sized),
     tau_in: f64,
@@ -1387,7 +1382,7 @@ where
     S0: ParametricSurface3D,
     S1: ParametricSurface3D,
 {
-    let uv = if on_left { uv0 } else { uv1 };
+    let uv = if on_left { uvs.0 } else { uvs.1 };
     let bounds_of = |r: Option<(f64, f64)>| {
         r.filter(|(a, b)| a.is_finite() && b.is_finite() && b > a)
             .map_or([0.0, 1.0], |(a, b)| [a, b])
@@ -1449,9 +1444,9 @@ where
         })
         .find(|candidate| inside(*candidate))?;
     let (a, b) = if on_left {
-        (snapped, uv1)
+        (snapped, uvs.1)
     } else {
-        (uv0, snapped)
+        (uvs.0, snapped)
     };
     let gap = dist3(left.subs(a[0], a[1]).into(), right.subs(b[0], b[1]).into());
     if gap.is_nan() || gap > tau_in {
@@ -1818,8 +1813,7 @@ where
             if let Some(snapped) = ride_edge(
                 left,
                 right,
-                next_uv0,
-                next_uv1,
+                (next_uv0, next_uv1),
                 true,
                 &inside_left,
                 tau_in,
@@ -1833,8 +1827,7 @@ where
             if let Some(snapped) = ride_edge(
                 left,
                 right,
-                next_uv0,
-                next_uv1,
+                (next_uv0, next_uv1),
                 false,
                 &inside_right,
                 tau_in,
