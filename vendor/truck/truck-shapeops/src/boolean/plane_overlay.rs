@@ -1522,7 +1522,7 @@ fn classify_pair(a_ref: [usize; 2], b_ref: [usize; 2], ctx: &mut OverlayClassify
     let s = [b.b[0] - b.a[0], b.b[1] - b.a[1]];
     let r2 = r[0] * r[0] + r[1] * r[1];
     let s2 = s[0] * s[0] + s[1] * s[1];
-    if !(r2 > 0.0) || !(s2 > 0.0) {
+    if !r2.gt(&0.0) || !s2.gt(&0.0) {
         return;
     }
     let cross = |u: [f64; 2], v: [f64; 2]| u[0] * v[1] - u[1] * v[0];
