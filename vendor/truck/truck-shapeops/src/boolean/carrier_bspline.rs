@@ -255,6 +255,9 @@ pub(crate) type EdgeHomogeneous = ([Vec<f64>; 3], Vec<f64>);
 type NetPoint = ([f64; 3], f64);
 type SplitNets = (Vec<NetPoint>, Vec<NetPoint>);
 
+/// First-order rational patch jet `(P, dP/du, dP/dv)`.
+pub type PatchJet1 = ([f64; 3], [f64; 3], [f64; 3]);
+
 impl RationalPatch {
     /// Builds a rational patch from a tensor-product control net.
     ///
@@ -340,7 +343,7 @@ impl RationalPatch {
     }
 
     /// Evaluates the patch and its two first partial derivatives at `(u, v)`.
-    pub fn jet(&self, u: f64, v: f64) -> Result<([f64; 3], [f64; 3], [f64; 3]), Cause> {
+    pub fn jet(&self, u: f64, v: f64) -> Result<PatchJet1, Cause> {
         if !u.is_finite() || !v.is_finite() {
             return Err(uncertifiable(
                 RefusalKind::NonFinite,
@@ -1248,11 +1251,7 @@ fn seam_patch(leaf: &LeafSolid, face: FaceRef) -> Result<RationalPatch, Cause> {
             "the face index is outside the leaf boundary",
         )
     })?;
-    if !authored
-        .carriers()
-        .iter()
-        .any(|carrier| *carrier == CarrierClass::Spline)
-    {
+    if !authored.carriers().contains(&CarrierClass::Spline) {
         return Err(not_built(CARRIER_LINK));
     }
     if let Some(net) = authored.net() {
