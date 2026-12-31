@@ -4662,7 +4662,7 @@ mod tests {
         let arc = make_arc(0, vec![[0.5, 0.5], [0.6, 0.3], [0.7, 0.0]]); // H-3: unit fixture arc
         let boxed = build_dcel(std::slice::from_ref(&arc), [[0.0, 0.0], [1.0, 1.0]], &[]);
         assert!(
-            boxed.vertices.iter().any(|v| *v == [0.0, 1.0]),
+            boxed.vertices.contains(&[0.0, 1.0]),
             "the box arrangement carries the (0,1) corner the triangle does not have"
         );
         let dcel = build_dcel(
@@ -4671,7 +4671,7 @@ mod tests {
             &triangle,
         );
         assert!(
-            !dcel.vertices.iter().any(|v| *v == [0.0, 1.0]),
+            !dcel.vertices.contains(&[0.0, 1.0]),
             "the trim arrangement has no (0,1) vertex: {:?}",
             dcel.vertices
         );
