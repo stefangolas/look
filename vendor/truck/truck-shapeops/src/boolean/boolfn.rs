@@ -310,24 +310,18 @@ impl BoolFn {
 #[cfg(test)]
 mod tests {
     trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
     impl<T> TestExpect<T> for Option<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
     impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
     use super::{BoolFn, Expr, Signature};
@@ -381,7 +375,7 @@ mod tests {
     }
 
     #[test]
-    fn prune_false_simplifies_and_compacts_surviving_vars() {
+    fn prune_false_simplifies_and_compacts_surviving_vars() -> Result<(), String> {
         // (v0 & !v1 & !v2) & v3 with v2 = false -> (v0 & !v1) & v3 -> vars [0, 1, 3]
         let expr = Expr::And(vec![
             Expr::And(vec![
@@ -393,7 +387,7 @@ mod tests {
         ]);
         let f = BoolFn::new(expr);
         let falses: std::collections::BTreeSet<usize> = [2].into_iter().collect();
-        let (pruned, kept) = f.prune_false(&falses).must("survives");
+        let (pruned, kept) = f.prune_false(&falses).must("survives")?;
         assert_eq!(kept, vec![0, 1, 3]);
         for bits in 0..8u8 {
             let b0 = bits & 1 != 0;
@@ -406,5 +400,6 @@ mod tests {
         // If an implied var is false, expression collapses to None (constant false).
         let falses_all: std::collections::BTreeSet<usize> = [3].into_iter().collect();
         assert!(f.prune_false(&falses_all).is_none());
+        Ok(())
     }
 }
