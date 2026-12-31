@@ -587,7 +587,9 @@ mod fast_rank_tests {
             let mut dense: Vec<Vec<u64>> = vec![vec![0u64; num_limbs(columns.len())]; rows];
             for (index, column) in columns.iter().enumerate() {
                 for &row in column {
-                    toggle_bit(&mut dense[row], index);
+                    if let Some(dense_row) = dense.get_mut(row) {
+                        toggle_bit(dense_row, index);
+                    }
                 }
             }
             let fast = incidence_rank(rows, columns.iter().map(Vec::as_slice));
