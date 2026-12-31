@@ -653,30 +653,24 @@ fn incidence_bits(leaves: usize, leaf: usize) -> Vec<bool> {
 #[cfg(test)]
 mod tests {
     trait TestExpect<T> {
-        fn must(self, msg: &str) -> T;
+        fn must(self, msg: &str) -> Result<T, String>;
     }
     impl<T> TestExpect<T> for Option<T> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Some(v) => v,
-                None => panic!("{msg}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.ok_or_else(|| msg.to_string())
         }
     }
     impl<T, E: std::fmt::Debug> TestExpect<T> for Result<T, E> {
         #[track_caller]
-        fn must(self, msg: &str) -> T {
-            match self {
-                Ok(v) => v,
-                Err(err) => panic!("{msg}: {err:?}"),
-            }
+        fn must(self, msg: &str) -> Result<T, String> {
+            self.map_err(|err| format!("{msg}: {err:?}"))
         }
     }
     use super::*;
     use crate::boolean::nary::{CarrierClass, LeafBoundary};
 
-    fn cube(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> LeafSolid {
+    fn cube(leaf: usize, lo: [f64; 3], hi: [f64; 3]) -> Result<LeafSolid, String> {
         let corners = vec![
             [lo[0], lo[1], lo[2]],
             [hi[0], lo[1], lo[2]],
@@ -702,15 +696,15 @@ mod tests {
                 .map(|quad| (quad.to_vec(), vec![CarrierClass::Line; 4]))
                 .collect(),
         )
-        .must("closed oriented box");
-        LeafSolid::from_boundary(leaf as u64, boundary)
+        .must("closed oriented box")?;
+        Ok(LeafSolid::from_boundary(leaf as u64, boundary))
     }
 
     #[test]
-    fn zero_measure_contact_separates_touching_from_overlapping() {
+    fn zero_measure_contact_separates_touching_from_overlapping() -> Result<(), String> {
         // Faces: 1 = top (z = hi), 3 = x = hi side, 5 = x = lo side.
         // Corner touch: box 1 starts exactly at box 0's (1,1,1) corner.
-        let corner = [cube(0, [0.0; 3], [1.0; 3]), cube(1, [1.0; 3], [2.0; 3])];
+        let corner = [cube(0, [0.0; 3], [1.0; 3])?, cube(1, [1.0; 3], [2.0; 3])?];
         // Box 0's top (z = 1) and box 1's bottom (face 0, z = 1) are coplanar
         // and share only the corner point: zero measure.
         assert!(zero_measure_contact(&corner, (0, 1), (1, 0)));
@@ -718,8 +712,8 @@ mod tests {
         assert!(zero_measure_contact(&corner, (0, 3), (1, 5)));
         // Flush with a shared area: box 1 sits on half of box 0's top.
         let flush = [
-            cube(0, [0.0; 3], [1.0; 3]),
-            cube(1, [0.5, 0.5, 1.0], [1.5, 1.5, 2.0]),
+            cube(0, [0.0; 3], [1.0; 3])?,
+            cube(1, [0.5, 0.5, 1.0], [1.5, 1.5, 2.0])?,
         ];
         assert!(
             !zero_measure_contact(&flush, (0, 1), (1, 0)),
@@ -730,8 +724,8 @@ mod tests {
         // face 5's interior is untouched; box 0's top IS crossed (the segment
         // runs through its interior).
         let edge_on = [
-            cube(0, [0.0; 3], [1.0; 3]),
-            cube(1, [0.5, 0.2, 1.0], [1.5, 0.8, 2.0]),
+            cube(0, [0.0; 3], [1.0; 3])?,
+            cube(1, [0.5, 0.2, 1.0], [1.5, 0.8, 2.0])?,
         ];
         assert!(
             zero_measure_contact(&edge_on, (1, 5), (0, 1)),
@@ -745,7 +739,7 @@ mod tests {
         // x = 1 side: it touches from outside (one-sided); moved 0.1 inward
         // it cuts the side (straddles).
         let h = std::f64::consts::FRAC_1_SQRT_2;
-        let diamond = |shift: f64| {
+        let diamond = |shift: f64| -> Result<LeafSolid, String> {
             let c = 1.0 + h - shift;
             let corners = vec![
                 [c - h, 0.5, 0.2],
@@ -772,27 +766,28 @@ mod tests {
                     .map(|q| (q.to_vec(), vec![CarrierClass::Line; 4]))
                     .collect(),
             )
-            .must("closed oriented prism");
-            LeafSolid::from_boundary(1, boundary)
+            .must("closed oriented prism")?;
+            Ok(LeafSolid::from_boundary(1, boundary))
         };
-        let touch = [cube(0, [0.0; 3], [1.0; 3]), diamond(0.0)];
+        let touch = [cube(0, [0.0; 3], [1.0; 3])?, diamond(0.0)?];
         assert!(
             one_sided_touch(&touch, (0, 3), 1),
             "an edge resting on the face"
         );
-        let cut = [cube(0, [0.0; 3], [1.0; 3]), diamond(0.1)];
+        let cut = [cube(0, [0.0; 3], [1.0; 3])?, diamond(0.1)?];
         assert!(
             !one_sided_touch(&cut, (0, 3), 1),
             "a prism cutting the face"
         );
         // Transversal crossing: a side of box 1 cuts box 0's top through its interior.
         let crossing = [
-            cube(0, [0.0; 3], [1.0; 3]),
-            cube(1, [0.5, 0.2, 0.5], [1.5, 0.8, 1.5]),
+            cube(0, [0.0; 3], [1.0; 3])?,
+            cube(1, [0.5, 0.2, 0.5], [1.5, 0.8, 1.5])?,
         ];
         assert!(
             !zero_measure_contact(&crossing, (0, 1), (1, 5)),
             "an interior crossing is not zero measure"
         );
+        Ok(())
     }
 }
