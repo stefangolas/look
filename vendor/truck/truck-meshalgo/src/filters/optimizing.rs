@@ -1,5 +1,5 @@
 use super::*;
-use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use rustc_hash::FxHashMap as HashMap;
 use std::iter::Iterator;
 use std::ops::{Div, Mul};
 
@@ -235,22 +235,25 @@ fn create_blocks<T: SameAttr>(attrs: &[T], tol: f64) -> BlockMap<'_, T> {
 }
 
 fn create_adjacency<T: SameAttr>(map: BlockMap<'_, T>, attrs: &[T], tol: f64) -> Vec<Vec<usize>> {
-    let mut adj = vec![HashSet::default(); attrs.len()];
-    map.into_iter().for_each(|(_, vec)| {
+    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); attrs.len()];
+    let tol2 = tol * tol;
+    for vec in map.into_values() {
         if vec.len() > 1 {
-            vec.iter().copied().enumerate().for_each(|(k, i)| {
-                vec[(k + 1)..].iter().copied().for_each(|j| {
-                    if attrs[i].distance2(attrs[j]) < tol * tol {
-                        adj[i].insert(j);
-                        adj[j].insert(i);
+            for (k, &i) in vec.iter().enumerate() {
+                for &j in &vec[(k + 1)..] {
+                    if attrs[i].distance2(attrs[j]) < tol2 {
+                        adj[i].push(j);
+                        adj[j].push(i);
                     }
-                });
-            });
+                }
+            }
         }
-    });
-    adj.into_iter()
-        .map(|set| set.into_iter().collect())
-        .collect()
+    }
+    for neighbors in &mut adj {
+        neighbors.sort_unstable();
+        neighbors.dedup();
+    }
+    adj
 }
 
 fn create_components<T: SameAttr>(
