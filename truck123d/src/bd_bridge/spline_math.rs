@@ -2483,24 +2483,40 @@ enum SegKind {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum LoftSegment {
     /// A straight edge from `a` (`t = 0`) to `b` (`t = 1`).
-    Line { a: [f64; 3], b: [f64; 3] },
+    Line {
+        /// Start point at `t = 0`.
+        a: [f64; 3],
+        /// End point at `t = 1`.
+        b: [f64; 3],
+    },
     /// A circular arc `center + radius (cos(theta) u + sin(theta) v)` with
     /// `theta = a0 + t (a1 - a0)`.
     Arc {
+        /// Center point of the supporting circle.
         center: [f64; 3],
+        /// Circle radius.
         radius: f64,
+        /// First orthonormal basis vector in the arc plane.
         u: [f64; 3],
+        /// Second orthonormal basis vector in the arc plane.
         v: [f64; 3],
+        /// Starting angle `theta(0)` in radians.
         a0: f64,
+        /// Ending angle `theta(1)` in radians.
         a1: f64,
     },
     /// A whole ellipse `center + x_radius cos(theta) u + y_radius sin(theta) v`
     /// with `theta = 2 pi t` (a single closed section edge).
     Ellipse {
+        /// Center point of the ellipse.
         center: [f64; 3],
+        /// Semi-axis length along `u`.
         x_radius: f64,
+        /// Semi-axis length along `v`.
         y_radius: f64,
+        /// First orthonormal basis vector in the ellipse plane.
         u: [f64; 3],
+        /// Second orthonormal basis vector in the ellipse plane.
         v: [f64; 3],
     },
     /// A polynomial (non-rational) cubic Bezier
