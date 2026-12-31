@@ -436,7 +436,8 @@ impl<P, C, S> Shell<P, C, S> {
                 adjacency.get_mut(&v1.id()).unwrap().push(v0.id());
             }
         }
-        check_connectivity(&mut adjacency)
+        let seed = self.edge_iter().next().map(|edge| edge.front().id());
+        check_connectivity(seed, &mut adjacency)
     }
 
     /// Returns a vector consisting of shells of each connected components.
@@ -472,10 +473,18 @@ impl<P, C, S> Shell<P, C, S> {
     /// ```
     pub fn connected_components(&self) -> Vec<Shell<P, C, S>> {
         let mut adjacency = self.face_adjacency();
-        let components = create_components(&mut adjacency);
+        let face_order: HashMap<_, usize> = self
+            .face_iter()
+            .enumerate()
+            .map(|(idx, face)| (face, idx))
+            .collect();
+        let components = create_components(self.face_iter(), &mut adjacency);
         components
             .into_iter()
-            .map(|vec| vec.into_iter().cloned().collect())
+            .map(|mut vec| {
+                vec.sort_by_key(|face| face_order.get(face).copied().unwrap_or(usize::MAX));
+                vec.into_iter().cloned().collect()
+            })
             .collect()
     }
 
@@ -545,24 +554,32 @@ impl<P, C, S> Shell<P, C, S> {
     /// assert_eq!(shell.singular_vertices(), vec![v[0].clone()]);
     /// ```
     pub fn singular_vertices(&self) -> Vec<Vertex<P>> {
-        let mut vert_wise_adjacency =
-            EntryMap::new(Vertex::clone, |_| EntryMap::new(Edge::id, |_| Vec::new()));
+        let mut vert_wise_adjacency = EntryMap::new(Vertex::clone, |_| {
+            (None::<EdgeID<C>>, EntryMap::new(Edge::id, |_| Vec::new()))
+        });
+        let mut vert_order = Vec::new();
         self.face_iter()
             .flat_map(Face::absolute_boundaries)
             .for_each(|wire| {
                 let first_edge = &wire[0];
                 let mut edge_iter = wire.iter().peekable();
                 while let Some(edge) = edge_iter.next() {
-                    let adjacency = vert_wise_adjacency.entry_or_insert(edge.back());
+                    let (seed, adjacency) = vert_wise_adjacency.entry_or_insert(edge.back());
+                    if seed.is_none() {
+                        *seed = Some(edge.id());
+                        vert_order.push(edge.back().clone());
+                    }
                     let next_edge = *edge_iter.peek().unwrap_or(&first_edge);
                     adjacency.entry_or_insert(edge).push(next_edge.id());
                     adjacency.entry_or_insert(next_edge).push(edge.id());
                 }
             });
-        vert_wise_adjacency
+        let mut map: HashMap<_, _> = vert_wise_adjacency.into();
+        vert_order
             .into_iter()
-            .filter_map(|(vertex, adjacency)| {
-                (!check_connectivity(&mut adjacency.into())).then_some(vertex)
+            .filter_map(|vertex| {
+                let (seed, adjacency) = map.remove(&vertex)?;
+                (!check_connectivity(seed, &mut adjacency.into())).then_some(vertex)
             })
             .collect()
     }
@@ -1199,41 +1216,43 @@ impl<P, C> FromIterator<Edge<P, C>> for Boundaries<C> {
     }
 }
 
-fn check_connectivity<T>(adjacency: &mut HashMap<T, Vec<T>>) -> bool
+fn check_connectivity<T>(seed: Option<T>, adjacency: &mut HashMap<T, Vec<T>>) -> bool
 where
     T: Eq + Clone + Hash,
 {
-    create_one_component(adjacency);
+    if let Some(first) = seed {
+        create_one_component(first, adjacency);
+    }
     adjacency.is_empty()
 }
 
-fn create_components<T, U>(adjacency: &mut HashMap<T, Vec<U>>) -> Vec<Vec<T>>
+fn create_components<T, U>(
+    seeds: impl IntoIterator<Item = T>,
+    adjacency: &mut HashMap<T, Vec<U>>,
+) -> Vec<Vec<T>>
 where
     T: Eq + Clone + Hash,
     U: As<T>,
 {
     let mut res = Vec::new();
-    loop {
-        let component = create_one_component(adjacency);
-        match component.is_empty() {
-            true => break,
-            false => res.push(component),
+    for seed in seeds {
+        if !adjacency.contains_key(&seed) {
+            continue;
+        }
+        let component = create_one_component(seed, adjacency);
+        if !component.is_empty() {
+            res.push(component);
         }
     }
     res
 }
 
-fn create_one_component<T, U>(adjacency: &mut HashMap<T, Vec<U>>) -> Vec<T>
+fn create_one_component<T, U>(first: T, adjacency: &mut HashMap<T, Vec<U>>) -> Vec<T>
 where
     T: Eq + Hash + Clone,
     U: As<T>,
 {
-    let mut iter = adjacency.keys();
-    let first = match iter.next() {
-        Some(key) => key.clone(),
-        None => return Vec::new(),
-    };
-    let mut stack = vec![first.as_()];
+    let mut stack = vec![first];
     let mut res = Vec::new();
     while let Some(i) = stack.pop() {
         if let Some(vec) = adjacency.remove(&i) {
