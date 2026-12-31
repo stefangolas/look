@@ -959,9 +959,9 @@ impl PlanarPatch {
                     .ok_or_else(|| non_finite("a face loop names an out-of-range vertex"))?,
             );
         }
-        let (p0, p1, p2, p3, quad) = match points.as_slice() {
-            &[p0, p1, p2] => (p0, p1, p2, p0, false),
-            &[p0, p1, p2, p3] => (p0, p1, p2, p3, true),
+        let (p0, p1, p2, p3, quad) = match *points.as_slice() {
+            [p0, p1, p2] => (p0, p1, p2, p0, false),
+            [p0, p1, p2, p3] => (p0, p1, p2, p3, true),
             _ => {
                 return Err(unsupported(if points.len() < 3 {
                     "a planar face has fewer than three vertices"
@@ -1478,10 +1478,13 @@ fn planar_faces_miss(
         return false;
     };
     // Every vertex must lie on its polygon's plane, or the face is not flat.
+    let Some(&a0) = a.first() else {
+        return false;
+    };
     let size = a
         .iter()
         .chain(b.iter())
-        .map(|p| norm(sub(*p, a[0])))
+        .map(|p| norm(sub(*p, a0)))
         .fold(0.0, f64::max)
         .max(1.0);
     let flat = |polygon: &[[f64; 3]], normal: [f64; 3], offset: f64| {
