@@ -459,6 +459,7 @@ pub struct VariableRadiusState {
 /// Solves one station of the `5 × 4` variable-radius blend spine system:
 /// - `S_0(u_0, v_0) + σ_0 r n_0(u_0, v_0) - (S_1(u_1, v_1) + σ_1 r n_1(u_1, v_1)) = 0`
 /// - `L(u_0, v_0, u_1, v_1, r) = 0` (station radius law, no arc-length quadrature needed),
+///
 /// holding `state[fixed_idx]` fixed via `4 × 4` Newton and returning the exact
 /// implicit continuation tangent `dx/dt`.
 pub fn solve_variable_radius_step_5x4<L>(
