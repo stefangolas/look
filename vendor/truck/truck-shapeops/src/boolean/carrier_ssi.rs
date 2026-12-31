@@ -138,13 +138,9 @@ fn invert_nxn<const N: usize>(mat: &[[f64; N]; N]) -> Option<[[f64; N]; N]> {
             }
         }
         let (a_before, a_col_rest) = a.split_at_mut(col);
-        let Some((a_pivot, a_after)) = a_col_rest.split_first_mut() else {
-            return None;
-        };
+        let (a_pivot, a_after) = a_col_rest.split_first_mut()?;
         let (inv_before, inv_col_rest) = inv.split_at_mut(col);
-        let Some((inv_pivot, inv_after)) = inv_col_rest.split_first_mut() else {
-            return None;
-        };
+        let (inv_pivot, inv_after) = inv_col_rest.split_first_mut()?;
         for (a_row, inv_row) in a_before
             .iter_mut()
             .chain(a_after.iter_mut())
@@ -1785,16 +1781,16 @@ mod tests {
         let w1 = c;
         let x_mid = radius / c;
         let row = |z: f64| {
-            vec![
+            [
                 Vector4::new(radius * c, -radius * s, z, 1.0),
                 Vector4::new(x_mid * w1, 0.0, z * w1, w1),
                 Vector4::new(radius * c, radius * s, z, 1.0),
             ]
         };
-        let r0 = row(-1.0);
-        let r1 = row(1.0);
+        let [a0, a1, a2] = row(-1.0);
+        let [b0, b1, b2] = row(1.0);
         // Transpose so u = angle (deg 2), v = z (deg 1).
-        let cp = vec![vec![r0[0], r1[0]], vec![r0[1], r1[1]], vec![r0[2], r1[2]]];
+        let cp = vec![vec![a0, b0], vec![a1, b1], vec![a2, b2]];
         let bs = BSplineSurface::new((KnotVec::bezier_knot(2), KnotVec::bezier_knot(1)), cp);
         let mut nurbs = NurbsSurface::new(bs);
         for &k in u_extra {
