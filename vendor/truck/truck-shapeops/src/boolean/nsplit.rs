@@ -236,7 +236,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
                     .zip(coordinate.iter())
                     .all(|(authored, actual)| authored.to_bits() == actual.to_bits())
             } else if let Some(vertex) = ((*id >> 32) == leaf_index as u64)
-                .then(|| (*id & 0xffff_ffff) as usize)
+                .then_some((*id & 0xffff_ffff) as usize)
                 .and_then(|vertex| authored.get(vertex))
             {
                 // The identity table's singleton class id `(leaf << 32) | v`:
@@ -354,7 +354,7 @@ fn check_r3_identities(leaves: &[LeafSolid], fragments: &[Fragment]) -> Result<(
             }
         }
         let mut ranked: Vec<_> = by_face.into_iter().collect();
-        ranked.sort_by(|left, right| right.1.cmp(&left.1));
+        ranked.sort_by_key(|right| std::cmp::Reverse(right.1));
         eprintln!(
             "UNPAIRED faces={} id_classes authored={} local={} shared={} other={}",
             ranked.len(),
