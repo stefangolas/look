@@ -1629,9 +1629,13 @@ pub fn merge_pair_arrangements(
     if pairs.is_empty() {
         return Err(FaceArrangementRefusal::EmptyDomain);
     }
-    let mut regular = Vec::new();
+    let regular_cap: usize = pairs
+        .iter()
+        .map(|pair| pair.regular.len() + pair.graded.len())
+        .sum();
+    let mut regular = Vec::with_capacity(regular_cap);
     let mut excluded = Vec::new();
-    let mut incidence = Vec::new();
+    let mut incidence = Vec::with_capacity(pairs.len());
     let mut complete = true;
     for pair in &pairs {
         if pair.certificate.incidence != Some(pair.incidence) {
