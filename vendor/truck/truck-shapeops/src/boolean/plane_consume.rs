@@ -289,7 +289,8 @@ impl Plan {
                 .collect();
             // Index straight edges by 2D X-interval with prefix max X1 so
             // side x edge crossing search is O((S + E) log E + K) instead of O(S * E).
-            let straight_edges: Vec<(Edge, [f64; 2], [f64; 2], [f64; 4])> = edges
+            type StraightEdgeEntry = (Edge, [f64; 2], [f64; 2], [f64; 4]);
+            let straight_edges: Vec<StraightEdgeEntry> = edges
                 .into_iter()
                 .filter(|(edge, _)| !curved_edges.contains(edge))
                 .map(|(edge, (a, b))| {
