@@ -442,21 +442,25 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
         return contacts.clone();
     }
     let pairs = contacts.pairs();
+    if !pairs.iter().any(|pair| {
+        matches!(
+            pair.outcome(),
+            PairOutcome::Certified(_) | PairOutcome::Unresolved(_)
+        )
+    }) || has_coincident_leaves(leaves)
+    {
+        return contacts.clone();
+    }
     let mut trace_state: Vec<Vec<u8>> = leaves
         .iter()
         .map(|leaf| vec![0u8; leaf.boundary().faces().len()])
         .collect();
-    let mut any = false;
     for pair in pairs {
         let state = match pair.outcome() {
             PairOutcome::Certified(_) => 1,
             PairOutcome::Unresolved(_) => 2,
-            PairOutcome::Refused(_) => 0,
+            PairOutcome::Refused(_) => continue,
         };
-        if state == 0 {
-            continue;
-        }
-        any = true;
         for reference in [pair.left(), pair.right()] {
             if let Some(row) = trace_state.get_mut(reference.leaf()) {
                 if let Some(slot) = row.get_mut(reference.face() as usize) {
@@ -464,10 +468,6 @@ pub(crate) fn upgrade_contacts(leaves: &[LeafSolid], contacts: &Contacts) -> Con
                 }
             }
         }
-    }
-    let coincident = has_coincident_leaves(leaves);
-    if !any || coincident {
-        return contacts.clone();
     }
     let float = super::float_cover::float_cover(leaves, pairs, &trace_state);
     let merged = super::float_cover::merge_float_cover(contacts.cover(), &float);
