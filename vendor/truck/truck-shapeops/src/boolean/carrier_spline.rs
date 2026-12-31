@@ -1971,8 +1971,8 @@ fn try_monotone_loft_cert(net: &RationalNet, index: &SpanIndex) -> Option<Inject
         if !exact_planar_sections {
             continue;
         }
-        let inc = row_vals.windows(2).all(|w| w[1] > w[0]);
-        let dec = row_vals.windows(2).all(|w| w[1] < w[0]);
+        let inc = row_vals.windows(2).all(|w| matches!(w, [a, b] if b > a));
+        let dec = row_vals.windows(2).all(|w| matches!(w, [a, b] if b < a));
         if !inc && !dec {
             continue;
         }
@@ -2241,8 +2241,9 @@ fn compute_1d_extraction_op_fp(
         .iter()
         .filter(|&&x| x == u_a)
         .count();
-    let mut idx_a = degree;
-    for _ in m_a..degree {
+    let ins_a = degree.saturating_sub(m_a);
+    for step in 0..ins_a {
+        let idx_a = degree + step;
         let n = rows.len();
         let mut next_rows = Vec::with_capacity(n + 1);
         let start = idx_a.saturating_sub(degree);
@@ -2271,8 +2272,8 @@ fn compute_1d_extraction_op_fp(
         }
         loc_knots.insert(idx_a + 1, u_a);
         rows = next_rows;
-        idx_a += 1;
     }
+    let idx_a = degree + ins_a;
 
     // 2. Insert right endpoint u_b until multiplicity reaches degree.
     let m_b = loc_knots
@@ -2514,7 +2515,7 @@ fn extract_single_span_interval(
             }
             for (slot, &p) in t_row.iter_mut().zip(p_win.iter()) {
                 for (slot_k, &p_k) in slot.iter_mut().zip(p.iter()) {
-                    *slot_k = *slot_k + e * p_k;
+                    *slot_k += e * p_k;
                 }
             }
         }
@@ -2529,7 +2530,7 @@ fn extract_single_span_interval(
                     continue;
                 }
                 for (acc_k, &t_k) in acc.iter_mut().zip(t.iter()) {
-                    *acc_k = *acc_k + e * t_k;
+                    *acc_k += e * t_k;
                 }
             }
             out_row.push(acc);
