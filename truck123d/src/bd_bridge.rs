@@ -245,7 +245,12 @@ impl SplineNet {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum LatheEdge {
     /// A straight profile edge from `a` to `b`.
-    Line { a: [f64; 2], b: [f64; 2] },
+    Line {
+        /// Start point `(radius, axial)` in the profile plane.
+        a: [f64; 2],
+        /// End point `(radius, axial)` in the profile plane.
+        b: [f64; 2],
+    },
     /// A spline profile edge: the interpolation samples passed to
     /// `Edge.make_spline(points)` with no tangents/parameters. The OCC
     /// interpolation convention is recoverable from the sample list (chord
@@ -254,7 +259,9 @@ pub enum LatheEdge {
     /// carrier's defining data. The additive `net` is the exact OCC control
     /// net (RZ-44); `None` on a recording that predates it.
     Spline {
+        /// Interpolation sample points `(radius, axial)` in the profile plane.
         points: Vec<[f64; 2]>,
+        /// Optional exact rational spline control net recorded for the edge.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         net: Option<SplineNet>,
         /// The recorded `tangents=(t0, t1)` end derivatives in the profile
@@ -487,18 +494,27 @@ pub enum TubePiece {
     },
 }
 
+/// One edge of a closed 2D/3D profile loop consumed by prism, revolve, loft,
+/// and sweep solid specs.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum ProfileEdge {
     /// A straight profile edge from `a` to `b`.
-    Line { a: [f64; 3], b: [f64; 3] },
+    Line {
+        /// Edge start point in the part-local frame.
+        a: [f64; 3],
+        /// Edge end point in the part-local frame.
+        b: [f64; 3],
+    },
     /// A spline profile edge: the interpolation samples passed to
     /// `Edge.make_spline(points)` with no tangents/parameters. The additive
     /// `net` is the exact OCC rational control net recorded by RZ-44 (multi-span,
     /// all-ones weights for a non-rational spline); `None` on a recording that
     /// predates it or when OCC could not expose the curve.
     Spline {
+        /// Ordered interpolation samples along the spline edge.
         points: Vec<[f64; 3]>,
+        /// Optional exact rational B-spline control net for the edge.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         net: Option<SplineNet>,
     },
@@ -813,11 +829,17 @@ pub enum SolidSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct BsplineNetSpec {
+    /// Polynomial degree in the `u` parameter direction.
     pub degree_u: usize,
+    /// Polynomial degree in the `v` parameter direction.
     pub degree_v: usize,
+    /// Non-decreasing knot vector in `u`.
     pub knots_u: Vec<f64>,
+    /// Non-decreasing knot vector in `v`.
     pub knots_v: Vec<f64>,
+    /// Flattened control-point grid in `(u, v)` order.
     pub points: Vec<[f64; 3]>,
+    /// Optional rational weights corresponding to `points` (empty = polynomial).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub weights: Vec<f64>,
     /// Recorded fitting error (model units) when fitted from a procedural surface.
@@ -830,8 +852,11 @@ pub struct BsplineNetSpec {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct FaceNetBinding {
+    /// Zero-based face index into the polyhedron face list.
     pub face: usize,
+    /// Zero-based surface net index into the recorded surface net list.
     pub net: usize,
+    /// Closed 2-D trim loop in surface `(u, v)` parameter coordinates.
     pub loop_uv: Vec<[f64; 2]>,
 }
 
@@ -5983,30 +6008,48 @@ pub use mesh::*;
 // so no `bd_bridge::membership::...` consumer path changes.
 /// Minimal stub of legacy membership vocabulary (retired in Wave Q1).
 pub mod membership {
+    /// Legacy boolean volume refusal marker.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum BooleanVolumeRefusal {
+        /// Legacy surface patch regularity check failed.
         NonRegularPatch,
+        /// Legacy surface patch data is malformed.
         MalformedPatch,
+        /// Legacy boolean product volume measurement is unavailable.
         BooleanProductVolumeUnavailable,
+        /// Legacy rational weight positivity check failed.
         RationalWeights,
+        /// Legacy rational surface flux integration was inconclusive.
         RationalFluxInconclusive,
+        /// Legacy surface transversality could not be certified.
         TransversalityUncertified,
+        /// Legacy coincident support region could not be certified.
         CoincidentSupportUncertified,
+        /// Legacy extreme coordinate slab could not be bounded cleanly.
         ExtremeSlabContaminated,
+        /// Legacy point membership classification was indeterminate.
         MembershipIndeterminate,
+        /// Legacy evaluation exceeded the subdivision step budget.
         BudgetExceeded,
+        /// Legacy evaluation exceeded the refinement depth budget.
         RefinementBudgetExceeded,
     }
 
+    /// Legacy bracketed boolean volume interval stub.
     #[derive(Debug, Clone, PartialEq)]
     pub struct BooleanVolumeCertificate {
+        /// Lower volume bracket bound.
         pub bracket_lo: f64,
+        /// Upper volume bracket bound.
         pub bracket_hi: f64,
     }
 
+    /// Legacy bracketed fold volume interval stub.
     #[derive(Debug, Clone, PartialEq)]
     pub struct FoldVolumeCertificate {
+        /// Lower volume bracket bound.
         pub bracket_lo: f64,
+        /// Upper volume bracket bound.
         pub bracket_hi: f64,
     }
 }
@@ -6395,6 +6438,7 @@ pub fn bd_glb(
 #[pyo3(name = "set_flux_arm_enabled")]
 pub fn py_set_flux_arm_enabled(_enabled: bool) {}
 
+/// Legacy pyo3 export returning zeroed flux-arm census counters.
 #[pyfunction]
 #[pyo3(name = "flux_arm_census")]
 pub fn py_flux_arm_census(py: Python<'_>) -> PyResult<Py<pyo3::types::PyDict>> {
