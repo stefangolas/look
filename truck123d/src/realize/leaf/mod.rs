@@ -1501,7 +1501,7 @@ pub(crate) fn exact_revolution_chunks(
     // edges meet other parts where the revolution's surface would not.
     (std::env::var_os("LOOK_EARCLIP_CAPS").is_none()
         && !has_non_flat_pole
-        && segments % n_chunks == 0
+        && segments.is_multiple_of(n_chunks)
         && (arc_deg / (n_chunks as f64)) <= 90.0 + 1.0e-9)
         .then_some(n_chunks)
 }
@@ -2681,7 +2681,7 @@ pub fn g8_shared_edge_side_gap_census(out: &LeafSolid) -> SideGapCensus {
             gap,
         });
     }
-    samples.sort_by(|a, b| (a.face, a.other_face, a.edge).cmp(&(b.face, b.other_face, b.edge)));
+    samples.sort_by_key(|a| (a.face, a.other_face, a.edge));
     let mut histogram = [0usize; 6];
     let mut max_gap = 0.0f64;
     let mut over_tau = 0usize;
