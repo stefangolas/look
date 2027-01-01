@@ -1,6 +1,7 @@
 use super::*;
 use itertools::Itertools;
 use rustc_hash::{FxHashMap as HashMap, FxHashSet as HashSet};
+use std::collections::BTreeMap;
 use truck_topology::shell::ShellCondition;
 
 /// Extracts boundaries, and check shell condition: closed or orientation.
@@ -78,8 +79,9 @@ fn face_edge_iter<T: Copy>(face: &[T]) -> impl Iterator<Item = [T; 2]> + '_ {
 impl Topology for Faces {
     fn extract_boundaries(&self) -> Vec<Vec<usize>> {
         let boundaries: Boundaries = self.face_iter().flat_map(face_edge_iter).collect();
-        let mut vemap: HashMap<usize, usize> = boundaries
-            .boundary
+        let mut boundary_edges: Vec<([usize; 2], bool)> = boundaries.boundary.into_iter().collect();
+        boundary_edges.sort_unstable_by_key(|(edge, _)| *edge);
+        let mut vemap: BTreeMap<usize, usize> = boundary_edges
             .into_iter()
             .map(|(edge, ori)| match ori {
                 true => (edge[0], edge[1]),
@@ -88,16 +90,12 @@ impl Topology for Faces {
             .collect();
 
         let mut res = Vec::new();
-        while !vemap.is_empty() {
-            let mut wire = Vec::new();
-            let front = vemap.iter().next().unwrap();
-            let front = (*front.0, *front.1);
-            vemap.remove(&front.0);
-            wire.push(front.0);
-            let mut cursor = front.1;
-            while cursor != front.0 {
+        while let Some((front_0, front_1)) = vemap.pop_first() {
+            let mut wire = vec![front_0];
+            let mut cursor = front_1;
+            while cursor != front_0 {
                 wire.push(cursor);
-                cursor = vemap.remove(&cursor).unwrap_or(front.0);
+                cursor = vemap.remove(&cursor).unwrap_or(front_0);
             }
             res.push(wire);
         }
