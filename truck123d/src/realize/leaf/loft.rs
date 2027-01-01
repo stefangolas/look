@@ -547,7 +547,7 @@ fn line_knots() -> Vec<f64> {
 /// The clamped single-span knot vector of a degree-`degree` Bezier.
 fn bezier_knots(degree: usize) -> Vec<f64> {
     let mut knots = vec![0.0; degree + 1];
-    knots.extend(std::iter::repeat(1.0).take(degree + 1));
+    knots.extend(std::iter::repeat_n(1.0, degree + 1));
     knots
 }
 
@@ -1074,9 +1074,7 @@ fn loft_ends(
         // station-`b` and station-`b+1` G¹ smooth group ids and carry nets.
         let strip_keys: Vec<Option<(u32, u32)>> = (0..m)
             .map(|i| {
-                if band_nets[i].is_none() {
-                    return None;
-                }
+                band_nets[i].as_ref()?;
                 match (
                     ga.smooth_groups.get(i).copied().flatten(),
                     gc.smooth_groups.get(i).copied().flatten(),
