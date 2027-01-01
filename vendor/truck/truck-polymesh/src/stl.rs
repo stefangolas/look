@@ -272,34 +272,41 @@ where
     }
 }
 
-fn signup_vector(vector: [f32; 3], map: &mut HashMap<[i64; 3], usize>) -> usize {
-    let vector = array![i =>
+fn signup_vector<T: From<[f64; 3]>>(
+    vector: [f32; 3],
+    map: &mut HashMap<[i64; 3], usize>,
+    out: &mut Vec<T>,
+) -> usize {
+    let code = array![i =>
         ((vector[i] as f64 + TOLERANCE * 0.25) / (TOLERANCE * 0.5)) as i64; 3];
-    let len = map.len();
-    *map.entry(vector).or_insert(len)
-}
-
-fn decode_vector<T: From<[f64; 3]>>((code, _): ([i64; 3], usize)) -> T {
-    array![i => code[i] as f64 * TOLERANCE * 0.5; 3].into()
+    *map.entry(code).or_insert_with(|| {
+        let idx = out.len();
+        out.push(array![i => code[i] as f64 * TOLERANCE * 0.5; 3].into());
+        idx
+    })
 }
 
 impl FromIterator<StlFace> for PolygonMesh {
     fn from_iter<I: IntoIterator<Item = StlFace>>(iter: I) -> PolygonMesh {
-        let mut positions = HashMap::<[i64; 3], usize>::default();
-        let mut normals = HashMap::<[i64; 3], usize>::default();
-        let closure = |face: StlFace| {
-            let n = signup_vector(face.normal, &mut normals);
-            let p = array![i => signup_vector(face.vertices[i], &mut positions); 3];
-            array![i => (p[i], None, Some(n)).into(); 3]
-        };
-        let faces: Vec<[Vertex; 3]> = iter.into_iter().map(closure).collect();
+        let iter = iter.into_iter();
+        let (lower, _) = iter.size_hint();
+        let mut pos_map = HashMap::<[i64; 3], usize>::default();
+        let mut nor_map = HashMap::<[i64; 3], usize>::default();
+        let mut positions = Vec::<Point3>::new();
+        let mut normals = Vec::<Vector3>::new();
+        if lower > 0 {
+            pos_map.reserve(lower);
+            nor_map.reserve(lower);
+            positions.reserve(lower);
+            normals.reserve(lower);
+        }
+        let mut faces: Vec<[Vertex; 3]> = Vec::with_capacity(lower);
+        for face in iter {
+            let n = signup_vector(face.normal, &mut nor_map, &mut normals);
+            let p = array![i => signup_vector(face.vertices[i], &mut pos_map, &mut positions); 3];
+            faces.push(array![i => (p[i], None, Some(n)).into(); 3]);
+        }
         let faces = Faces::from_tri_and_quad_faces(faces, Vec::new());
-        let mut positions: Vec<([i64; 3], usize)> = positions.into_iter().collect();
-        positions.sort_by_key(|a| a.1);
-        let positions: Vec<Point3> = positions.into_iter().map(decode_vector).collect();
-        let mut normals: Vec<([i64; 3], usize)> = normals.into_iter().collect();
-        normals.sort_by_key(|a| a.1);
-        let normals: Vec<Vector3> = normals.into_iter().map(decode_vector).collect();
         PolygonMesh::debug_new(
             StandardAttributes {
                 positions,
