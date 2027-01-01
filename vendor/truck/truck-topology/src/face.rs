@@ -1039,10 +1039,16 @@ impl<P, C, S> Face<P, C, S> {
             return None;
         }
         let mut boundaries = Vec::new();
-        while !vemap.is_empty() {
+        for seed_edge in self
+            .absolute_boundaries()
+            .iter()
+            .chain(other.absolute_boundaries().iter())
+            .flatten()
+        {
+            let Some(mut edge) = vemap.remove(&seed_edge.front().id()) else {
+                continue;
+            };
             let mut wire = Wire::new();
-            let v = *vemap.iter().next().unwrap().0;
-            let mut edge = vemap.remove(&v).unwrap();
             wire.push_back(edge.clone());
             while let Some(edge0) = vemap.remove(&edge.back().id()) {
                 wire.push_back(edge0.clone());
