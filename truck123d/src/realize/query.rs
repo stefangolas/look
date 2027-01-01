@@ -557,11 +557,13 @@ fn render_normals(mesh: &GlbMesh) -> Result<(GlbMesh, Vec<f32>), String> {
     };
     let positions: Vec<_> = mesh
         .positions
-        .chunks_exact(3)
+        .as_chunks::<3>()
+        .0
+        .iter()
         .map(|p| Point3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])))
         .collect();
     let mut faces = Faces::default();
-    for f in mesh.indices.chunks_exact(3) {
+    for f in mesh.indices.as_chunks::<3>().0 {
         let ids = [f[0] as usize, f[1] as usize, f[2] as usize];
         let [a, b, c] = ids.map(|i| positions[i]);
         if (b - a).cross(c - a).magnitude2() > 0. {
