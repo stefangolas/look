@@ -18,7 +18,7 @@
 //! to the standard flat path. Opt out of materialization with
 //! `LOOK_NO_MATERIALIZE=1`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex};
 
 use truck_epistemics::realize::{Cause, NodeId, Refusal};
@@ -31,7 +31,7 @@ use crate::facade::ModeValue;
 
 /// Shared leaf cache and materialization context for one `realize_tree` call.
 pub(crate) struct MaterializeCtx {
-    targets: HashSet<[u8; 32]>,
+    targets: BTreeSet<[u8; 32]>,
     member_trees: HashMap<NodeId, TreeNode>,
     cache: Mutex<HashMap<[u8; 32], Option<LeafSolid>>>,
     leaf_cache: Mutex<HashMap<CsgNodeId, LeafSolid>>,
@@ -288,7 +288,7 @@ fn select_targets(
     stats_by_hash: &HashMap<[u8; 32], NodeStats>,
     min_shared_curved_count: usize,
     max_shared_curved_leaves: usize,
-    targets: &mut HashSet<[u8; 32]>,
+    targets: &mut BTreeSet<[u8; 32]>,
 ) {
     match node {
         TreeNode::Group { group, .. } => {
@@ -385,7 +385,7 @@ fn map_members(tree: &TreeNode, csg: &Csg, out: &mut HashMap<NodeId, TreeNode>) 
 pub(crate) fn build_ctx(tree: &TreeNode, csg: &Csg) -> Option<Arc<MaterializeCtx>> {
     if std::env::var_os("LOOK_NO_MATERIALIZE").is_some() {
         return Some(Arc::new(MaterializeCtx {
-            targets: HashSet::new(),
+            targets: BTreeSet::new(),
             member_trees: HashMap::new(),
             cache: Mutex::new(HashMap::new()),
             leaf_cache: Mutex::new(HashMap::new()),
@@ -412,7 +412,7 @@ pub(crate) fn build_ctx(tree: &TreeNode, csg: &Csg) -> Option<Arc<MaterializeCtx
         &mut stats_by_hash,
         &mut sample_node,
     );
-    let mut targets = HashSet::new();
+    let mut targets = BTreeSet::new();
     select_targets(
         tree,
         false,
