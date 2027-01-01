@@ -324,7 +324,9 @@ impl SubNormalFilter for PolygonMesh {
         if overwrite {
             normals.clear();
         }
-        for (pos_id, vecs) in vnmap.into_iter() {
+        let mut entries: Vec<(usize, Vec<Vec<FaceNormal>>)> = vnmap.into_iter().collect();
+        entries.sort_unstable_by_key(|(pos_id, _)| *pos_id);
+        for (pos_id, vecs) in entries {
             for vec in vecs {
                 let normal = vec
                     .iter()
