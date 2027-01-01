@@ -813,26 +813,56 @@ fn nary_assemble_inner(
                 };
                 // Depth-first along once-used edges, t strictly increasing.
                 let mut found: Option<(Vec<usize>, f64)> = None;
-                let mut stack: Vec<(usize, Vec<usize>, f64, f64)> = vec![(a, Vec::new(), 0.0, 0.0)];
+                let mut nodes: Vec<(usize, Option<usize>)> = vec![(a, None)];
+                let mut stack: Vec<(usize, usize, f64, f64, usize)> = vec![(0, a, 0.0, 0.0, 0)];
                 let mut visits = 0usize;
-                while let Some((cur, path, t_cur, worst)) = stack.pop() {
+                while let Some((node_idx, cur, t_cur, worst, depth)) = stack.pop() {
                     visits += 1;
                     if visits > 4096 {
                         break;
                     }
                     for &next in ends_of.get(&cur).into_iter().flatten() {
                         if next == b && cur != a && once(cur, b) {
-                            found = Some((path.clone(), worst));
+                            let mut path = Vec::with_capacity(depth);
+                            let mut cursor = Some(node_idx);
+                            while let Some(idx) = cursor {
+                                if let Some(&(v, parent)) = nodes.get(idx) {
+                                    if parent.is_some() {
+                                        path.push(v);
+                                    }
+                                    cursor = parent;
+                                } else {
+                                    break;
+                                }
+                            }
+                            path.reverse();
+                            found = Some((path, worst));
                             break;
                         }
-                        if next == a || next == b || path.contains(&next) || path.len() >= 256 {
+                        if next == a || next == b || depth >= 256 {
+                            continue;
+                        }
+                        let mut seen = false;
+                        let mut cursor = Some(node_idx);
+                        while let Some(idx) = cursor {
+                            if let Some(&(v, parent)) = nodes.get(idx) {
+                                if parent.is_some() && v == next {
+                                    seen = true;
+                                    break;
+                                }
+                                cursor = parent;
+                            } else {
+                                break;
+                            }
+                        }
+                        if seen {
                             continue;
                         }
                         if let Some((t, gap)) = place(next) {
                             if t > t_cur {
-                                let mut grown = path.clone();
-                                grown.push(next);
-                                stack.push((next, grown, t, worst.max(gap)));
+                                let next_idx = nodes.len();
+                                nodes.push((next, Some(node_idx)));
+                                stack.push((next_idx, next, t, worst.max(gap), depth + 1));
                             }
                         }
                     }
@@ -1035,7 +1065,6 @@ pub fn realized_to_leaf_solid(
             return None;
         }
         let loop_ = face.loop_();
-        let carriers = face.carriers().to_vec();
         let src_leaf = leaves.get(prov.source_leaf())?;
         let src_face = src_leaf
             .boundary()
@@ -1129,7 +1158,7 @@ pub fn realized_to_leaf_solid(
         let carriers = if is_curved {
             vec![super::nary::CarrierClass::Spline; loop_.len()]
         } else {
-            carriers
+            face.carriers().to_vec()
         };
         let outer_uv = if !face.outer_uv().is_empty() {
             face.outer_uv().to_vec()
