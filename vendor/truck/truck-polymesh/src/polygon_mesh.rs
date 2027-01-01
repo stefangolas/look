@@ -137,6 +137,115 @@ impl PolygonMesh {
         self.attributes.normals.extend(mesh.attributes.normals);
         self.faces.naive_concat(mesh.faces);
     }
+
+    /// Merges oriented sub-meshes into `self` with a single pre-allocation pass.
+    ///
+    /// Equivalent to calling [`PolygonMesh::merge`] for each `(mesh, orientation)`
+    /// item (inverted when `orientation` is `false`), while avoiding per-face
+    /// growth reallocations and intermediate `.inverse()` mesh clones.
+    pub fn merge_oriented_iter<'a, I>(&mut self, parts: I)
+    where
+        I: IntoIterator<Item = (&'a PolygonMesh, bool)>,
+    {
+        let parts: Vec<(&'a PolygonMesh, bool)> = parts.into_iter().collect();
+        if parts.is_empty() {
+            return;
+        }
+        let mut add_pos = 0usize;
+        let mut add_uv = 0usize;
+        let mut add_nor = 0usize;
+        let mut add_tris = 0usize;
+        let mut add_quads = 0usize;
+        let mut add_others = 0usize;
+        for &(mesh, _) in &parts {
+            add_pos += mesh.attributes.positions.len();
+            add_uv += mesh.attributes.uv_coords.len();
+            add_nor += mesh.attributes.normals.len();
+            add_tris += mesh.faces.tri_faces().len();
+            add_quads += mesh.faces.quad_faces().len();
+            add_others += mesh.faces.other_faces().len();
+        }
+        self.attributes.positions.reserve(add_pos);
+        self.attributes.uv_coords.reserve(add_uv);
+        self.attributes.normals.reserve(add_nor);
+        self.faces.tri_faces.reserve(add_tris);
+        self.faces.quad_faces.reserve(add_quads);
+        self.faces.other_faces.reserve(add_others);
+
+        let shift_vertex =
+            |v: StandardVertex, n_pos: usize, n_uv: usize, n_nor: usize| StandardVertex {
+                pos: v.pos + n_pos,
+                uv: v.uv.map(|uv| uv + n_uv),
+                nor: v.nor.map(|nor| nor + n_nor),
+            };
+
+        for (mesh, orientation) in parts {
+            let n_pos = self.attributes.positions.len();
+            let n_uv = self.attributes.uv_coords.len();
+            let n_nor = self.attributes.normals.len();
+            self.attributes
+                .positions
+                .extend_from_slice(&mesh.attributes.positions);
+            self.attributes
+                .uv_coords
+                .extend_from_slice(&mesh.attributes.uv_coords);
+            if orientation {
+                self.attributes
+                    .normals
+                    .extend_from_slice(&mesh.attributes.normals);
+                self.faces.tri_faces.extend(
+                    mesh.faces
+                        .tri_faces()
+                        .iter()
+                        .map(|tri| tri.map(|v| shift_vertex(v, n_pos, n_uv, n_nor))),
+                );
+                self.faces.quad_faces.extend(
+                    mesh.faces
+                        .quad_faces()
+                        .iter()
+                        .map(|quad| quad.map(|v| shift_vertex(v, n_pos, n_uv, n_nor))),
+                );
+                self.faces
+                    .other_faces
+                    .extend(mesh.faces.other_faces().iter().map(|face| {
+                        face.iter()
+                            .map(|&v| shift_vertex(v, n_pos, n_uv, n_nor))
+                            .collect()
+                    }));
+            } else {
+                self.attributes
+                    .normals
+                    .extend(mesh.attributes.normals.iter().map(|&n| -n));
+                self.faces
+                    .tri_faces
+                    .extend(mesh.faces.tri_faces().iter().map(|tri| {
+                        [
+                            shift_vertex(tri[2], n_pos, n_uv, n_nor),
+                            shift_vertex(tri[1], n_pos, n_uv, n_nor),
+                            shift_vertex(tri[0], n_pos, n_uv, n_nor),
+                        ]
+                    }));
+                self.faces
+                    .quad_faces
+                    .extend(mesh.faces.quad_faces().iter().map(|quad| {
+                        [
+                            shift_vertex(quad[3], n_pos, n_uv, n_nor),
+                            shift_vertex(quad[2], n_pos, n_uv, n_nor),
+                            shift_vertex(quad[1], n_pos, n_uv, n_nor),
+                            shift_vertex(quad[0], n_pos, n_uv, n_nor),
+                        ]
+                    }));
+                self.faces
+                    .other_faces
+                    .extend(mesh.faces.other_faces().iter().map(|face| {
+                        face.iter()
+                            .rev()
+                            .map(|&v| shift_vertex(v, n_pos, n_uv, n_nor))
+                            .collect()
+                    }));
+            }
+        }
+    }
     /// Creates the bounding box of the polygon mesh.
     #[inline(always)]
     pub fn bounding_box(&self) -> BoundingBox<Point3> {
